@@ -73,6 +73,7 @@ export const BrowserInfo = Type.Object({
   url: Type.String(),
   title: Type.String(),
   takenOver: Type.Boolean({ description: "The user is controlling it; the agent waits" }),
+  openedAt: Type.Optional(Type.Integer({ description: "When the page was requested, in Unix ms. Stable across navigation and handback." })),
   lastUsedAt: Type.Integer(),
   paused: Type.Optional(
     Type.Boolean({

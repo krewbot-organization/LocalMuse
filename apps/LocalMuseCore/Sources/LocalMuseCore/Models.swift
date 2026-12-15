@@ -466,6 +466,7 @@ public struct BrowserInfo: Codable, Identifiable, Hashable, Sendable {
     public var url: String
     public var title: String
     public var takenOver: Bool
+    public var openedAt: Int64? = nil
     public var lastUsedAt: Int64
     /// Its live view paused until someone watches it again (nil: a server without pauses).
     public var paused: Bool?

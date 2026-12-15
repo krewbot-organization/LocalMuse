@@ -11,7 +11,7 @@ import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts"
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
-import { privateSearch, publicSearchLink } from "../permissions/search.ts";
+import { namedSites, privateQuery, privateSearch, publicSearchLink } from "../permissions/search.ts";
 import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
@@ -1757,7 +1757,6 @@ export class TurnRunner {
       waiting: (on) => stream.waiting(on),
       engineModel: (model) => this.env.engineModel?.(runtime.engine, model),
     });
-    const guard = (g: GuardRequest) => this.guard(g, stream);
     const started = Date.now();
     let counted = false;
 
@@ -1781,7 +1780,6 @@ export class TurnRunner {
         modelEndpoint: this.env.modelEndpoint(),
         sandboxProfile: this.env.sandboxProfile(),
         afterShell: this.afterShell(),
-        guard,
         asker: this.chats.askerOf(chatId),
         onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
       };
@@ -1809,10 +1807,13 @@ export class TurnRunner {
           });
           const attempt = (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
             const mcp = mcpFor();
-            const req = { ...base, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
+            const guard = (g: GuardRequest) => this.guard(g, stream);
+            const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
             return runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
           };
           let o = await attempt(sessionId, seed);
+          // The old process closed while answering a background notification. Get a fresh token for the unsent prompt.
+          if (!o.ok && o.unsent && !attemptCtl.signal.aborted) o = await attempt(sessionId, seed);
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);
@@ -1916,33 +1917,26 @@ export class TurnRunner {
    */
   private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
     const d = await this.check(g, stream);
-    // What it brings back is from outside: the turn's links carrying data to a new site ask from now on.
+    // Keep outside-input tracking for app changes, independently of web query review.
     if (d.decision === "allow" && readsUntrusted(g.call)) this.approvals.readUntrusted(g.chatId);
     return d;
   }
 
-  /**
-   * After input from outside this turn, a link carrying data (a query, a long path) to a site the person didn't
-   * name or set to Always asks first, with an Always for that site: what was read may be sending their data out.
-   */
+  /** Apply the same query decision to each destination before consulting standing site grants. */
   private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
     if (verdict.tier !== "allow") return verdict;
     if (call.kind === "search") return privateSearch(call.query) ?? verdict;
-    if (call.kind === "fetch" && URL.canParse(call.url)) {
-      const url = new URL(call.url);
-      const sensitive = privateSearch([...url.searchParams.values()].join(" "), url.hostname);
+    const urls = dataLinks(call);
+    if (!urls.length) return verdict;
+    const requestId = this.approvals.requestId(chatId);
+    const request = requestId ? textOf(this.chats.getMessage(requestId)) : "";
+    const links: URL[] = [];
+    for (const url of urls) {
+      const sensitive = privateQuery(url);
       if (sensitive) return sensitive;
-      const requestId = this.approvals.requestId(chatId);
-      if (
-        requestId &&
-        url.search &&
-        this.approvals.afterUntrusted(chatId) &&
-        publicSearchLink(url, textOf(this.chats.getMessage(requestId)))
-      )
-        return verdict;
+      if (publicSearchLink(url, request)) continue;
+      if (!this.approvals.knownSite(chatId, url.hostname) && !this.approvals.seenLink(chatId, url)) links.push(url);
     }
-    if (!this.approvals.afterUntrusted(chatId)) return verdict;
-    const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname) && !this.approvals.seenLink(chatId, u));
     if (!links.length) return verdict;
     const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
     // What's sent, as the person reads it: a query's values (`?d=Anna%20Smith` is “Anna Smith”), else the path.
@@ -1950,7 +1944,7 @@ export class TurnRunner {
     const how = call.kind === "fetch" ? `in the link ${call.url}` : call.kind === "bash" ? `with the command ${call.command}` : "";
     return {
       tier: "ask",
-      reason: `Needs the user's approval: sending data to ${asks.map((a) => a.scope).join(", ")} after reading content from outside`,
+      reason: `Needs the user's approval: sending data to ${asks.map((a) => a.scope).join(", ")}`,
       action: `Send “${truncate(data, 200)}” to ${asks.map((a) => a.scope).join(", ")} (${how})`,
       asks,
       ...(asks.length === 1 ? asks[0] : {}),
@@ -2174,9 +2168,6 @@ export class TurnRunner {
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
-
-/** The sites a message names (`ups.com`, `https://www.nytimes.com/…`): data may go to them without a card. */
-const namedSites = (text: string) => [...text.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)].map((m) => m[0]);
 
 /** A link's path as the person would read it: `John%20Smith` is “John Smith”. */
 function readable(s: string): string {

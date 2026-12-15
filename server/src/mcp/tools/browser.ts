@@ -28,6 +28,7 @@ import { ChromeAccessError } from "../../browser/user-chrome.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { EventHub } from "../../core/events.ts";
 import { maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
+import { privateQuery } from "../../permissions/search.ts";
 import { withApproval } from "../approval.ts";
 import { challengeOn } from "../../browser/challenge.ts";
 import type { HarnessGate } from "../../browser/harness-gate.ts";
@@ -207,6 +208,20 @@ export function browserTools(
     const no = mayBrowse(ctx.chatId);
     return no ? Promise.resolve({ text: no, isError: true }) : guarded(ctx, fn);
   };
+  const visit = (
+    ctx: McpCallContext,
+    tool: "browser_open" | "browser_navigate",
+    args: { url: string; browser?: string },
+    act: () => Promise<ToolResult>,
+  ) =>
+    browsing(ctx, () => {
+      const ask = URL.canParse(args.url) && privateQuery(new URL(args.url));
+      if (!ask) return act();
+      const review = () => withApproval(approvals, ctx, tool, args, ask.action, act, { kind: ask.kind, askOnly: true });
+      if (!args.browser) return review();
+      page(ctx, args.browser);
+      return held(ctx.chatId, args.browser, review);
+    });
   const loginFor = (url: string) => {
     let host = "";
     try {
@@ -368,8 +383,9 @@ export function browserTools(
             "The user's own Chrome only: the profile (its name) to open this site in, only when the user asks for one; remembered for the site. Otherwise each site opens in the profile signed in to it",
           ),
       },
-      handler: (ctx, { url, profile }) =>
-        browsing(ctx, async () => {
+      handler: (ctx, args) =>
+        visit(ctx, "browser_open", args, async () => {
+          const { url, profile } = args;
           const picker = chromeProfiles?.();
           if (profile && picker) {
             const chosen = picker.find(profile);
@@ -398,7 +414,7 @@ export function browserTools(
       description: 'Load another URL in an open browser (or go back with url "back").',
       input: { browser, intent, url: z.string().max(4000) },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        visit(ctx, "browser_navigate", args, async () => {
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {

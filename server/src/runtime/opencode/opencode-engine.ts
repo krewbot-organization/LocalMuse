@@ -488,9 +488,12 @@ export class OpenCodeEngine implements ModelRuntime {
         sessionID: id,
         variables: { ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"), ...this.opts.turnEnv?.(req.chatId) },
       });
+      // Stop can arrive during setup. Interrupting a session before dispatch cannot cancel a later prompt.
+      req.signal.throwIfAborted();
       if (req.seed) {
         // Context only: OpenCode stores it in the session without running the model (design §6).
         await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
+        req.signal.throwIfAborted();
       }
       req.signal.throwIfAborted();
       await oc.client.session.prompt({

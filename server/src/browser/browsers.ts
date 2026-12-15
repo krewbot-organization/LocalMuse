@@ -49,6 +49,7 @@ interface Open {
   id: string;
   chatId: string;
   page: Tab;
+  openedAt: number;
   lastUsedAt: number;
   takenOver: boolean;
   /** When the user last handed it back: the chat's agent may go on with it in its own reply. */
@@ -297,6 +298,7 @@ export class Browsers {
           : "The assistant's browsers are all busy with other tasks right now. Tell the user, and ask what they'd like: try again later, carry on without a browser, or, if they agree, schedule a retry (create_schedule).",
       );
     }
+    const openedAt = this.now();
     this.opening++;
     let page: Tab;
     try {
@@ -311,6 +313,7 @@ export class Browsers {
       id,
       chatId,
       page,
+      openedAt,
       lastUsedAt: this.now(),
       activeAt: this.now(),
       takenOver: false,
@@ -974,6 +977,7 @@ export class Browsers {
       url: b.page.url(),
       title: b.title,
       takenOver: b.takenOver,
+      openedAt: b.openedAt,
       lastUsedAt: b.lastUsedAt,
       paused: b.paused,
     };

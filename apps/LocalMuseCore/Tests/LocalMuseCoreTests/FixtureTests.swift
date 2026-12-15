@@ -607,6 +607,11 @@ final class FixtureTests: XCTestCase {
         struct Frame: Decodable { let params: EventEnvelope }
         let frames = try JSONDecoder().decode([Frame].self, from: load("events.json"))
         XCTAssertEqual(frames.count, 44)
+        let openings = frames.compactMap { frame -> Int64? in
+            if case .browserUpserted(let b) = frame.params.event { return b.openedAt }
+            return nil
+        }
+        XCTAssertEqual(openings, [1762534700000])
         // A quiet live view paused: the apps offer to resume it.
         guard case .browserPaused("b1") = frames[43].params.event else { return XCTFail() }
         XCTAssertNil(frames[43].params.seq)

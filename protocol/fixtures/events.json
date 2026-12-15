@@ -18,7 +18,7 @@
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "connector.removed", "seq": 53, "connectorId": "0mh8x2k1e0abcdefghijkl"}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "library.changed"}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "vault.changed"}},
- {"jsonrpc": "2.0", "method": "event", "params": {"type": "browser.upserted", "browser": {"id": "b1", "chatId": "0mh8x2k1a0abcdefghijkl", "url": "https://shop.example.com/cart", "title": "Cart", "takenOver": false, "lastUsedAt": 1762534800000}}},
+ {"jsonrpc": "2.0", "method": "event", "params": {"type": "browser.upserted", "browser": {"id": "b1", "chatId": "0mh8x2k1a0abcdefghijkl", "url": "https://shop.example.com/cart", "title": "Cart", "takenOver": false, "openedAt": 1762534700000, "lastUsedAt": 1762534800000}}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "browser.closed", "browserId": "b2"}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "browser.frame", "browserId": "b1", "data": "/9j/4AAQSkZJRg==", "width": 1280, "height": 800}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "mac.call", "callId": "k3j2h1g0f9e8", "tool": "mac_contacts_search", "args": {"query": "Lee"}}},

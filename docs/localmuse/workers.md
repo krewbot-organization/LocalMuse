@@ -37,6 +37,24 @@ ID and deadline. The transcript retains the individual decisions.
 Scheduled occurrences and ordinary message recovery have separate rules. See
 [scheduling](../../verification/jobs_scope.md) and [reconnects](../../verification/sync_scope.md).
 
+## When the chat stops responding
+
+A worker can finish and release its slot while the chat is still answering its report.
+If the user or silence watchdog stops that reply, Claude Code has five seconds to
+finish the interruption. A timely result leaves the process available. Otherwise the
+adapter closes the query and settles the turn locally, even if the stream never ends.
+Waiting for the stream after abort could block the whole chat. A late timer belongs
+only to its original turn. A late stream event cannot finish the replacement.
+
+If the old process ends while a new prompt is waiting behind a background reply,
+the adapter knows it never sent that prompt. The runner can submit it once with a
+fresh connection. Silence alone cannot establish that a prompt was unsent.
+Claude Code releases a cancelled reservation before starting its process.
+OpenCode checks for cancellation after session setup and before sending the
+prompt. A session interrupt sent during setup cannot stop a later submission.
+
+This rule releases the chat queue. It cannot confirm whether an external action completed.
+
 ## Example to check
 
 Open A and B on one worker. Approve B, decline A, repeat the decision on B, then stop
@@ -49,6 +67,7 @@ the outcome might still need to be checked before retrying.
 
 ## Evidence
 
+- [Stop orderings](../../verification/models/turn_stop.py) and the [stalled stream replay](../../server/test/e2e/claude-stop.test.ts) cover cancellation and queued work.
 - [Worker transitions](../../verification/models/worker.py) explore admission, clocks and late attempts.
 - [Shared pages](../../verification/models/shared_page.py) cover competing decisions and page ownership.
 - [RPC replay](../../server/test/e2e/approval-model.test.ts) checks sibling decisions before dispatch.

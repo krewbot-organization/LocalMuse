@@ -427,6 +427,14 @@ public struct RootView: View {
 
     private var chatSplit: some View {
         navigation
+        #if os(iOS)
+        // Full screen, as Muse's.
+        .fullScreenCover(isPresented: $phonePanel) {
+            AssistantPanel(session: session, tab: $phonePanelTab, width: nil,
+                           openChat: { id in phonePanel = false; openChat(id) }) { phonePanel = false }
+                .environment(\.museNavigate) { d in phonePanel = false; go(d) }
+        }
+        #endif
         .environment(\.museNavigate) { destination in
             go(destination)
             preferredColumn = .detail
@@ -825,12 +833,6 @@ public struct RootView: View {
             }
         }
         .animation(.snappy(duration: 0.28), value: drawerOpen)
-        // Full screen, as Muse's.
-        .fullScreenCover(isPresented: $phonePanel) {
-            AssistantPanel(session: session, tab: $phonePanelTab, width: nil,
-                           openChat: { id in phonePanel = false; openChat(id) }) { phonePanel = false }
-                .environment(\.museNavigate) { d in phonePanel = false; go(d) }
-        }
         .sheet(item: $phoneSheet) { item in
             NavigationStack {
                 screen(item.destination)
@@ -907,8 +909,22 @@ public struct RootView: View {
         session.chats.first { $0.id == phoneChat } ?? session.mainChat
     }
 
-    private var phoneTab: some View {
+    @ToolbarContentBuilder private func assistantTitle(_ chat: Chat?) -> some ToolbarContent {
         let name = session.info?.assistantName ?? session.credentials.name
+        ToolbarItem(placement: .principal) {
+            PhoneFaceTitle(name: chat.map { $0.kind == .main ? name : $0.title } ?? name,
+                           mood: chat?.busy == true ? .thinking : .idle,
+                           waiting: session.pendingApprovals.count,
+                           status: chat.flatMap { c in ChatView.status(session.messages[c.id] ?? [], busy: c.busy,
+                                                                        workers: session.workers.filter { $0.chatId == c.id }) }) {
+                phonePanelTab = session.pendingApprovals.isEmpty ? .schedules : .approvals
+                phonePanel = true
+            }
+        }
+        .withoutGlass()
+    }
+
+    private var phoneTab: some View {
         let chat = tab == .chat ? phoneChatValue : nil
         return NavigationStack(path: $phonePath) {
             Group {
@@ -943,17 +959,7 @@ public struct RootView: View {
                         .accessibilityLabel("Menu")
                         .accessibilityIdentifier("toolbar.drawer")
                 }
-                ToolbarItem(placement: .principal) {
-                    PhoneFaceTitle(name: chat.map { $0.kind == .main ? name : $0.title } ?? name,
-                                   mood: chat?.busy == true ? .thinking : .idle,
-                                   waiting: session.pendingApprovals.count,
-                                   status: chat.flatMap { c in ChatView.status(session.messages[c.id] ?? [], busy: c.busy,
-                                                                                workers: session.workers.filter { $0.chatId == c.id }) }) {
-                        phonePanelTab = session.pendingApprovals.isEmpty ? .schedules : .approvals
-                        phonePanel = true
-                    }
-                }
-                .withoutGlass()
+                assistantTitle(chat)
             }
         }
     }
@@ -1092,6 +1098,10 @@ public struct RootView: View {
             let id = session.workers.first { $0.id == asked }?.chatId ?? session.approvals.first { $0.chatId == asked }?.parentChatId ?? asked
             if let chat = session.chats.first(where: { $0.id == id }) {
                 ChatView(session: session, chat: chat).id(id)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { assistantTitle(chat) }
+                    #endif
             } else {
                 ContentUnavailableView("Chat not found", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             }
