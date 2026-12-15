@@ -49,7 +49,9 @@ only to its original turn. A late stream event cannot finish the replacement.
 If the old process ends while a new prompt is waiting behind a background reply,
 the adapter knows it never sent that prompt. The runner can submit it once with a
 fresh connection. Silence alone cannot establish that a prompt was unsent.
-Cancelling during setup releases the reservation before starting a process.
+Claude Code releases a cancelled reservation before starting its process.
+OpenCode checks for cancellation after session setup and before sending the
+prompt. A session interrupt sent during setup cannot stop a later submission.
 
 This rule releases the chat queue. It cannot confirm whether an external action completed.
 
