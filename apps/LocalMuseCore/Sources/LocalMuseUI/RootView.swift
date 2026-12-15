@@ -2,8 +2,7 @@
 // shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, Ideas (alpha),
 // To-do, Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
 // iPhone has tabs (Chat, Feed, To-do, Library); the Chat tab opens on Muse, with the list one step back and Settings
-// and Devices behind its gear. Workers sit with Devices and Settings (the Mac's footer, the iPhone's gear),
-// and a running one also shows in its chat.
+// and Devices behind its gear.
 import LocalMuseCore
 import SwiftUI
 
@@ -18,7 +17,6 @@ public enum Destination: Hashable {
     case spaces
     case search
     case schedules
-    case workers
     case approvals
     case devices
     /// Other people's assistants (friends.md); with Devices, since both are invited by QR or link.
@@ -28,6 +26,14 @@ public enum Destination: Hashable {
     case space(String)
     /// The Mac's "Get a private server" page (the rail's +).
     case privateServer
+
+    /// A phone browser covers the selected chat. Selecting it as a page would send the
+    /// user to Main when the browser disappears, even after they dismissed the cover.
+    func keepsSelection(_ current: Destination?, compactPhone: Bool) -> Bool {
+        guard compactPhone else { return false }
+        if case .browser = self { return true }
+        return current == self
+    }
 }
 
 /// Things only one platform provides (e.g. "Add device" on the Mac).
@@ -338,7 +344,10 @@ public struct RootView: View {
     /// (Done), the same browser or page again changed nothing, and nothing opened (owner, 2026-12-03).
     private func go(_ d: Destination) {
         #if os(iOS)
-        if selection == d, sizeClass != .regular { phoneOpen(d); return }
+        if d.keepsSelection(selection, compactPhone: sizeClass != .regular) {
+            phoneOpen(d)
+            return
+        }
         #endif
         selection = d
     }
@@ -551,14 +560,14 @@ public struct RootView: View {
                 }
             }
         }
-        // Approvals, Schedules and Workers (Background) are the assistant's: they open in its panel (from a notification, the chat's
+        // Approvals and Schedules are the assistant's: they open in its panel (from a notification, the chat's
         // "needs you" tray, anywhere), not as a page.
         .onChange(of: selection) { _, d in
             macPath = NavigationPath()
             // The chats column is the chats' (Muse's): leaving them for any other page closes it.
             if case .chat(let id) = d { lastChat = id } else if chatsOpen { withAnimation(.snappy) { chatsOpen = false } }
-            guard d == .approvals || d == .schedules || d == .workers else { return }
-            panel.show(d == .approvals ? .approvals : d == .workers ? .background : .schedules)
+            guard d == .approvals || d == .schedules else { return }
+            panel.show(d == .approvals ? .approvals : .schedules)
             if let main = session.mainChat { selection = .chat(main.id) }
         }
         .background(MuseTheme.canvas.ignoresSafeArea())
@@ -624,7 +633,9 @@ public struct RootView: View {
                 MacChatTopBar(chats: chatsOpen ? nil : chatsButton,
                               name: chat.kind == .main ? (session.info?.assistantName ?? session.credentials.name) : chat.title,
                               mood: chat.busy ? .thinking : .idle,
-                              waiting: session.pendingApprovals.count)
+                              waiting: session.pendingApprovals.count,
+                              status: ChatView.status(session.messages[chat.id] ?? [], busy: chat.busy,
+                                                     workers: session.workers.filter { $0.chatId == chat.id }))
             }
         }
     }
@@ -690,7 +701,7 @@ public struct RootView: View {
     }
 
     /// The rail: the assistants' faces (several of them), Muse's chat, Search, Feed, To-do, Library and what comes and
-    /// goes; Devices, Settings and the account at the bottom. Approvals, Schedules and Workers (Background) are in the assistant's
+    /// goes; Devices, Settings and the account at the bottom. Approvals and Schedules are in the assistant's
     /// panel (AssistantPanel).
     private var rail: some View {
         VStack(spacing: 6) {
@@ -849,7 +860,7 @@ public struct RootView: View {
         .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
                               startingFresh: $startingFresh))
         // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, Ideas (alpha), To-do and Library are tabs;
-        // Approvals, Schedules and Workers in the assistant's panel; the rest as a page over the tabs.
+        // Approvals and Schedules in the assistant's panel; the rest as a page over the tabs.
         .onChange(of: selection, initial: true) { _, d in
             if let d { phoneOpen(d) }
         }
@@ -876,8 +887,8 @@ public struct RootView: View {
                 // Once the Library is the stack's root (its destination for a Space is declared there).
                 DispatchQueue.main.async { phonePath.append(space) }
             }
-        case .approvals, .schedules, .workers:
-            phonePanelTab = d == .approvals ? .approvals : d == .workers ? .background : .schedules
+        case .approvals, .schedules:
+            phonePanelTab = d == .approvals ? .approvals : .schedules
             phonePanel = true
         default:
             if case .browser = d { phoneBrowser = PhoneSheetItem(destination: d) } else { phoneSheet = PhoneSheetItem(destination: d) }
@@ -935,7 +946,9 @@ public struct RootView: View {
                 ToolbarItem(placement: .principal) {
                     PhoneFaceTitle(name: chat.map { $0.kind == .main ? name : $0.title } ?? name,
                                    mood: chat?.busy == true ? .thinking : .idle,
-                                   waiting: session.pendingApprovals.count) {
+                                   waiting: session.pendingApprovals.count,
+                                   status: chat.flatMap { c in ChatView.status(session.messages[c.id] ?? [], busy: c.busy,
+                                                                                workers: session.workers.filter { $0.chatId == c.id }) }) {
                         phonePanelTab = session.pendingApprovals.isEmpty ? .schedules : .approvals
                         phonePanel = true
                     }
@@ -1025,7 +1038,6 @@ public struct RootView: View {
                 Section {
                     Label("Devices", systemImage: "iphone.and.arrow.forward").tag(Destination.devices)
                     Label("Settings", systemImage: "gearshape").tag(Destination.settings)
-                    Label("Workers", systemImage: "person.2.wave.2").badge(session.runningWorkers).tag(Destination.workers)
                 }
             }
             #endif
@@ -1045,12 +1057,10 @@ public struct RootView: View {
                     Menu {
                         Button("Settings", systemImage: "gearshape") { selection = .settings; preferredColumn = .detail }
                         Button("Devices", systemImage: "iphone.and.arrow.forward") { selection = .devices; preferredColumn = .detail }
-                        // Workers beside Devices and Settings, never a tab .
-                        Button("Workers", systemImage: "person.2.wave.2") { selection = .workers; preferredColumn = .detail }
                     } label: {
                         Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("Settings, devices and workers")
+                    .accessibilityLabel("Settings and devices")
                 }
             }
         }
@@ -1106,8 +1116,6 @@ public struct RootView: View {
             SearchView(session: session, openChat: openChat, query: $searchQuery)
         case .schedules:
             SchedulesView(session: session, openChat: openChat)
-        case .workers:
-            WorkersView(session: session, openChat: openChat)
         case .approvals:
             ApprovalsView(session: session, openChat: openChat)
         case .devices:

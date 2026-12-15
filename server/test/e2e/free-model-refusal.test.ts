@@ -53,6 +53,47 @@ describe("on the Mac (not hosted)", () => {
     await t?.stop();
   }, 30_000);
 
+  test.each(["empty", "waiting", "partial", "handback"])("a free limit on wake preserves the answer (%s)", async (mode) => {
+    const { chat } = await t.host.call("chats.create", { title: "Flights" });
+    const stub = OpenCodeEngine.prototype.runTurn;
+    OpenCodeEngine.prototype.runTurn = async function (req, sink) {
+      if (req.chatId !== chat.id) return stub.call(this, req, sink);
+      if (req.live?.wake) {
+        if (mode === "waiting") {
+          sink.waiting?.(true);
+          sink.waiting?.(false);
+        }
+        if (mode === "partial") sink.textDelta("answer", "I found a flight.");
+        return stub.call(this, req, sink);
+      }
+      const host = req.live!.workers!;
+      const task = { taskId: "flight-search", person: "" };
+      const worker = host.started({ ...task, title: "Flights", brief: "Private instructions" });
+      sink.textDelta("intro", "Checking flights.");
+      worker.sink.textDelta("result", "The cheapest flight is 89 euros.");
+      if (mode === "handback") {
+        t.app.services.chats.addMessage(worker.chatId, "agent", [{ type: "text", text: "Redundant handback reply" }], "complete");
+      }
+      worker.end("completed", "");
+      host.woke([task]);
+      return { ok: true };
+    };
+    try {
+      await t.ask(chat.id, "Find flights");
+      const replies = () => t.app.services.chats.listMessages(chat.id).messages;
+      await until("limit card", () => replies().some((m) => m.parts.some((p) => p.type === "card" && p.card === "free_limit")), 3000);
+      const visible = replies().filter((m) => m.author === "agent");
+      if (mode === "partial") {
+        expect(JSON.stringify(visible)).toContain("I found a flight.");
+        expect(JSON.stringify(visible)).not.toContain("89 euros");
+      } else expect(JSON.stringify(visible)).toContain("89 euros");
+      expect(JSON.stringify(visible)).not.toContain("Redundant handback reply");
+      expect(JSON.stringify(visible)).not.toContain("Private instructions");
+    } finally {
+      OpenCodeEngine.prototype.runTurn = stub;
+    }
+  });
+
   test("the reply says the free models are busy, with no OpenCode Go upsell, and a card offers the sign-ins", async () => {
     const { reply, card } = await refusedTurn(t);
     expect(reply?.status).toBe("error");

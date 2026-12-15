@@ -1,3 +1,4 @@
+import { canonicalToolName } from "../turns/tool-display.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
@@ -135,7 +136,7 @@ export class ChatStore {
       )
       .run(
         id,
-        title.trim() || "Worker",
+        title.trim() || "Working on your request",
         now,
         now,
         parentChatId,
@@ -183,6 +184,14 @@ export class ChatStore {
 
   taskOf(workerId: string): string | undefined {
     return this.row(workerId).task_id ?? undefined;
+  }
+
+  /** The task's original run. A later browser handback can have a reply of its own. */
+  workerRun(workerId: string): Message | undefined {
+    const row = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 ORDER BY id LIMIT 1")
+      .get(workerId) as MessageRow | null;
+    return row ? toMessage(row) : undefined;
   }
 
   /** A chat's worker by its engine task id. */
@@ -235,6 +244,11 @@ export class ChatStore {
       )
       .all(Date.now() - WORKERS_SHOWN_MS) as ChatRow[];
     return rows.map((r) => this.toWorker(r));
+  }
+
+  /** Whether one of the chat's workers is running (started, not ended). */
+  hasRunningWorker(chatId: string): boolean {
+    return !!this.db.query("SELECT 1 FROM chats WHERE parent_chat_id = ? AND ended_at IS NULL AND waiting = 0 LIMIT 1").get(chatId);
   }
 
   /** Workers whose run started and has no end (after a restart: cut off). Not those waiting for a slot. */
@@ -601,6 +615,11 @@ export class ChatStore {
     if (this.exists(workerId)) this.publishWorker(workerId);
   }
 
+  /** A running worker's step started or ended: its card's line follows it (Muse's browser card, owner 2026-12-13). */
+  workerStepped(id: string): void {
+    if (this.exists(id)) this.publishWorker(id);
+  }
+
   private publishWorker(id: string): Worker {
     const worker = this.worker(id);
     this.events.publish({ type: "worker.upserted", worker });
@@ -630,6 +649,7 @@ export class ChatStore {
       startedAt: row.created_at,
       ...(row.ended_at !== null ? { endedAt: row.ended_at } : {}),
       ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
+      ...(row.ended_at === null && last ? stepOf(last.parts) : {}),
       ...(row.schedule_id && row.ended_at !== null && state !== "waiting" ? { result: runResult(state, last) } : {}),
     };
   }
@@ -727,6 +747,24 @@ function toMessage(row: MessageRow): Message {
  * A scheduled run's result: its report's `Result:` line once done ("done" without one), "stopped", or "failed"
  * with the line if it gave one. Shown in its Schedules row.
  */
+/** A worker's latest step in words, from its reply's parts: what it's doing while it runs, else what it did. */
+function stepOf(parts: string): { doing?: string } {
+  let list: Part[];
+  try {
+    list = JSON.parse(parts) as Part[];
+  } catch {
+    return {};
+  }
+  const step = list.findLast((p) => p.type === "tool");
+  if (step?.type !== "tool") return {};
+  // Keep the task title while housekeeping runs. Browser intents and described browser-harness steps stay live.
+  const tool = canonicalToolName(step.rawName);
+  if (!tool.startsWith("mcp__krewbot__browser_") && tool !== "Bash") return {};
+  const line = step.status === "running" ? step.doing : step.status === "done" ? step.did : undefined;
+  if (line === "Running a command" || line === "Ran a command" || line === "Used the browser") return {};
+  return line ? { doing: line } : {};
+}
+
 export function runResult(state: Worker["state"], last: { error: string | null; parts: string } | null): string {
   const text = last ? (JSON.parse(last.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") || last.error || "" : "";
   const said = /^\s*result:\s*(.+)$/im.exec(text)?.[1]?.trim().slice(0, 80);

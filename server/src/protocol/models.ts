@@ -52,6 +52,13 @@ export const ToolPart = Type.Object({
   status: ToolStatus,
   summary: Type.String(),
   approvalId: Type.Optional(Type.Integer()),
+  doing: Type.Optional(Type.String({ description: 'What it\'s doing, in words, while it runs ("Searching the web: pizza")' })),
+  did: Type.Optional(Type.String({ description: 'What it did, in words, once done ("Searched the web: pizza")' })),
+  startedAt: Type.Optional(Type.Integer({ description: "Unix ms" })),
+  endedAt: Type.Optional(Type.Integer({ description: "Unix ms: with startedAt, how long the reply's steps took" })),
+  changes: Type.Optional(
+    Type.Boolean({ description: "It changes something outside the chat (sends, adds, deletes): the chat keeps it in view" }),
+  ),
   input: Type.Optional(Type.String({ description: "Compact JSON, truncated" })),
   output: Type.Optional(Type.String({ description: "Truncated output" })),
 });
@@ -718,6 +725,9 @@ export const Worker = Type.Object({
   startedAt: Type.Integer({ description: "Unix ms" }),
   endedAt: Type.Optional(Type.Integer({ description: "Unix ms" })),
   waitingFor: Type.Optional(Type.Literal("browser", { description: "Running, but waiting for a free browser" })),
+  doing: Type.Optional(
+    Type.String({ description: 'Running: its latest step in words ("Entering Stockholm as the destination"), as its card says' }),
+  ),
   result: Type.Optional(Type.String({ description: "A scheduled run's result once it ended (its `Result:` line, stopped, failed)" })),
 });
 export type Worker = Static<typeof Worker>;

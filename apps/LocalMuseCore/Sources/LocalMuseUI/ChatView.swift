@@ -177,7 +177,9 @@ struct ChatView: View {
     /// One of the chat's open browsers, live, as Muse's card (owner, 2026-12-03); every one is in the panel's Browser
     /// tab too.
     private func browserCard(_ browser: BrowserInfo) -> some View {
-        BrowserSessionCard(session: session, browser: browser)
+        // Keep the overall task under the avatar and the current step on the card.
+        let worker = session.workers.first { $0.id == browser.chatId && $0.unended }
+        return BrowserSessionCard(session: session, browser: browser, activity: worker.map { Self.browserStep($0, url: browser.url) })
             .frame(maxWidth: 420, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 10)
@@ -187,19 +189,94 @@ struct ChatView: View {
 
     /// Which reply each open browser's card goes in: the one that opened it, as Muse places it, so later messages
     /// come after it (they went above it: the cards stayed at the chat's end while open, owner 2026-12-08). The
-    /// reply is the latest one whose `browser_open` said "Opened browser <id>" (ids are reused once a page closes);
-    /// one not found among `messages` goes at the end. In the reply, the card follows that call (MessageView).
-    static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message]) -> (after: [String: [BrowserInfo]], atEnd: [BrowserInfo]) {
+    /// reply is the latest one that opened it ("Opened browser <id>"; ids are reused once a page closes) or acted in
+    /// it, so a browser reused later moves to the reply using it (2026-12-13);
+    /// one not found among `messages` goes at the end. MessageView places it after the acknowledgment.
+    static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workerRunning: Bool = false)
+        -> (after: [String: [BrowserInfo]], atEnd: [BrowserInfo]) {
         guard !browsers.isEmpty else { return ([:], []) }
         let opener = BrowserOpenings.openers(Set(browsers.map(\.id)), in: messages) // browser id → message id
+        // One no reply opened: a worker's (it browses in the chat's process, as the chat), under the reply that
+        // started the latest worker, as Muse's card comes under its "On it" (2026-12-13).
+        let starter = messages.last { $0.author == .agent && $0.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } } }
         var after: [String: [BrowserInfo]] = [:], atEnd: [BrowserInfo] = []
+        let index = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         for browser in browsers {
-            if let m = opener[browser.id] { after[m, default: []].append(browser) } else { atEnd.append(browser) }
+            var m = opener[browser.id] ?? starter?.id
+            // Ids are reused: while a worker runs, one an older reply opened is the worker's now (seen 2026-12-14,
+            // a worker's b1 went up to a reply of the day before).
+            if workerRunning, let s = starter, let o = opener[browser.id], (index[s.id] ?? 0) > (index[o] ?? 0) { m = s.id }
+            if let m { after[m, default: []].append(browser) } else { atEnd.append(browser) }
         }
         return (after, atEnd)
     }
 
-    /// The browser a `browser_open` call opened ("Opened browser <id>." starts its result), if it's one.
+    /// Between steps show just the site. A full URL can include private query parameters.
+    static func browserStep(_ worker: Worker, url: String) -> String {
+        let step = worker.doing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // The server may infer a site from a command that worked across multiple tabs.
+        // Prefer the preview's actual host over that guess.
+        let inferredSite = step.hasPrefix("Looked at ") || step.hasPrefix("Looking at ")
+        if !step.isEmpty, step != worker.title, !inferredSite, step != "Using the browser" { return step }
+        let site = BrowserOpenings.domain(url)
+        return site.isEmpty ? "Browsing" : site
+    }
+
+    /// What a reply is doing in browser `id`: its latest step there, as it's running ("Entering Stockholm as the
+    /// destination") or as it went; nil when it hasn't acted in it (Muse's browser card, owner 2026-12-13).
+    static func browserActivity(_ parts: [Part], browserId id: String) -> String? {
+        let steps: [ToolPart] = parts.compactMap { if case .tool(let t) = $0 { t } else { nil } }
+        return steps.last { usedBrowser($0) == id }?.line
+    }
+
+    /// The browser a step opened or acted in, if it's a browser step: a reply that reuses a browser left open shows
+    /// its card too (Muse's; seen 2026-12-13, a reply reusing one showed none).
+    static func usedBrowser(_ tool: ToolPart) -> String? {
+        if let id = openedBrowser(tool) { return id }
+        guard tool.rawName.contains("browser_"), let input = tool.input,
+              // Compact JSON, cut short when long: the id as text, not parsed.
+              let r = input.range(of: #""browser":"b\d+""#, options: .regularExpression) else { return nil }
+        return String(input[r].dropFirst(#""browser":""#.count).dropLast())
+    }
+
+    /// A step that started a worker (Claude's subagent tool, OpenCode's).
+    /// Closed pages belong to the browsing chat, which can be a child of the visible chat.
+    /// Bind each to one launch reply, even when several searches reuse a browser id.
+    static func finishedByReply(_ messages: [Message], workers: [Worker], finished: [String: FinishedBrowser])
+        -> [String: [Worker]] {
+        guard !finished.isEmpty, let chat = messages.first?.chatId else { return [:] }
+        let launches = messages.filter { m in
+            m.author == .agent && m.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } }
+        }
+        var result: [String: [Worker]] = [:]
+        var usedParent = false
+        for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
+            if let page = finished[w.id] {
+                guard page.closedAt >= w.startedAt else { continue }
+            } else {
+                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt else { continue }
+                usedParent = true
+            }
+            result[m.id, default: []].append(w)
+        }
+        return result
+    }
+
+    static func startsWorker(_ tool: ToolPart) -> Bool {
+        ["Agent", "Task", "task", "subagent"].contains(tool.rawName)
+    }
+
+    static func stoppableWork(_ workers: [Worker], in chat: String) -> [Worker] {
+        workers.filter { $0.chatId == chat && $0.scheduleId == nil && $0.unended }
+    }
+
+    nonisolated static func coordinatesWork(_ t: ToolPart) -> Bool {
+        let name = t.rawName.replacingOccurrences(of: "^(mcp__krewbot__|krewbot_)", with: "", options: .regularExpression)
+        return ["Agent", "Task", "task", "subagent", "TaskOutput", "TaskStop", "worker_read",
+                "worker_stop", "worker_correct", "workers_list"].contains(name)
+    }
+
     static func openedBrowser(_ tool: ToolPart) -> String? {
         guard tool.rawName.hasSuffix("browser_open"), let output = tool.output, output.hasPrefix("Opened browser ") else { return nil }
         let id = String(output.dropFirst("Opened browser ".count).prefix { $0 != "." && !$0.isWhitespace })
@@ -226,7 +303,11 @@ struct ChatView: View {
                         }
                         // Once per pass, not per row: each row re-checking the whole chat made a pass O(n²).
                         let list = shown, typing = self.typing, lastAgentId = self.lastAgentId, needsYou = !needs.isEmpty
-                        let placed = Self.placeBrowsers(session.browsers.filter { $0.chatId == chat.id }, in: list)
+                        // Its workers' browsers too: a worker browses while the chat goes on (Muse's, 2026-12-13).
+                        let mine = session.workerIds(of: chat.id).union([chat.id])
+                        let completed = Self.finishedByReply(list, workers: session.workers, finished: session.finishedBrowsers)
+                        let placed = Self.placeBrowsers(session.browsers.filter { mine.contains($0.chatId) }, in: list,
+                                                        workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -237,7 +318,7 @@ struct ChatView: View {
                                         lively: message.id == lastAgentId,
                                         mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
                                         showsTyping: typing == .inMessage(message.id),
-                                        browsers: placed.after[message.id] ?? [])
+                                        browsers: placed.after[message.id] ?? [], completed: completed[message.id] ?? [])
                                 .id(message.id)
                                 .padding(.top, Self.startsGroup(list, i) ? 10 : 0)
                                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
@@ -261,7 +342,7 @@ struct ChatView: View {
                         ForEach(placed.atEnd) { browser in browserCard(browser) }
                         ForEach(workerApprovals, id: \.0.id) { a, title in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(fromWorker(title)).font(.caption).foregroundStyle(.secondary)
+                                if let title { Text(title).font(.caption).foregroundStyle(.secondary) }
                                 ApprovalCard(session: session, approval: a)
                             }
                             .id("worker-approval-\(a.id)")
@@ -398,16 +479,8 @@ struct ChatView: View {
                 })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
-                        // Its running workers (the Workers screen lists them too): each its status and Stop, gone when it ends.
-                        if !readOnly {
-                            ForEach(session.workers.filter { $0.chatId == chat.id && $0.unended }) { w in
-                                WorkerRow(session: session, worker: w, title: w.title) {
-                                    Task { do { try await session.stopWorker(w.id) } catch { loadError = error.localizedDescription } }
-                                }
-                                .padding(.horizontal, 16).padding(.bottom, 6)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                        }
+                        // No worker rows here (owner 2026-12-14: people don't care about workers): what one does shows
+                        // as its browser's card and the status under the face; the panel's Background tab lists them.
                         if let first = needs.first {
                             let count = needs.count, lastShownId = shown.last?.id
                             ChatEndReader(end: end) { end in
@@ -482,6 +555,55 @@ struct ChatView: View {
         .onChange(of: chat.unreadCount) { _, n in
             if n > 0, !readOnly { Task { await session.markRead(chat.id) } }
         }
+    }
+
+    /// Some models omit the icon. Only decorate familiar, unambiguous activities.
+    /// Keep the original title for history, approvals and completion.
+    static func activityTitle(_ title: String) -> String {
+        let words = title.lowercased().split(whereSeparator: { $0.isWhitespace })
+        guard (2...4).contains(words.count),
+              words.allSatisfy({ $0.allSatisfy(\.isLetter) }) else { return title }
+        let neutral: Set<Substring> = [
+            "checking", "comparing", "finding", "searching", "looking", "up", "for", "the", "best", "cheapest",
+            "hours", "opening", "prices", "tickets", "availability", "options", "schedules",
+            "controllo", "confronto", "ricerca", "cerco", "verifica", "orari", "prezzi", "biglietti", "dei", "degli"
+        ]
+        let topics = words.filter { !neutral.contains($0) }
+        guard topics.count == 1 else { return title }
+        let icon: String
+        switch topics[0] {
+        case "aquarium", "aquariums", "acquario", "acquari": icon = "🐠"
+        case "flight", "flights", "volo", "voli": icon = "✈️"
+        case "shoes", "sneakers", "scarpe": icon = "👟"
+        case "pizza", "pizzerias", "pizzerie": icon = "🍕"
+        case "restaurants", "ristoranti": icon = "🍽️"
+        case "hotels", "hotel", "alberghi": icon = "🏨"
+        case "trains", "train", "treni": icon = "🚆"
+        case "weather", "meteo": icon = "🌤️"
+        default: return title
+        }
+        return "\(icon) \(title)"
+    }
+
+    /// What the chat's assistant is doing, said under its face at the top (Muse's, owner 2026-12-13): what it waits
+    /// on, else the step running ("Searching the web"), else Thinking while the chat is busy.
+    static func status(_ messages: [Message], busy: Bool, workers: [Worker] = []) -> String? {
+        guard busy || messages.last?.status == .streaming else {
+            // Its workers in the background, as Muse's "Searching flights" while its task runs: keep the goal stable across steps.
+            return workers.last { $0.state == .running }.map { activityTitle($0.title) }
+        }
+        let reply = messages.last { $0.author == .agent && $0.status == .streaming }
+        let tools: [ToolPart] = reply?.parts.compactMap { if case .tool(let t) = $0 { t } else { nil } } ?? []
+        if tools.contains(where: { $0.status == .awaitingApproval }) { return "Waiting for your approval" }
+        if let t = tools.last(where: { $0.status == .running }) {
+            if coordinatesWork(t) { return ToolPart.thinking.summary }
+            if t.rawName.hasSuffix("browser_show_user") { return "Waiting for you in the browser" }
+            if t.rawName.contains("browser_") { return "Browsing" }
+            // Tool details (including full search queries) belong in the step history.
+            let action = t.line.components(separatedBy: ": ")[0]
+            return action.isEmpty || action.count > 40 ? "Working" : action
+        }
+        return ToolPart.thinking.summary
     }
 
     #if os(iOS)
@@ -783,6 +905,8 @@ struct ChatHeader: View {
     let mood: MuseAvatar.Mood
     /// Approvals waiting: a count on the face (they're in its panel).
     var waiting = 0
+    /// What it's doing (ChatView.status).
+    var status: String? = nil
     private var panel: AssistantPanelState { .shared }
 
     var body: some View {
@@ -795,7 +919,7 @@ struct ChatHeader: View {
                     .overlay(alignment: .topTrailing) {
                         if waiting > 0 { CountBadge(count: waiting).scaleEffect(0.8).offset(x: 6, y: -3) }
                     }
-                ChatHeaderName(name: name)
+                ChatHeaderName(name: name, status: status)
             }
             .contentShape(Rectangle())
         }
@@ -804,20 +928,24 @@ struct ChatHeader: View {
         .opacity(panel.open ? 0 : 1)
         .disabled(panel.open)
         .hoverTip("Schedules, approvals and identity", shortcut: "⌘I")
-        .accessibilityLabel(waiting > 0 ? "\(name), \(waiting) waiting" : name)
+        .accessibilityLabel([name, status, waiting > 0 ? "\(waiting) waiting" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Opens its schedules, approvals and identity")
         .accessibilityIdentifier("chat.header")
     }
 }
 
-/// The chat's name in a small white pill, just under the face in the title bar.
+/// The chat's name in a small white pill, just under the face in the title bar, and under it what it's doing.
 struct ChatHeaderName: View {
     let name: String
+    var status: String? = nil
 
     var body: some View {
-        Text(name)
-            .font(.caption.weight(.semibold))
+        VStack(spacing: 0) {
+            Text(name).font(.caption.weight(.semibold))
+            if let status { ChatStatusText(status: status) }
+        }
             .lineLimit(1)
+            .animation(.easeInOut(duration: 0.2), value: status)
             .padding(.horizontal, 10).padding(.vertical, 3)
             .background(Capsule().fill(MuseTheme.surface))
             .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
@@ -825,6 +953,21 @@ struct ChatHeaderName: View {
     }
 }
 #endif
+
+/// What the assistant is doing, small under its name (both apps' chat headers).
+struct ChatStatusText: View {
+    let status: String
+
+    var body: some View {
+        Text(status)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: 260)
+            .contentTransition(.opacity)
+    }
+}
 
 /// How wide bubbles get (like a messaging app): the chat spans the window, a bubble doesn't. On a wide
 /// window the agent's take up to three quarters and the user's two thirds; on a phone the agent's take the
@@ -872,29 +1015,59 @@ struct MessageView: View {
     /// The reply's words grew a moment ago (StreamingMarkdown.idleAfterMs): they're the sign it's working.
     @State private var textArriving = false
 
-    /// A streaming reply always shows it's working: the dots before its first part, a Thinking row after (ToolRow,
-    /// ToolPart.thinking), unless its words are arriving or a step is running (its own spinner) or waits on the
-    /// person. Seen 2026-12-11: with a local model, 10–90 s between steps with text, tools or a browser already in
-    /// the reply showed nothing but Stop.
+    /// A streaming reply shows the typing dots while it works (Muse's, owner 2026-12-13: what it's doing is said
+    /// under the face at the top, ChatView.status), unless its words are arriving, or a step it keeps in view is
+    /// running (its own spinner) or waits on the person. Seen 2026-12-11: with a local model, 10–90 s between steps
+    /// showed nothing but Stop.
     static func working(_ message: Message, textArriving: Bool) -> Bool {
         message.status == .streaming && !textArriving && !message.parts.contains {
-            if case .tool(let t) = $0 { t.status == .running || t.status == .awaitingApproval } else { false }
+            if case .tool(let t) = $0 { t.status == .awaitingApproval || (t.status == .running && !AgentBlock.folds(t)) } else { false }
         }
     }
-    /// The open browsers this reply opened: each card right after the call that opened it, so what the reply says
-    /// after (its findings) comes after the browsers, as Muse's results come after its browsers (owner 2026-12-09).
+    /// Cards stay with the reply that opened them, even when another question arrives.
     var browsers: [BrowserInfo] = []
 
-    /// The browsers opened in `block`, in the order it opened them.
-    private func opened(in block: AgentBlock) -> [BrowserInfo] {
-        guard !browsers.isEmpty else { return [] }
-        let tools: [ToolPart]
-        switch block.kind {
-        case .part(.tool(let t)): tools = [t]
-        case .tools(let ts): tools = ts
-        default: return []
+    /// The running worker browsing in `browser`: its own, or (a worker browses as its chat) the chat's latest
+    /// running one when no step of this reply used it.
+    private func workerBrowsing(_ browser: BrowserInfo) -> Worker? {
+        if let w = session.workers.first(where: { $0.id == browser.chatId && $0.unended }) { return w }
+        let used = message.parts.contains { if case .tool(let u) = $0 { ChatView.usedBrowser(u) == browser.id } else { false } }
+        return used ? nil : session.workers.last { $0.chatId == message.chatId && $0.state == .running }
+    }
+
+    var completed: [Worker] = []
+
+    /// Keep the original part order for approvals, copy and history. Only the cards move.
+    struct CardPlacement {
+        var live: [Int: [BrowserInfo]] = [:]
+        var completedAt: Int?
+        var acknowledgeAt: Int?
+    }
+
+    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], running: Bool, completed: Bool) -> CardPlacement {
+        var result = CardPlacement()
+        guard !browsers.isEmpty || completed else { return result }
+        let acknowledgment = parts.firstIndex {
+            if case .text(let text) = $0 { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return false
         }
-        return tools.compactMap { t in ChatView.openedBrowser(t).flatMap { id in browsers.first { $0.id == id } } }
+        var launch: Int?
+        var firstUse: [String: Int] = [:]
+        for (i, part) in parts.enumerated() {
+            guard case .tool(let t) = part else { continue }
+            if launch == nil && ChatView.startsWorker(t) { launch = i }
+            if let id = ChatView.usedBrowser(t), firstUse[id] == nil { firstUse[id] = i }
+        }
+        if completed, let launch { result.completedAt = max(launch, acknowledgment ?? launch) }
+        for browser in browsers {
+            guard let start = firstUse[browser.id] ?? (running ? launch : nil) else { continue }
+            result.live[max(start, acknowledgment ?? start), default: []].append(browser)
+        }
+        // A preview can arrive before the first token. Show it immediately with one temporary line.
+        if acknowledgment == nil {
+            result.acknowledgeAt = (Array(result.live.keys) + [result.completedAt].compactMap { $0 }).min()
+        }
+        return result
     }
 
     var body: some View {
@@ -915,6 +1088,10 @@ struct MessageView: View {
                 // PhoneFaceTitle), as Muse does: none beside each reply.
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
+                    let cards = Self.placeCards(message.parts, browsers: browsers,
+                                                running: !browsers.isEmpty && session.workers.contains { $0.chatId == message.chatId && $0.unended },
+                                                completed: !completed.isEmpty)
+                    let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in
                         switch block.kind {
                         case .part(let part):
@@ -922,29 +1099,50 @@ struct MessageView: View {
                             // call is finished, so it must not keep fading its tail until the whole message ends.
                             PartView(session: session, message: message, part: part, isUser: false,
                                      live: block.id == blocks.last?.id)
-                        case .tools(let tools):
-                            ToolGroup(session: session, tools: tools)
+                        case .step:
+                            EmptyView() // only the browser it opened, below
                         }
-                        ForEach(opened(in: block)) { browser in
-                            BrowserSessionCard(session: session, browser: browser)
+                        if cards.acknowledgeAt == block.id {
+                            Text("I’m on it.")
+                                .padding(.horizontal, 16).padding(.vertical, 12)
+                                .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                        ForEach(cards.completedAt == block.id ? completed : []) { worker in
+                            if let page = session.finishedBrowsers[worker.id] ?? session.finishedBrowsers[message.chatId] {
+                                FinishedBrowserCard(finished: page, task: worker.title)
+                                    .frame(maxWidth: 420, alignment: .leading)
+                                    .padding(.vertical, 4)
+                                    .transition(.opacity)
+                            }
+                        }
+                        ForEach(cards.live[block.id] ?? []) { browser in
+                            let worker = workerBrowsing(browser)
+                            BrowserSessionCard(session: session, browser: browser,
+                                               activity: worker.map { ChatView.browserStep($0, url: browser.url) } ?? (message.status == .streaming
+                                                   ? ChatView.browserActivity(message.parts, browserId: browser.id) : nil),
+                                               finished: worker == nil && message.status != .streaming)
                                 .frame(maxWidth: 420, alignment: .leading)
                                 .padding(.vertical, 4)
                                 .id("browser-\(browser.id)")
                                 .transition(.opacity)
                         }
                     }
-                    if showsTyping ?? true, Self.working(message, textArriving: textArriving) {
-                        if message.parts.isEmpty { MuseTypingIndicator() } else { ToolRow(session: session, tool: .thinking) }
-                    }
+                    if working { MuseTypingIndicator() }
                     if let error = message.error.map(Self.withoutStuckDetail) {
                         Label(error, systemImage: message.status == .error ? "exclamationmark.triangle" : "stop.circle")
                             .font(.caption)
                             .foregroundStyle(message.status == .error ? MuseTheme.danger : .secondary)
                     }
                     #if os(macOS)
-                    // The iPhone copies with a long press (the message's menu).
-                    if message.status != .streaming, !message.copyText.isEmpty {
-                        CopyMessageButton(text: message.copyText).padding(.leading, 6)
+                    // The iPhone copies, and opens its steps, with a long press (the message's menu): on the Mac a right
+                    // click is the text's own menu.
+                    if message.status != .streaming {
+                        HStack(spacing: 2) {
+                            if !message.copyText.isEmpty { CopyMessageButton(text: message.copyText) }
+                            let steps = AgentBlock.steps(message.parts)
+                            if !steps.isEmpty { StepsButton(session: session, tools: steps) }
+                        }
+                        .padding(.leading, 6)
                     }
                     #endif
                 }
@@ -984,36 +1182,33 @@ struct MessageView: View {
     }
 }
 
-/// An agent message's parts, with runs of two or more tool calls folded into one group.
+/// An agent message's parts. Its steps aren't drawn (Muse's, owner 2026-12-13): what one is doing is said under the
+/// face at the top while it runs (ChatView.status), and the reply's menu has them all ("How I did this", StepsSheet).
+/// A step that changed something outside the chat (`changes`) or went through an approval stays in view, its own line.
 struct AgentBlock: Identifiable {
-    enum Kind { case part(Part), tools([ToolPart]) }
+    enum Kind { case part(Part), step(ToolPart) }
+    /// The part's index in the message.
     let id: Int
     let kind: Kind
 
+    static func folds(_ t: ToolPart) -> Bool {
+        guard t.status != .awaitingApproval, t.approvalId == nil else { return false }
+        // Stopping or redirecting delegated work can be marked as a change, but stays inside this chat.
+        return t.changes != true || ChatView.coordinatesWork(t)
+    }
+
     static func blocks(_ parts: [Part]) -> [AgentBlock] {
-        var out: [AgentBlock] = []
-        var run: [ToolPart] = []
-        var runStart = 0
-        func flush() {
-            if run.count == 1 { out.append(AgentBlock(id: runStart, kind: .part(.tool(run[0])))) }
-            else if run.count > 1 { out.append(AgentBlock(id: runStart, kind: .tools(run))) }
-            run = []
+        parts.enumerated().map { i, part in
+            if case .tool(let t) = part, folds(t) { AgentBlock(id: i, kind: .step(t)) } else { AgentBlock(id: i, kind: .part(part)) }
         }
-        for (i, part) in parts.enumerated() {
-            if case .tool(let t) = part, t.status != .awaitingApproval {
-                if run.isEmpty { runStart = i }
-                run.append(t)
-            } else {
-                flush()
-                out.append(AgentBlock(id: i, kind: .part(part)))
-            }
-        }
-        flush()
-        return out
+    }
+
+    /// The steps a reply doesn't show (its "How I did this").
+    static func steps(_ parts: [Part]) -> [ToolPart] {
+        parts.compactMap { if case .tool(let t) = $0, folds(t), !ChatView.coordinatesWork(t) { t } else { nil } }
     }
 }
 
-/// "Used 4 tools ›": several tool calls in a row, folded; open, each is its own quiet line.
 /// Called when a tool group or row opens, so a chat read at its end stays at its end (the opened details
 /// would otherwise grow below the view, behind the message box).
 private struct ChatDidExpandKey: EnvironmentKey { static let defaultValue: (() -> Void)? = nil }
@@ -1024,51 +1219,64 @@ extension EnvironmentValues {
     }
 }
 
-struct ToolGroup: View {
+#if os(macOS)
+/// "How I did this" under a finished reply, beside Copy: its steps (StepsSheet).
+struct StepsButton: View {
     let session: Session
     let tools: [ToolPart]
     @State private var open = false
-    @Environment(\.chatDidExpand) private var didExpand
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { open.toggle() }
-                if open { didExpand?() }
-            } label: {
-                HStack(spacing: 8) {
-                    Group {
-                        if running { ProgressView().controlSize(.mini) }
-                        else if failed { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger) }
-                        else { Image(systemName: "checkmark").foregroundStyle(MuseTheme.sage) }
-                    }
-                    .frame(width: 16)
-                    Text(running ? (tools.last { $0.status == .running }?.summary ?? "Working…") : "Used \(tools.count) tools")
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                        .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(.tertiary)
-                }
-                .font(.callout)
+        Button { open = true } label: {
+            Image(systemName: "list.bullet")
+                .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(MuseTheme.wash.opacity(0.45), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(running ? "Working" : "Used \(tools.count) tools")
-            .accessibilityHint(open ? "Hides them" : "Shows them")
-            if open {
-                VStack(alignment: .leading, spacing: 6) {
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("How I did this")
+        .accessibilityLabel("How I did this")
+        .sheet(isPresented: $open) { StepsSheet(session: session, tools: tools) }
+    }
+}
+#endif
+
+/// A reply's steps, from its menu ("How I did this"): each step its own line, its input and output a click away.
+struct StepsSheet: View {
+    let session: Session
+    let tools: [ToolPart]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(tools, id: \.toolCallId) { ToolRow(session: session, tool: $0) }
                 }
-                .padding(.leading, 14)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
             }
+            .navigationTitle(Self.summary(tools))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 520, minHeight: 300, idealHeight: 420)
+        #endif
     }
 
-    private var running: Bool { tools.contains { $0.status == .running } }
-    private var failed: Bool { tools.contains { $0.status == .error } }
+    /// "How I did this · 3 steps · 12s": how many steps, and how long from the first one's start to the last one's end.
+    static func summary(_ tools: [ToolPart]) -> String {
+        var line = "How I did this · \(tools.count) \(tools.count == 1 ? "step" : "steps")"
+        if let start = tools.compactMap(\.startedAt).min(), let end = tools.compactMap(\.endedAt).max(), end - start >= 1000 {
+            let s = Int(end - start) / 1000
+            line += " · " + (s < 60 ? "\(s)s" : s < 3600 ? "\(s / 60)m" + (s % 60 > 0 ? " \(s % 60)s" : "") : "\(s / 3600)h \(s / 60 % 60)m")
+        }
+        return line
+    }
 }
 
 struct PartView: View {
@@ -1078,6 +1286,7 @@ struct PartView: View {
     let isUser: Bool
     /// False for text that something follows (a tool call): it's done even while the message still streams.
     var live = true
+    @State private var showsSteps = false
     private var messageId: String { message.id }
 
     var body: some View {
@@ -1104,8 +1313,12 @@ struct PartView: View {
             .contextMenu {
                 Section(sentAt) {
                     Button("Copy", systemImage: "doc.on.doc") { copyToClipboard(message.copyText) }
+                    if !isUser, message.status != .streaming, !AgentBlock.steps(message.parts).isEmpty {
+                        Button("How I did this", systemImage: "list.bullet") { showsSteps = true }
+                    }
                 }
             }
+            .sheet(isPresented: $showsSteps) { StepsSheet(session: session, tools: AgentBlock.steps(message.parts)) }
         case .attachment(let a):
             AttachmentChip(session: session, attachment: a)
         case .tool(let tool):
@@ -1282,7 +1495,7 @@ struct ToolRow: View {
             } label: {
                 HStack(spacing: 8) {
                     statusIcon.frame(width: 16)
-                    Text(tool.summary.isEmpty ? tool.name : tool.summary)
+                    Text(tool.line)
                         .lineLimit(1).truncationMode(.tail)
                     if hasDetails {
                         Image(systemName: "chevron.right").font(.caption2.weight(.bold))
@@ -1298,7 +1511,7 @@ struct ToolRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasDetails)
-            .accessibilityLabel(tool.summary.isEmpty ? tool.name : tool.summary)
+            .accessibilityLabel(tool.line)
             .accessibilityHint(hasDetails ? (expanded ? "Hides the details" : "Shows the details") : "")
             if tool.status == .awaitingApproval, let id = tool.approvalId,
                let approval = session.approvals.first(where: { $0.id == id }) {
@@ -1604,14 +1817,26 @@ struct Composer: View {
                         return .handled
                     }
                     #endif
-                if chat.busy {
-                    Button { Task { try? await session.cancel(chat.id) } } label: {
+                let active = ChatView.stoppableWork(session.workers, in: chat.id)
+                if chat.busy || !active.isEmpty {
+                    let replying = chat.busy
+                    Button {
+                        Task {
+                            if replying {
+                                do { try await session.cancel(chat.id) } catch { self.error = error.localizedDescription }
+                            } else {
+                                for run in active {
+                                    do { try await session.stopWorker(run.id) } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                        }
+                    } label: {
                         Image(systemName: "stop.fill").font(.system(size: 11)).foregroundStyle(MuseTheme.accent)
                             .frame(width: 30, height: 30).background(MuseTheme.wash, in: Circle())
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                        .help("Stop")
-                        .accessibilityLabel("Stop")
+                        .help(replying ? "Stop" : "Stop work in this chat")
+                        .accessibilityLabel(replying ? "Stop" : "Stop work in this chat")
                 }
                 CallButton(session: session, chatId: chat.id)
                 // As Muse's: on the iPhone the mic while there's nothing to send, the send arrow once there is (the

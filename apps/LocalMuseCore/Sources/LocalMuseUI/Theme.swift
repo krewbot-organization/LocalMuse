@@ -581,27 +581,70 @@ struct MuseMarkdown: View {
             }
             .background(MuseTheme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
         case .table(let header, let alignments, let rows):
-            // Cells keep their natural width: a table that fits hugs its content, a wide one scrolls sideways,
-            // its scroller shown and its trailing edge faded so it reads as more to the right.
+            // Measure the actual grid in the bubble, including the current font and padding.
             ViewThatFits(in: .horizontal) {
                 table(header, alignments, rows)
-                ScrollView(.horizontal) { table(header, alignments, rows).padding(.trailing, Self.tableFade) }
-                    .scrollIndicators(.visible)
-                    .mask {
-                        HStack(spacing: 0) {
-                            Rectangle()
-                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.tableFade)
-                        }
-                    }
+                    .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
+                comparisonCards(header, rows)
             }
-            .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
         case .rule:
             Divider().padding(.vertical, 4)
         }
     }
 
-    /// The faded strip at a wide table's trailing edge; scrolled to the end, the last column clears it.
-    static let tableFade: CGFloat = 28
+    /// Each card keeps the row identity beside its values. Long fields wrap below their labels.
+    private func comparisonCards(_ header: [String], _ rows: [[String]]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if rows.isEmpty {
+                // While the first row streams in, show just the column names.
+                ForEach(header.indices, id: \.self) { c in
+                    inline(Self.tableMarkdown(header[c])).font(.callout.weight(.semibold))
+                }
+            }
+            ForEach(rows.indices, id: \.self) { r in
+                let row = rows[r]
+                VStack(alignment: .leading, spacing: 9) {
+                    if let first = row.first, !first.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if !header[0].isEmpty {
+                                inline(Self.tableMarkdown(header[0])).font(.caption).foregroundStyle(.secondary)
+                            }
+                            inline(Self.tableMarkdown(first)).font(MuseTheme.headline)
+                        }
+                        if row.count > 1 { Divider() }
+                    }
+                    ForEach(row.indices, id: \.self) { c in
+                        if c != 0 || row[c].isEmpty {
+                            let label = inline(Self.tableMarkdown(header[c])).font(.subheadline).foregroundStyle(.secondary)
+                            let value = inline(row[c].isEmpty ? "—" : Self.tableMarkdown(row[c])).font(.callout).monospacedDigit()
+                            if header[c].isEmpty {
+                                value
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                                        label.fixedSize()
+                                        Spacer(minLength: 12)
+                                        value.fixedSize()
+                                    }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        label
+                                        value
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MuseTheme.line))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("comparison.row.\(r)")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
 
     private func table(_ header: [String], _ alignments: [HorizontalAlignment], _ rows: [[String]]) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
@@ -623,8 +666,19 @@ struct MuseMarkdown: View {
         .padding(.vertical, 2)
     }
 
+    /// Text renders Markdown images as inert alt text. Keep an explicit, user-opened
+    /// HTTPS link for a standalone image cell without fetching third-party assets.
+    static func tableMarkdown(_ s: String) -> String {
+        guard s.hasPrefix("!["), s.hasSuffix(")") else { return s }
+        let link = String(s.dropFirst())
+        guard let parsed = try? AttributedString(markdown: link, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)),
+              parsed.runs.count == 1, let url = parsed.runs.first?.link,
+              url.scheme?.lowercased() == "https", url.host != nil else { return s }
+        return link
+    }
+
     private func tableCell(_ s: String, _ alignment: HorizontalAlignment) -> some View {
-        inline(s).font(.callout).monospacedDigit().multilineTextAlignment(alignment == .trailing ? .trailing : alignment == .center ? .center : .leading).fixedSize()
+        inline(Self.tableMarkdown(s)).font(.callout).monospacedDigit().multilineTextAlignment(alignment == .trailing ? .trailing : alignment == .center ? .center : .leading).fixedSize()
             .padding(.horizontal, 10).padding(.vertical, 6)
     }
 

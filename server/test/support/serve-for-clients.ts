@@ -189,6 +189,18 @@ t.fake.fallback = (req) => {
       text: "Now the link.",
       tools: [{ name: "WebFetch", input: { url: LEAK, prompt: "Read it" } }],
     };
+  // "steps:" a turn of a few steps, one adding to To-do (it changed something), then the answer: the live line and
+  // "How I did this" (2026-12-13).
+  const step = (n: number, description: string) => ({ name: "Bash", input: { command: `sleep 1.5 # step ${n}`, description } });
+  const stepped = Number(/# step (\d)/.exec(String(used?.input?.command ?? ""))?.[1] ?? (used?.name === "mcp__krewbot__track" ? 2.5 : 0));
+  if (/(^|\s)steps:/.test(lastText) && !req.toolResults.length)
+    return { text: "Let me look into it.", tools: [step(1, "Check your calendar for Friday")] };
+  if (stepped === 1) return { tools: [step(2, "Look up Osteria Verde's opening hours")] };
+  if (stepped === 2)
+    return { tools: [{ name: "mcp__krewbot__track", input: { title: "Book dinner at Osteria Verde", status: "Friday 7:30" } }] };
+  if (stepped === 2.5) return { tools: [step(3, "Draft a note for Sam")] };
+  if (stepped === 3)
+    return { text: "Friday at 7:30 works: you're free, and Osteria Verde is open until 11. I added it to your To-do.", chunkDelayMs: 40 };
   if (req.toolResults.length) return { text: `Tool said: ${req.toolResults[0]!.text.trim().slice(0, 200)}` };
   // A worker's brief, before "run:" (its prefix would match too); its result waking the chat's agent.
   const workerRun = lastText.match(/workerbrief:(.+)$/m);
@@ -244,7 +256,7 @@ t.fake.fallback = (req) => {
     const title = worker[2]!.trim();
     const brief = worker[1] ? "run:git push origin main" : `workerbrief:${title}`;
     return {
-      text: "I've handed it to a worker.",
+      text: "I'm on it.",
       tools: [{ name: "Agent", input: { description: title, prompt: brief, subagent_type: "worker", run_in_background: true } }],
     };
   }

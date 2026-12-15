@@ -1,69 +1,5 @@
-// Workers: the background agents chats started. The Workers screen opens
-// from beside Devices and Settings (the Mac's sidebar footer, the iPhone's gear): running ones first, then the last
-// day's finished ones: title, chat, status, duration, Stop. A row opens the worker's live transcript, read-only (the
-// user talks to the chat's agent, not to the worker). A scheduled task's runs are one row, which opens the list
-// of its runs. A running worker also shows in the chat that started it.
 import LocalMuseCore
 import SwiftUI
-
-struct WorkersView: View {
-    let session: Session
-    let openChat: (String) -> Void
-    /// In a narrow place (the Mac's assistant panel): smaller margins.
-    var compact = false
-    @State private var error: String?
-
-    static let emptyTitle = "No workers yet"
-    /// Names the assistant; "Your assistant" only before its info arrives.
-    static func emptyDetail(_ name: String?) -> String { "\(name ?? "Your assistant") starts one when a job needs to run on its own." }
-
-    var body: some View {
-        Group {
-            if session.workers.isEmpty {
-                // In the Mac's assistant panel this list is "Background" (owner, 2026-12-02).
-                MuseEmptyState(title: compact ? "Nothing in the background" : Self.emptyTitle, symbol: "person.2.wave.2",
-                               detail: Self.emptyDetail(session.info?.assistantName))
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(session.workerGroups) { g in
-                            let w = g.first
-                            PanelLink {
-                                if let id = w.scheduleId, g.runs.count > 1 {
-                                    ScheduleRunsView(session: session, scheduleId: id, title: w.title, openChat: openChat)
-                                } else {
-                                    WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat)
-                                }
-                            } label: {
-                                WorkerRow(session: session, worker: w, runs: g.runs.count) { stop(w) }
-                            }
-                            .buttonStyle(.plain)
-                            // VoiceOver can't reach a button inside a link: Stop is also one of the row's actions.
-                            .accessibilityActions { if w.unended { Button("Stop") { stop(w) } } }
-                            .contextMenu {
-                                if w.unended { Button("Stop", systemImage: "stop.circle") { stop(w) } }
-                                Button("Open chat", systemImage: "bubble.left") { openChat(w.chatId) }
-                            }
-                        }
-                        if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
-                    }
-                    .padding(compact ? 16 : 24)
-                    .padding(.top, compact ? -12 : 0)
-                    .frame(maxWidth: MuseTheme.column)
-                    .frame(maxWidth: .infinity)
-                    .animation(.snappy, value: session.workerGroups.map(\.id))
-                }
-            }
-        }
-        .background(MuseTheme.canvas)
-        .navigationTitle("Workers")
-    }
-
-    private func stop(_ w: Worker) {
-        error = nil
-        Task { do { try await session.stopWorker(w.id) } catch { self.error = error.localizedDescription } }
-    }
-}
 
 struct WorkerRow: View {
     let session: Session
@@ -96,7 +32,7 @@ struct WorkerRow: View {
             Spacer(minLength: 0)
             if worker.unended {
                 Button("Stop", action: stop).buttonStyle(MuseQuietButtonStyle()).font(.caption)
-                    .accessibilityHint("Stops the worker “\(worker.title)”")
+                    .accessibilityHint("Stops “\(worker.title)”")
                     .accessibilityIdentifier("worker.stop")
             }
         }
@@ -120,8 +56,8 @@ struct WorkerRow: View {
     }
 }
 
-/// A scheduled task's runs, as the Workers list has them: each its start time, status, duration and result; a
-/// run opens its transcript. Back to Workers once none is left.
+/// A scheduled task's runs, listed by each its start time, status, duration and result; a
+/// run opens its transcript. Back to Schedules once none is left.
 struct ScheduleRunsView: View {
     let session: Session
     let scheduleId: String
@@ -163,9 +99,6 @@ struct ScheduleRunsView: View {
         Task { do { try await session.stopWorker(w.id) } catch { self.error = error.localizedDescription } }
     }
 }
-
-/// What heads a worker's card in a chat or Approvals; its title once its row has gone.
-func fromWorker(_ title: String?) -> String { title.map { "From the worker “\($0)”" } ?? "From a worker" }
 
 /// Running, paused while the Mac sleeps (worded from what the app knows, never a stored state), or its end.
 struct WorkerStatus: View {
@@ -240,7 +173,7 @@ struct WorkerTranscriptView: View {
                     if !Task.isCancelled { dismiss() }
                 }
         } else {
-            ContentUnavailableView("Worker not found", systemImage: "person.2.slash")
+            ContentUnavailableView("Run not found", systemImage: "person.2.slash")
         }
     }
 

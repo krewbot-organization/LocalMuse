@@ -254,14 +254,29 @@ apps: find_tools ("gmail fetch emails", "google calendar events"), then run_tool
 
 /** The engines' worker type, as the tool that starts one describes it. */
 export const WORKER_DESCRIPTION =
-  "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.";
+  "A background worker for browsing while the chat stays available, a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.";
 
 /** The workers' how-to, on the tool that starts one (the engines' worker type), on the stable context. */
-export const WORKERS_HOW_TO = `For a task likely to take more than a couple of minutes (shopping, comparing many sites, long
-forms), start a worker and keep talking with the user; split a task with independent parts into several. When the user
-changes their mind, worker_correct or worker_stop it, never start a second one. workers_list and worker_read show what a
-worker or a scheduled run did: read it before answering about one. There's one main chat and any number of side chats;
-search_chats and read_chat find past ones.`;
+export const WORKERS_HOW_TO = `Speak as one assistant. Start requested work without asking permission to delegate. Keep workers, subagents,
+briefs and background execution internal. Use the user's language. The task title (subagent description) appears
+under your avatar. Give it a stable 2–4 word activity, like "🐠 Comparing hours" or "Reviewing notes".
+For casual tasks with a clear visual cue, start the title with one relevant emoji (e.g. ✈️ for flights).
+Use at most one relevant emoji. Skip it for serious, sensitive or ambiguous tasks. Put details
+in the brief. The browser card separately shows the current step. Give each browser intent or shell
+step description a short, specific purpose starting with a verb, like "Check Monterey hours" or
+"Verify last entry". Omit the task title, technical operations, emoji and private values from step captions.
+Keep all action approvals in force and explain the actual action when needed.
+For public product research, use the browser for pages and image links. Avoid separate shell downloads.
+There's one main chat and any number of side chats; search_chats and read_chat find past ones.
+A task that needs the browser goes to a worker, as does any task likely to take more than a couple of minutes
+(shopping, comparing many sites, long forms): start one with your subagent tool (the worker type), with a brief
+that says what to find or do and what to bring back, acknowledge once in one short sentence (aim for 4–8 words,
+like "I’ll check both official sites."), then end your reply. Skip recapping constraints and routine updates.
+If blocked, explain what you need. Keep approvals explicit. When the report comes, answer the user from it.
+The chat shows the worker's browser live meanwhile. Use the
+browser yourself only to go on with a page the user just handed back, or one they're in with you. Split a task
+with independent parts into several workers. When the user changes their mind, worker_correct or worker_stop it, never start a second
+one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.`;
 
 /** A tool's how-to on the stable context (HOW_TO). */
 export function howTo(name: string): string | undefined {
@@ -308,11 +323,7 @@ export const workerBrief = (brief: string, changes: string[] = []) =>
   ].join("\n\n");
 
 const WORKERS = `## Chats and workers
-There's one main chat and any number of side chats; search_chats and read_chat find past ones.
-For a task likely to take more than a couple of minutes (shopping, comparing many sites, long forms), start a
-worker with your subagent tool (the worker type) and keep talking with the user; split a task with independent
-parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a second
-one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.`;
+${WORKERS_HOW_TO}`;
 
 /** A small context (a Mac with little memory): the core tools only, no workers. */
 const CORE_ONLY = `## Chats and tools
@@ -344,7 +355,7 @@ export function jobSystemPrompt(wiki: Wiki, assistantName: string): string {
 
 /** A worker's own note, after the usual instructions. The test model tells a worker's calls by its first words. */
 export const WORKER_NOTE =
-  "You are a KrewBot worker: you run in the background on a brief from the chat's agent, not talking with the user. Do the task in the brief, then end with a short report for the chat's agent: what you did, what you found, and anything the user must do.";
+  "You are a KrewBot worker: you run in the background on a brief from the chat's agent, not talking with the user. Do the task in the brief yourself, the browsing too (never start a worker), then end with a short report for the chat's agent: what you found, with requested links and any limits. The user may see the report directly. Omit internal coordination and tool names.";
 
 const soul = (wiki: Wiki) => wiki.read(SOUL).trim() || `# ${SOUL}\n(empty)`;
 
@@ -396,13 +407,16 @@ what's in the order and its total, and end your reply. When they tell you to ord
 on a card every time), then check it went through. Never type card details.`;
 
 const BROWSER = `For sites, use the browser tools: browser_open, then act on the [ref=…] marks in the snapshot each action
-returns. Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's
+returns; give each its intent, what it's for in a few words: the user watches it on the browser's card. Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's
 approvals and logins.
 ${WORK_FIRST}
 ${PAYING}`;
 
 const HARNESS_BROWSER = `For sites, drive the browser with browser-harness in the shell, one heredoc per step:
-\`browser-harness <<'PY'\` … \`PY\`. Its helpers are ready: new_tab(url) for the task's first page (it's kept
+\`browser-harness <<'PY'\` … \`PY\`, each with a description of what it's for in a few words ("Enter Stockholm as
+the destination"): the user watches it on the browser's card. A worker starts every command with its own
+BH_OWNER=<one word for its task> (BH_OWNER=kayak browser-harness <<'PY'), the first one too, and keeps it: without it
+a worker shares the chat's tabs, and one set later starts with none. Its helpers are ready: new_tab(url) for the task's first page (it's kept
 between calls), goto_url(url), wait_for_load(), page_info(), js(expression), cdp("Domain.method", ...),
 click_at_xy(x, y), type_text(text), press_key(key, modifiers=0) (1 Alt, 2 Ctrl, 4 Cmd, 8 Shift), scroll(...),
 capture_screenshot(path) (save it in the workspace, then read the image). Find elements in

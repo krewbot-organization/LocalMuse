@@ -18,7 +18,11 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 28)
+        XCTAssertEqual(message.parts.count, 29)
+        guard case .tool(let sent) = message.parts[28] else { return XCTFail("expected a tool part") }
+        XCTAssertEqual(sent.changes, true)
+        XCTAssertEqual(sent.line, "Sent an email: Friday")
+        XCTAssertEqual(sent.endedAt, 1762534803500)
         guard case .card(let fresh) = message.parts[26], fresh.card == .startedFresh else { return XCTFail("expected a started_fresh divider") }
         // What a reply made (2026-12-07): a Space and a file, each its own card.
         guard case .card(let made) = message.parts[27], made.card == .made else { return XCTFail("expected a made card") }

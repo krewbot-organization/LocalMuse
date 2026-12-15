@@ -33,6 +33,17 @@ const build = (wiki: Wiki, dir: string, o: Partial<Parameters<typeof buildSystem
     ...o,
   });
 
+test("both browser modes separate the acknowledgment, task title and current step", async () => {
+  const { dir, wiki } = await memory();
+  for (const harness of [true, false]) {
+    const text = build(wiki, dir, { harness });
+    expect(text).toContain("acknowledge once in one short sentence");
+    expect(text).toContain("stable 2–4 word activity");
+    expect(text).toContain("at most one relevant emoji");
+    expect(text).toContain("browser card separately shows the current step");
+  }
+});
+
 test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then USER.md, MEMORY.md, NOW.md and the index (design §7)", async () => {
   const { dir, wiki } = await memory();
   writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
@@ -240,7 +251,8 @@ test("a small context (core tools only): no workers, and the browser through its
   const { dir, wiki } = await memory();
   const small = build(wiki, dir, { coreOnly: true, harness: true });
   expect(small).toContain("Only your core tools are listed");
-  expect(small).not.toContain("start a worker with your subagent tool");
+  expect(small).not.toContain("subagent tool");
+  expect(small).not.toContain("goes to a worker");
   expect(small).not.toContain("browser-harness <<'PY'");
   expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
 });

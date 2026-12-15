@@ -137,8 +137,7 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
         // The side chats are in the Chats panel now: the main chat's reply is what shows.
         app.waitFor("Osteria Verde", timeout: 20)
-        app.waitFor("Used 3 tools", timeout: 20).click()
-        app.waitFor("Open a browser")
+        // A reply's steps aren't in the chat (they're in its menu); its approval is.
         XCTAssertTrue(app.buttons["Allow once"].firstMatch.waitForExistence(timeout: 15))
         attachSettled(window, "mac-chat")
 
@@ -237,65 +236,35 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "Mac, keep awake on")
     }
 
-    /// A worker (the test server's "worker:"): the chat goes on and shows it running with Stop; no
-    /// Workers row; stopped, it goes.
-    func testARunningWorkerShowsInItsChatWithStop() {
+    func testWorkStaysInChat() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.click()
         field.typeText("worker:Compare lamp prices\r")
-        app.waitFor("I've handed it to a worker.", timeout: 60)
-        // Its status, not any text mentioning running (an earlier test's sleep note: "…running on battery").
-        let running = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Running' OR value == 'Running'")).firstMatch
-        XCTAssertTrue(running.waitForExistence(timeout: 30), "the worker isn't Running")
-        attachSettled(app.windows.firstMatch, "Mac, a running worker in its chat")
-        app.buttons["worker.stop"].click()
-        XCTAssertTrue(running.waitForNonExistence(timeout: 30), "still Running after Stop")
-
-        // Background (the assistant's panel, owner 2026-12-02) still lists it, stopped; its transcript opens in the
-        // panel and takes no messages.
-        openWorkers()
-        app.waitFor("Compare lamp prices", timeout: 15)
-        app.waitFor("Stopped")
-        attachSettled(app.windows.firstMatch, "Mac, Workers")
-        // The panel's row, not the worker's chat of the same name in the chats column.
-        let panel = app.descendants(matching: .any)["assistant.panel"]
-        panel.element(containing: "Compare lamp prices").click()
-        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        XCTAssertEqual(panel.textViews.count + panel.textFields.count, 0, "a worker's transcript takes no messages")
-        XCTAssertTrue(panel.buttons["panel.back"].exists, "no Back in the panel")
+        app.waitFor("I'm on it.", timeout: 60)
+        let stop = app.buttons["Stop work in this chat"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["worker.stop"].exists)
+        stop.click()
+        openPanel("Approvals")
+        XCTAssertFalse(app.buttons["panel.tab.background"].exists)
     }
 
-    /// Workers is the assistant panel's Background tab (owner, 2026-12-02); with no worker yet it says so. Named to
-    /// run before the tests that start workers (the server is shared).
-    func testAFooterHasWorkersWithItsEmptyState() {
-        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        // Devices is in Settings now (owner, 2026-12-02), not on the rail.
-        XCTAssertTrue(app.buttons["rail.settings"].firstMatch.waitForExistence(timeout: 20))
-        XCTAssertFalse(app.buttons["rail.devices"].firstMatch.exists)
-        openWorkers()
-        app.waitFor("Nothing in the background")
-        app.waitFor(" starts one when a job needs to run on its own.")
-        attachSettled(app.windows.firstMatch, "Mac, Workers empty")
-    }
-
-    private func openWorkers() { openPanel("Background") }
-
-    /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
+    /// A worker's approval card shows in the chat that started it, with the task title; answering it there
     /// clears it (the test server's "workerpush:", whose worker asks to push).
     func testAWorkersApprovalShowsInItsChat() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.click()
         field.typeText("workerpush:Push the code\r")
-        app.waitFor("From the worker “Push the code”", timeout: 60)
+        app.waitFor("Push the code", timeout: 60)
         // While one waits, the face at the top of the chat counts it (Approvals are in its panel).
         let face = app.buttons["chat.header"].firstMatch
         XCTAssertTrue(face.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForExistence(timeout: 10))
         attachSettled(app.windows.firstMatch, "Mac, a worker's approval in its chat")
         app.buttons["Don't allow"].firstMatch.click()
-        app.waitUntilGone("From the worker “Push the code”")
+        app.waitUntilGone("Push the code")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForNonExistence(timeout: 10))
     }
 

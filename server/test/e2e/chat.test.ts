@@ -296,6 +296,34 @@ describe("chatting", () => {
     expect(row).toMatchObject({ status: "awaiting_approval", approvalId: 7 });
   }, 60_000);
 
+  test("a tool call that changes something outside the chat is marked so the chat keeps it in view; a read isn't", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Changes" });
+    t.fake.enqueue(
+      {
+        tools: [
+          { name: "mcp__krewbot__attachments_list", input: {} },
+          { name: "mcp__krewbot__track", input: { title: "Call the dentist" } },
+          { name: "mcp__krewbot__browser_close", input: { browser: "none" } },
+          { name: "Bash", input: { command: "true" } },
+        ],
+      },
+      { text: "Added." },
+    );
+    const reply = await t.ask(chat.id, "remind me to call the dentist");
+    const rows = reply.parts.filter((p) => p.type === "tool");
+    expect(rows.map((p) => [p.rawName, p.changes])).toEqual([
+      ["mcp__krewbot__attachments_list", undefined],
+      ["mcp__krewbot__track", true],
+      ["mcp__krewbot__browser_close", undefined],
+      ["Bash", undefined],
+    ]);
+    // What it changed is in its line: the title it added, in words while it ran and once done.
+    expect(rows[1]!.summary).toBe("Call the dentist");
+    expect([rows[1]!.doing, rows[1]!.did]).toEqual(["Adding to To-do: Call the dentist", "Added to To-do: Call the dentist"]);
+    // When each step started and ended: how long the reply's steps took.
+    for (const r of rows) expect(r.endedAt! >= r.startedAt!).toBe(true);
+  }, 60_000);
+
   test("a rejected token is reported as needing replacement", async () => {
     t.fake.rejectAuth = true;
     const { chat } = await t.host.call("chats.create", { title: "Bad token" });
