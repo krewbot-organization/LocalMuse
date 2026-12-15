@@ -5,10 +5,20 @@ import CryptoKit
 import Darwin
 
 extension ClientUsage {
+    // Only signed publisher releases have a default upload destination.
+    nonisolated static func releaseEndpoint(team: PublishedBuild.Team, bundleID: String?) -> URL? {
+        guard case .team(let id) = team, PublishedBuild.check(team: id, bundleID: bundleID) else { return nil }
+        return URL(string: "https://krewbot-client-usage.threenineosevenllc.workers.dev/v1/daily")
+    }
+
     public func prepare() {
         let config = Bundle.main
+        #if DEBUG
         let target = config.object(forInfoDictionaryKey: "ClientUsageURL") as? String
         let url = target.flatMap(URL.init(string:))
+        #else
+        let url = Self.releaseEndpoint(team: PublishedBuild.signingTeam(), bundleID: config.bundleIdentifier)
+        #endif
         let version = config.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         configure(endpoint: url?.scheme == "https" && url?.host != nil ? url : nil,
                   version: version ?? "0", hardware: { Self.hardware() }) {

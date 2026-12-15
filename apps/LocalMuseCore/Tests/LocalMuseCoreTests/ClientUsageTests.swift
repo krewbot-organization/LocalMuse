@@ -3,6 +3,21 @@ import XCTest
 @testable import LocalMuseCore
 
 final class ClientUsageTests: XCTestCase {
+    #if os(macOS) || os(iOS)
+    func testOnlyPublisherReleasesGetTheUsageEndpoint() {
+        for app in ["com.krewbot.mac", "com.krewbot.ios"] {
+            let url = ClientUsage.releaseEndpoint(team: .team(PublishedBuild.teamID), bundleID: app)
+            XCTAssertEqual(url?.scheme, "https")
+            XCTAssertEqual(url?.host, "krewbot-client-usage.threenineosevenllc.workers.dev")
+            XCTAssertEqual(url?.path, "/v1/daily")
+            XCTAssertNil(ClientUsage.releaseEndpoint(team: .none, bundleID: app))
+            XCTAssertNil(ClientUsage.releaseEndpoint(team: .unknown, bundleID: app))
+            XCTAssertNil(ClientUsage.releaseEndpoint(team: .team("OTHER"), bundleID: app))
+        }
+        XCTAssertNil(ClientUsage.releaseEndpoint(team: .team(PublishedBuild.teamID), bundleID: "example.test"))
+    }
+    #endif
+
     func testTimeAndPrivacy() throws {
         var ledger = UsageLedger()
         for minute in 0..<10 {

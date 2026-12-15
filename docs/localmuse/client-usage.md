@@ -52,7 +52,9 @@ anonymity cannot be guaranteed. A pass establishes eligibility only. Counts are 
 
 ## Local review
 
-The XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplies the full HTTPS endpoint ending in
+Publisher-signed Mac and iPhone releases use the dedicated production endpoint. If the team or
+bundle ID cannot be verified, release uploads stay off. Debug builds have no default destination.
+For a debug build, the XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplies the full HTTPS endpoint ending in
 `/v1/daily`. Leaving it unset keeps uploads off. Local counters can still be inspected with synthetic
 data. Use only a test endpoint for the daily usage protocol.
 The queue retains today and six previous UTC dates. Only days with foreground activity qualify.

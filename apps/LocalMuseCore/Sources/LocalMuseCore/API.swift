@@ -747,10 +747,11 @@ public extension Connection {
     }
 
     func tailscaleStatus() async throws -> TailscaleState { try await call("tailscale.status") }
-    /// This assistant on the relay: where, whether it joined, and its link.
+    /// Only a fresh digest goes to the assistant for authorization.
     func usagePass(digest: String) async throws -> String {
         try await call("relay.usagePass", ["digest": digest], as: UsagePassResult.self).pass
     }
+    /// This assistant on the relay, its registration and its link.
     func relayStatus() async throws -> RelayStatus { try await call("relay.status") }
     /// A device paired before the server joined the relay gives its relay key and gets the relay route.
     /// `proof`: an lm-proof by that key for the server's aid, nonce KeyProofNonce.enroll(deviceId:). An
