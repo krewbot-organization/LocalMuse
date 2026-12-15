@@ -17,6 +17,18 @@ read [install.md](install.md) instead.
 | `server/test/contract/` | The contract each interface's implementations pass (`<name>.contract.ts`), run against every implementation in the repo. |
 | `docs/localmuse/design.md` | The design. Sections are numbered (§1–§17); code comments cite them. |
 
+## Before changing behavior
+
+1. Write down the user-visible invariant and an event order that breaks it. Check the smallest
+   distinguishing case on the baseline. Extend the relevant [verification model](verification/README.md)
+   when the rule is stateful. Preserve a failing control for a broken rule.
+2. Run the models, replay observable behavior against the implementation, then run ordinary tests and
+   inspect affected screens. Cover both engines when changing shared behavior.
+3. Freeze the candidate. Give a fresh independent QA agent the source and user goals, without the
+   implementer's findings. Its sole task is to break the app through functional use in isolated fixtures.
+   Keep external services and real user data out. Reproduce failures with controls, count distinct broken
+   rules, and report gaps. Fix separately and replay on the next candidate.
+
 ## Commands
 
 ```sh

@@ -1,7 +1,7 @@
 # The checks: the server (lint, format, types, tests on Linux), the published app builds against it, and the
 # tailscale helper, plus the apps (Swift package tests against a real server, Mac and iPhone builds) when asked.
 #
-# - Every pull request into main runs the server, published-apps and tailscale-helper jobs; they must pass to merge.
+# - Every pull request into main runs verification, the server, published-apps and tailscale-helper jobs; they must pass to merge.
 # - release.yml runs the same checks on the release commit before anything is signed.
 # - By hand: gh workflow run ci.yml --ref <branch> [-f apps=true] (macOS minutes cost about ten times more).
 name: CI
@@ -30,7 +30,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Check transition contracts and generated server cases
+        run: |
+          python3 -m venv "$RUNNER_TEMP/proof"
+          "$RUNNER_TEMP/proof/bin/python" -m pip install --only-binary=:all: -r verification/requirements.txt
+          "$RUNNER_TEMP/proof/bin/python" verification/run.py
+
   server:
+    needs: verification
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

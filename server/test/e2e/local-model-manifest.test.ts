@@ -65,6 +65,8 @@ beforeAll(async () => {
   process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${files.port}/models/llm/`;
   process.env.KREWBOT_UPDATE_CHANNEL = "dev";
   t = await startTestServer({
+    // The fake is a Bun script. It cannot run as the packaged native model executable on a Mac.
+    sandbox: false,
     configureModel: false,
     localModel: {
       hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
