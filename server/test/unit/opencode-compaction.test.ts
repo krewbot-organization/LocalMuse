@@ -36,7 +36,7 @@ function engineWithTurn() {
   };
   (engine as any).turns.set("ses1", turn);
   const send = (type: string, data: object) => (engine as any).onEvent({ type, created: 1, data: { sessionID: "ses1", ...data } });
-  return { send, shown, checkpoints };
+  return { engine, send, shown, checkpoints };
 }
 
 test("the compaction summary isn't shown, and becomes the checkpoint", () => {
@@ -74,4 +74,32 @@ test("a model the person runs gets no background summary beside a step; a provid
   expect(configFor("mac-local").compaction).toEqual({ background: false });
   expect(configFor("model-server").compaction).toEqual({ background: false });
   expect(configFor("anthropic").compaction).toBeUndefined();
+});
+
+test("an interrupted automatic summary cannot replace the checkpoint", () => {
+  const { engine, send, checkpoints } = engineWithTurn();
+  send("session.compaction.started", { reason: "auto" });
+  engine.localTurn("ses1")!.terminalError = "stream ended early";
+  send("session.compaction.ended", { reason: "auto", text: "partial" });
+  expect(checkpoints).toEqual([]);
+});
+
+test("an interrupted idle summary stays failed even if OpenCode emits an end event", async () => {
+  const { engine, send, checkpoints } = engineWithTurn();
+  (engine as any).turns.clear();
+  (engine as any).ensureRunning = async () => ({
+    proc: { exited: new Promise(() => {}) },
+    client: {
+      session: {
+        compact: async () => {
+          engine.localTurn("ses1")!.terminalError = "stream ended early";
+          send("session.compaction.ended", { reason: "manual", text: "partial" });
+        },
+      },
+    },
+  });
+  const result = await engine.compact({ sessionId: "ses1", signal: new AbortController().signal } as never);
+  expect(result).toEqual({ ok: false, error: "stream ended early" });
+  expect(checkpoints).toEqual([]);
+  expect(engine.localTurn("ses1")).toBeUndefined();
 });
