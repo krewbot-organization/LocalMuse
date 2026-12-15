@@ -122,6 +122,8 @@ export async function startTestServer(
     telemetry?: AppOptions["telemetry"];
     metrics?: AppOptions["metrics"];
     keepOpenMs?: number;
+    /** Whether a chat's own reply may browse (default here true, as the browser tests were written; the app's false). */
+    chatsBrowse?: boolean;
     /** How long a chat stays quiet before the memory pass reads it (default: an hour, so it stays out of tests). */
     memoryQuietMs?: number;
     /** Scheduled results' batching window (default here 100 ms; the app's is a minute). */
@@ -215,6 +217,7 @@ export async function startTestServer(
     telemetry: opts.telemetry,
     metrics: opts.metrics,
     keepOpenMs: opts.keepOpenMs,
+    chatsBrowse: opts.chatsBrowse ?? true,
     memoryQuietMs: opts.memoryQuietMs ?? 3_600_000,
     resultWindowMs: opts.resultWindowMs ?? 100,
     policyFile: opts.policyFile ?? join(home, "no-policy.json"),
@@ -316,7 +319,7 @@ export async function startTestServer(
 }
 
 /** A browser that opens blank tabs and nothing else: no window on the Mac. */
-function standInBrowser(): Engine {
+export function standInBrowser(): Engine {
   const tab = () => {
     let closed = false;
     const on = new Set<() => void>();

@@ -986,10 +986,17 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
-  r.on("browser.handBack", ({ id }, { device }) => {
+  r.on("browser.handBack", async ({ id }, { device }) => {
     const { browser, note } = s.browsers.handBack(id, "button");
     // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
-    tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, s.account.macAccount(device));
+    const asker = s.account.macAccount(device);
+    const parent = s.chats.exists(browser.chatId) && s.chats.parentOf(browser.chatId);
+    // A new turn in a live worker's chat would compete with its run and overwrite its report.
+    if (parent && s.chats.taskOf(browser.chatId) && s.chats.worker(browser.chatId).state === "running") {
+      if (s.chats.askerOf(browser.chatId) === asker) {
+        await s.turns.correctWorker(browser.chatId, `Browser ${id} handed back. Take a fresh snapshot before continuing.`);
+      }
+    } else tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, asker);
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {

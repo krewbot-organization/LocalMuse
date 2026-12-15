@@ -110,7 +110,7 @@ describe("start fresh", () => {
     await t.ask(main, "start a slow job");
     const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === main && w.state === "running");
     expect(worker).toBeDefined();
-    await expect(t.host.call("chats.startFresh", {})).rejects.toThrow(/Workers are still running/);
+    await expect(t.host.call("chats.startFresh", {})).rejects.toThrow(/still working in this chat/);
     expect((await t.host.call("workers.list", {})).workers.find((w) => w.id === worker!.id)?.state).toBe("running");
     expect((await messagesOf(main)).filter(isDivider).length).toBe(dividers);
   }, 60_000);

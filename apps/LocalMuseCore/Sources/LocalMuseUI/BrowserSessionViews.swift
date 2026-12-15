@@ -49,6 +49,10 @@ struct BrowserPausedLabel: View {
 struct BrowserSessionCard: View {
     let session: Session
     let browser: BrowserInfo
+    /// In a reply: what the assistant is doing in it now ("Entering Stockholm as the destination"), or nil.
+    var activity: String? = nil
+    /// In a reply that's finished: "Done · " before what it's on (Muse's "Completed").
+    var finished = false
     @Environment(\.museNavigate) private var navigate
     @State private var open = false
 
@@ -63,6 +67,12 @@ struct BrowserSessionCard: View {
         return line.isEmpty ? "Open" : line
     }
 
+    /// The card's line: what it's doing while the reply works, "Done · …" after, else what it's on.
+    private var subtitle: String {
+        if let activity, !browser.takenOver { return activity }
+        return finished && !browser.takenOver ? "Done · \(status)" : status
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -73,7 +83,9 @@ struct BrowserSessionCard: View {
                     .background(MuseTheme.sage.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Browser").font(.headline)
-                    Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.2), value: subtitle)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -89,7 +101,7 @@ struct BrowserSessionCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open browser, \(status)")
+            .accessibilityLabel("Open browser, \(subtitle)")
             .accessibilityIdentifier("browser.open")
         }
         .padding(12)
@@ -129,6 +141,68 @@ struct BrowserSessionCard: View {
     }
 }
 
+/// A worker's browser once it closed, as Muse's "Completed" card: the task, and the page's last picture, which
+/// Open preview shows large (2026-12-13).
+struct FinishedBrowserCard: View {
+    let finished: FinishedBrowser
+    let task: String
+    @State private var previewing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MuseTheme.sage)
+                    .frame(width: 36, height: 36)
+                    .background(MuseTheme.sage.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Browser").font(.headline)
+                    Text("Completed · \(task)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let frame = finished.frame, let image = platformImage(frame) {
+                Button { previewing = true } label: {
+                    Color.clear.aspectRatio(16 / 10, contentMode: .fit)
+                        .overlay(alignment: .top) { image.resizable().scaledToFill() }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MuseTheme.line))
+                        .overlay(alignment: .bottomTrailing) {
+                            Label("Open preview", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(.callout.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(10)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open preview of the last page")
+                .accessibilityIdentifier("browser.preview")
+                .sheet(isPresented: $previewing) {
+                    VStack(spacing: 0) {
+                        ScrollView { image.resizable().scaledToFit() }
+                        Divider()
+                        HStack {
+                            Text(BrowserOpenings.domain(finished.info.url)).font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Done") { previewing = false }.buttonStyle(MuseSecondaryButtonStyle())
+                        }
+                        .padding(12)
+                    }
+                    .museAppearance()
+                    #if os(macOS)
+                    .frame(minWidth: 700, minHeight: 520)
+                    #endif
+                }
+            }
+        }
+        .padding(12)
+        .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
 /// The panel's Browser tab: every browser the assistant has open, newest first, each live.
 struct PanelBrowsers: View {
     let session: Session
@@ -155,13 +229,15 @@ struct PanelBrowsers: View {
 /// What the chat says about its browsers: which reply opened each one (its `browser_open` said "Opened browser
 /// <id>", server/src/mcp/tools/browser.ts), the user's words that led to it, and a page's site.
 enum BrowserOpenings {
-    /// The browsers a reply opened, in order.
+    /// The browsers a reply opened or acted in, in the order it first did.
     static func ids(in message: Message) -> [String] {
         guard message.author == .agent else { return [] }
-        return message.parts.compactMap { if case .tool(let t) = $0 { ChatView.openedBrowser(t) } else { nil } }
+        var seen = Set<String>()
+        return message.parts.compactMap { if case .tool(let t) = $0 { ChatView.usedBrowser(t) } else { nil } }
+            .filter { seen.insert($0).inserted }
     }
 
-    /// For each of `ids`, the latest reply among `messages` that opened it (ids are reused once a page closes).
+    /// For each of `ids`, the latest reply among `messages` that opened or used it (ids are reused once a page closes).
     static func openers(_ ids: Set<String>, in messages: [Message]) -> [String: String] {
         var opener: [String: String] = [:]
         for message in messages.reversed() where message.author == .agent {

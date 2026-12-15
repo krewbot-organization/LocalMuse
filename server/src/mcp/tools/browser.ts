@@ -40,6 +40,15 @@ const browser = z
   .regex(/^b\d+$/)
   .describe("The browser id from browser_open, e.g. b1");
 const ref = z.string().min(1).max(20).describe("An element ref from the latest snapshot, e.g. e12");
+/** What the step is for, in the user's words: the chat's browser card and the status under the avatar say it while it
+ * runs (Muse's, owner 2026-12-13). */
+const intent = z
+  .string()
+  .max(80)
+  .optional()
+  .describe(
+    'What this step is for, a few words starting with a verb, shown to the user while it runs, e.g. "Enter Stockholm as the destination"',
+  );
 
 /**
  * The browser for the agent (design §14, decisions of 2026-11-07). Pages are read as accessibility
@@ -79,6 +88,8 @@ export function browserTools(
   hasMac: () => boolean = () => true,
   /** The page tools stay even with browser-harness: a small context has no shell to drive it. */
   pageTools: () => boolean = () => false,
+  /** Browsing is a worker's job (Muse's way, owner 2026-12-13); tests that drive the browser from a chat turn it off. */
+  workersBrowse: () => boolean = () => true,
 ) {
   const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
   /** A card and a notification: the agent needs the user in this browser. */
@@ -183,6 +194,26 @@ export function browserTools(
     // Nothing typed from the vault comes back to the agent.
     return vault.list().length ? { ...r, text: maskText(r.text, await vaultMasks()) } : r;
   };
+  /**
+   * Browsing is a worker's job (Muse's way, owner 2026-12-13): a chat's own reply starts a worker instead. A worker
+   * may (its own chat, or the chat's while one of its workers runs: Claude's workers browse as their chat), and the
+   * chat's agent may go on with a page the user has or just handed back. Undefined, or the text for the agent.
+   */
+  const mayBrowse = (chatId: string): string | undefined => {
+    if (!workersBrowse()) return undefined;
+    let worker: boolean;
+    try {
+      worker = chats.parentOf(chatId) !== undefined || chats.hasRunningWorker(chatId);
+    } catch {
+      return undefined; // not a chat (a background job's): as before
+    }
+    if (worker || browsers.userHadOne(chatId)) return undefined;
+    return "KrewBot: browsing is a worker's job. Start a worker for this with your subagent tool (the worker type), with a brief saying what to find or do; tell the user in a line that you're on it and end your reply. The chat shows the worker's browser live; answer from its report.";
+  };
+  const browsing = (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
+    const no = mayBrowse(ctx.chatId);
+    return no ? Promise.resolve({ text: no, isError: true }) : guarded(ctx, fn);
+  };
   const loginFor = (url: string) => {
     let host = "";
     try {
@@ -278,6 +309,7 @@ export function browserTools(
   if (gate)
     gate.hooks = {
       open: openFor,
+      mayBrowse,
       beforeNavigate: async (chatId, url) =>
         (await siteLogins?.before(chatId, url)) ?? (await logins?.(url, chatId).catch(() => {}), undefined),
       // The harness has no bot-check step of its own: a captcha after its navigation borrows the site's
@@ -333,6 +365,7 @@ export function browserTools(
       title: "Open a browser",
       description: `Open a web page in a new browser (up to ${browsers.max} at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.`,
       input: {
+        intent,
         url: z.string().max(4000).describe("An http or https URL"),
         profile: z
           .string()
@@ -343,7 +376,7 @@ export function browserTools(
           ),
       },
       handler: (ctx, { url, profile }) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const picker = chromeProfiles?.();
           if (profile && picker) {
             const chosen = picker.find(profile);
@@ -370,9 +403,9 @@ export function browserTools(
       untrusted: true,
       title: "Go to a page",
       description: 'Load another URL in an open browser (or go back with url "back").',
-      input: { browser, url: z.string().max(4000) },
+      input: { browser, intent, url: z.string().max(4000) },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
@@ -391,7 +424,7 @@ export function browserTools(
       input: { browser },
       readOnly: true,
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           return (await botCheck(ctx, args.browser, p)) ?? { text: await snapshot(p) };
         }),
@@ -404,7 +437,7 @@ export function browserTools(
       input: { browser },
       readOnly: true,
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const blocked = await botCheck(ctx, args.browser, p);
           if (blocked) return blocked;
@@ -419,9 +452,9 @@ export function browserTools(
       title: "Click",
       description:
         "Click an element by ref. Clicks that submit a form or commit to something (buy, pay, post, send, confirm, delete…) need the user's approval: the first call queues it; after approval call again with the same arguments.",
-      input: { browser, ref },
+      input: { browser, intent, ref },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const info = await inspect(p, args.ref);
           const click = async () => {
@@ -450,9 +483,9 @@ export function browserTools(
       title: "Type into a field",
       description:
         "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault (an ID number): type {{vault:name}} and KrewBot fills it in; you never see the value.",
-      input: { browser, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
+      input: { browser, intent, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const ref = byRef(args.ref);
           if (await p.callOn(ref, (el: HTMLInputElement) => el.type === "password").catch(() => false)) {
@@ -491,9 +524,9 @@ export function browserTools(
       untrusted: true,
       title: "Choose an option",
       description: "Choose option(s) in a select element by ref.",
-      input: { browser, ref, values: z.array(z.string()).min(1).max(20) },
+      input: { browser, intent, ref, values: z.array(z.string()).min(1).max(20) },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const picked = await p.select(byRef(args.ref), args.values);
           return after(ctx, args.browser, p, `Selected ${picked.map((v) => `“${v}”`).join(", ")}.`);
@@ -506,9 +539,9 @@ export function browserTools(
       title: "Press a key",
       description:
         "Press a key on the focused element (e.g. Escape, Tab, ArrowDown, Enter). Enter or Space on a submit button, Enter in a form field that submits, or Enter in a message box needs approval like a click.",
-      input: { browser, key: z.string().min(1).max(40) },
+      input: { browser, intent, key: z.string().min(1).max(40) },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const press = async () => {
             await p.press(args.key);
@@ -535,9 +568,9 @@ export function browserTools(
       untrusted: true,
       title: "Scroll",
       description: "Scroll the page down (or up) to load or reveal more.",
-      input: { browser, direction: z.enum(["down", "up"]).default("down") },
+      input: { browser, intent, direction: z.enum(["down", "up"]).default("down") },
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           await p.wheel(args.direction === "up" ? -700 : 700);
           await Bun.sleep(300);
@@ -552,12 +585,13 @@ export function browserTools(
         "Wait until some text appears on the page, or (without text) until it stops loading, then read it. Use this instead of sleeping in the shell when a page is still loading.",
       input: {
         browser,
+        intent,
         text: z.string().min(1).max(200).optional().describe("Text to wait for, e.g. a result you expect"),
         seconds: z.number().int().min(1).max(60).default(15).describe("The longest to wait"),
       },
       readOnly: true,
       handler: (ctx, args) =>
-        guarded(ctx, async () => {
+        browsing(ctx, async () => {
           const p = page(ctx, args.browser);
           const timeout = args.seconds * 1000;
           const found = args.text ? await p.waitForText(args.text, timeout) : await p.waitForLoad("networkidle", timeout);

@@ -32,9 +32,8 @@ final class WorkersUITextTests: XCTestCase {
         XCTAssertEqual(UsageSections.title(c, mainChatId: "other", assistantName: "Ada"), "Main")
     }
 
-    func testAWorkersCardSaysWhichWorkerOrJustAWorkerOnceItsRowHasGone() {
-        XCTAssertEqual(fromWorker("Push the code"), "From the worker “Push the code”")
-        XCTAssertEqual(fromWorker(nil), "From a worker")
+    func testAssistantPanelKeepsBrowserAndApprovalsWithoutDelegationControls() {
+        XCTAssertEqual(AssistantPanelTab.allCases.map(\.title), ["Schedules", "Approvals", "Browser", "Identity"])
     }
 
     func testUsageAddsUpAModelUsedOnTwoEngines() throws {

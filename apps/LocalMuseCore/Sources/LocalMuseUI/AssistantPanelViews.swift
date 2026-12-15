@@ -1,5 +1,5 @@
-// The assistant's panel (Muse's, owner 2026-12-02): who it is and whether it's there, then its schedules, what runs
-// in the background, the approvals waiting, and its identity (name, SOUL.md and MEMORY.md). On the Mac it's a column on
+// The assistant's panel (Muse's, owner 2026-12-02): who it is and whether it's there, then its schedules, the browser,
+// the approvals waiting, and its identity (name, SOUL.md and MEMORY.md). On the Mac it's a column on
 // the right of the window (RootView's macShell); on the iPhone a full-screen sheet from the face at the top.
 import LocalMuseCore
 import SwiftUI
@@ -18,12 +18,11 @@ extension View {
 /// What the assistant's side panel shows (Muse's panel, owner 2026-12-02).
 enum AssistantPanelTab: String, CaseIterable, Identifiable {
     // Browser between Approvals and Identity, as Muse's iPhone panel (owner, 2026-12-03).
-    case schedules, background, approvals, browser, identity
+    case schedules, approvals, browser, identity
     var id: String { rawValue }
     var title: String {
         switch self {
         case .schedules: "Schedules"
-        case .background: "Background"
         case .approvals: "Approvals"
         case .browser: "Browser"
         case .identity: "Identity"
@@ -32,7 +31,6 @@ enum AssistantPanelTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .schedules: "list.bullet"
-        case .background: "person.2.wave.2"
         case .approvals: "checkmark.shield"
         case .browser: "display"
         case .identity: "touchid"
@@ -83,11 +81,21 @@ struct AssistantPanel: View {
 
     private var status: (String, Color) {
         switch session.state {
-        case .connected: ("Connected", MuseTheme.sage)
+        case .connected:
+            // While it works, what it's doing (as the chat's header says), Muse's: the main chat first, then a side one.
+            if let doing = AssistantPanel.working(session) { (doing, MuseTheme.accent) } else { ("Connected", MuseTheme.sage) }
         case .dozing: ("Resting", MuseTheme.apricot)
         case .connecting: ("Connecting…", MuseTheme.apricot)
         case .offline: ("Offline", MuseTheme.danger)
         }
+    }
+
+    /// What the assistant is doing in its chats, or nil when it's idle: the main chat's status first.
+    static func working(_ session: Session) -> String? {
+        let chats = session.chats.sorted { ($0.kind == .main ? 0 : 1) < ($1.kind == .main ? 0 : 1) }
+        return chats.lazy.compactMap { c in
+            ChatView.status(session.messages[c.id] ?? [], busy: c.busy, workers: session.workers.filter { $0.chatId == c.id })
+        }.first
     }
 
     var body: some View {
@@ -131,9 +139,12 @@ struct AssistantPanel: View {
                 Label(status.0, systemImage: "circle.fill")
                     .font(.callout).foregroundStyle(.secondary)
                     .labelStyle(StatusLabelStyle(color: status.1))
+                    .lineLimit(1).truncationMode(.tail).padding(.horizontal, 24)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: status.0)
             }
             .padding(.bottom, 16)
-            PanelTabs(tab: $tab, badges: [.background: session.runningWorkers, .approvals: session.pendingApprovals.count])
+            PanelTabs(tab: $tab, badges: [.approvals: session.pendingApprovals.count])
                 .padding(.horizontal, 16).padding(.bottom, 12)
             if let top = pushed.last {
                 VStack(alignment: .leading, spacing: 0) {
@@ -162,8 +173,6 @@ struct AssistantPanel: View {
                 switch tab {
                 case .schedules:
                     SchedulesView(session: session, openChat: openChat, compact: true)
-                case .background:
-                    WorkersView(session: session, openChat: openChat, compact: true)
                 case .approvals:
                     if session.pendingApprovals.isEmpty {
                         ContentUnavailableView("Approvals", systemImage: "checkmark.shield", description: Text("No approvals waiting"))
@@ -181,7 +190,7 @@ struct AssistantPanel: View {
 /// The panel's tabs, as Muse's: the whole width, a gray track, the open one a white pill, thin lines between the others.
 struct PanelTabs: View {
     @Binding var tab: AssistantPanelTab
-    /// What's under a tab now (running in the background, approvals waiting): a small count on its icon.
+    /// What's under a tab now (approvals waiting): a small count on its icon.
     var badges: [AssistantPanelTab: Int] = [:]
     private let tabs = AssistantPanelTab.allCases
 

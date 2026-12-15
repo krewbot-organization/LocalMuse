@@ -175,9 +175,8 @@ struct ApprovalsView: View {
                     LazyVStack(spacing: 14) {
                         ForEach(session.pendingApprovals) { a in
                             VStack(alignment: .trailing, spacing: 4) {
-                                // A worker's card names it, as in its chat.
-                                if a.parentChatId != nil || session.workerName(a) != nil {
-                                    Text(fromWorker(session.workerName(a))).font(.caption).foregroundStyle(.secondary)
+                                if let title = session.workerName(a) {
+                                    Text(title).font(.caption).foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 ApprovalCard(session: session, approval: a)

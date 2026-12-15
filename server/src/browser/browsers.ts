@@ -51,6 +51,8 @@ interface Open {
   page: Tab;
   lastUsedAt: number;
   takenOver: boolean;
+  /** When the user last handed it back: the chat's agent may go on with it in its own reply. */
+  handedBackAt?: number;
   title: string;
   watchers: Map<string, FrameSink>;
   /** The last time the user did something in it, the agent used it, or its picture changed (PAUSE_MS). */
@@ -377,6 +379,12 @@ export class Browsers {
   }
 
   /** The agent keeps the page open past its turn's end, for a reason (the user will likely look at it, the task goes on there). */
+  /** The user has one of the chat's browsers, or handed one back in the last half hour: its agent goes on with it. */
+  userHadOne(chatId: string): boolean {
+    const since = this.now() - 30 * 60_000;
+    return [...this.open.values()].some((b) => b.chatId === chatId && (b.takenOver || (b.handedBackAt ?? 0) > since));
+  }
+
   keepOpen(id: string, chatId: string, reason: string): void {
     this.forAgent(id, chatId);
     this.open.get(id)!.keep = reason;
@@ -465,6 +473,8 @@ export class Browsers {
    */
   handBack(id: string, how: "button" | "message"): { browser: BrowserInfo; note: string } {
     const use = this.open.get(id)?.use;
+    const handed = this.open.get(id);
+    if (handed) handed.handedBackAt = this.now();
     const browser = this.setTakenOver(id, false);
     const u = use ?? { since: this.now(), clicks: 0, keys: 0, chars: 0 };
     log.info("the user handed a browser back", {

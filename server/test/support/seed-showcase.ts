@@ -5,7 +5,7 @@ import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Part, ToolPart } from "../../src/protocol/models.ts";
-import { friendlyToolName, toolSummary } from "../../src/turns/tool-display.ts";
+import { friendlyToolName, toolPhrases, toolSummary } from "../../src/turns/tool-display.ts";
 import type { TestServer } from "./harness.ts";
 
 const RESTAURANT = "Osteria Verde";
@@ -171,17 +171,24 @@ function tool(rawName: string, input: Record<string, unknown>, status: ToolPart[
     browser_type: "Type into a field",
   };
   const raw = `mcp__krewbot__${rawName}`;
+  const name = friendlyToolName(raw, (n) => titles[n]);
+  // Each step 4 s after the one before, taking 3 s: the reply's "How I did this · 3 steps · 11s".
+  const startedAt = Date.now() - 60_000 + showcaseSteps++ * 4000;
   return {
     type: "tool",
     toolCallId: `toolu_showcase_${crypto.randomUUID().slice(0, 8)}`,
-    name: friendlyToolName(raw, (n) => titles[n]),
+    name,
     rawName: raw,
     status,
     summary: toolSummary(raw, input),
+    ...toolPhrases(name, raw, input),
+    startedAt,
+    ...(status === "done" ? { endedAt: startedAt + 3000 } : {}),
     input: JSON.stringify(input),
     output,
   };
 }
+let showcaseSteps = 0;
 
 function nextFriday(tz: string): string {
   const d = new Date();

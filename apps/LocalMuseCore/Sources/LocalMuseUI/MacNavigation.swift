@@ -94,6 +94,8 @@ struct MacChatTopBar: View {
     let name: String
     let mood: MuseAvatar.Mood
     let waiting: Int
+    /// What it's doing (ChatView.status), under its name.
+    var status: String? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -102,7 +104,7 @@ struct MacChatTopBar: View {
                 Spacer()
             }
             .padding(.leading, 12).padding(.top, 10)
-            ChatHeader(name: name, mood: mood, waiting: waiting).padding(.top, 4)
+            ChatHeader(name: name, mood: mood, waiting: waiting, status: status).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .top)
         // Its empty space is the title bar: a double-click zooms the window, a drag moves it (TitleBarDoubleClick).

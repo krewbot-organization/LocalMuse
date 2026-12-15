@@ -37,6 +37,11 @@ export interface GateHooks {
   afterNavigate?(chatId: string, page: Tab, url: string): Promise<void>;
   /** Every vault value, to mask. */
   masks(): Promise<string[]>;
+  /**
+   * Whether the chat may browse now: undefined, or the text for the agent (browsing is a worker's job, Muse's way,
+   * owner 2026-12-13: a chat's own reply starts a worker instead).
+   */
+  mayBrowse?(chatId: string): string | undefined;
   /** Typed text with its {{vault:name}} placeholders filled in, or the text for the agent (missing, or queued). */
   typeVault(chatId: string, id: string, page: Tab, text: string): Promise<{ text: string } | string>;
 }
@@ -288,6 +293,11 @@ export class HarnessGate {
       return refuse(message);
     };
     try {
+      // Opening a page or acting on one; listing and attaching (the harness's own housekeeping) go on.
+      if (m.sessionId || method === "Target.createTarget") {
+        const no = this.hooks?.mayBrowse?.(c.chatId);
+        if (no) return refuseLogged("a chat's own reply", no);
+      }
       if (!m.sessionId) return await this.browserLevel(c, m, reply, refuseLogged);
       if (refused(method, p))
         return refuseLogged(

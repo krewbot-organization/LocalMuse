@@ -45,10 +45,9 @@ final class PhoneUITests: XCTestCase {
     func testReadmeScreenshots() throws {
         try requireScreenshotRun()
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
-        app.waitFor("Used 3 tools", timeout: 20).tap()
-        app.waitFor("Open a browser")
-        XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: 15))
-        // Opening the group at the end of the chat keeps the end in view, above the message box.
+        // A reply's steps aren't in the chat (they're in its menu); its approval is.
+        XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: 20))
+        // The end of the chat is in view, above the message box.
         let end = app.waitFor("Friday at 7:30 is free in the quiet room", timeout: 5)
         let composer = app.composer
         let deadline = Date().addingTimeInterval(3)
@@ -85,48 +84,22 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("You said: hello from the UI test", timeout: 60)
     }
 
-    /// Workers are the assistant panel's Background (its face at the top), not a tab; with no worker yet it says
-    /// so. Named to run before the tests that start workers (the server is shared).
-    func testAGearMenuHasWorkersWithItsEmptyState() {
-        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["tab.workers"].exists, "workers have no tab")
-        openWorkersFromTheGear()
-        app.waitFor("Nothing in the background")
-        app.waitFor(" starts one when a job needs to run on its own.")
-        attachSettled(app, "workers-empty")
-    }
-
-    /// A worker (the test server's "worker:"): no Workers tab; while it runs, its chat shows it
-    /// with Stop, and it goes once stopped; Workers (the gear) still lists it, and its transcript takes no messages.
-    func testARunningWorkerShowsInItsChatWithStop() {
+    func testWorkStaysInChat() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText("worker:Compare lamp prices")
         app.buttons["Send"].tap()
-        app.waitFor("I've handed it to a worker.", timeout: 60).swipeDown()
-        XCTAssertFalse(app.buttons["tab.workers"].exists, "workers have no tab")
-        app.waitFor("Running", timeout: 30)
-        app.buttons["worker.stop"].tap()
-        app.waitUntilGone("Running", timeout: 30)
-
-        openWorkersFromTheGear()
-        app.waitFor("Compare lamp prices", timeout: 15)
-        app.waitFor("Stopped")
-        attachSettled(app, "workers-list")
-        app.element(containing: "Compare lamp prices").tap()
-        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        // In the panel (full screen over the chat, whose box is still there behind it).
-        let panel = app.descendants(matching: .any)["assistant.panel"]
-        XCTAssertEqual(panel.textViews.count + panel.textFields.count, 0, "a worker's transcript takes no messages")
+        app.waitFor("I'm on it.", timeout: 60)
+        let stop = app.buttons["Stop work in this chat"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["worker.stop"].exists)
+        stop.tap()
+        app.phonePanel("approvals")
+        XCTAssertFalse(app.buttons["panel.tab.background"].exists)
     }
 
-    /// The assistant's panel (its face at the top), on Background.
-    private func openWorkersFromTheGear() {
-        app.phonePanel("background")
-    }
-
-    /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
+    /// A worker's approval card shows in the chat that started it, with the task title; answering it there
     /// clears it (workers' push on the iPhone too; the test server's "workerpush:", whose worker asks to push).
     func testAWorkersApprovalShowsInItsChat() {
         let field = app.composer
@@ -134,9 +107,9 @@ final class PhoneUITests: XCTestCase {
         field.tap()
         field.typeText("workerpush:Push the code")
         app.buttons["Send"].tap()
-        app.waitFor("From the worker “Push the code”", timeout: 60)
+        app.waitFor("Push the code", timeout: 60)
         app.buttons["Don't allow"].firstMatch.tap()
-        app.waitUntilGone("From the worker “Push the code”")
+        app.waitUntilGone("Push the code")
     }
 
     func testFeedCardsMenuAndTrackThis() {
