@@ -2240,7 +2240,9 @@ public final class Session {
     public func finishSetup() async throws { info = try await conn().finishSetup() }
     public func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().memoryPage(page) }
     public func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo { try await conn().setMemoryPage(page, text: text) }
-    public func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().undoMemoryPage(page) }
+    public func undoMemoryPage(_ page: MemoryPageName, revision: String? = nil) async throws -> MemoryPageInfo {
+        try await conn().undoMemoryPage(page, revision: revision)
+    }
     public func memoryPages() async throws -> [MemoryPageEntry] { try await conn().memoryPages() }
     public func systemFiles(in path: String) async throws -> [SystemFile] { try await conn().systemFiles(in: path) }
     /// Library → System files on the Mac: deletes a file (not a memory page).
@@ -2258,8 +2260,8 @@ public final class Session {
         }
     }
     public func systemFile(_ path: String) async throws -> SystemFileContent { try await conn().systemFile(path) }
-    public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
-        try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt)
+    public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64, revision: String? = nil) async throws -> SystemFileContent {
+        try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt, revision: revision)
     }
     public func tailscaleLogin(authKey: String? = nil) async throws -> TailscaleState { try await conn().tailscaleLogin(authKey: authKey) }
     public func tailscaleSetEnabled(_ enabled: Bool) async throws -> TailscaleState { try await conn().tailscaleSetEnabled(enabled) }

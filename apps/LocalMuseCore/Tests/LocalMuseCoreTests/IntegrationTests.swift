@@ -94,6 +94,27 @@ final class IntegrationTests: XCTestCase {
         }
     }
 
+    func testSystemFileSaveReturnsTheRevisionAndRejectsAnOldOne() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        session.start()
+        defer { session.stop() }
+        try await eventually(15, "connected") { session.isConnected }
+        let path = "memory/USER.md"
+        let opened = try await session.systemFile(path)
+        let revision = try XCTUnwrap(opened.revision)
+        let saved = try await session.saveSystemFile(path, text: "First edit\n", modifiedAt: opened.modifiedAt, revision: revision)
+        XCTAssertNotEqual(try XCTUnwrap(saved.revision), revision)
+        do {
+            // Pass the current time deliberately. Only the revision can reject this save.
+            _ = try await session.saveSystemFile(path, text: "Stale edit", modifiedAt: saved.modifiedAt, revision: revision)
+            XCTFail("Accepted an old revision")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("changed since"))
+        }
+        let current = try await session.systemFile(path)
+        XCTAssertEqual(current.text, saved.text)
+    }
+
     func testHostChatStreamsAReply() async throws {
         let session = Session(credentials: server.hostCredentials)
         session.start()

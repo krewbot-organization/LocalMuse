@@ -154,9 +154,10 @@ if __name__ == "__main__":
     from jobs_proof import verify as jobs
     from sync_proof import verify as sync
     from application import verify as application
+    from edits import verify as edits
 
     prove()
-    for part in (jobs, sync, application):
+    for part in (jobs, sync, application, edits):
         before = len(labels)
         part(check)
         print(part.__module__, len(labels) - before, "obligations")

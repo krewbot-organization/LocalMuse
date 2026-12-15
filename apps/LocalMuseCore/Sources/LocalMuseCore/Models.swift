@@ -1636,6 +1636,7 @@ public struct SystemFileList: Codable, Hashable, Sendable {
 }
 
 public struct SystemFileContent: Codable, Hashable, Sendable {
+    public var revision: String?
     public var path: String
     public var size: Int
     /// Passed back on save: a change made since refuses it.
@@ -1648,6 +1649,7 @@ public struct SystemFileContent: Codable, Hashable, Sendable {
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {
     public struct Change: Codable, Hashable, Sendable {
+        public var revision: String?
         public var at: Int64
         public var summary: String
     }

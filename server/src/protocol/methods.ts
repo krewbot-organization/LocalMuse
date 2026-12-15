@@ -1160,7 +1160,10 @@ export const Methods = {
   // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
   "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
   "memory.set": { params: Type.Object({ page: MemoryPageName, text: Type.String({ maxLength: 50_000 }) }), result: MemoryPageInfo },
-  "memory.undo": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
+  "memory.undo": {
+    params: Type.Object({ page: MemoryPageName, revision: Type.Optional(Type.String({ maxLength: 64 })) }),
+    result: MemoryPageInfo,
+  },
   "memory.list": { params: Type.Object({}), result: Type.Object({ pages: Type.Array(MemoryPageEntry) }) },
   // Library → System files on the Mac (decided 2026-12-02): the assistant's folder, a level at a time.
   "files.list": {
@@ -1170,6 +1173,7 @@ export const Methods = {
   "files.get": { params: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }), result: SystemFileContent },
   "files.set": {
     params: Type.Object({
+      revision: Type.Optional(Type.String({ maxLength: 64 })),
       path: Type.String({ minLength: 1, maxLength: 1024 }),
       text: Type.String({ maxLength: 1_000_000 }),
       modifiedAt: Type.Optional(Type.Integer({ description: "From files.get: a change made since then refuses the save" })),

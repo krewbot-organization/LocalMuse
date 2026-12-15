@@ -44,6 +44,10 @@ const missing = (err: unknown) => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.
 
 /** The text of a regular file under `root`, or undefined when there's none or it's a link (logged). */
 export function readInside(root: string, rel: string): string | undefined {
+  return bytesInside(root, rel)?.toString("utf8");
+}
+
+export function bytesInside(root: string, rel: string): Buffer | undefined {
   let fd: number;
   try {
     fd = openNoLinks(root, rel, constants.O_RDONLY);
@@ -56,7 +60,7 @@ export function readInside(root: string, rel: string): string | undefined {
       log.warn("refused a file that isn't a regular file", { root, path: rel });
       return undefined;
     }
-    return readFileSync(fd, "utf8");
+    return readFileSync(fd);
   } finally {
     closeSync(fd);
   }

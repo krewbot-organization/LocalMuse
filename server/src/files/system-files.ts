@@ -4,9 +4,10 @@
 // can be deleted; a memory page only through the assistant (memory_forget). Hidden files (.git) and symlinks
 // are left out. A memory page is saved through its MemoryPage, so the save is a commit the passes treat as the
 // user's (design §7); INDEX.md is rebuilt by code on every commit, so it's read-only.
-import { lstatSync, realpathSync } from "node:fs";
-import { lstat, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { lstatSync, realpathSync, readFileSync, writeFileSync, utimesSync } from "node:fs";
+import { lstat, readdir, realpath, unlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
+import { revision } from "../core/revision.ts";
 import { RpcError } from "../core/errors.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { MemoryPage } from "../memory/page.ts";
@@ -48,28 +49,42 @@ export class SystemFiles {
   }
 
   async get(path: string): Promise<SystemFileContent> {
-    const file = await this.resolve(path);
-    const s = await lstat(file);
+    return this.content(path, await this.resolve(path));
+  }
+
+  private content(path: string, file: string): SystemFileContent {
+    const s = lstatSync(file);
     if (!s.isFile()) throw new RpcError(-32602, `${path} isn't a file`);
     const base = { path, size: s.size, modifiedAt: Math.round(s.mtimeMs) };
-    const text = s.size <= MAX_TEXT ? asText(await readFile(file)) : undefined;
-    return text === undefined ? { ...base, editable: false } : { ...base, text, editable: path !== `${MEMORY}/${INDEX}` };
+    const text = s.size <= MAX_TEXT ? asText(readFileSync(file)) : undefined;
+    return text === undefined
+      ? { ...base, editable: false }
+      : { ...base, text, revision: revision(file, text), editable: path !== `${MEMORY}/${INDEX}` };
   }
 
   /** Saves a text file. `modifiedAt` (from files.get) refuses a save over a change made since it was opened. */
-  async set(path: string, text: string, modifiedAt?: number): Promise<SystemFileContent> {
-    const now = await this.get(path);
-    if (!now.editable) throw new RpcError(-32602, `${path} can't be edited here`);
-    if (modifiedAt !== undefined && modifiedAt !== now.modifiedAt)
-      throw new RpcError(-32602, `${path} changed since you opened it: open it again to see the change`);
+  async set(path: string, text: string, modifiedAt?: number, expected?: string): Promise<SystemFileContent> {
+    const file = await this.resolve(path);
+    // Compare and write without yielding. Memory runs the same check under its wiki lock.
+    const check = () => {
+      const now = this.content(path, file);
+      if (!now.editable) throw new RpcError(-32602, `${path} can't be edited here`);
+      if ((expected !== undefined && expected !== now.revision) || (modifiedAt !== undefined && modifiedAt !== now.modifiedAt))
+        throw new RpcError(-32602, `${path} changed since you opened it: open it again to see the change`);
+      return now.modifiedAt;
+    };
     const page = this.page(path);
     if (page) {
       if (text.length > MAX_PAGE) throw new RpcError(-32602, `A memory page holds at most ${MAX_PAGE} characters`);
-      await page.set(text);
+      await page.set(text, check);
     } else {
-      await writeFile(await this.resolve(path), text);
+      const previous = check();
+      writeFileSync(file, text);
+      // Older clients send millisecond timestamps. Two saves can land in the same tick.
+      const current = lstatSync(file);
+      if (Math.round(current.mtimeMs) <= previous) utimesSync(file, current.atime, new Date(previous + 1));
     }
-    return this.get(path);
+    return this.content(path, file);
   }
 
   /** A file to download (`GET /files/<path>`, a relay file channel's `file` op): any size, streamed by the route. */

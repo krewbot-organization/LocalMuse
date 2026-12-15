@@ -83,6 +83,32 @@ describe("memory wiki", () => {
     expect((await gitLog(memory))[0]).toBe("Edit SOUL.md");
   });
 
+  test("an old Memory card cannot undo a later assistant change", async () => {
+    const file = join(t.dirs.userDir, "memory", "MEMORY.md");
+    const page = "memory";
+    await Bun.write(file, "# MEMORY.md\n- First\n");
+    await t.app.services.wiki.commitIfChanged('Reply in "Main"');
+    const old = await t.host.call("memory.get", { page });
+    const text = "# MEMORY.md\n- Second\n";
+    await Bun.write(file, text);
+    await t.app.services.wiki.commitIfChanged('Reply in "Main"');
+    const result = await t.host.call("memory.undo", { page, revision: old.lastAgentChange?.revision });
+    expect(result.text).toBe(text);
+    expect(result.lastAgentChange?.revision).not.toBe(old.lastAgentChange?.revision);
+  });
+
+  test("a manual edit survives overlapping Undo in either order", async () => {
+    for (const editFirst of [true, false]) {
+      await Bun.write(join(t.dirs.userDir, "memory", "MEMORY.md"), "# MEMORY.md\n- Rome\n");
+      await t.app.services.wiki.commitIfChanged('Reply in "Main"');
+      const text = "# MEMORY.md\n- Turin\n";
+      const save = () => t.host.call("memory.set", { page: "memory", text });
+      const undo = () => t.host.call("memory.undo", { page: "memory" });
+      await Promise.all(editFirst ? [save(), undo()] : [undo(), save()]);
+      expect((await t.host.call("memory.get", { page: "memory" })).text).toBe(text);
+    }
+  });
+
   test("when the assistant changes SOUL.md, the chat says so with a button that opens it, and its Undo puts it back (2026-11-30)", async () => {
     const memory = join(t.dirs.userDir, "memory");
     const soul = join(memory, "SOUL.md");

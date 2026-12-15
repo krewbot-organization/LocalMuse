@@ -734,15 +734,19 @@ public extension Connection {
         try await call("memory.set", ["page": page.rawValue, "text": text])
     }
     /// Reverts the assistant's latest edit of the page.
-    func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.undo", ["page": page.rawValue]) }
+    func undoMemoryPage(_ page: MemoryPageName, revision: String?) async throws -> MemoryPageInfo {
+        var params = ["page": page.rawValue]
+        params["revision"] = revision
+        return try await call("memory.undo", params)
+    }
     /// The people and topics pages, best first (an older server has none: the call fails).
     func memoryPages() async throws -> [MemoryPageEntry] { try await call("memory.list", as: MemoryPageList.self).pages }
 
     /// Library → System files: a folder of the assistant's folder ("" for the folder itself).
     func systemFiles(in path: String) async throws -> [SystemFile] { try await call("files.list", ["path": path], as: SystemFileList.self).files }
     func systemFile(_ path: String) async throws -> SystemFileContent { try await call("files.get", ["path": path]) }
-    func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
-        try await call("files.set", SaveSystemFileParams(path: path, text: text, modifiedAt: modifiedAt))
+    func saveSystemFile(_ path: String, text: String, modifiedAt: Int64, revision: String? = nil) async throws -> SystemFileContent {
+        try await call("files.set", SaveSystemFileParams(revision: revision, path: path, text: text, modifiedAt: modifiedAt))
     }
 
     func tailscaleStatus() async throws -> TailscaleState { try await call("tailscale.status") }
@@ -1144,6 +1148,7 @@ public struct CloudMoveStep: Decodable, Sendable {
 }
 
 private struct SaveSystemFileParams: Encodable {
+    var revision: String?
     var path: String
     var text: String
     var modifiedAt: Int64

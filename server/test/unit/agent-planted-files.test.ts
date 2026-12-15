@@ -138,6 +138,13 @@ test("an attachment's copy into the workspace never goes through a link the agen
   expect(existsSync(target)).toBe(false);
   expect(store.copyToWorkspace(a)).toBe(path); // the same file again: the copy already there
 
+  const b = await store.save(new Blob(["second bytes"]), "report.pdf", "application/pdf");
+  expect(b.size).toBe(a.size);
+  const other = store.copyToWorkspace(b);
+  expect(readFileSync(other, "utf8")).toBe("second bytes");
+  expect(store.copyToWorkspace(b)).toBe(other);
+  expect(readFileSync(path, "utf8")).toBe("report bytes");
+
   // The folder itself a link: replaced by a real one, nothing written where it pointed.
   rmSync(join(workspace, "attachments"), { recursive: true });
   mkdirSync(join(root, "outside"));

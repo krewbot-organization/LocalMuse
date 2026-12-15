@@ -1,3 +1,4 @@
+import { revision } from "../core/revision.ts";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import { RpcError } from "../core/errors.ts";
@@ -138,13 +139,34 @@ export class Skills {
     return name;
   }
 
-  /** Undo on a "Created skill" card: removes that skill (if it's still there) and marks the card undone. */
+  /** Bind Undo to this installation, including scripts edited independently of SKILL.md.
+   * Walk metadata only, without following links. Missing evidence disables destructive Undo. */
+  private revision(name: string): string | undefined {
+    try {
+      return revision(join(this.dir, name));
+    } catch {
+      return undefined;
+    }
+  }
+
+  watchCreated(): () => CardPart[] {
+    const before = new Set(this.list().map((s) => s.name));
+    return () =>
+      this.list()
+        .filter((s) => !before.has(s.name))
+        .map(({ name }) => ({ type: "card", card: "skill_created", skill: name, skillRevision: this.revision(name) }));
+  }
+
+  /** A stale card cannot delete a replacement, even if its contents are identical. */
   undoCreated(chats: ChatStore, messageId: string): Message {
     const message = chats.getMessage(messageId);
     const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "skill_created");
     if (message.author !== "system" || !card?.skill) throw RpcError.conflict("That message isn't a new-skill card");
     if (!card.undone) {
-      if (NAME.test(card.skill)) rmSync(join(this.dir, card.skill), { recursive: true, force: true });
+      if (!NAME.test(card.skill) || !card.skillRevision || this.revision(card.skill) !== card.skillRevision)
+        throw RpcError.conflict("This skill changed or can no longer be verified. Review it in Settings before removing it.");
+      rmSync(join(this.dir, card.skill), { recursive: true, force: true });
+      delete card.skillRevision;
       card.undone = true;
       chats.updateMessage(message);
       this.sync();

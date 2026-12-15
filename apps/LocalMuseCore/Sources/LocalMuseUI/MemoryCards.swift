@@ -140,7 +140,7 @@ struct MemoryPageSheet: View {
                     Text("Your assistant: \(change.summary) · \(change.at.date, style: .relative) ago")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer()
-                    Button("Undo") { run { try await session.undoMemoryPage(name) } }
+                    Button("Undo") { run { try await session.undoMemoryPage(name, revision: change.revision) } }
                         .buttonStyle(MuseQuietButtonStyle()).font(.caption)
                         .accessibilityIdentifier("memory.undo")
                 }

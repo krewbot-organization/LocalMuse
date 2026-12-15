@@ -129,7 +129,7 @@ export interface TurnEnvironment {
    */
   vault?: Pick<Vault, "rewrite" | "sendsTo" | "remember" | "problem">;
   /** The skill folders that exist now; skills a turn adds get a "Created skill" card with Undo (design §15). */
-  skillNames?(): string[];
+  watchSkills?(): () => Message["parts"];
   /** Notes the Spaces and workspace files now; the function it returns lists what changed since (the `made` card). */
   watchMade?(): () => MadeItem[];
   /** Called after each reply, e.g. to commit the memory wiki. */
@@ -1712,7 +1712,7 @@ export class TurnRunner {
     const guard = (g: GuardRequest) => this.guard(g, stream);
     const started = Date.now();
     let counted = false;
-    const skillsBefore = new Set(this.env.skillNames?.() ?? []);
+    const createdSkills = this.env.watchSkills?.();
     const madeSince = this.env.watchMade?.();
 
     try {
@@ -1804,9 +1804,7 @@ export class TurnRunner {
         input: cache.input,
       });
       outcome = this.limited(outcome);
-      for (const skill of this.env.skillNames?.() ?? []) {
-        if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
-      }
+      for (const card of createdSkills?.() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // What the reply made, each a card that opens it (as Muse does).
       const made = madeSince?.() ?? [];
       if (made.length) this.chats.addMessage(chatId, "system", [{ type: "card", card: "made", made }]);

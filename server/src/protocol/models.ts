@@ -313,6 +313,7 @@ export const CardPart = Type.Object({
     Type.Literal("made"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
+  skillRevision: Type.Optional(Type.String({ description: "skill_created: identifies the folder and its files when created" })),
   made: Type.Optional(
     Type.Array(
       Type.Object({
@@ -1068,6 +1069,7 @@ export const MemoryPageInfo = Type.Object({
       {
         at: Type.Integer(),
         summary: Type.String({ description: "One line describing the assistant's latest edit" }),
+        revision: Type.Optional(Type.String({ description: "The edit shown on this card" })),
       },
       { description: "The assistant's latest edit, until the user edits or undoes it: the card's Undo" },
     ),
@@ -1094,6 +1096,7 @@ export const SystemFile = Type.Object({
 export type SystemFile = Static<typeof SystemFile>;
 
 export const SystemFileContent = Type.Object({
+  revision: Type.Optional(Type.String({ description: "Opaque revision to return on save" })),
   path: Type.String(),
   size: Type.Integer(),
   modifiedAt: Type.Integer({ description: "Passed back to files.set, which refuses a save over a newer change" }),

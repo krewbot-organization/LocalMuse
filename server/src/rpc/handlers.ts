@@ -1132,14 +1132,14 @@ export function buildRouter(s: Services): RpcRouter {
   const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
   r.on("memory.get", ({ page: name }) => page(name).get());
   r.on("memory.set", ({ page: name, text }) => page(name).set(text));
-  r.on("memory.undo", ({ page: name }) => page(name).undo());
+  r.on("memory.undo", ({ page: name, revision }) => page(name).undo(revision));
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
   // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file
   // downloaded (GET /files/<path>) and deleted.
   const files = s.systemFiles;
   r.on("files.list", async ({ path }) => ({ files: await files.list(path) }));
   r.on("files.get", ({ path }) => files.get(path));
-  r.on("files.set", ({ path, text, modifiedAt }) => files.set(path, text, modifiedAt));
+  r.on("files.set", ({ path, text, modifiedAt, revision }) => files.set(path, text, modifiedAt, revision));
   r.on("files.delete", async ({ path }) => {
     await files.delete(path);
     return { ok: true };

@@ -1957,7 +1957,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             : []),
       ];
     },
-    skillNames: () => skills.list().map((s) => s.name),
+    watchSkills: () => skills.watchCreated(),
     watchMade: () => watchMade({ spaces: () => services.spaces.list(), files: () => services.library.list() }),
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),

@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { Db } from "../db/database.ts";
 import { logger } from "../core/log.ts";
-import { copyInside } from "../core/no-links.ts";
+import { bytesInside, copyInside } from "../core/no-links.ts";
 import { newId } from "../core/ids.ts";
 import { RpcError } from "../core/errors.ts";
 import type { Attachment } from "../protocol/models.ts";
@@ -86,12 +86,17 @@ export class AttachmentStore {
       rmSync(dir);
     }
     mkdirSync(dir, { recursive: true });
+    const bytes = readFileSync(this.filePath(a.id));
     const ext = extname(a.name);
     const stem = basename(a.name, ext);
     for (let i = 1; ; i++) {
       const name = i === 1 ? a.name : `${stem} (${i})${ext}`;
       const there = lstatSync(join(dir, name), { throwIfNoEntry: false });
-      if (there ? there.isFile() && there.size === a.size : copyInside(this.workspace, `attachments/${name}`, this.filePath(a.id)))
+      if (
+        there
+          ? there.isFile() && there.size === bytes.length && bytesInside(this.workspace, `attachments/${name}`)?.equals(bytes)
+          : copyInside(this.workspace, `attachments/${name}`, bytes)
+      )
         return join(dir, name);
     }
   }

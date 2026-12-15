@@ -321,7 +321,7 @@ struct SystemFileSheet: View {
         Task {
             defer { saving = false }
             do {
-                let fresh = try await session.saveSystemFile(file.path, text: text, modifiedAt: content.modifiedAt)
+                let fresh = try await session.saveSystemFile(file.path, text: text, modifiedAt: content.modifiedAt, revision: content.revision)
                 self.content = fresh
                 draft = fresh.text ?? text
             } catch { self.error = error.localizedDescription }

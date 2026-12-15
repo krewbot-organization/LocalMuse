@@ -53,3 +53,24 @@ Migration assumes authoritative knowledge of whether activation is still possibl
 alone cannot authorize switching back. These projections omit physical storage, network delivery,
 browser pixels, provider reasoning and platform APIs. There is no proof of composition or equivalence
 to TypeScript or Swift. Treat model-only findings as hypotheses until reproduced in the product.
+
+## Editing and replacement
+
+[edits.py](edits.py) models a single object with fresh versions, one conditional publish
+point and an immutable upload. The integer revision is a proof device. The implementation
+only needs equality and freshness. A successful write invalidates outstanding saves and
+Undo requests against its previous revision. A direct, unconditional memory edit wins over
+Undo in both serial orders. Equal upload lengths alone cannot establish equal bytes.
+
+| Assumption | Implementation check |
+| --- | --- |
+| A conditional publish checks the version at the write | system-files.test.ts races two saves, then tests a replacement with an unchanged timestamp. Swift IntegrationTests sends a stale revision with a current timestamp. |
+| Undo targets the observed change | memory-mcp.test.ts exercises both orderings and a superseding agent edit. skills.test.ts edits a nested file and reinstalls identical contents. |
+| A reused copy has the requested bytes | agent-planted-files.test.ts checks collision, original preservation and repeat copy. |
+
+Files use one server event loop and memory uses the wiki queue. The comparison cannot exclude an
+uncoordinated process writing between filesystem calls. A skill revision includes the metadata of
+the entire tree and assumes the filesystem distinguishes a changed or recreated entry. Old skill
+cards without evidence cannot remove an installation. Older clients without revision fields retain
+timestamp or latest-edit semantics. Direct memory edits are still unconditional. Copy checks apply
+when the path is returned, with no promise that a later workspace edit leaves those bytes unchanged.
