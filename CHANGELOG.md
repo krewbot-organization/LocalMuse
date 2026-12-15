@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.25](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.24...v1.2.25) (2026-12-15)
+
+
+### Features
+
+* keep chat available during browsing and show live progress on Mac and iPhone ([#192](https://github.com/krewbot-organization/LocalMuse/issues/192)) ([583b0b9](https://github.com/krewbot-organization/LocalMuse/commit/583b0b9a5b9c3fe3fd63703db83c761e5dc4ad49))
+
+
+### Bug Fixes
+
+* provider switching, manual Claude setup and first-run recovery ([#189](https://github.com/krewbot-organization/LocalMuse/issues/189)) ([ea5ec3b](https://github.com/krewbot-organization/LocalMuse/commit/ea5ec3bf42d0a20c187d505abe634012c2a5b45f))
+
 ## [1.2.24](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.23...v1.2.24) (2026-12-14)
 
 
