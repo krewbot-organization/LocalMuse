@@ -116,6 +116,10 @@ for (const reopen of [true, false])
             return { tools: [tool("keep_open", { browser: id, reason: "Check later" })] };
           },
           (req) => {
+            if (!read(req).includes("browser_open")) return { text: "Missing reminder" };
+            return { tools: [tool("list", {})] };
+          },
+          (req) => {
             const reminder = read(req);
             const lastUrl = /Browser page: (\S+)/.exec(results[1]!)?.[1];
             if (!lastUrl || !reminder.includes("browser_open")) return { text: "Missing reminder" };
@@ -133,7 +137,7 @@ for (const reopen of [true, false])
         await t.app.services.turns.idle(t.mainChatId);
         expect(atNotice).toEqual({ open: 0, starts: 0, requests: ["GET /start", "GET /next"] });
         expect(results[1]).toMatch(/^Internal browser update/);
-        expect(results.filter((x) => x.includes("closed this browser"))).toHaveLength(reopen ? 2 : 1);
+        expect(results.filter((x) => x.includes("closed this browser"))).toHaveLength(reopen ? 3 : 1);
         const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
         expect(JSON.stringify(messages)).not.toMatch(/migration|closed this browser|Internal browser update|faster machine/i);
         if (!reopen) {

@@ -647,6 +647,7 @@ export function browserTools(
       handler: (ctx) => {
         const list = browsers.list(ctx.chatId);
         return {
+          closedForMigration: !list.length && browsers.needsReopen?.(ctx.chatId, ctx.turnId),
           text: list.length
             ? list.map((b) => `${b.id}: ${b.title || "(untitled)"} ${b.url}${b.takenOver ? " (the user is using it)" : ""}`).join("\n")
             : "No browsers open in this chat.",

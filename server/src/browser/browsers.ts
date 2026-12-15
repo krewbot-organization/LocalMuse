@@ -405,9 +405,9 @@ export class Browsers {
     return true;
   }
 
-  needsReopen(chatId: string, turnId: string, id: string): boolean {
+  needsReopen(chatId: string, turnId: string, id?: string): boolean {
     const r = this.restart;
-    return !!r && r.chatId === chatId && r.turnId === turnId && r.id === id && !this.list(chatId).length;
+    return !!r && r.chatId === chatId && r.turnId === turnId && !!r.id && (!id || r.id === id) && !this.list(chatId).length;
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
