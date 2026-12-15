@@ -91,7 +91,11 @@ export function browserTools(
   /** Browsing is a worker's job (Muse's way, owner 2026-12-13); tests that drive the browser from a chat turn it off. */
   workersBrowse: () => boolean = () => true,
 ) {
-  const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
+  class ClosedForMigration extends Error {}
+  const page = (ctx: McpCallContext, id: string) => {
+    if (browsers.needsReopen?.(ctx.chatId, ctx.turnId, id)) throw new ClosedForMigration();
+    return browsers.forAgent(id, ctx.chatId);
+  };
   /** A card and a notification: the agent needs the user in this browser. */
   const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
     log.info("asked the user to look at a browser", { id, chatId: ctx.chatId });
@@ -205,6 +209,8 @@ export function browserTools(
     try {
       r = await fn();
     } catch (err) {
+      if (err instanceof ClosedForMigration)
+        return { text: "The old browser ID is no longer valid.", closedForMigration: true, isError: true };
       const hint = err instanceof StaleRef ? await err.tab.sameElementNow(err.ref).catch(() => undefined) : undefined;
       r = { text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""), isError: true };
     } finally {
@@ -669,6 +675,7 @@ export function browserTools(
       handler: (ctx, args) =>
         guarded(ctx, async () => {
           const id = current(ctx, args.browser);
+          if (browsers.needsReopen?.(ctx.chatId, ctx.turnId, id)) throw new ClosedForMigration();
           browsers.keepOpen(id, ctx.chatId, args.reason);
           return { text: `${id} stays open after this reply.` };
         }),

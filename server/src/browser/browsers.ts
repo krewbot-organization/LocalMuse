@@ -178,7 +178,7 @@ export class Browsers {
   /** The engine shutting down after the last page closed; a new launch waits for it. */
   private stopping?: Promise<void>;
   private counter = 0;
-  private restartTurn?: string;
+  private restart?: { turnId: string; chatId: string; id?: string };
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly now: () => number;
 
@@ -331,6 +331,7 @@ export class Browsers {
       paused: false,
     };
     this.open.set(id, b);
+    if (this.restart?.chatId === chatId) delete this.restart.id;
     page.on("close", () => this.forget(id));
     const refresh = () =>
       void page
@@ -360,7 +361,7 @@ export class Browsers {
       b.page === page &&
       this.open.get(id) === b &&
       b.chatId === chatId &&
-      this.restartTurn !== turnId &&
+      this.restart?.turnId !== turnId &&
       this.o.severeThrottle?.() &&
       this.engine !== "your-chrome" &&
       this.o.machine?.shouldSwitch?.() &&
@@ -398,10 +399,15 @@ export class Browsers {
       })
       .catch(() => false);
     if (!safe || page.url() !== url || !eligible()) return false;
-    this.restartTurn = turnId;
+    this.restart = { turnId, chatId, id };
     await this.close(id);
     await this.stopIfUnused();
     return true;
+  }
+
+  needsReopen(chatId: string, turnId: string, id: string): boolean {
+    const r = this.restart;
+    return !!r && r.chatId === chatId && r.turnId === turnId && r.id === id && !this.list(chatId).length;
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */

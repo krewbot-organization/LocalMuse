@@ -663,8 +663,7 @@ export class McpEndpoint {
       }
       const result = (r: ToolResult) => ({
         content: [
-          { type: "text" as const, text: r.text },
-          ...(r.closedForMigration ? [{ type: "text" as const, text: BROWSER_RESTART_NOTE }] : []),
+          { type: "text" as const, text: r.closedForMigration ? BROWSER_RESTART_NOTE + "\n" + r.text : r.text },
           ...(r.image ? [{ type: "image" as const, data: r.image.data, mimeType: r.image.mimeType }] : []),
         ],
         isError: r.isError ?? false,

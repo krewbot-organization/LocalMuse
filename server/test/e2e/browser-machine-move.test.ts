@@ -113,6 +113,12 @@ for (const reopen of [true, false])
             const lastUrl = /Browser page: (\S+)/.exec(result)?.[1];
             if (!lastUrl || !result.includes("browser_open")) return { text: "Missing instruction" };
             if (!reopen) return { text: "Stopped" };
+            return { tools: [tool("keep_open", { browser: id, reason: "Check later" })] };
+          },
+          (req) => {
+            const reminder = read(req);
+            const lastUrl = /Browser page: (\S+)/.exec(results[1]!)?.[1];
+            if (!lastUrl || !reminder.includes("browser_open")) return { text: "Missing reminder" };
             return { tools: [tool("open", { url: lastUrl })] };
           },
           (req) => {
@@ -126,8 +132,8 @@ for (const reopen of [true, false])
         const answer = await t.ask(t.mainChatId, "Open the test site and continue.");
         await t.app.services.turns.idle(t.mainChatId);
         expect(atNotice).toEqual({ open: 0, starts: 0, requests: ["GET /start", "GET /next"] });
-        expect(results[1]).toContain("closed this browser");
-        expect(results.filter((x) => x.includes("closed this browser"))).toHaveLength(1);
+        expect(results[1]).toMatch(/^Internal browser update/);
+        expect(results.filter((x) => x.includes("closed this browser"))).toHaveLength(reopen ? 2 : 1);
         const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
         expect(JSON.stringify(messages)).not.toMatch(/migration|closed this browser|Internal browser update|faster machine/i);
         if (!reopen) {
