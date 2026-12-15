@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.28](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.27...v1.2.28) (2026-12-15)
+
+
+### Bug Fixes
+
+* keep an open browser card reachable after a worker finishes ([#200](https://github.com/krewbot-organization/LocalMuse/issues/200)) ([8437cfd](https://github.com/krewbot-organization/LocalMuse/commit/8437cfd0abc6f2f5da3156f9b5ed23ff01b6c2fa))
+* unify worker lifecycles, approvals and browser permission handling ([#196](https://github.com/krewbot-organization/LocalMuse/issues/196)) ([4c8e51e](https://github.com/krewbot-organization/LocalMuse/commit/4c8e51e6be9365f0ce83d13ee412681fe74ac663))
+
 ## [1.2.27](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.26...v1.2.27) (2026-12-15)
 
 
