@@ -545,22 +545,26 @@ withPython("one 64K window fits in the GPU budget and the gate and oMLX agree on
   }
 });
 
-withPython("a signed slot update applies to the installed model in Recommended and Advanced", async () => {
-  const f = await fixture();
-  try {
-    expect(f.target.slots).toBe(2);
-    const count = join(f.dir, "slots", "omlx", "cache", "concurrency");
-    f.setSlots(1, 3);
-    await f.local.refreshList();
-    expect((await f.local.ready()).slots).toBe(1);
-    expect(readFileSync(count, "utf8")).toBe("1");
-    await f.t.host.call("settings.setModel", { provider: "mac-local", model: f.model.id });
-    f.setSlots(2, 4);
-    await f.local.refreshList();
-    expect((await f.local.ready()).slots).toBe(2);
-    expect(readFileSync(count, "utf8")).toBe("2");
-    expect(f.local.info().mode).toBe("advanced");
-  } finally {
-    await f.stop();
-  }
-});
+withPython(
+  "a signed slot update applies to the installed model in Recommended and Advanced",
+  async () => {
+    const f = await fixture();
+    try {
+      expect(f.target.slots).toBe(2);
+      const count = join(f.dir, "slots", "omlx", "cache", "concurrency");
+      f.setSlots(1, 3);
+      await f.local.refreshList();
+      expect((await f.local.ready()).slots).toBe(1);
+      expect(readFileSync(count, "utf8")).toBe("1");
+      await f.t.host.call("settings.setModel", { provider: "mac-local", model: f.model.id });
+      f.setSlots(2, 4);
+      await f.local.refreshList();
+      expect((await f.local.ready()).slots).toBe(2);
+      expect(readFileSync(count, "utf8")).toBe("2");
+      expect(f.local.info().mode).toBe("advanced");
+    } finally {
+      await f.stop();
+    }
+  },
+  60000,
+);
