@@ -1892,6 +1892,9 @@ Messages and container behaviour:
     `botCheck`, and each app says where to solve it (the Mac: the Chrome window or Open browser; the
     iPhone: Open browser, 2026-11-16). A block page
     ("Access denied") asks no one: the agent is told the site refuses the browser and tries another way.
+  - Hosted browsers have no access to the phone’s passkeys. They leave passkey support off and suppress
+    Chromium’s native security-key prompt, which blocks the page and cannot be clicked in the live view.
+    Sites that require a passkey still require it. Personal and self-hosted browsers keep their usual behavior.
   - **Typing goes straight to the page** (decisions of 2026-11-15): on the Mac, click the page and type
     (keys, arrows, ⌘V); on the iPhone, a tap on a field brings the keyboard up (`browser.input` answers
     `typing`), and the page keeps its size, lifted so the tapped spot stays above the keyboard.

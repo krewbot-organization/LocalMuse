@@ -85,6 +85,8 @@ export interface ChromeOptions {
   /** Path of the Chrome binary. */
   exe: string;
   viewport: { width: number; height: number };
+  /** The hosted virtual screen has no user-accessible authenticator. */
+  hosted?: boolean;
   /** Chrome's own sandbox (default on). */
   sandbox?: boolean;
   /** The DevTools port (default: one Chrome picks). The server picks it so the agent's sandbox can close it. */
@@ -183,7 +185,8 @@ export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, 
     `--window-size=${o.viewport.width},${o.viewport.height}`,
     // Remote debugging sets navigator.webdriver, the first thing bot checks read (PerimeterX and
     // DataDome showed their captchas for it, measured on a Mac with Chrome 158): on every platform.
-    "--disable-blink-features=AutomationControlled",
+    // Hosted pages should offer their non-passkey sign-in. Direct requests still need the guard in Tab.setUpFrame.
+    "--disable-blink-features=AutomationControlled" + (o.hosted ? ",WebAuth" : ""),
     // On Linux (a server's virtual screen, no GPU), without SwiftShader there's no WebGL at all, which
     // gives the browser away too. A Mac has a real GPU.
     ...(platform === "linux" ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
@@ -299,7 +302,7 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
           url: "about:blank",
           ...(app ? { newWindow: true, background: true, width: o.viewport.width, height: o.viewport.height + 90 } : {}),
         });
-        const tab = await Tab.attach(cdp, targetId, guard);
+        const tab = await Tab.attach(cdp, targetId, guard, { hosted: o.hosted });
         if (app) {
           // Resizing a native window can activate Chrome. Size the page instead, as in user-chrome.ts.
           await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});

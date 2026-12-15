@@ -626,7 +626,7 @@ export class RemoteEngine implements Engine {
   async newTab(guard: () => number[], _url?: string): Promise<Tab> {
     const { targetId } = await this.cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
     // Pages there can never reach the agent's own port either.
-    const tab = await Tab.attach(this.cdp, targetId, () => [...guard(), BROWSER_PORT]);
+    const tab = await Tab.attach(this.cdp, targetId, () => [...guard(), BROWSER_PORT], { hosted: true });
     await tab.fitWindow(this.m.o.viewport).catch((err) => log.debug("couldn't size the window", { error: String(err) }));
     return tab;
   }
