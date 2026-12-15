@@ -77,11 +77,14 @@ extension ClientUsage {
         // Never wake a sleeping assistant for reporting. Older servers leave the queue local.
         let authorize: @MainActor (String) async throws -> String = { [weak session] digest in
             guard let session, session.state == .connected, let connection = session.connection else {
-                throw URLError(.notConnectedToInternet)
+                throw AuthorizationError.noConnection
             }
             return try await connection.usagePass(digest: digest)
         }
-        if session.credentials.relay != nil { select(owner, authorize: authorize); return }
+        if session.credentials.relay != nil {
+            select(owner, authorize: session.state == .connected ? authorize : nil)
+            return
+        }
         select(nil)
         guard session.thisDeviceIsHost, session.isConnected else { return }
         let status = try? await session.relayStatus()

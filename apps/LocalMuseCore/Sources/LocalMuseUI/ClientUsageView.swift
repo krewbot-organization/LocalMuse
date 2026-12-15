@@ -38,7 +38,7 @@ private struct UsageLifecycle: ViewModifier {
                 #endif
             }
             .onChange(of: phase) { _, value in usage.focus(value == .active) }
-            .task(id: reporting ? session.map { "\(ObjectIdentifier($0))-\($0.isConnected)-\($0.credentials.relay != nil)" } : nil) {
+            .task(id: reporting ? session.map { "\(ObjectIdentifier($0))-\($0.state == .connected)-\($0.credentials.relay != nil)" } : nil) {
                 guard reporting else { return }
                 await usage.follow(session)
                 guard !Task.isCancelled else { return }

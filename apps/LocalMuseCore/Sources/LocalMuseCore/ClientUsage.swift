@@ -78,6 +78,7 @@ private final class NoUsageRedirects: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 public final class ClientUsage {
+    enum AuthorizationError: Error { case noConnection }
     // A seeded UI test must never change the real device's sharing preference or identity.
     nonisolated public static var preferences: UserDefaults {
         #if DEBUG
@@ -155,7 +156,11 @@ public final class ClientUsage {
     }
 
     func select(_ id: ObjectIdentifier?, authorize: (@MainActor (String) async throws -> String)? = nil) {
-        guard selected != id else { self.authorize = authorize; return }
+        guard selected != id else {
+            self.authorize = authorize
+            if authorize != nil { tick() }
+            return
+        }
         self.authorize = nil
         tick()
         self.authorize = authorize
@@ -283,6 +288,14 @@ public final class ClientUsage {
         network = session
         let profile = hardware()
         upload = Task {
+            defer {
+                session.finishTasksAndInvalidate()
+                if !Task.isCancelled, ledger?.key == snapshot.key {
+                    network = nil
+                    upload = nil
+                    save()
+                }
+            }
             var failed = false
             for day in snapshot.days.keys.sorted() {
                 guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
@@ -300,15 +313,14 @@ public final class ClientUsage {
                     if ledger?.key == snapshot.key, ledger?.days[day] == snapshot.days[day] {
                         ledger?.days[day]?.dirty = false
                     }
+                } catch AuthorizationError.noConnection {
+                    // Nothing reached the assistant. Keep the report due for its next live connection.
+                    return
                 } catch { failed = true; break }
             }
-            session.finishTasksAndInvalidate()
             guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
             ledger?.initialSnapshot = false
             ledger?.nextUpload = now + (failed ? 3600 : 21600)
-            save()
-            network = nil
-            upload = nil
         }
     }
 }

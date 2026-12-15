@@ -61,7 +61,8 @@ For a debug build, the XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplie
 data. Use only a test endpoint for the daily usage protocol.
 The queue retains today and six previous UTC dates. Only days with foreground activity qualify.
 The first upload is due after about 30 seconds or on leaving the foreground, whichever comes first.
-Changed totals follow roughly every six hours. Failures retry after an hour. A missing, older or
+Changed totals follow roughly every six hours. If the assistant is sleeping or reconnecting, due reports wait for a live connection without waking it.
+Failed requests retry after an hour. A missing, older or
 offline assistant can delay delivery. The app requests no background wake, so short visits can be
 missed. Reports use the first app version recorded that day. Recent totals are provisional.
 

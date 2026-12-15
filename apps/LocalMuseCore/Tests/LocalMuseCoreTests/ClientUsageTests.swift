@@ -115,4 +115,39 @@ final class ClientUsageTests: XCTestCase {
             XCTAssertEqual(after.days.values.first?.turns_sent, 0)
         }
     }
+    @MainActor
+    func testUnavailableAssistantDoesNotDeferDueReportForAnHour() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var time = 86400.0
+        let usage = ClientUsage(defaults: defaults, clock: { time })
+        usage.configure(endpoint: URL(string: "https://example.invalid"), version: "1",
+                        hardware: { [:] }, digest: { _ in "synthetic" })
+        let owner = ObjectIdentifier(usage)
+        var calls = 0
+        func nextUpload() throws -> Double {
+            try JSONDecoder().decode(UsageLedger.self, from: XCTUnwrap(defaults.data(forKey: "clientUsageLocalV1"))).nextUpload
+        }
+        usage.select(owner) { _ in
+            calls += 1
+            throw ClientUsage.AuthorizationError.noConnection
+        }
+        usage.focus(true)
+        time += 31
+        usage.tick()
+        for _ in 0..<50 where calls == 0 { await Task.yield() }
+        XCTAssertEqual(calls, 1)
+        XCTAssertLessThanOrEqual(try nextUpload(), time)
+        usage.select(owner) { _ in
+            calls += 1
+            throw URLError(.badServerResponse)
+        }
+        for _ in 0..<50 where calls < 2 { await Task.yield() }
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(try nextUpload(), time + 3600)
+        usage.setEnabled(false)
+        usage.tick()
+        XCTAssertNil(defaults.data(forKey: "clientUsageLocalV1"))
+    }
 }
