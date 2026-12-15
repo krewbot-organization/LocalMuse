@@ -606,6 +606,8 @@ export const MIGRATIONS: string[] = [
   // Keep the accepted idea instructions and reports waiting in the batching window through a restart.
   `
   ALTER TABLE messages ADD COLUMN idea_brief TEXT;
+  ALTER TABLE schedules ADD COLUMN last_slot_at INTEGER;
+  UPDATE schedules SET last_slot_at = last_run_at WHERE kind = 'task';
   CREATE TABLE scheduled_reports (
     worker_id TEXT PRIMARY KEY,
     chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

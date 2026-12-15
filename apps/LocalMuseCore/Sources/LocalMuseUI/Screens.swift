@@ -17,7 +17,7 @@ struct ApprovalCard: View {
 
     var body: some View {
         MuseChatCard(title: approval.status == .pending ? (FriendCard.title(tool: approval.tool) ?? (approval.draft != nil ? "Send this answer?" : "Okay to go ahead?")) : "Request \(approval.status.rawValue)",
-                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending && !Self.offersTryAgain(approval),
+                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending && !Self.offersTryAgain(approval, workers: session.workers),
                      receipt: "\(Self.verdict(approval.status))\(approval.expiredReason.map { " (\($0))" } ?? ""): \(approval.action)",
                      receiptSymbol: approval.status == .approved || approval.status == .used ? "checkmark.circle.fill" : "xmark.circle") {
             Text(approval.action)
@@ -80,7 +80,7 @@ struct ApprovalCard: View {
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if Self.offersTryAgain(approval) {
+            if Self.offersTryAgain(approval, workers: session.workers) {
                 // Its page closed before the user decided: the agent can redo that step and ask again.
                 Text("Its page closed before you decided. Try again asks the assistant to open the page again and ask you anew.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -97,7 +97,11 @@ struct ApprovalCard: View {
     }
 
     /// An expired card whose page closed: Try again, once (the server says).
-    static func offersTryAgain(_ a: Approval) -> Bool { a.status == .expired && a.offersRetry == true }
+    static func offersTryAgain(_ a: Approval, workers: [Worker] = []) -> Bool {
+        guard a.status == .expired, a.offersRetry == true else { return false }
+        guard let owner = workers.first(where: { $0.id == a.chatId }) else { return true }
+        return owner.unended || owner.scheduleId != nil
+    }
 
     private func retry() {
         session.requests.run(.approval(approval.id), error: $error) { try await session.retryApproval(approval.id) }

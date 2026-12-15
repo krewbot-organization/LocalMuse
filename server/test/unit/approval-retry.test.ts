@@ -6,27 +6,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Approvals, GRANT_LAPSED, GRANT_TTL_MS, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
 import { EventHub } from "../../src/core/events.ts";
-import { openDatabase } from "../../src/db/database.ts";
+import { Database } from "bun:sqlite";
+import { MIGRATIONS, openDatabase } from "../../src/db/database.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "approval-retry-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+// Build the actual historical schema. Appending a migration must not change this fixture.
+function beforeColumn(path: string, column: string) {
+  const version = MIGRATIONS.findIndex((sql) => sql.includes(`ALTER TABLE approvals ADD COLUMN ${column} `));
+  if (version < 1) throw new Error(`Missing approvals migration for ${column}`);
+  const db = new Database(path, { create: true, strict: true });
+  for (const sql of MIGRATIONS.slice(0, version)) db.run(sql);
+  db.run(`PRAGMA user_version = ${version}`);
+  return db;
+}
+
 test("an upgrade doesn't offer Try again on the page-closed cards from before it", () => {
   const path = join(dir, "upgrade.db");
-  let db = openDatabase(path);
-  // The database as the version before Try again left it: no retried_at yet (nor the vault's saved_by, the ideas table,
-  // the messages' sender, approvals' grant_from or asker, nor schedules' owed_tries, all added after it), and cards
-  // expired with their page.
-  const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
-  db.run("ALTER TABLE approvals DROP COLUMN retried_at");
-  db.run("ALTER TABLE vault_entries DROP COLUMN saved_by");
-  db.run("DROP TABLE ideas");
-  db.run("ALTER TABLE messages DROP COLUMN idea_id");
-  db.run("ALTER TABLE messages DROP COLUMN sender");
-  db.run("ALTER TABLE approvals DROP COLUMN grant_from");
-  db.run("ALTER TABLE approvals DROP COLUMN asker");
-  db.run("ALTER TABLE schedules DROP COLUMN owed_tries");
-  db.run(`PRAGMA user_version = ${version - 7}`);
+  let db = beforeColumn(path, "retried_at");
   const add = (reason: string | null, decidedAt: number | null) =>
     (
       db
@@ -55,12 +53,7 @@ test("an upgrade doesn't offer Try again on the page-closed cards from before it
 
 test("an upgrade doesn't tell the agent that approvals it had long left unused lapsed; a recent one still works", () => {
   const path = join(dir, "lapsed.db");
-  let db = openDatabase(path);
-  const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
-  db.run("ALTER TABLE approvals DROP COLUMN grant_from");
-  db.run("ALTER TABLE approvals DROP COLUMN asker");
-  db.run("ALTER TABLE schedules DROP COLUMN owed_tries");
-  db.run(`PRAGMA user_version = ${version - 3}`);
+  let db = beforeColumn(path, "grant_from");
   db.run("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('c', 'side', 'x', 1, 1)");
   const add = (tool: string, decidedAt: number) =>
     (

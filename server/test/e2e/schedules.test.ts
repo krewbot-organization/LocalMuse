@@ -494,3 +494,29 @@ test("restarting during the report window delivers the result without repeating 
     rmSync(home, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("pausing or editing queued tasks leaves their run history untouched", async () => {
+  const schedules = t.app.services.schedules;
+  const create = (title: string) =>
+    schedules.create({
+      title,
+      chatId: t.mainChatId,
+      kind: "task",
+      prompt: "Summarize",
+      timeZone: NY,
+      when: { cron: "0 * * * *" },
+    });
+  create("First");
+  const paused = create("Second");
+  const edited = create("Third");
+  t.fake.enqueueWorker({ text: "Summary." });
+  t.fake.enqueue({ text: "Finished." });
+  now += 3600_000;
+  const firing = schedules.tick();
+  expect(schedules.update(paused.id, { paused: true }).lastRunAt).toBeUndefined();
+  expect(schedules.update(edited.id, { prompt: "New summary" }).lastRunAt).toBeUndefined();
+  expect(() => schedules.update(edited.id, { prompt: "  " })).toThrow("needs a prompt");
+  expect(schedules.get(edited.id).prompt).toBe("New summary");
+  await firing;
+  expect(t.fake.workerRequests).toHaveLength(1);
+}, 30_000);

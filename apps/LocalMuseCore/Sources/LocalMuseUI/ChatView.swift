@@ -177,7 +177,7 @@ struct ChatView: View {
     /// The chat comes from the approval, so a card outlives its worker's row; the title from the row.
     private var workerApprovals: [(Approval, String?)] {
         let mine = session.workers.filter { $0.chatId == chat.id }
-        return session.approvals.filter { $0.status == .pending || ApprovalCard.offersTryAgain($0) }.compactMap { a in
+        return session.approvals.filter { $0.status == .pending || ApprovalCard.offersTryAgain($0, workers: mine) }.compactMap { a in
             mine.contains { $0.id == a.chatId } || a.parentChatId == chat.id ? (a, session.workerName(a)) : nil
         }
     }

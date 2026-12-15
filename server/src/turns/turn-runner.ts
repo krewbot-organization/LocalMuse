@@ -871,9 +871,8 @@ export class TurnRunner {
     const parent = a.parentChatId;
     const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
-      const id = `approval-${a.id}`;
-      this.checkWorkerAnswer(a.chatId, id, asker);
-      this.replyToWorker(a.chatId, text);
+      this.checkWorkerAnswer(a.chatId, undefined, asker);
+      this.replyToWorker(a.chatId, text, `approval-${a.id}`);
       return;
     }
     this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker: this.approvals.askerOf(a.id) });
@@ -897,13 +896,9 @@ export class TurnRunner {
     const w = this.chats.worker(id);
     const text = note + " Take a fresh snapshot before continuing.";
     const q = w.question;
-    if (q) {
-      if (
-        q.id === `page-${page}` ||
-        (q.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page))
-      )
-        this.replyToWorker(id, text);
-    } else if (w.state === "running") this.correctLive(id, text);
+    if (!q && w.state === "running") return this.correctLive(id, text);
+    const card = q?.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page);
+    this.replyToWorker(id, text, card ? q.id : `page-${page}`);
   }
 
   /** A removed guest's account (hosted): nothing runs as them any more. */
@@ -1341,11 +1336,12 @@ export class TurnRunner {
     if (this.expireWorker(id)) throw RpcError.conflict("This question expired");
   }
 
-  /** Answers during a run join its next turn. Only a paused worker needs waking. */
-  private replyToWorker(id: string, text: string) {
+  /** Keep every answer. A different page's return cannot answer the question currently on screen. */
+  private replyToWorker(id: string, text: string, questionId?: string) {
     if (!this.deadlines.has(id) || this.expireWorker(id)) return;
     this.continuations.set(id, [...(this.continuations.get(id) ?? []), text]);
-    if (this.chats.worker(id).question) {
+    const waiting = this.chats.worker(id).question;
+    if (waiting && (!questionId || questionId === waiting.id)) {
       this.chats.queueContinuation(id);
       this.fillSlots();
     }
@@ -1494,7 +1490,7 @@ export class TurnRunner {
       .then(async () => {
         this.tells.delete(key);
         if (this.shuttingDown || !this.chats.exists(chatId)) return;
-        const batch = this.chats.takeReports(chatId, asker, !!asker && !(this.env.guests?.() ?? []).includes(asker));
+        const batch = this.chats.takeReports(chatId, asker, this.gone(asker));
         if (!batch) return;
         if (batch.untrusted) this.approvals.readUntrusted(chatId);
         const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));

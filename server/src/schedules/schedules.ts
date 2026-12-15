@@ -41,6 +41,10 @@ function closestGap(a: number[], b: number[]): number | undefined {
   return best;
 }
 
+function validatePrompt(kind: Schedule["kind"], prompt?: string | null) {
+  if (kind === "task" && !prompt?.trim()) throw new RpcError(ErrorCodes.InvalidParams, "A scheduled task needs a prompt");
+}
+
 interface Row {
   id: string;
   kind: Schedule["kind"];
@@ -195,7 +199,7 @@ export class Schedules {
     const error = validateWhen(s.when, s.timeZone);
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
     this.checkInterval(s.when, s.timeZone);
-    if (s.kind === "task" && !s.prompt?.trim()) throw new RpcError(ErrorCodes.InvalidParams, "A scheduled task needs a prompt");
+    validatePrompt(s.kind, s.prompt);
     const next = nextRun(s.when, s.timeZone, this.now());
     if (next === undefined) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
     const id = newId();
@@ -233,6 +237,7 @@ export class Schedules {
     if (change.when || change.timeZone || (current.paused && !paused)) next = nextRun(when, timeZone, this.now()) ?? null;
     if (next === null && !paused) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
     const prompt = current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null;
+    validatePrompt(current.kind, prompt);
     // New instructions or timing: its next run is a first run again (never quiet, #21).
     const rerun = current.kind === "task" && (prompt !== (current.prompt ?? null) || !!change.when || !!change.timeZone);
     // Pause cancels queued work. A worker already executing can finish and report what it did.
@@ -319,7 +324,7 @@ export class Schedules {
     // has passed, then runs (delayed, not skipped, decided 2026-11-13): it covers schedules made before the
     // limit, carried over from self-hosting, or two tasks close together. Nothing is lost, only shifted.
     const min = this.minIntervalMs();
-    let lastRun = (this.db.query("SELECT MAX(last_run_at) AS t FROM schedules WHERE kind = 'task'").get() as { t: number | null }).t;
+    let lastRun = (this.db.query("SELECT MAX(last_slot_at) AS t FROM schedules WHERE kind = 'task'").get() as { t: number | null }).t;
     for (const row of due) {
       const s = this.toSchedule(row);
       const recurring = !("at" in s.when);
@@ -341,9 +346,9 @@ export class Schedules {
         this.db
           // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count.
           .query(
-            "UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END WHERE id = ?",
+            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END WHERE id = ?",
           )
-          .run(next ?? null, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
+          .run(next ?? null, now, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
       if (task) runs.push(this.runTask(s));
@@ -374,7 +379,8 @@ export class Schedules {
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
         run.started = true;
-        const startedAt = this.now();
+        this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
+        this.publish(s.id);
         const resumed = opts.resumed
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
@@ -386,9 +392,10 @@ export class Schedules {
           this.row(s.id).first_run === 1,
         );
         if (!current()) return;
+        if (this.stopped) return;
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
-          this.db.query("UPDATE schedules SET first_run = 0, last_result = ?, last_run_at = ? WHERE id = ?").run(result, startedAt, s.id);
+          this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
           const told = accept?.();
           this.publish(s.id);
           this.finishRun(s.id);
@@ -435,8 +442,6 @@ export class Schedules {
   private toSchedule(r: Row): Schedule {
     const when = JSON.parse(r.spec) as ScheduleWhen;
     const paused = r.paused === 1;
-    // The timer reserves a slot for rate limiting before a worker actually starts.
-    const queued = r.owed_at !== null && !this.running.get(r.id)?.started;
     return {
       id: r.id,
       kind: r.kind,
@@ -447,8 +452,8 @@ export class Schedules {
       when,
       paused,
       ...(r.next_run_at !== null ? { nextRunAt: r.next_run_at } : {}),
-      ...(!queued && r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
-      ...(!queued && r.last_result !== null ? { lastResult: r.last_result } : {}),
+      ...(r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
+      ...(r.last_result !== null ? { lastResult: r.last_result } : {}),
       upcoming:
         r.kind === "reminder" && !paused && r.next_run_at !== null
           ? [r.next_run_at, ...upcoming(when, r.time_zone, r.next_run_at, UPCOMING - 1)]

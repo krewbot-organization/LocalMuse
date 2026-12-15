@@ -98,10 +98,15 @@ export class Approvals {
   private toApproval(r: Row): Approval {
     const a = toApproval(r);
     if (a.offersRetry && (r.decided_at ?? 0) < this.now() - RETRY_WINDOW_MS) delete a.offersRetry;
-    const parent = (
-      this.db.query("SELECT parent_chat_id FROM chats WHERE id = ?").get(r.chat_id) as { parent_chat_id: string | null } | null
-    )?.parent_chat_id;
-    if (parent) a.parentChatId = parent;
+    const chat = this.db.query("SELECT parent_chat_id, schedule_id, ended_at FROM chats WHERE id = ?").get(r.chat_id) as {
+      parent_chat_id: string | null;
+      schedule_id: string | null;
+      ended_at: number | null;
+    } | null;
+    if (chat?.parent_chat_id) {
+      a.parentChatId = chat.parent_chat_id;
+      if (!chat.schedule_id && chat.ended_at !== null) delete a.offersRetry;
+    }
     return a;
   }
 
