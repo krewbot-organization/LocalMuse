@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.30](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.29...v1.2.30) (2026-12-15)
+
+
+### Bug Fixes
+
+* retry the first private usage upload and show delivery status on this device ([#203](https://github.com/krewbot-organization/LocalMuse/issues/203)) ([cdecfe0](https://github.com/krewbot-organization/LocalMuse/commit/cdecfe0f46f54c4e25fe1afaa98c2cc4421f47d8))
+
 ## [1.2.29](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.28...v1.2.29) (2026-12-15)
 
 
