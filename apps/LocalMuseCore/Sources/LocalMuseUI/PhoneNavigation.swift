@@ -76,6 +76,8 @@ struct PhoneFaceTitle: View {
     let name: String
     var mood: MuseAvatar.Mood = .idle
     var waiting = 0
+    /// What it's doing (ChatView.status), under its name.
+    var status: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -88,16 +90,19 @@ struct PhoneFaceTitle: View {
                     .overlay(alignment: .topTrailing) {
                         if waiting > 0 { CountBadge(count: waiting).scaleEffect(0.75).offset(x: 8, y: -4) }
                     }
-                Text(name)
-                    .font(.system(size: 11, weight: .semibold))
+                VStack(spacing: 0) {
+                    Text(name).font(.system(size: 11, weight: .semibold))
+                    if let status { ChatStatusText(status: status).frame(maxWidth: 200) }
+                }
                     .lineLimit(1)
+                    .animation(.easeInOut(duration: 0.2), value: status)
                     .padding(.horizontal, 8).padding(.vertical, 2)
                     .background(Capsule().fill(MuseTheme.surface))
                     .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(waiting > 0 ? "\(name), \(waiting) waiting" : name)
+        .accessibilityLabel([name, status, waiting > 0 ? "\(waiting) waiting" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Opens its schedules, approvals and identity")
         .accessibilityIdentifier("chat.header")
     }

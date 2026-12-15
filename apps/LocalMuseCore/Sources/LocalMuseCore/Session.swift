@@ -62,6 +62,9 @@ public final class Session {
     public private(set) var accounts: [Account] = []
     /// Live browsers (design §14), kept current by events.
     public private(set) var browsers: [BrowserInfo] = []
+    /// Each chat's last browser to close, with its last picture: a worker's shows as "Completed" under the reply that
+    /// started it, as Muse's does (2026-12-13). In memory only.
+    public private(set) var finishedBrowsers: [String: FinishedBrowser] = [:]
     /// Spaces (design §16), pinned first.
     public private(set) var spaces: [Space] = []
     /// Friends (docs/localmuse/friends.md), by name; removed ones aren't kept.
@@ -1647,6 +1650,11 @@ public final class Session {
         case .browserUpserted(let b):
             upsertBrowser(b)
         case .browserClosed(let id):
+            if let b = browsers.first(where: { $0.id == id }) {
+                let slot = frameSlots[id]
+                finishedBrowsers[b.chatId] = FinishedBrowser(info: b, frame: slot?.picture ?? slot?.preview ?? slot?.frame,
+                                                             closedAt: Int64(Date().timeIntervalSince1970 * 1000))
+            }
             browsers.removeAll { $0.id == id }
             frameSlots[id]?.clear()
             pausedBrowsers.remove(id)
@@ -3000,6 +3008,13 @@ struct SessionCache {
 }
 
 /// The latest picture of a browser being watched: a JPEG frame, or a decoded video frame (`image`).
+/// A browser that closed: what it was on, and its last picture (nil when none came).
+public struct FinishedBrowser: Sendable, Equatable {
+    public let info: BrowserInfo
+    public let frame: BrowserFrame?
+    public let closedAt: Int64
+}
+
 public struct BrowserFrame: @unchecked Sendable, Equatable {
     public let jpeg: Data
     public let image: CGImage?

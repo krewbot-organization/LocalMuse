@@ -304,6 +304,8 @@ export interface AppOptions {
   metrics?: { fetch?: typeof fetch; intervalMs?: number };
   /** Tests: how long a chat's engine stays open, in ms (settings.json has minutes). */
   keepOpenMs?: number;
+  /** Tests: whether a chat's own reply may browse (false: as before workers browsed, Muse's way, 2026-12-13). */
+  chatsBrowse?: boolean;
   /** How long a chat stays quiet before the memory pass reads it (tests; default 10 minutes). */
   memoryQuietMs?: number;
   /** Tests: how long scheduled results wait to go to the chat's agent together (default a minute). */
@@ -2308,6 +2310,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         harnessGate,
         macAround,
         coreOnly,
+        () => !opts.chatsBrowse && !coreOnly(),
       ),
     ),
     ...forModel(macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName)),

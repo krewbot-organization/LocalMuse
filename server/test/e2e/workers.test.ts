@@ -59,6 +59,8 @@ describe("workers", () => {
     expect(textOf(reply)).toContain("started a worker");
     expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({ name: "Start a worker", summary: "Compare flights" });
 
+    // Delegation itself never needs a decision. Actions taken during the work still do.
+    expect((await t.host.call("approvals.list", { status: "pending" })).approvals).toHaveLength(0);
     // A worker chat: not among the chats, in the Workers list, running, with its brief first.
     const { workers } = await t.host.call("workers.list", {});
     const worker = workers.find((w) => w.chatId === chat.id)!;

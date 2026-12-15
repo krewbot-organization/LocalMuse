@@ -68,6 +68,8 @@ public struct Worker: Codable, Identifiable, Hashable, Sendable {
     public var endedAt: Int64?
     /// Running, but waiting for a free browser.
     public var waitingFor: String?
+    /// Running: its latest step in words ("Entering Stockholm as the destination"), as its browser's card says.
+    public var doing: String? = nil
     /// A scheduled run's result once it ended ("no change", "stopped", "failed: …").
     public var result: String?
 
@@ -122,6 +124,14 @@ public struct ToolPart: Codable, Hashable, Sendable {
     public var status: ToolStatus
     public var summary: String
     public var approvalId: Int?
+    /// What it's doing while it runs, and what it did, in words ("Searching the web: pizza"); nil from older servers.
+    public var doing: String? = nil
+    public var did: String? = nil
+    /// When it started and ended (Unix ms): how long a reply's steps took.
+    public var startedAt: Int64? = nil
+    public var endedAt: Int64? = nil
+    /// It changes something outside the chat (sends, adds, deletes): the chat keeps it in view, not folded.
+    public var changes: Bool? = nil
     public var input: String?
     public var output: String?
 }
@@ -129,6 +139,16 @@ public struct ToolPart: Codable, Hashable, Sendable {
 extension ToolPart {
     /// A streaming reply between steps (no step running, no words arriving): a row like its steps', with a spinner.
     /// Only on screen while it lasts, never a part of the message.
+    /// Its line: what it's doing while it runs, what it did once done; else its detail, else its name.
+    public var line: String {
+        switch status {
+        case .running: doing ?? plain
+        case .done: did ?? plain
+        default: plain
+        }
+    }
+    private var plain: String { summary.isEmpty ? name : summary }
+
     public static let thinking = ToolPart(toolCallId: "thinking", name: "Thinking", rawName: "", status: .running,
                                           summary: "Thinking", approvalId: nil, input: nil, output: nil)
 }

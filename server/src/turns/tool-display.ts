@@ -102,7 +102,7 @@ export function toolSummary(rawName: string, input: unknown): string {
       out = s("description");
       break;
     default:
-      out = s("query") || s("messageId") || "";
+      out = s("query") || s("title") || s("subject") || s("messageId") || "";
   }
   return oneLine(out, 160);
 }
@@ -114,4 +114,97 @@ export function oneLine(s: string, max: number): string {
 
 export function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) + `\n… (${s.length - max} more characters)` : s;
+}
+
+/** Verbs whose -ing and past forms aren't the regular ones (doubled consonant, irregular past). */
+const IRREGULAR: Record<string, [string, string]> = {
+  run: ["running", "ran"],
+  read: ["reading", "read"],
+  send: ["sending", "sent"],
+  find: ["finding", "found"],
+  write: ["writing", "wrote"],
+  make: ["making", "made"],
+  get: ["getting", "got"],
+  keep: ["keeping", "kept"],
+  forget: ["forgetting", "forgot"],
+  go: ["going", "went"],
+  choose: ["choosing", "chose"],
+  take: ["taking", "took"],
+  stop: ["stopping", "stopped"],
+  set: ["setting", "set"],
+  put: ["putting", "put"],
+  log: ["logging", "logged"],
+  plan: ["planning", "planned"],
+  submit: ["submitting", "submitted"],
+  show: ["showing", "showed"],
+  tell: ["telling", "told"],
+  do: ["doing", "did"],
+  see: ["seeing", "saw"],
+  pay: ["paying", "paid"],
+  buy: ["buying", "bought"],
+};
+/** Verbs that start our tools' titles, connectors' names and the model's command descriptions, with regular forms. */
+const REGULAR = new Set(
+  (
+    "add update change create delete remove cancel move complete copy check search list open close click press type " +
+    "scroll select wait import install save post propose retire restart start draft disconnect correct finish suggest " +
+    "offer edit fetch use look track ask share play pause schedule connect download upload call reply archive mark " +
+    "label book invite accept decline rename attach summarize analyze review print convert compare count " +
+    "query load reload sync fix test build clean format merge publish push pull clone fill pick ping verify watch " +
+    "enter apply filter sort expand collapse dismiss sign switch scan browse visit gather collect note"
+  ).split(" "),
+);
+
+/** "Add to To-do" → ["Adding to To-do", "Added to To-do"]; a phrase not starting with a known verb stays as it is. */
+function conjugate(phrase: string): [string, string] {
+  const m = /^(\S+)(.*)$/.exec(phrase);
+  const word = m?.[1]!.toLowerCase() ?? "";
+  const forms =
+    IRREGULAR[word] ??
+    (REGULAR.has(word)
+      ? ([
+          word.endsWith("ie") ? `${word.slice(0, -2)}ying` : /[^e]e$/.test(word) ? `${word.slice(0, -1)}ing` : `${word}ing`,
+          word.endsWith("e") ? `${word}d` : /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ied` : `${word}ed`,
+        ] as [string, string])
+      : undefined);
+  if (!forms || !m) {
+    // A connector's "Linear: List issues": its verb comes after the app's name.
+    const app = /^([^:]{1,40}): (.+)$/.exec(phrase);
+    if (app) return conjugate(app[2]!).map((p) => `${app[1]}: ${p}`) as [string, string];
+    return [phrase, phrase];
+  }
+  const cap = (s: string) => (/^[A-Z]/.test(m[1]!) ? s[0]!.toUpperCase() + s.slice(1) : s);
+  return [cap(forms[0]) + m[2], cap(forms[1]) + m[2]];
+}
+
+/**
+ * A tool call in words (Muse's, owner 2026-12-13): what it's doing while it runs and what it did, its name's verb in
+ * each form and the detail that names its object ("Searching the web: pizza" / "Searched the web: pizza"). A file
+ * by its name, a page by its site; a command by the model's own description, never the command itself.
+ * shortcut: English verb forms from a small table, until the apps are translated.
+ */
+export function toolPhrases(name: string, rawName: string, input: unknown): { doing: string; did: string } {
+  const raw = canonicalToolName(rawName);
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (raw === "Bash") {
+    const described = typeof i.description === "string" && i.description.trim() ? oneLine(i.description, 120) : "";
+    // A browser step with no description (a worker's, seen 2026-12-14): the site it goes to, else the browser.
+    if (!described && typeof i.command === "string" && i.command.includes("browser-harness")) {
+      const host = /https?:\/\/(?:www\.)?([^/"'\s?#]+)/.exec(i.command)?.[1];
+      return host ? { doing: `Looking at ${host}`, did: `Looked at ${host}` } : { doing: "Using the browser", did: "Used the browser" };
+    }
+    const [doing, did] = conjugate(described || "Run a command");
+    return { doing, did };
+  }
+  // A browser step by what the model said it's for ("Entering Stockholm as the destination").
+  if (raw.startsWith("mcp__krewbot__browser_") && typeof i.intent === "string" && i.intent.trim()) {
+    const [doing, did] = conjugate(oneLine(i.intent, 80));
+    return { doing, did };
+  }
+  const summary = toolSummary(rawName, input);
+  let detail = summary;
+  if (["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"].includes(raw)) detail = summary.split("/").pop() ?? summary;
+  if (raw === "WebFetch") detail = URL.canParse(summary) ? new URL(summary).hostname.replace(/^www\./, "") : summary;
+  const [doing, did] = conjugate(name);
+  return detail ? { doing: `${doing}: ${detail}`, did: `${did}: ${detail}` } : { doing, did };
 }

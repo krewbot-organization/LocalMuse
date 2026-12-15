@@ -5,6 +5,7 @@ import { type ZodRawShape, z } from "zod";
 import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import type { MacAccessKind } from "../protocol/models.ts";
+import { classify } from "../apps/classify.ts";
 import type { Reveals } from "./reveals.ts";
 import { WORKER_ARG } from "./worker-arg.ts";
 import { VERSION } from "../core/version.ts";
@@ -234,6 +235,17 @@ export class McpEndpoint {
     const ours = this.tools.find((t) => t.name === name);
     if (ours) return ours.title;
     return (this.external().find((t) => t.name === name) ?? this.revealTools().find((t) => t.name === name))?.title;
+  }
+
+  /**
+   * Whether a call of a tool changes something outside the chat (ours unless read-only, an app's unless a read).
+   * Driving a browser isn't: its own card shows it live, and a click that matters waits for an approval.
+   */
+  changes(name: string): boolean {
+    const ours = this.tools.find((t) => t.name === name);
+    if (ours) return !ours.readOnly && !name.startsWith("browser_");
+    const ext = this.external().find((t) => t.name === name);
+    return ext ? classify(name, { readOnly: ext.readOnly }) !== "read" : false;
   }
 
   issueToken(ctx: Omit<McpCallContext, "turnId"> & { turnId?: string }): string {

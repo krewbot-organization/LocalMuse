@@ -2,11 +2,11 @@
 // each worker a child session of the chat's, with its own chat; its result wakes the chat's session, whose reply
 // KrewBot takes.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { settle, standInBrowser, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
-  t = await startTestServer({ provider: "anthropic", keepOpenMs: 1_000 });
+  t = await startTestServer({ provider: "anthropic", keepOpenMs: 1_000, browserLaunch: async () => standInBrowser() });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();
@@ -113,6 +113,25 @@ describe("OpenCode workers", () => {
     await t.app.services.turns.idle(chat.id);
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 180_000);
+
+  test("handing a browser back resumes the running worker without a second reply", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Shoes" });
+    t.fake.enqueue(startWorker("Compare shoes.", "Shoes"), { text: "Checking." });
+    let next = "";
+    t.fake.enqueueWorker({ tools: [{ name: "shell", input: { command: "sleep 5", description: "Wait for the shop" } }] }, (req) => {
+      next = JSON.stringify(req.body);
+      return { text: "Size 10 available." };
+    });
+    await t.ask(chat.id, "Compare shoes");
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    const { id } = await t.app.services.browsers.openPage(worker.id, "about:blank");
+    await t.host.call("browser.takeOver", { id });
+    await t.host.call("browser.handBack", { id });
+    await until("the worker's end", async () => (await stateOf(worker.id)) === "done");
+    expect(next).toContain("Take a fresh snapshot");
+    expect((await messagesOf(worker.id)).filter((m) => m.author === "agent")).toHaveLength(1);
+  }, 120_000);
 
   test("the chat's agent corrects a worker: it goes into the worker's own session, taken at its next step", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Lamp" });

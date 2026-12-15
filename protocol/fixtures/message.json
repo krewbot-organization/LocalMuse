@@ -214,6 +214,19 @@
         { "kind": "space", "title": "Reading tracker", "space": "reading-tracker", "created": true },
         { "kind": "file", "title": "packing.pdf", "libraryId": "ws:trip/packing.pdf", "mime": "application/pdf", "created": false }
       ]
+    },
+    {
+      "type": "tool",
+      "toolCallId": "toolu_02",
+      "name": "Send an email",
+      "rawName": "mcp__krewbot__mail_send",
+      "status": "done",
+      "summary": "Friday",
+      "doing": "Sending an email: Friday",
+      "did": "Sent an email: Friday",
+      "startedAt": 1762534801000,
+      "endedAt": 1762534803500,
+      "changes": true
     }
   ]
 }

@@ -1861,7 +1861,8 @@ Messages and container behaviour:
     selection, and `navigator.clipboard` copies in a container (no Mac clipboard to read).
   - **Handing back:** the big Hand back button, or any chat message sent while you have the browser (the
     agent gets the hand-back with that message, in one turn). The card then reads "You handed the browser
-    back"; while you have it, the card and the sidebar say so.
+    back"; while you have it, the card and the sidebar say so. When the same person hands a live worker its
+    browser back with the button, the existing run gets the notice without starting another reply.
   - The server log has take-over, typing and hand-back (counts only).
   - **The user's Chrome:** the assistant's tab lives in a minimized window that can be shorter than the page
     (laid out at 1280×832), and Chrome's screencast only has the window's part (measured: 1280×716, at half
@@ -2361,10 +2362,10 @@ would keep less than 420 pt), with a button to open it full. Pinned Spaces show 
 assistant's face and the chat's name once at the top, replies in soft gray bubbles across the column with no
 face beside each, the message box floating under the column. The face opens the **assistant's panel** on the
 right (⌘I; Muse's): the face large, its name and whether it's connected, then four tabs: **Schedules**,
-**Background** (the Workers list, its count of what's running on the tab), **Approvals** (the face counts those
-waiting; anything that opens Approvals, Schedules or Workers opens them here) and
+**Browser**, **Approvals** (the face counts those
+waiting; anything that opens Approvals or Schedules opens them here) and
 **Identity** (its name, then SOUL.md and MEMORY.md, the same cards as Settings → KrewBot). While it's open the face
-leaves the top of the chat. A row's detail (a worker's transcript, a schedule's runs) opens inside the panel with
+leaves the top of the chat. A row's detail (a schedule's runs or a run transcript) opens inside the panel with
 Back. The panel's left edge resizes it (dragged) or closes it (clicked); in a window too narrow to keep the chat 480
 pt wide beside it, it slides over the chat. Rail icons, tabs and the top bar's buttons show their name (and
 shortcut) in a bubble on hover.
@@ -2381,12 +2382,32 @@ shortcut) in a bubble on hover.
   (2026-12-01). A row opens the live view; a browser card's "Open browser" opens the same screen;
 - **Chats:** New chat as the first row (⌘N), then side chats and Archived.
 
-When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. While a
-worker (§12) runs, its chat shows it above the message box with its status and Stop, and a schedule's runs open
-from its Schedules row. Devices, Settings and **Workers** sit in the sidebar's footer (on the Mac, Workers is the assistant panel's Background tab), always (
-2026-12-02): Workers lists running workers first, then the last day's finished ones (a schedule's runs as one
-row), each with its chat, status, how long and Stop, a row opening its read-only transcript; with none, "No
-workers yet". Search is the sidebar's field (⌘K on the Mac, the rail's Search).
+When the last approval, browser, Space or schedule goes while its page is open, the main chat opens.
+On iPhone a browser is a cover over the current conversation. Opening it and tapping Done keeps
+the selected chat in place, including when the browser later closes and the answer arrives.
+A schedule's runs open from its Schedules row. On Mac and iPhone, delegation stays internal. Starting work
+requires no separate approval. Actions keep their usual checks and approval cards appear in the original
+conversation. The composer stops the active reply or, between replies, outstanding work in this chat
+excluding schedules. Internal coordination, including stopping or redirecting work, stays out of the conversation, panel and step history. Approvals remain visible. When a worker browses,
+its live browser card appears under the reply that started the worker, even if an earlier session used
+the same browser ID. Both live and completed cards follow the first acknowledgment in the reply.
+If the preview arrives before any words, a temporary “I’m on it.” appears above it until the reply
+provides its own text. Browsing starts independently of that display order.
+The assistant acknowledges once in a short sentence. During delegated work the avatar shows the overall
+task (aim for two to four words with one optional contextual emoji). If omitted, the UI adds one for a small set of clear everyday activities, leaving the stored title unchanged. The live card shows the current
+step or the site between steps. Foreground search queries stay in the step history. Approvals and handoffs retain their explicit wording. When the browser closes, **Open preview** shows the last captured page if available.
+The app keeps completed previews by browsing chat until it quits. Parallel searches retain their own
+last pages under the reply that launched them. A Markdown table stays a grid when its natural width fits the reply. Otherwise each row becomes
+a card, with the first cell as its title and the remaining fields labeled by their headers. Long values
+wrap beneath their labels. Copying the reply preserves the original Markdown in either layout.
+A Markdown table cell containing an HTTPS image keeps
+its photo link without fetching the image automatically. The Mac browser panel counts a running
+worker on the browser or its chat as working even when the chat is idle. Manual control takes precedence.
+
+If the model fails before producing reply text for a completed background task, even after a wait indicator, the chat shows the finished
+report from the original run for that person alongside the error. Later hand-back replies cannot replace it. A provider limit also shows the usual sign-in or limit card.
+
+Search is the sidebar's field (⌘K on the Mac, the rail's Search).
 
 **iPhone (2026-12-02, Muse's layout):** a floating bar of icons at the bottom: **Chat** (the chat open last, else
 the main chat), **Feed**, **To-do** and **Library**, counts on Chat and To-do. Every tab's top bar has **≡** on the
@@ -2396,7 +2417,7 @@ their own color) and Spaces, live browsers, Friends (alpha), Devices, the other 
 front; the account's not here yet), **Add an assistant** (Get a private server: the App Store purchase; Connect your
 own: pairing), the side chats and Archived (each with its menu), and at its foot Settings, Search (filters the
 chats; Return searches everything) and New chat. The face opens the **assistant's panel** full screen (the Mac's:
-Schedules, Background, Approvals, Identity; anything that opens Approvals, Schedules or Workers opens it). The
+Schedules, Approvals, Browser, Identity; anything that opens Approvals or Schedules opens it). The
 other pages (Settings, Devices, a Space, a browser, Search) open over the tabs with Done. Chat replies are the
 Mac's soft gray bubbles, no face beside each. The iPad keeps its sidebar.
 
@@ -2476,7 +2497,8 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - Replies fade in word by word as they stream. The view follows only when you're at the bottom;
     otherwise a "↓ New" pill appears.
   - An empty chat shows a greeting and three suggestions that send right away.
-  - Runs of two or more tool calls fold into "Used N tools".
+  - Open “How I did this” from a reply’s menu to see its steps. Approvals and actions that changed
+    something stay visible in chat.
   - A sticky "needs you" tray above the composer lists the cards waiting on you (and, in the main chat,
     approvals waiting in other chats).
 - **Cards:** a finished card collapses to a one-line receipt that you can open again.

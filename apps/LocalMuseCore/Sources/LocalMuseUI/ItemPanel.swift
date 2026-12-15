@@ -6,6 +6,16 @@ import AppKit
 import LocalMuseCore
 import SwiftUI
 
+enum BrowserPanelStatus {
+    static func label(_ browser: BrowserInfo, chatBusy: Bool, workers: [Worker]) -> String {
+        if browser.takenOver { return "You're in control" }
+        let active = workers.contains {
+            $0.state == .running && ($0.id == browser.chatId || $0.chatId == browser.chatId)
+        }
+        return chatBusy || active ? "Working" : "Done"
+    }
+}
+
 enum OpenItem: Hashable {
     case space(String)
     case file(LocalMuseCore.LibraryItem)
@@ -125,8 +135,8 @@ struct ItemPanel: View {
     private var subtitle: String? {
         guard case .browser(let chatId, _) = item else { return nil }
         guard let b = shownBrowser else { return "Closed" }
-        let state = b.takenOver ? "You're in control"
-            : session.chats.first { $0.id == chatId }?.busy == true ? "Working" : "Done"
+        let state = BrowserPanelStatus.label(b, chatBusy: session.chats.first { $0.id == chatId }?.busy == true,
+                                             workers: session.workers)
         let site = BrowserOpenings.domain(b.url)
         return site.isEmpty ? state : "\(state) · \(site)"
     }

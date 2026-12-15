@@ -43,7 +43,7 @@ import {
   retryLine,
   type CpuReader,
 } from "./stuck.ts";
-import { friendlyToolName, toolSummary, truncate } from "./tool-display.ts";
+import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
@@ -255,7 +255,7 @@ export const VOICE_CALL_NOTE =
   "The user is on a voice call with you: they said this message out loud, and your reply will be read aloud to them as you write it. Reply in one to three short spoken sentences, with no Markdown, lists, links or emoji; put anything long in the chat and say so. Follow the voice-call skill.";
 /** `wake`: take the reply the main agent started on its own (a background task's result woke it). */
 /** `asker`: the person whose results woke the agent (security #15). `split`: several people's: it's stopped, each answered apart. */
-type QueueItem = MessageItem | { kind: "wake"; asker?: string; split?: true };
+type QueueItem = MessageItem | { kind: "wake"; results: BackgroundResult[]; asker?: string; split?: true };
 
 /** KrewBot's note with a worker's or a scheduled run's result (what it read is from outside). */
 /** Why a removed guest's approval expired. */
@@ -951,7 +951,14 @@ export class TurnRunner {
       this.chats.setBusy(chatId, true);
       try {
         if (items.length) await this.runTurn(chatId, items, ctl.signal);
-        else await this.runWake(chatId, ctl.signal, () => ctl.abort(), gone);
+        else
+          await this.runWake(
+            chatId,
+            ctl.signal,
+            () => ctl.abort(),
+            gone,
+            batch.flatMap((i) => (i.kind === "wake" ? i.results : [])),
+          );
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
@@ -985,12 +992,12 @@ export class TurnRunner {
       woke: (results) => {
         const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
         if (people.size > 1) {
-          this.enqueue(chatId, { kind: "wake", split: true }, true);
+          this.enqueue(chatId, { kind: "wake", results, split: true }, true);
           return this.answerApart(chatId, results);
         }
         // Their notes stay until a turn of their person's takes the reply (taken): another person's stops it.
         const [asker] = people;
-        this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
+        this.enqueue(chatId, { kind: "wake", results, ...(asker !== undefined ? { asker } : {}) }, true);
       },
       // A command's that read from outside (a curl or wget): what the turn sends out asks first, as after a foreground one.
       taken: (results) => {
@@ -1045,9 +1052,7 @@ export class TurnRunner {
     if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(worker.id);
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
-    const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, (n) =>
-      this.mcp.title(n),
-    );
+    const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, this.mcp);
     const started = Date.now();
     // The 30-minute stuck rule, per worker: stopped alone, by the engine's stop-task.
     const watched = this.watch(
@@ -1058,8 +1063,9 @@ export class TurnRunner {
       chatId: worker.id,
       sink: this.watchedSink(watched, worker.id, {
         textDelta: (key, text) => stream.text(key, text),
-        toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
-        toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
+        // Each step, its row's line (Worker.doing) follows: what it's doing now, on its browser's card.
+        toolStarted: (t) => (stream.toolStarted(t.toolCallId, t.rawName, t.input), this.chats.workerStepped(worker.id)),
+        toolFinished: (t) => (stream.toolFinished(t.toolCallId, t.ok, t.output), this.chats.workerStepped(worker.id)),
         checkpoint: () => {},
         session: () => {},
         // Its tokens count; its context is its own chat's (Usage ripple).
@@ -1090,10 +1096,7 @@ export class TurnRunner {
         // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
         // hidden note too, so a restart before the agent answered it resumes it (resumeQueued): a reply after it
         // answers it (a running turn's started before it, so doesn't).
-        const last = this.chats
-          .listMessages(worker.id, { limit: 5 })
-          .messages.filter((m) => m.author === "agent")
-          .pop();
+        const last = this.chats.workerRun(worker.id);
         const report = last ? textOf(last) || last.error || "" : "";
         const kept = this.chats.addHiddenMessage(
           chatId,
@@ -1224,7 +1227,7 @@ export class TurnRunner {
    */
   async startFresh(chatId: string): Promise<Message> {
     if (this.chats.unendedWorkers().some((w) => w.chatId === chatId && this.chats.taskOf(w.id)))
-      throw RpcError.conflict("Workers are still running in this chat. Start fresh once they're done, or stop them first.");
+      throw RpcError.conflict("I'm still working in this chat. Wait until I finish or stop the work before starting fresh.");
     this.drop(chatId);
     await this.idle(chatId);
     this.stoppedLast.delete(chatId);
@@ -1435,7 +1438,7 @@ export class TurnRunner {
    * A reply the main agent started on its own (a worker's result): a turn of its own, if no other took it. `gone`:
    * its person was removed: it's stopped at its first sign, nothing shown.
    */
-  private async runWake(chatId: string, signal: AbortSignal, stop: () => void, gone = false) {
+  private async runWake(chatId: string, signal: AbortSignal, stop: () => void, gone: boolean, results: BackgroundResult[]) {
     const runtime = this.env.runtime();
     const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
     if (!runtime || !open || !this.chats.exists(chatId)) return;
@@ -1443,9 +1446,7 @@ export class TurnRunner {
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
     const out = () =>
-      (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, (n) =>
-        this.mcp.title(n),
-      ));
+      (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, this.mcp));
     const watched = this.watch(stop);
     const shown: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => out().text(key, text),
@@ -1482,12 +1483,26 @@ export class TurnRunner {
           sink,
         ),
       );
+      // A provider may refuse the follow-up before the first token. Deliver only the
+      // completed reports for this wake, never the hidden instructions or tool output.
+      if (!stream?.hasReplyText() && !gone && !o.ok && !o.cancelled && !signal.aborted) {
+        for (const { taskId } of results) {
+          const id = this.chats.workerOfTask(chatId, taskId);
+          if (!id || this.chats.worker(id).state !== "done" || this.chats.askerOf(id) !== this.chats.askerOf(chatId)) continue;
+          const run = this.chats.workerRun(id);
+          if (run?.status !== "complete" || run.error) continue;
+          const report = textOf(run).trim();
+          if (report) out().text(taskId, report);
+        }
+        out();
+      }
       if (!stream) return;
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
       if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
       else if (o.ok) stream.finish("complete");
-      else stream.finish(o.cancelled ? "complete" : "error", o.cancelled ? (this.stopNotes.get(chatId) ?? STOPPED) : o.error);
+      else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
+      else this.finishFailure(chatId, stream, o);
     } finally {
       this.unwatch(watched);
     }
@@ -1497,6 +1512,16 @@ export class TurnRunner {
   private endSilentSystemTurn(chatId: string, stream: ReplyStream) {
     stream.finish("error", SILENT_SYSTEM_NOTE);
     this.chats.addMessage(chatId, "system", [{ type: "card", card: "stuck", stuck: { on: WAITING_FOR_MODEL } }]);
+  }
+
+  private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
+    stream.finish("error", outcome.error);
+    if (outcome.code === "free_limit") {
+      this.chats.addMessage(chatId, "system", [{ type: "card", card: "free_limit" }]);
+      this.env.freeLimit?.();
+    } else if (outcome.code === "model_limit" && outcome.limit) {
+      this.chats.addMessage(chatId, "system", [{ type: "card", card: "model_limit", limit: this.limitCard(outcome.limit) }]);
+    }
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
@@ -1561,7 +1586,7 @@ export class TurnRunner {
       token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone, stable),
       listed: this.mcp.listedNames(chatId, stable),
     });
-    const stream = new ReplyStream(reply, this.chats, this.events, (n) => this.mcp.title(n));
+    const stream = new ReplyStream(reply, this.chats, this.events, this.mcp);
     // The gap since the chat's last model call, beside what this turn's calls read from the provider's cache: whether
     // the cache outlives the gaps people leave (logged per turn, and on its trace).
     const lastCall = this.env.usage?.context(chatId)?.updatedAt;
@@ -1715,16 +1740,7 @@ export class TurnRunner {
       else if (outcome.cancelled) {
         stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
         this.stoppedLast.set(chatId, this.stopNotes.get(chatId)?.replace(/^Stopped:\s*/, "") ?? "the user pressed Stop");
-      } else if (outcome.code === "free_limit") {
-        // The free models refused. The reply says so; the card offers the Claude and ChatGPT sign-ins.
-        stream.finish("error", outcome.error);
-        this.chats.addMessage(chatId, "system", [{ type: "card", card: "free_limit" }]);
-        this.env.freeLimit?.();
-      } else if (outcome.code === "model_limit" && outcome.limit) {
-        // The reply says who refused and when it lifts; the card says it too, with what to do.
-        stream.finish("error", outcome.error);
-        this.chats.addMessage(chatId, "system", [{ type: "card", card: "model_limit", limit: this.limitCard(outcome.limit) }]);
-      } else stream.finish("error", outcome.error);
+      } else this.finishFailure(chatId, stream, outcome);
     } catch (err) {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
       stream.finish("error", err instanceof Error ? err.message : String(err));
@@ -2046,9 +2062,13 @@ class ReplyStream {
     private readonly message: Message,
     private readonly chats: ChatStore,
     private readonly events: EventHub,
-    /** Our endpoint's tool titles, for the names shown on tool rows. */
-    private readonly titles: (name: string) => string | undefined,
+    /** Our endpoint's tools: their titles (the names shown on tool rows) and whether they change something. */
+    private readonly tools: Pick<McpEndpoint, "title" | "changes">,
   ) {}
+
+  hasReplyText() {
+    return textOf(this.message).trim().length > 0;
+  }
 
   text(key: string, text: string) {
     if (key !== RETRY_KEY && this.textParts.has(RETRY_KEY)) this.retrying(undefined);
@@ -2099,16 +2119,23 @@ class ReplyStream {
     this.retrying(undefined);
     if (this.toolParts.has(id)) return;
     const pending = this.pendingStatus.get(id);
+    const name = friendlyToolName(rawName, (n) => this.tools.title(n), input);
     const part: ToolPart = {
       type: "tool",
       toolCallId: id,
-      name: friendlyToolName(rawName, (n) => this.titles(n), input),
+      name,
       rawName,
       status: pending?.status ?? "running",
       summary: toolSummary(rawName, input),
+      ...toolPhrases(name, rawName, input),
+      startedAt: Date.now(),
       input: truncate(JSON.stringify(input ?? {}), 4000),
     };
     if (pending?.approvalId) part.approvalId = pending.approvalId;
+    // run_tool runs the app's tool it names: that one says whether the call changes something.
+    const ours = canonicalToolName(rawName).match(/^mcp__krewbot__(.+)$/)?.[1];
+    const called = ours === "run_tool" ? (input as { name?: unknown } | undefined)?.name : ours;
+    if (typeof called === "string" && this.tools.changes(called)) part.changes = true;
     this.toolParts.set(id, this.message.parts.push(part) - 1);
     this.persist(true);
   }
@@ -2138,6 +2165,7 @@ class ReplyStream {
       part.approvalId = Number(queued[1]);
     } else if (part.status === "running") part.status = ok ? "done" : "error";
     part.output = truncate(output, 4000);
+    part.endedAt = Date.now();
     this.persist(true);
   }
 
@@ -2157,7 +2185,11 @@ class ReplyStream {
       (p) =>
         p.type !== "text" || !p.text.trim().startsWith("{") || !inputs.some((i) => i && isDeepStrictEqual(i, parseJson(p.text.trim()))),
     );
-    for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
+    for (const p of this.message.parts)
+      if (p.type === "tool" && p.status === "running") {
+        p.status = status === "error" ? "error" : "done";
+        p.endedAt ??= Date.now();
+      }
     this.message.status = status;
     if (note) this.message.error = note;
     this.chats.updateMessage(this.message);

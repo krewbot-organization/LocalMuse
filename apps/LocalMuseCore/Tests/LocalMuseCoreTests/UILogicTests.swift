@@ -7,6 +7,92 @@ import UserNotifications
 @testable import LocalMuseUI
 
 final class UILogicTests: XCTestCase {
+    func testPhoneBrowserDoesNotReplaceTheSideChatSelection() {
+        let side = Destination.chat("museum")
+        let browser = Destination.browser("b1")
+        XCTAssertTrue(browser.keepsSelection(side, compactPhone: true))
+        XCTAssertFalse(browser.keepsSelection(side, compactPhone: false))
+        XCTAssertFalse(side.keepsSelection(.chat("main"), compactPhone: true))
+        XCTAssertTrue(side.keepsSelection(side, compactPhone: true))
+    }
+
+    func testBrowserCardsFollowTheAcknowledgmentWithoutWaitingForText() {
+        let start = Part.tool(ToolPart(toolCallId: "s", name: "Search", rawName: "subagent", status: .done,
+                                       summary: "", input: nil, output: nil))
+        let open = Part.tool(ToolPart(toolCallId: "o", name: "Open", rawName: "browser_open", status: .done,
+                                      summary: "", input: nil, output: "Opened browser b1."))
+        let ack = Part.text(TextPart(text: "I'll check both pages."))
+        let answer = Part.text(TextPart(text: "Here are the headings."))
+        let pages = ["b1", "b2"].map { BrowserInfo(id: $0, chatId: "chat", url: "", title: "", takenOver: false, lastUsedAt: 0, paused: nil) }
+        let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, running: true, completed: false)
+        XCTAssertEqual(early.acknowledgeAt, 0)
+        XCTAssertEqual(early.live[0]?.map(\.id), ["b1", "b2"])
+        for parts in [[start, ack, answer], [ack, start, answer], [start, ack, start]] {
+            let live = MessageView.placeCards(parts, browsers: pages, running: true, completed: false)
+            XCTAssertNil(live.acknowledgeAt)
+            XCTAssertEqual(live.live[1]?.map(\.id), ["b1", "b2"])
+            let done = MessageView.placeCards(parts, browsers: pages, running: false, completed: true)
+            XCTAssertEqual(done.completedAt, 1)
+            XCTAssertNil(done.acknowledgeAt)
+            XCTAssertTrue(done.live.isEmpty)
+        }
+        XCTAssertEqual(MessageView.placeCards([start], browsers: [], running: false, completed: true).acknowledgeAt, 0)
+        XCTAssertNil(MessageView.placeCards([start], browsers: [], running: true, completed: false).acknowledgeAt)
+        let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, running: false, completed: false)
+        XCTAssertEqual(direct.live[1]?.map(\.id), ["b1"])
+        XCTAssertEqual(direct.live.count, 1)
+    }
+
+    func testClosedWorkerPagesStayWithTheirOwnLaunchReply() {
+        func launch(_ t: Int64) -> Message {
+            let part = Part.tool(ToolPart(toolCallId: "t", name: "Search", rawName: "subagent", status: .done,
+                                          summary: "", input: nil, output: nil))
+            return Message(id: String(t), chatId: "chat", author: .agent, createdAt: t, status: .complete, parts: [part], error: nil)
+        }
+        func task(_ id: String, _ t: Int64) -> Worker {
+            Worker(id: id, title: id, chatId: "chat", state: .done, startedAt: t)
+        }
+        func closed(_ id: String, _ t: Int64) -> FinishedBrowser {
+            let b = BrowserInfo(id: "b1", chatId: id, url: "https://example.com", title: "", takenOver: false, lastUsedAt: t, paused: nil)
+            return FinishedBrowser(info: b, frame: nil, closedAt: t)
+        }
+        let workers = [task("old", 12), task("nike", 23), task("adidas", 25), task("later", 40)]
+        let pages = ["old": closed("old", 16), "nike": closed("nike", 30), "adidas": closed("adidas", 35)]
+        let result = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: pages)
+        XCTAssertEqual(result["10"]?.map(\.id), ["old"])
+        XCTAssertEqual(result["20"]?.map(\.id), ["adidas", "nike"])
+        let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
+        XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
+        XCTAssertNil(shared["10"])
+    }
+
+    func testPhotoCellPreservesHTTPSDestinationWithoutLoadingIt() {
+        let link = "[White shoes](https://example.org/image.jpg?w=500&h=400)"
+        XCTAssertEqual(MuseMarkdown.tableMarkdown("!" + link), link)
+        XCTAssertEqual(MuseMarkdown.tableMarkdown(link), link)
+        for text in ["![local](file:///tmp/photo)", "![test](custom:open)", "![shoe](https://example.org/p) and text"] {
+            XCTAssertEqual(MuseMarkdown.tableMarkdown(text), text)
+        }
+    }
+
+    #if os(macOS)
+    func testBrowserPanelWhileChatIsIdle() {
+        var b = BrowserInfo(id: "b1", chatId: "c1", url: "about:blank", title: "", takenOver: false, lastUsedAt: 0, paused: nil)
+        var w = Worker(id: "w1", title: "Shoes", chatId: "c1", state: .running, startedAt: 1)
+        func label() -> String { BrowserPanelStatus.label(b, chatBusy: false, workers: [w]) }
+        XCTAssertEqual(label(), "Working")
+        b.chatId = "other"
+        XCTAssertEqual(label(), "Done")
+        b.chatId = w.id
+        XCTAssertEqual(label(), "Working")
+        b.takenOver = true
+        XCTAssertEqual(label(), "You're in control")
+        b.takenOver = false
+        w.state = .done
+        XCTAssertEqual(label(), "Done")
+    }
+    #endif
+
     /// An approval whose page closed before the user decided offers Try again (owner, 2026-12-05); its card stays open
     /// for it. Not once tried, and not on a card that expired otherwise.
     func testTryAgainOnlyOnACardWhosePageClosed() throws {
@@ -358,20 +444,30 @@ final class UILogicTests: XCTestCase {
     }
 
     #if os(macOS)
-    /// A table wider than the bubble scrolls sideways (it was cut off at the bubble's edge); one that fits doesn't.
-    @MainActor func testOnlyAWideTableScrollsSideways() {
-        func scrollViews(_ text: String) -> [NSScrollView] {
-            let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.contentView = NSHostingView(rootView: MuseMarkdown(text: text).frame(width: 400))
-            window.contentView?.layoutSubtreeIfNeeded()
-            func all(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }
-            return all(window.contentView!)
+    @MainActor func testComparisonWrapsIntoCardsOnlyWhenTheGridDoesNotFit() {
+        let aquarium = """
+        | Acquario | Orari abituali | Ultimo ingresso |
+        |---|---|---|
+        | [Monterey Bay Aquarium](https://www.montereybayaquarium.org/) | **10:00–17:00** | 16:00 |
+        | Aquarium of the Bay — Pier 39, San Francisco | 10:00–17:00 tutti i giorni, salvo eccezioni | 16:30 |
+        """
+        func height(_ text: String, width: CGFloat) -> CGFloat {
+            let view = NSHostingView(rootView: MuseMarkdown(text: text).frame(width: width))
+            view.frame.size = view.fittingSize
+            view.layoutSubtreeIfNeeded()
+            func containsScroll(_ v: NSView) -> Bool { v is NSScrollView || v.subviews.contains(where: containsScroll) }
+            XCTAssertFalse(containsScroll(view))
+            return view.fittingSize.height
         }
-        let long = String(repeating: "Runs on this Mac with no network ", count: 3)
-        let wide = scrollViews("| Option | What it does |\n|---|---|\n| Local | \(long) |")
-        XCTAssertEqual(wide.count, 1)
-        XCTAssertGreaterThan(wide.first?.documentView?.frame.width ?? 0, 400, "the cell keeps its natural width, on one line")
-        XCTAssertEqual(scrollViews("| A | B |\n|---|---|\n| 1 | 2 |").count, 0)
+        let wide = height(aquarium, width: 1200)
+        XCTAssertGreaterThan(wide, 0)
+        XCTAssertLessThan(wide, 150, "three compact grid rows")
+        XCTAssertGreaterThan(height(aquarium, width: 285), wide * 2, "the two cards wrap their fields")
+        let small = "| A | B |\n|---|---|\n| 1 | 2 |"
+        XCTAssertEqual(height(small, width: 285), height(small, width: 1200), accuracy: 1)
+        let message = Message(id: "a", chatId: "c", author: .agent, createdAt: 0, status: .complete,
+                              parts: [.text(TextPart(text: aquarium))], error: nil)
+        XCTAssertEqual(message.copyText, aquarium)
     }
     #endif
 
@@ -497,6 +593,35 @@ final class UILogicTests: XCTestCase {
         guard case .tool(let opening) = list[2].parts[1], case .tool(let failed) = list[2].parts[2] else { return XCTFail() }
         XCTAssertEqual(ChatView.openedBrowser(opening), "b2")
         XCTAssertNil(ChatView.openedBrowser(failed))
+
+        // Seen 2026-12-13: a reply that reused a browser left open showed no card. It moves to the reply using it.
+        func click(_ id: String, _ input: String) -> Part {
+            .tool(ToolPart(toolCallId: "c-\(id)", name: "Click", rawName: "mcp__krewbot__browser_click", status: .done,
+                           summary: "", input: input, output: "Clicked."))
+        }
+        let reused = list + [m("a3", .agent, [.text(TextPart(text: "On it")), click("5", #"{"browser":"b2","ref":"e1"}"#),
+                                               click("6", #"{"browser":"b2","text":"cut sho"#)])]
+        let again = ChatView.placeBrowsers([browser("b1"), browser("b2")], in: reused)
+        XCTAssertEqual(again.after["a2"]?.map(\.id), ["b1"])
+        XCTAssertEqual(again.after["a3"]?.map(\.id), ["b2"])
+        guard case .tool(let first) = reused[4].parts[1], case .tool(let cut) = reused[4].parts[2] else { return XCTFail() }
+        XCTAssertEqual(ChatView.usedBrowser(first), "b2")
+        XCTAssertEqual(ChatView.usedBrowser(cut), "b2", "a cut-off input still names its browser")
+        XCTAssertNil(ChatView.usedBrowser(ToolPart(toolCallId: "w", name: "Search", rawName: "WebSearch", status: .done, summary: "",
+                                                   input: #"{"browser":"b2"}"#, output: nil)), "not a browser step")
+
+        // A worker browses as its chat (no step of the chat's opens it): under the reply that started the worker.
+        let start = Part.tool(ToolPart(toolCallId: "w", name: "Start a worker", rawName: "Agent", status: .done, summary: "",
+                                       input: nil, output: nil))
+        let delegated = list + [m("a4", .agent, [start, .text(TextPart(text: "On it"))]), m("a5", .agent, [.text(TextPart(text: "$797"))])]
+        let byWorker = ChatView.placeBrowsers([browser("b1"), browser("b7")], in: delegated)
+        XCTAssertEqual(byWorker.after["a4"]?.map(\.id), ["b7"])
+        XCTAssertEqual(byWorker.after["a2"]?.map(\.id), ["b1"])
+        XCTAssertTrue(byWorker.atEnd.isEmpty)
+        // Seen 2026-12-14: ids are reused, so a running worker's b1 went up to the older reply that once opened a b1.
+        let reusedId = ChatView.placeBrowsers([browser("b1")], in: delegated, workerRunning: true)
+        XCTAssertEqual(reusedId.after["a4"]?.map(\.id), ["b1"])
+        XCTAssertNil(reusedId.after["a2"])
     }
 
     /// The Mac's browser panel is named for what the user asked (Muse names it for its task), and shows each site.
@@ -545,6 +670,138 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(ChatView.shown([ask, reply], typing: .none).map(\.id), ["u1"])
     }
 
+    /// A reply's steps aren't drawn in the chat (Muse's, owner 2026-12-13): they're in its menu ("How I did this");
+    /// what changed something outside the chat, or went through an approval, stays in view on its own.
+    func testAReplysStepsLeaveTheChatAndWhatChangedSomethingStays() {
+        func tool(_ id: String, changes: Bool? = nil, approval: Int? = nil, _ status: ToolStatus = .done) -> Part {
+            .tool(ToolPart(toolCallId: id, name: id, rawName: id, status: status, summary: "", approvalId: approval,
+                           changes: changes, input: nil, output: nil))
+        }
+        func text(_ t: String) -> Part { .text(TextPart(text: t)) }
+        func shown(_ parts: [Part]) -> [String] {
+            AgentBlock.blocks(parts).compactMap { block in
+                switch block.kind {
+                case .step: nil
+                case .part(.tool(let t)): t.toolCallId
+                case .part(.text(let t)): t.text
+                case .part: "other"
+                }
+            }
+        }
+        XCTAssertEqual(shown([text("Looking."), tool("read"), text("Found it."), tool("search"), text("Here.")]),
+                       ["Looking.", "Found it.", "Here."])
+        // Sent, approved and waiting stay in view, in place.
+        let parts = [tool("read"), tool("mail_send", changes: true), tool("push", approval: 3),
+                     tool("click", approval: 4, .awaitingApproval), text("Sent.")]
+        XCTAssertEqual(shown(parts), ["mail_send", "push", "click", "Sent."])
+        XCTAssertEqual(AgentBlock.steps(parts).map(\.toolCallId), ["read"], "the menu's steps")
+        // A step keeps its place, so the browser it opened shows where it was opened.
+        XCTAssertEqual(AgentBlock.blocks(parts).map(\.id), [0, 1, 2, 3, 4])
+    }
+
+    func testActivityTitleDecoratesOnlyClearTopicsOnce() {
+        XCTAssertEqual(ChatView.activityTitle("Comparing aquarium hours"), "🐠 Comparing aquarium hours")
+        XCTAssertEqual(ChatView.activityTitle("Confronto orari acquari"), "🐠 Confronto orari acquari")
+        XCTAssertEqual(ChatView.activityTitle("Finding flights"), "✈️ Finding flights")
+        for title in ["✈️ Comparing flights", "Researching flight emergencies", "Reviewing notes", "Checking flight insurance",
+                      "Checking flight and train", "Comparing hours", "Waiting for your approval"] {
+            XCTAssertEqual(ChatView.activityTitle(title), title)
+        }
+    }
+
+    /// A step reads as what it's doing, then what it did (Muse's); "How I did this" counts the steps and their time; the
+    /// face at the top says what the reply is doing or waits on (owner 2026-12-13).
+    func testStepLinesSayWhatTheyDidAndTheGroupHowLongItTook() {
+        func tool(_ id: String, _ status: ToolStatus = .done, raw: String = "x", start: Int64? = nil, end: Int64? = nil) -> ToolPart {
+            ToolPart(toolCallId: id, name: "Search the web", rawName: raw, status: status, summary: "pizza", approvalId: nil,
+                     doing: "Searching the web: pizza", did: "Searched the web: pizza", startedAt: start, endedAt: end,
+                     input: nil, output: nil)
+        }
+        XCTAssertEqual(tool("a", .running).line, "Searching the web: pizza")
+        XCTAssertEqual(tool("a").line, "Searched the web: pizza")
+        XCTAssertEqual(tool("a", .error).line, "pizza", "a failed step doesn't say it did it")
+        var old = tool("a"); old.did = nil
+        XCTAssertEqual(old.line, "pizza", "an older server's step: its detail")
+
+        XCTAssertEqual(StepsSheet.summary([tool("a", start: 1_000, end: 4_000), tool("b", start: 5_000, end: 13_500)]),
+                       "How I did this · 2 steps · 12s")
+        XCTAssertEqual(StepsSheet.summary([tool("a", start: 0, end: 125_000)]), "How I did this · 1 step · 2m 5s")
+        XCTAssertEqual(StepsSheet.summary([tool("a", start: 0, end: 120_000)]), "How I did this · 1 step · 2m")
+        XCTAssertEqual(StepsSheet.summary([tool("a", start: 0, end: 400)]), "How I did this · 1 step", "under a second: no time")
+        XCTAssertEqual(StepsSheet.summary([tool("a")]), "How I did this · 1 step", "an older server: no time")
+
+        func reply(_ status: Message.Status, _ tools: [ToolPart]) -> [Message] {
+            [Message(id: "a1", chatId: "c1", author: .agent, createdAt: 0, status: status, parts: tools.map { .tool($0) }, error: nil)]
+        }
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a"), tool("b", .awaitingApproval)]), busy: true), "Waiting for your approval")
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a", .running, raw: "mcp__krewbot__browser_show_user")]), busy: true),
+                       "Waiting for you in the browser")
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a"), tool("b", .running)]), busy: true), "Searching the web")
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a", .running, raw: "mcp__krewbot__browser_click")]), busy: true), "Browsing")
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a")]), busy: true), "Thinking", "between steps")
+        XCTAssertEqual(ChatView.status([], busy: true), "Thinking", "before the reply")
+        XCTAssertNil(ChatView.status(reply(.complete, [tool("a")]), busy: false), "done: nothing under the face")
+
+        for name in ["Agent", "Task", "task", "subagent", "TaskOutput", "TaskStop", "mcp__krewbot__worker_read", "krewbot_workers_list", "workers_list", "worker_correct", "worker_stop"] {
+            var stopped = tool("finished", .done, raw: name)
+            stopped.changes = true
+            XCTAssertTrue(AgentBlock.folds(stopped))
+            XCTAssertTrue(AgentBlock.steps([.tool(stopped)]).isEmpty)
+            stopped.approvalId = 3
+            XCTAssertFalse(AgentBlock.folds(stopped))
+            XCTAssertFalse(AgentBlock.folds(tool("pending", .awaitingApproval, raw: name)))
+            let internalStep = tool("internal", .running, raw: name)
+            XCTAssertTrue(AgentBlock.steps([.tool(internalStep)]).isEmpty)
+            XCTAssertEqual(ChatView.status(reply(.streaming, [internalStep]), busy: true), "Thinking")
+            XCTAssertEqual(ChatView.status(reply(.streaming, [tool("a", .awaitingApproval, raw: name)]), busy: true), "Waiting for your approval")
+        }
+
+        // A worker browsing in the background, as Muse's task: its goal stays under the avatar while the card changes.
+        func worker(_ state: String, doing: String? = nil) -> Worker {
+            let json = #"{"id":"w1","title":"✈️ Comparing flights","chatId":"c1","state":"\#(state)","startedAt":0"#
+                + (doing.map { #","doing":"\#($0)""# } ?? "") + "}"
+            return try! JSONDecoder().decode(Worker.self, from: Data(json.utf8))
+        }
+        let runs = [worker("running"), worker("done"), worker("waiting")]
+        XCTAssertTrue(ChatView.stoppableWork(runs, in: "other").isEmpty)
+        XCTAssertEqual(ChatView.stoppableWork(runs, in: "c1").map { $0.state }, [.running, .waiting])
+        XCTAssertEqual(ChatView.status(reply(.complete, [tool("a")]), busy: false,
+                                       workers: [worker("running", doing: "Entering Stockholm")]), "✈️ Comparing flights")
+        let url = "https://www.example.org/flights?date=tomorrow"
+        XCTAssertEqual(ChatView.browserStep(worker("running", doing: "Entering Stockholm"), url: url), "Entering Stockholm")
+        XCTAssertEqual(ChatView.browserStep(worker("running"), url: url), "example.org")
+        for step in ["Looked at another.org", "Looking at another.org", "Using the browser"] {
+            XCTAssertEqual(ChatView.browserStep(worker("running", doing: step), url: url), "example.org")
+        }
+        XCTAssertEqual(ChatView.browserStep(worker("running", doing: "✈️ Comparing flights"), url: url), "example.org")
+        XCTAssertEqual(ChatView.browserStep(worker("running", doing: " "), url: "about:blank"), "Browsing")
+        XCTAssertEqual(ChatView.status(reply(.complete, []), busy: false, workers: [worker("running")]), "✈️ Comparing flights")
+        XCTAssertNil(ChatView.status(reply(.complete, []), busy: false, workers: [worker("done", doing: "Entering Stockholm")]))
+        XCTAssertEqual(ChatView.status(reply(.streaming, [tool("b", .running)]), busy: true, workers: [worker("running")]),
+                       "Searching the web", "the chat's own reply first")
+    }
+
+    /// Muse's browser card says what it's doing in that browser (owner 2026-12-13): the reply's latest step there.
+    func testTheBrowserCardSaysItsLatestStepInThatBrowser() {
+        func step(_ raw: String, _ status: ToolStatus, input: String?, output: String? = nil, doing: String, did: String) -> Part {
+            .tool(ToolPart(toolCallId: doing, name: "Step", rawName: raw, status: status, summary: "", approvalId: nil,
+                           doing: doing, did: did, input: input, output: output))
+        }
+        let open = step("mcp__krewbot__browser_open", .done, input: #"{"url":"https://kayak.com"}"#, output: "Opened browser b1. Snapshot…",
+                        doing: "Opening a browser", did: "Opened a browser")
+        let type = step("mcp__krewbot__browser_type", .running, input: #"{"browser":"b1","intent":"Enter Stockholm","ref":"e3"}"#,
+                        doing: "Entering Stockholm", did: "Entered Stockholm")
+        let other = step("mcp__krewbot__browser_click", .done, input: #"{"browser":"b2","ref":"e9"}"#, doing: "Clicking", did: "Clicked")
+        let search = step("WebSearch", .running, input: #"{"query":"b1"}"#, doing: "Searching the web", did: "Searched the web")
+        XCTAssertEqual(ChatView.browserActivity([open], browserId: "b1"), "Opened a browser")
+        XCTAssertEqual(ChatView.browserActivity([open, type, other, search], browserId: "b1"), "Entering Stockholm",
+                       "its own latest step, not another browser's or a search's")
+        XCTAssertEqual(ChatView.browserActivity([open, type, other], browserId: "b2"), "Clicked")
+        XCTAssertNil(ChatView.browserActivity([open], browserId: "b3"))
+        let cut = step("mcp__krewbot__browser_type", .done, input: #"{"browser":"b1","text":"a very long te"#, doing: "Typing", did: "Typed")
+        XCTAssertEqual(ChatView.browserActivity([open, cut], browserId: "b1"), "Typed", "a cut-off input still names its browser")
+    }
+
     /// Seen 2026-12-11: a reply with a step and a browser in it showed nothing but Stop between steps (10–90 s with a
     /// local model). Streaming, it shows it's working unless its words are arriving or a step runs or waits.
     func testAStreamingReplyShowsItsWorkingBetweenSteps() {
@@ -560,7 +817,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(MessageView.working(reply(.streaming, [words, tool(.done)]), textArriving: false), "between steps")
         XCTAssertTrue(MessageView.working(reply(.streaming, [words]), textArriving: false), "words stopped")
         XCTAssertFalse(MessageView.working(reply(.streaming, [words]), textArriving: true), "words arriving")
-        XCTAssertFalse(MessageView.working(reply(.streaming, [words, tool(.running)]), textArriving: false), "a step running")
+        XCTAssertTrue(MessageView.working(reply(.streaming, [words, tool(.running)]), textArriving: false),
+                      "a step running: it isn't drawn, so the dots show")
         XCTAssertFalse(MessageView.working(reply(.streaming, [tool(.awaitingApproval)]), textArriving: false), "waits on you")
         XCTAssertFalse(MessageView.working(reply(.complete, [words, tool(.done)]), textArriving: false), "done")
         XCTAssertEqual(ToolPart.thinking.status, .running)
