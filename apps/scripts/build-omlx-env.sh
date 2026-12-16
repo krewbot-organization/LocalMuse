@@ -38,6 +38,9 @@ Neywa-Labs/mlx-vlm 36494b42c7676081aa3c14878b3175b90c2fedf4
 SOURCES
 uv pip install --python "$py" --no-deps --no-index "$tmp"/wheels/*.whl
 rm -rf "$out/include"
+# xgrammar ships a dSYM. Its DWARF data has no embedded signature slot and
+# its extended-attribute signature would be lost in the distribution tar.
+find "$out" -type d -name '*.dSYM' -prune -exec rm -rf {} +
 find "$out" -type f -name '*.a' -delete
 # Remove the build host's paths before signing the relocated Python and Pillow.
 install_name_tool -id @rpath/libpython3.12.dylib "$out/lib/libpython3.12.dylib"
