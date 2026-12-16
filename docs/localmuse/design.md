@@ -1368,6 +1368,11 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   - Google (Gmail and Calendar);
   - Microsoft 365 and Outlook.com (Graph);
   - IMAP/SMTP plus CalDAV: iCloud, Yahoo or any server (app password kept in the secret store).
+    For Apple mailbox domains, [MailAccounts](../../server/src/mail/mail-accounts.ts) follows
+    [Apple’s username guidance](https://support.apple.com/en-us/102525). IMAP tries the mailbox
+    name first and the full address once if login is rejected. SMTP and CalDAV keep the full
+    address. The iCloud preset ignores a hidden username from Other. Only a verified configuration is saved.
+    [TLS tests](../../server/test/unit/icloud-mail.test.ts) cover both forms and reconnects.
 - **Multiple accounts at once.** Everything shows its source account.
 - **Tokens stay on the server.** The agent never sees them.
 - **Signing in:**

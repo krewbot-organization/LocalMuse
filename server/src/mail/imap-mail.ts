@@ -10,8 +10,18 @@ import type { ServerConfig } from "./presets.ts";
 export interface MailLogin {
   email: string;
   username: string;
+  imapUsername?: string;
   password: string;
   servers: ServerConfig;
+}
+
+export class MailCheckError extends Error {
+  constructor(
+    message: string,
+    readonly rejected = false,
+  ) {
+    super(message);
+  }
 }
 
 const SNIPPET = 200;
@@ -27,7 +37,7 @@ export class ImapMail {
       secure: imap.secure,
       // Never a login in the clear (security audit 2026-12-03, #13/#23): without TLS from the start, STARTTLS or fail.
       ...(imap.secure ? {} : { doSTARTTLS: true }),
-      auth: { user: this.login.username, pass: this.login.password },
+      auth: { user: this.login.imapUsername ?? this.login.username, pass: this.login.password },
       logger: false,
     });
     await c.connect();
@@ -40,10 +50,28 @@ export class ImapMail {
 
   /** Checks that the login works (IMAP and SMTP). */
   async verify(): Promise<void> {
-    await this.session(async (c) => {
-      await c.status("INBOX", { messages: true });
-    });
-    await this.transport().verify();
+    let connected = false;
+    try {
+      await this.session(async (c) => {
+        connected = true;
+        if (!(await c.status("INBOX", { messages: true }))) throw new Error("Missing INBOX status");
+      });
+    } catch (e) {
+      if (connected) throw new MailCheckError("Signed in, but the incoming mail server could not open INBOX.");
+      if (
+        e instanceof Error &&
+        "authenticationFailed" in e &&
+        e.authenticationFailed === true &&
+        (!("serverResponseCode" in e) || !e.serverResponseCode || e.serverResponseCode === "AUTHENTICATIONFAILED")
+      )
+        throw new MailCheckError("The incoming mail server (IMAP) rejected the login.", true);
+      throw new MailCheckError("Couldn't sign in to incoming mail (IMAP). Check the server connection and try again.");
+    }
+    try {
+      await this.transport().verify();
+    } catch {
+      throw new MailCheckError("Incoming mail works, but outgoing mail (SMTP) verification failed.");
+    }
   }
 
   private transport() {
