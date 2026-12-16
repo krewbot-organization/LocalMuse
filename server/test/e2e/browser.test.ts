@@ -2,6 +2,7 @@
 // the agent's tools on a tiny local site; the real server and Claude engine, a scripted model.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { snapshot } from "../../src/browser/actions.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
