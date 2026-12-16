@@ -342,11 +342,12 @@ function describeElement(el: Element): ElementInfo {
   const link =
     control instanceof HTMLAnchorElement &&
     control.origin === location.origin &&
-    /^\/checkout(?:\/|$)/i.test(control.pathname) &&
+    /^\/(?:convenience\/)?checkout(?:\/|$)/i.test(control.pathname) &&
     !control.hasAttribute("onclick");
-  const storeCart = /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) && /^\/store\//i.test(location.pathname);
+  const storeCart = /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) && /^\/(?:convenience\/)?store\//i.test(location.pathname);
   const opensCheckout =
-    ((storeCart && !(control instanceof HTMLAnchorElement)) || (link && /^\/(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
+    ((storeCart && !(control instanceof HTMLAnchorElement)) ||
+      (link && /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
     !form &&
     window === window.top &&
     !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
