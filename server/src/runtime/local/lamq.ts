@@ -87,7 +87,10 @@ export async function installRuntime(dir: string, r: MlxRuntime, signal?: AbortS
   if (freeBytes(dir) < r.sizeBytes * UNPACKED_RATIO + DISK_HEADROOM) throw new LowDiskError(r.sizeBytes * UNPACKED_RATIO + DISK_HEADROOM);
   // It has its interpreter's links (python → python3.12) and needs them: a SHA-256 pinned here, not a list's.
   const pin = engine === "omlx" ? r.treeSha256 : undefined;
-  await untar([join(dir, runtimeFile(r).file)], dest, ["-xz", "--strip-components", "1"], pin ? undefined : r.sha256, false);
+  // The trusted oMLX digest includes all three execute bits. A private umask
+  // would otherwise turn 0755 into 0700. Keep the enclosing directory private.
+  const flags = pin ? ["-xzp", "--no-same-owner"] : ["-xz"];
+  await untar([join(dir, runtimeFile(r).file)], dest, [...flags, "--strip-components", "1"], pin ? undefined : r.sha256, false);
   if (pin && (await runtimeDigest(dest, signal)) !== pin) throw new Error("Unpacked runtime failed verification");
   return bin;
 }
@@ -183,7 +186,7 @@ const marked = (dest: string, sha: string) => existsSync(join(dest, MARK)) && re
 async function untar(tars: string[], dest: string, flags: string[], mark: string | undefined, plain: boolean) {
   const part = `${dest}.part`;
   rmSync(part, { recursive: true, force: true });
-  mkdirSync(part, { recursive: true });
+  mkdirSync(part, { recursive: true, mode: 0o700 });
   try {
     for (const tar of tars) {
       const p = Bun.spawn(lowPriority([systemBin("tar"), ...flags, "-f", tar, "-C", part]), { stdout: "ignore", stderr: "pipe" });

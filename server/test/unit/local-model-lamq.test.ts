@@ -13,12 +13,14 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installRuntime, lamqFolder, runtimeFile, unpackModel, type LamqRuntime } from "../../src/runtime/local/lamq.ts";
+import { runtimeDigest } from "../../src/runtime/local/verify.ts";
 import { startLlama, stopLeftover } from "../../src/runtime/local/llama-server.ts";
 import { LocalModel } from "../../src/runtime/local/local-model.ts";
 import { lamqArgs, type LocalModelSpec } from "../../src/runtime/local/models.ts";
@@ -246,3 +248,34 @@ test("chosen, a lamq model downloads with the runtime (one progress), loads on i
     delete process.env.KREWBOT_LOCAL_MODEL_BASE_URL;
   }
 }, 30_000);
+
+test("a private umask preserves the pinned oMLX executable bits inside a private directory", async () => {
+  const dir = mkdtempSync(join(root, "private-"));
+  const runtime = { engine: "omlx" as const, build: "strict", sha256: "", sizeBytes: 0, treeSha256: "" };
+  const archive = join(dir, runtimeFile(runtime).file);
+  let source = "";
+  tar(
+    archive,
+    (src) => {
+      source = join(src, "omlx");
+      mkdirSync(join(source, "bin"), { recursive: true });
+      const bin = join(source, "bin", "omlx");
+      writeFileSync(bin, "#!/bin/sh\n");
+      chmodSync(bin, 0o755);
+    },
+    "-czf",
+  );
+  runtime.sha256 = sha(archive);
+  runtime.sizeBytes = statSync(archive).size;
+  runtime.treeSha256 = await runtimeDigest(source);
+  const old = process.umask(0o077);
+  try {
+    const binary = await installRuntime(dir, runtime);
+    expect(statSync(binary).mode & 0o111).toBe(0o111);
+    expect(statSync(join(dir, "omlx-runtime", runtime.build)).mode & 0o077).toBe(0);
+    chmodSync(binary, 0o600);
+    expect(await runtimeDigest(join(dir, "omlx-runtime", runtime.build))).not.toBe(runtime.treeSha256);
+  } finally {
+    process.umask(old);
+  }
+});
