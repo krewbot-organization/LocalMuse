@@ -69,7 +69,9 @@ export class MailAccounts {
     if (!servers) throw RpcError.invalidParams("Pick a provider or give the servers");
     const unencrypted = unencryptedServers(servers);
     if (unencrypted) throw RpcError.invalidParams(unencrypted);
-    const stored: Stored = { username: input.username?.trim() || email, servers };
+    // The published iPhone app may send a hidden username from the Other provider form.
+    const explicit = input.preset === "icloud" ? undefined : input.username?.trim();
+    const stored: Stored = { username: explicit || email, servers };
     const apple = presetFor(email) === "icloud";
     if (input.preset === "icloud" && /@(gmail|googlemail)\.com$/.test(email))
       throw RpcError.invalidParams(
@@ -79,7 +81,7 @@ export class MailAccounts {
     if (apple && !password) throw RpcError.invalidParams("Enter an app-specific password for iCloud Mail.");
     // Apple documents the mailbox name for IMAP and the full address for SMTP.
     // Only try the second form after an explicit login refusal on the built-in preset.
-    if (apple && !input.username?.trim() && /^[^@]+@[^@]+$/.test(email)) stored.imapUsername = email.slice(0, email.indexOf("@"));
+    if (apple && !explicit && /^[^@]+@[^@]+$/.test(email)) stored.imapUsername = email.slice(0, email.indexOf("@"));
     for (;;) {
       try {
         await new ImapMail({ email, ...stored, password }).verify();
@@ -100,7 +102,9 @@ export class MailAccounts {
     if (servers.caldav) {
       try {
         await new CalDavCalendar({ serverUrl: servers.caldav, username: stored.username, password, email }).verify();
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === "No calendars found on the CalDAV server")
+          throw RpcError.invalidParams("Mail works. No calendars found on the CalDAV server.");
         throw RpcError.invalidParams("Mail works, but calendar verification failed (CalDAV). Check the calendar account and server.");
       }
     }

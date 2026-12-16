@@ -30,7 +30,7 @@ async function fake(greeting: string, reply: (line: string) => string) {
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
   return { host: "127.0.0.1", port: (s.address() as { port: number }).port, secure: true };
 }
-for (const accepted of ["alex", "alex@icloud.com", "neither", "smtp-failure", "status-failure"]) {
+for (const accepted of ["alex", "alex@icloud.com", "neither", "smtp-failure", "status-failure", "unavailable-failure"]) {
   test("iCloud mail verification with " + accepted, async () => {
     const users: string[] = [];
     const outgoing: string[] = [];
@@ -40,6 +40,7 @@ for (const accepted of ["alex", "alex@icloud.com", "neither", "smtp-failure", "s
       if (cmd === "LOGIN") {
         const name = user!.replaceAll('"', "");
         users.push(name);
+        if (accepted === "unavailable-failure") return tag + " NO [UNAVAILABLE] service down";
         if (name !== accepted && !accepted.endsWith("-failure")) return tag + " NO [AUTHENTICATIONFAILED] sensitive server text";
       }
       if (cmd === "STATUS")
@@ -74,10 +75,19 @@ for (const accepted of ["alex", "alex@icloud.com", "neither", "smtp-failure", "s
       const result = accounts.connect({
         email: "alex@icloud.com",
         preset: "icloud",
+        username: "hidden-other-login",
         password: accepted === "alex@icloud.com" ? "  abcd-efgh-ijkl-mnop\n" : "abcd-efgh-ijkl-mnop",
       });
       if (accepted === "neither" || accepted.endsWith("-failure")) {
-        await expect(result).rejects.toThrow(accepted === "neither" ? "iCloud Mail" : accepted === "smtp-failure" ? "SMTP" : "INBOX");
+        await expect(result).rejects.toThrow(
+          accepted === "neither"
+            ? "iCloud Mail"
+            : accepted === "smtp-failure"
+              ? "SMTP"
+              : accepted === "unavailable-failure"
+                ? "establish"
+                : "INBOX",
+        );
         expect(users.length).toBe(accepted === "neither" ? 2 : 1);
         expect(secrets.size).toBe(0);
         expect(accounts.list()).toEqual([]);
