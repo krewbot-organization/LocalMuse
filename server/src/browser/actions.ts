@@ -344,10 +344,21 @@ function describeElement(el: Element): ElementInfo {
     control.origin === location.origin &&
     /^\/(?:convenience\/)?checkout(?:\/|$)/i.test(control.pathname) &&
     !control.hasAttribute("onclick");
+  // DoorDash can route a store cart through an accessible link with no
+  // checkout href. Keep this exception on the merchant's exact store origin.
+  const storeLink =
+    /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) &&
+    /^\/(?:convenience\/)?store\//i.test(location.pathname) &&
+    (role === "link" || ctag === "a") &&
+    !submits &&
+    (!control.hasAttribute("href") ||
+      (control instanceof HTMLAnchorElement &&
+        control.origin === location.origin &&
+        !/\/(?:pay|confirm|submit|place-order)(?:\/|$)/i.test(control.pathname)));
   const opensCheckout =
-    link &&
+    (storeLink || link) &&
     /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname) &&
-    !form &&
+    (!form || storeLink) &&
     window === window.top &&
     !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
     !/\b(final review|confirm (?:your )?(?:purchase|order)|agree to pay|review (?:your )?order|payment method|paying with|card ending|ending in \d{4}|billing address|place (?:your |my )?order|pay now|will be charged|charge (?:your |my )?card|confirm and pay|total due)\b/i.test(

@@ -53,6 +53,27 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           for (const text of ["Your cart", "Confirm purchase", "By clicking Checkout, you agree to pay $12.30"]) {
             expect(clickNeedsApproval(await classify(text))).toBeDefined();
           }
+          // A client-side cart link can have a link role without an anchor.
+          // Only the classifier receives this synthetic location.
+          const cartLink = (origin: string, context: string) =>
+            page.evaluate<{ origin: string; context: string }, ElementInfo>(
+              `({origin,context})=>{
+                const location=new URL("${store}",origin);
+                const row=document.createElement("section");
+                row.textContent=context;
+                const link=document.createElement("span");
+                link.setAttribute("role","link");
+                link.textContent="Checkout $12.30";
+                row.append(link);
+                document.body.append(row);
+                try{return (${describeElementSource()})(link)}finally{row.remove()}
+              }`,
+              { origin, context },
+            );
+          const host = "https://www.doordash.com";
+          expect(!!clickNeedsApproval(await cartLink(host, "Your cart"))).toBe(scenario === "final review");
+          expect(clickNeedsApproval(await cartLink(host, "Confirm purchase"))).toBeDefined();
+          expect(clickNeedsApproval(await cartLink(host + ".example.org", "Your cart"))).toBeDefined();
           browsers.keepOpen(id, w.id, "Review cart");
           chats.endWorker(w.id);
           await browsers.closeFinished(w.id);
