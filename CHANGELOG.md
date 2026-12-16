@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.2...v1.7.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **models:** stage oMLX installs and enable bounded DeepSeek SSD offload ([#216](https://github.com/krewbot-organization/LocalMuse/issues/216)) ([eb8ebf2](https://github.com/krewbot-organization/LocalMuse/commit/eb8ebf2972c7ef8297d27ce041ffb6b21178f1ad))
+
 ## [1.7.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.1...v1.7.2) (2026-12-16)
 
 
