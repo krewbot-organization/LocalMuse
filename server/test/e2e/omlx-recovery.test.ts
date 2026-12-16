@@ -621,3 +621,20 @@ exercise("a paste queued behind a reply stays outside the checkpoint", async (t,
   expect(chats.latestCheckpoint(side)?.upToMessageId).toBe(through);
   expect(chats.listMessages(side, { limit: 30 }).messages.at(-1)?.status).toBe("complete");
 });
+
+exercise("a paste that no longer fits beside its new summary is excluded from resume", async (t, side) => {
+  const { chats } = t.app.services;
+  const prior = await t.ask(side, "first");
+  const rejected = await t.ask(side, "large-but-fits no-seed-room " + "x".repeat(9000));
+  expect(rejected.error).toContain("Split");
+  expect(chats.latestCheckpoint(side)?.upToMessageId).toBe(prior.id);
+  expect(buildSeed(chats, side, "opencode", "zzzz") ?? "").not.toContain("no-seed-room");
+  expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});
+
+exercise("a final paste refusal does not poison the next turn", async (t, side) => {
+  const rejected = await t.ask(side, "oversized-framing " + "x".repeat(9000));
+  expect(rejected.error).toContain("Split");
+  expect(buildSeed(t.app.services.chats, side, "opencode", "zzzz") ?? "").not.toContain("oversized-framing");
+  expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});

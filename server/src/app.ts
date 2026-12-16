@@ -96,7 +96,7 @@ import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-e
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
-import { startAfterSummary } from "./runtime/local/gate.ts";
+import { CONTEXT_EXCEEDED, startAfterSummary } from "./runtime/local/gate.ts";
 import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
 import { localOmlx, pinnedOmlx, type OmlxRuntime } from "./runtime/local/omlx.ts";
 import { localLamq, pinnedRuntime, type LamqRuntime } from "./runtime/local/lamq.ts";
@@ -1896,6 +1896,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
             coreOnly: coreOnly(),
           }),
     stable: stableChat,
+    promptRejected: (error) =>
+      settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx" && error === CONTEXT_EXCEEDED,
     promptFit: async (session, prompt, used, signal) =>
       settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx"
         ? localModel.gate.promptFit(session, prompt, used, signal)

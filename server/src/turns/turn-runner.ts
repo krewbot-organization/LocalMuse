@@ -77,6 +77,7 @@ export interface TurnEnvironment {
    * joins it (its memory snapshot is taken then); one started before keeps the old layout.
    */
   stable?(chatId: string): boolean;
+  promptRejected?(error: string): boolean;
   promptFit?(session: string | undefined, prompt: string, used: number, signal: AbortSignal): Promise<"fit" | "compact" | "split">;
   /** On the stable context: the memory changes since the snapshot the chat (or a worker's chat) reads, as notes. */
   memoryChanges?(chatId: string): string[];
@@ -1824,9 +1825,16 @@ export class TurnRunner {
           this.chats.clearEngineSession(chatId, runtime.engine);
         }
       }
-      checkingInput = false;
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
+      // When rotating sessions the checkpoint itself now takes room. Check the actual
+      // seed too, before OpenCode can persist either the history or this new input.
+      if (checkingInput && seed && this.env.promptFit) {
+        const fit = await this.env.promptFit(undefined, seed + "\n\n" + prompt, 0, signal);
+        signal.throwIfAborted();
+        if (fit === "split") throw new Error(SPLIT_MESSAGE);
+      }
+      checkingInput = false;
       const asked = items.filter((i) => i.kind === "user");
       let outcome = await traced(
         this.env.telemetry,
@@ -1891,6 +1899,26 @@ export class TurnRunner {
         cacheWrite: cache.write,
         input: cache.input,
       });
+      // Tools, memory and provider framing can change after the estimate. A definitive
+      // refusal before any output must not pin the next message to a rejected prompt.
+      if (
+        !outcome.ok &&
+        !outcome.cancelled &&
+        !signal.aborted &&
+        requests.length &&
+        !worker &&
+        !reply.parts.length &&
+        this.env.promptRejected?.(outcome.error)
+      ) {
+        const current = this.chats.engineSession(chatId, runtime.engine);
+        if (current && !this.chats.unendedWorkers().some((w) => w.chatId === chatId)) {
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(current);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
+        checkingInput = true;
+        throw new Error(SPLIT_MESSAGE);
+      }
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted).

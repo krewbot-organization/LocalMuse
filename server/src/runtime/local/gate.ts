@@ -28,6 +28,7 @@ import type { Chat } from "../../protocol/models.ts";
 import { logger } from "../../core/log.ts";
 
 const log = logger("local-model");
+export const CONTEXT_EXCEEDED = "The prompt exceeds the context window.";
 /** What llama-server answers once its GPU failed (and every call after). */
 const COMPUTE_ERROR = '"message":"Compute error."';
 /** Saved conversation caches kept on disk, the most recently used, off the stable context. */
@@ -977,7 +978,7 @@ export class LocalGate {
     const { count } = (await tokens.json()) as { count: number };
     if (!Number.isSafeInteger(count) || count < 0 || count >= context)
       return Response.json(
-        { error: { message: "The prompt exceeds the context window.", type: "invalid_request_error", code: "context_length_exceeded" } },
+        { error: { message: CONTEXT_EXCEEDED, type: "invalid_request_error", code: "context_length_exceeded" } },
         { status: 400 },
       );
     const requested = body.max_tokens ?? body.max_completion_tokens ?? 8192;

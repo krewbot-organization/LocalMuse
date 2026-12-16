@@ -54,6 +54,10 @@ class Service(BaseHTTPRequestHandler):
         assert data["model"] == "weights"
         assert not {"cache_prompt", "id_slot"} & data.keys()
         if self.path == "/v1/tokenize":
+            if "no-seed-room" in str(data["messages"]) and "Summary of the earlier conversation" in str(data["messages"]):
+                return self.reply({"count": 67000})
+            if "oversized-framing" in str(data["messages"]):
+                return self.reply({"count": 67000 if "stream" in data else 5000})
             if "large-but-fits" in str(data["messages"]) and "stream" not in data:
                 return self.reply({"count": 62000 if len(data["messages"]) == 1 else 63500})
             return self.reply({"count": 65530})
