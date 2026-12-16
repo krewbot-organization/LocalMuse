@@ -153,3 +153,35 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
     30000,
   );
 }
+
+for (const provider of ["anthropic", "claude-subscription"] as const)
+  test(
+    provider + " a prior answer does not override a naming refusal",
+    async () => {
+      const t = await startTestServer({ configureModel: false });
+      try {
+        await t.host.call("settings.setModel", { provider, token: REAL_TOKEN });
+        await t.host.call("setup.finish", {});
+        t.fake.enqueue({ text: "Four." });
+        await t.ask(t.mainChatId, "What is two plus two?");
+        for (const question of ["Read my urgent mail. Please never ask me to rename you.", "Thanks."]) {
+          t.fake.enqueue(
+            {
+              tools: [
+                {
+                  name: provider === "anthropic" ? "krewbot_offer_setup" : "mcp__krewbot__offer_setup",
+                  input: { what: "name", reason: "Personalize your assistant" },
+                },
+              ],
+            },
+            { text: "I cannot do that yet." },
+          );
+          await t.ask(t.mainChatId, question);
+          expect(t.app.services.chats.findByClientId(t.mainChatId, "krewbot-name-invite")).toBeFalsy();
+        }
+      } finally {
+        await t.stop();
+      }
+    },
+    30000,
+  );

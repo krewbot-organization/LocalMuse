@@ -133,17 +133,28 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
           const history = chats.listMessages(ctx.chatId, { limit: 50 }).messages;
           const current = history.findLastIndex((m) => m.author === "user");
           const previous = history[current - 1];
+          // If the user already brought up naming (including a refusal), leave it to them.
+          // Only offer while the entire first conversation is still in view.
+          const namingDiscussed = history.some(
+            (m) =>
+              m.author === "user" &&
+              m.parts.some(
+                (p) =>
+                  p.type === "text" && /\b(?:your name|(?:re)?name you|call you|give you a name|never ask(?: me)? again)\b/i.test(p.text),
+              ),
+          );
           if (
             previous?.author !== "agent" ||
             previous.status !== "complete" ||
             previous.clientMsgId?.startsWith("krewbot-") ||
             !history.slice(0, current).some((m) => m.author === "user") ||
-            chats.cardsIn(ctx.chatId, ["connector_request", "setup", "mac_access"]).some(({ card }) => !card.done) ||
+            namingDiscussed ||
+            chats.openCardsIn(ctx.chatId, ["connector_request", "setup", "mac_access"]).length > 0 ||
             !previous.parts.some((p) => p.type === "text" && p.text.trim()) ||
             ctx.chatId !== chats.mainChatId() ||
             chats.askerOf(ctx.chatId) ||
             s.settings.file.value.assistantName ||
-            !chats.findByClientId(ctx.chatId, "krewbot-welcome") ||
+            !history.some((m) => m.clientMsgId === "krewbot-welcome") ||
             chats.findByClientId(ctx.chatId, key)
           )
             return { text: "Skip naming. Do not ask again." };
