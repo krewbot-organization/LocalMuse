@@ -170,6 +170,7 @@ export class LocalModel {
   private lastUsed: number;
   /** Recommended's newer pick downloading in the background: never `pending` or `download` (the chat's card). */
   private bg?: { file: string; abort: AbortController; received: number };
+  private readonly upgrades = new Map<string, Promise<void>>();
   private bgRetryAt = 0;
   private bgErrors = 0;
   private upgradeProblem?: string;
@@ -485,7 +486,13 @@ export class LocalModel {
     const m = this.models().find((x) => sameFile(x, next));
     if (!m) return this.dropNext();
     if ((staged(m) ? !existsSync(omlxFolder(this.dir, m)) || this.needsDownload(m) : !this.here(m)) || this.bg) {
-      if (!this.bg && now >= this.bgRetryAt && (next.failures ?? 0) < MAX_FAILURES) void this.downloadNext(m);
+      if (!this.bg && now >= this.bgRetryAt && (next.failures ?? 0) < MAX_FAILURES) {
+        const job = this.downloadNext(m);
+        this.upgrades.set(m.file, job);
+        void job.finally(() => {
+          if (this.upgrades.get(m.file) === job) this.upgrades.delete(m.file);
+        });
+      }
       return;
     }
     const quiet = !this.gate.busy && !this.d.busy?.() && !this.pending && !this.contextChange.summarizing;
@@ -1208,6 +1215,8 @@ export class LocalModel {
       p.abort.abort();
       await p.promise.catch(() => {});
     }
+    if (this.catalog.auto.next?.file === m.file) this.dropNext(true);
+    await this.upgrades.get(m.file);
     this.deleteFiles(modelFiles(m).map((f) => f.file));
     this.catalog.unapprove(m.sha256);
     this.d.changed();
@@ -1240,6 +1249,7 @@ export class LocalModel {
     clearInterval(this.timer);
     this.catalog.stop();
     this.leave();
+    await Promise.allSettled(this.upgrades.values());
     await this.pending?.promise.catch(() => {});
     await this.exiting;
   }
