@@ -32,7 +32,17 @@ const DESTROYS =
 
 /** Whether the button's label pays: a payment phrase, a price it spends, or subscribing to a paid plan. */
 function pays(info: ElementInfo): boolean {
-  const priced = PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
+  // A cart subtotal on the way to checkout is not a payment instruction.
+  // Match the entire label. Keep forms, payment frames and final review protected.
+  const toCheckout =
+    info.storefront &&
+    info.button &&
+    !info.submits &&
+    !info.paymentFrame &&
+    !info.checkout &&
+    !AT_CHECKOUT.test(info.context ?? "") &&
+    /^(?:(?:go|continue|proceed) to )?check ?out [$€£¥]\s?\d+(?:[.,]\d+)*$/i.test(info.name);
+  const priced = !toCheckout && PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
   return (
     PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
   );
@@ -145,6 +155,8 @@ export interface ElementInfo {
   editable: boolean;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
   checkout?: boolean;
+  /** Store or cart route before the payment step. */
+  storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
   paymentFrame?: boolean;
 }
@@ -344,6 +356,11 @@ function describeElement(el: Element): ElementInfo {
     composer,
     editable,
     checkout,
+    storefront:
+      /^\/(?:store|cart)(?:\/|$)/i.test(location.pathname) &&
+      (/\b(cart|basket|subtotal)\b/i.test(pageText) || /^(?:www\.)?doordash\.com$/i.test(location.hostname)) &&
+      !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
+      !/\b(payment method|paying with|card ending|billing address|place (?:your |my )?order|pay now)\b/i.test(pageText),
   };
 }
 

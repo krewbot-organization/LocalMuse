@@ -445,7 +445,7 @@ export function browserTools(
             return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
           };
           const ask = browsers.inheritedBy?.(args.browser, ctx.chatId) && URL.canParse(args.url) && privateQuery(new URL(args.url));
-          if (!ask) return navigate();
+          if (!ask || (await p.visitedCheckout(new URL(args.url)))) return navigate();
           return held(ctx.chatId, args.browser, () =>
             withApproval(approvals, ctx, "browser_navigate", { browser: args.browser, url: args.url }, ask.action, navigate, {
               kind: ask.kind,
