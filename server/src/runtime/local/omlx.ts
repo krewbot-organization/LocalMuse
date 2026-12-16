@@ -2,7 +2,7 @@
 import { lstatSync, realpathSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { MlxRuntime } from "./lamq.ts";
-import { ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./models.ts";
+import { deepSeekOffload, ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./models.ts";
 
 export type OmlxRuntime = MlxRuntime & { engine: "omlx" };
 // Populated only after the archived, signed runtime passes app qualification on the corresponding OS.
@@ -81,8 +81,16 @@ export function omlxLaunch(
   const config = join(home, ".omlx");
   mkdirSync(config, { mode: 0o700 });
   const { think, ...fields } = ds4Fields(o.model);
+  const offload = deepSeekOffload(o.model);
   const settings = {
     ...fields,
+    ...(offload
+      ? {
+          deepseek_v41_engram_ssd_offload: true,
+          moe_expert_offload_enabled: true,
+          moe_expert_offload_resident_fraction: 80 / 384,
+        }
+      : {}),
     enable_thinking: think,
     max_context_window: o.context,
     max_tokens: 8192,
@@ -108,10 +116,7 @@ export function omlxLaunch(
       "--no-hf-cache",
       "--max-concurrent-requests",
       String(o.model.slots),
-      "--paged-ssd-cache-dir",
-      cache,
-      "--paged-ssd-cache-max-size",
-      mb + "MB",
+      ...(offload ? ["--no-cache", "--memory-guard-gb", "76"] : ["--paged-ssd-cache-dir", cache, "--paged-ssd-cache-max-size", mb + "MB"]),
     ],
     env: {
       HOME: home,

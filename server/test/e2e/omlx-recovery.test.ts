@@ -94,6 +94,8 @@ async function fixture(oneWindow = false, context = 65536) {
     expect(target.omlx?.context).toBe(context);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "window"), "utf8")).toBe(String(context));
     expect(target.omlx?.id).toBe("weights");
+    expect(existsSync(join(dir, file))).toBe(false);
+    expect(local.info().models.find((m) => m.id === model.id)?.downloaded).toBe(true);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));
     expect(target.slots).toBe(oneWindow ? 1 : 2);
     expect(existsSync(join(dest, "extra.py"))).toBe(false);
@@ -183,7 +185,7 @@ withPython(
       expect(textOf(reply)).toBe("Recovered.");
       expect((await local.ready()).key).not.toBe(target.key);
       expect((await t.host.call("server.info", {})).localModel?.recommended).toBe(model.id);
-      // A damaged backup is irrelevant while the signed installed tree still matches.
+      // A verified tree survives removal of the archives. A leftover tar from an old install is discarded.
       writeFileSync(join(dir, file), "bad backup");
       t = await f.restart();
       const reopened = t.app.services.localModel;
@@ -193,7 +195,7 @@ withPython(
         expect(reopened.info().state).toBe("ready");
       };
       await waitForPreload();
-      expect(readFileSync(join(dir, file), "utf8")).toBe("bad backup");
+      expect(existsSync(join(dir, file))).toBe(false);
       const cache = join(dir, "slots", "omlx", "cache");
       expect(existsSync(join(cache, "warmed"))).toBe(true);
       expect(existsSync(join(cache, "hydrated"))).toBe(true);
@@ -246,6 +248,8 @@ withPython(
       expect(readFileSync(join(dest, "tokenizer.py"), "utf8")).toBe("reviewed");
       last.unload();
       writeFileSync(shard, "modified");
+      await expect(last.ready()).rejects.toThrow("damaged");
+      writeFileSync(join(dir, file), bytes);
       await last.ready();
       expect(readFileSync(shard, "utf8")).toBe("original");
       f.revoke();

@@ -204,6 +204,10 @@ before launching. Unbundled installations still work and may take longer on rest
 Choose an oMLX model from the signed channel
 list under **Settings → Model → Run on this Mac**. A build without an applicable
 runtime omits these entries. Release builds have no oMLX download enabled yet.
+For oMLX models with a signed tree digest, the installer verifies and extracts
+one archive at a time, then discards it. Keep room for the installed weights
+and temporary extraction space. Interrupted downloads resume when retried.
+A damaged installation may require downloading the model again.
 [Development checks](docs/localmuse/omlx.md) use a separate test home and signed fixture.
 
 1. Write the provider (and, if needed, the model) into `settings.json`. You can skip this:

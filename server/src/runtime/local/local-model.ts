@@ -11,16 +11,8 @@ import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, fileIdentity, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget, type GateDeps } from "./gate.ts";
-import {
-  installRuntime,
-  lamqFolder,
-  omlxFolder,
-  runtimeFile,
-  unpackModel,
-  verifiedOmlxFolder,
-  verifiedRuntime,
-  type LamqRuntime,
-} from "./lamq.ts";
+import { installRuntime, lamqFolder, omlxFolder, runtimeFile, unpackModel, verifiedRuntime, type LamqRuntime } from "./lamq.ts";
+import { installOmlx, staged, stagedBytes, CACHE_RESERVE } from "./omlx-install.ts";
 import type { OmlxRuntime } from "./omlx.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
@@ -30,6 +22,7 @@ import {
   CONTEXT_CHOICES,
   LIMITED_MEMORY_NOTE,
   DEFAULT_CONTEXT,
+  deepSeekOffload,
   ds4Fields,
   fits,
   hardware,
@@ -178,6 +171,7 @@ export class LocalModel {
   private lastUsed: number;
   /** Recommended's newer pick downloading in the background: never `pending` or `download` (the chat's card). */
   private bg?: { file: string; abort: AbortController; received: number };
+  private readonly upgrades = new Map<string, Promise<void>>();
   private bgRetryAt = 0;
   private bgErrors = 0;
   private upgradeProblem?: string;
@@ -391,10 +385,10 @@ export class LocalModel {
     if (!p) return;
     if (now) return this.follow(p);
     if (this.catalog.auto.following) return;
-    const here = existsSync(this.file(p.model))
+    const here = this.here(p.model)
       ? undefined
       : this.models()
-          .filter((m) => existsSync(this.file(m)) && !this.revoked(m) && fits(m, this.hw, this.d.context()))
+          .filter((m) => this.here(m) && !this.revoked(m) && fits(m, this.hw, this.d.context()))
           .sort((a, b) => totalBytes(a) - totalBytes(b))
           .at(-1);
     this.follow(here ? { model: here, context: this.d.context() } : p);
@@ -438,7 +432,11 @@ export class LocalModel {
     if (!p || samePick(p, f)) return this.dropNext();
     // No pick followed yet (Recommended chosen before any list was read), or nothing of it on this Mac yet: the new
     // pick is followed now, with its context length; only a pick already here waits for a quiet switch.
-    if (!f || (!existsSync(join(this.dir, f.file)) && !existsSync(join(this.dir, `${f.file}.part`)))) return this.follow(p);
+    if (
+      !f ||
+      (!existsSync(join(this.dir, "omlx", f.file)) && !existsSync(join(this.dir, f.file)) && !existsSync(join(this.dir, `${f.file}.part`)))
+    )
+      return this.follow(p);
     if (!samePick(p, this.catalog.auto.next)) this.setNext(p);
     this.tick();
   }
@@ -488,8 +486,14 @@ export class LocalModel {
     if (!next) return;
     const m = this.models().find((x) => sameFile(x, next));
     if (!m) return this.dropNext();
-    if (!existsSync(this.file(m))) {
-      if (!this.bg && now >= this.bgRetryAt && (next.failures ?? 0) < MAX_FAILURES) void this.downloadNext(m);
+    if ((staged(m) ? !existsSync(omlxFolder(this.dir, m)) || this.needsDownload(m) : !this.here(m)) || this.bg) {
+      if (!this.bg && now >= this.bgRetryAt && (next.failures ?? 0) < MAX_FAILURES) {
+        const job = this.downloadNext(m);
+        this.upgrades.set(m.file, job);
+        void job.finally(() => {
+          if (this.upgrades.get(m.file) === job) this.upgrades.delete(m.file);
+        });
+      }
       return;
     }
     const quiet = !this.gate.busy && !this.d.busy?.() && !this.pending && !this.contextChange.summarizing;
@@ -508,15 +512,19 @@ export class LocalModel {
     this.notify();
     try {
       mkdirSync(this.dir, { recursive: true });
-      await downloadModel(this.downloads(m), this.dir, {
-        url: (file) => this.url(m, file),
-        reserve: this.unpacked(m),
-        signal: abort.signal,
-        onProgress: (received) => {
-          bg.received = received;
-          this.notify();
-        },
-      });
+      const onProgress = (received: number) => {
+        bg.received = received;
+        this.notify();
+      };
+      if (staged(m)) await this.prepareOmlx(m, abort.signal, onProgress);
+      else
+        await downloadModel(this.downloads(m), this.dir, {
+          url: (file) => this.url(m, file),
+          reserve: this.unpacked(m),
+          signal: abort.signal,
+          onProgress,
+        });
+      abort.signal.throwIfAborted();
       this.catalog.approve(m.sha256);
       log.info("Recommended: the newer pick is downloaded", { model: m.id });
     } catch (err) {
@@ -598,7 +606,26 @@ export class LocalModel {
     this.catalog.settingsSeen = undefined;
   }
 
-  /** The model's file (a split model's first): there only once the whole model is (downloadModel writes it last). */
+  /** A verified tree is published by rename. Also recognize complete legacy downloads for offline conversion. */
+  private here(m: LocalModelSpec) {
+    if (!staged(m)) return existsSync(this.file(m));
+    return existsSync(omlxFolder(this.dir, m)) || modelFiles(m).every((f) => existsSync(join(this.dir, f.file)));
+  }
+
+  private needsDownload(m: LocalModelSpec) {
+    if (!staged(m)) return this.downloads(m).some((f) => !existsSync(join(this.dir, f.file)));
+    const rt = this.omlxArchive();
+    return !this.here(m) || (!!rt && !existsSync(join(this.dir, rt.file)));
+  }
+
+  private omlxArchive() {
+    return !this.d.omlxBinary && this.d.omlxRuntime ? runtimeFile(this.d.omlxRuntime) : undefined;
+  }
+
+  private prepareOmlx(m: LocalModelSpec, signal: AbortSignal, onProgress: (received: number, total: number) => void) {
+    return installOmlx(this.dir, m, { signal, onProgress, url: (file) => this.url(m, file), runtime: this.omlxArchive() });
+  }
+
   private file(m: LocalModelSpec) {
     return join(this.dir, m.file);
   }
@@ -619,7 +646,7 @@ export class LocalModel {
 
   /** The disk a lamq model takes on top of its download: its folder, unpacked from its tars before it loads (once). */
   private unpacked(m: LocalModelSpec) {
-    if (m.engine === "omlx") return (!m.treeSha256 || !existsSync(omlxFolder(this.dir, m)) ? totalBytes(m) : 0) + 10 * 2 ** 30;
+    if (m.engine === "omlx") return totalBytes(m) + CACHE_RESERVE;
     return m.engine === "lamq" && !existsSync(lamqFolder(this.dir, m)) ? totalBytes(m) : 0;
   }
 
@@ -648,12 +675,13 @@ export class LocalModel {
 
   /** Any of the model's files, or a download of one, is on this Mac. */
   private anyHere(m: LocalModelSpec) {
+    if (staged(m) && existsSync(join(this.dir, "omlx", m.file))) return true;
     return modelFiles(m).some((f) => existsSync(join(this.dir, f.file)) || existsSync(join(this.dir, `${f.file}.part`)));
   }
 
   /** The bytes of the model on this Mac, whole files and part files. */
   private bytesHere(m: LocalModelSpec) {
-    let n = 0;
+    let n = staged(m) ? stagedBytes(this.dir, m) : 0;
     for (const f of modelFiles(m)) {
       const path = join(this.dir, f.file);
       n += existsSync(path) ? f.sizeBytes : existsSync(`${path}.part`) ? statSync(`${path}.part`).size : 0;
@@ -680,7 +708,7 @@ export class LocalModel {
         name: m.name,
         sizeBytes: totalBytes(m),
         minMemoryGB: m.minMemoryGB,
-        downloaded: existsSync(this.file(m)),
+        downloaded: staged(m) ? existsSync(omlxFolder(this.dir, m)) : this.here(m),
         fits: fits(m, this.hw, this.d.context()),
         fitsShortest: fits(m, this.hw, CONTEXT_CHOICES[0]),
         advised: advised(m, this.hw),
@@ -723,7 +751,7 @@ export class LocalModel {
     const next = this.catalog.auto.next;
     const m = next && this.models().find((x) => sameFile(x, next));
     if (!m) return {};
-    const received = existsSync(this.file(m)) ? totalBytes(m) : (this.bg?.received ?? this.bytesHere(m));
+    const received = this.here(m) ? totalBytes(m) : (this.bg?.received ?? this.bytesHere(m));
     return {
       upgrade: {
         modelId: m.id,
@@ -757,7 +785,7 @@ export class LocalModel {
     if (this.closed || this.pending || this.loaded || this.clearing || this.outOfMemory || !this.d.active() || !this.d.keepLoaded()) return;
     const m = this.current();
     if (m?.engine !== "omlx" || this.revoked(m) || !fits(m, this.hw, this.d.context())) return;
-    if (!this.downloads(m).every((f) => existsSync(join(this.dir, f.file))) || !(this.d.mayWork ?? onPowerOrHalf)()) return;
+    if (this.needsDownload(m) || !(this.d.mayWork ?? onPowerOrHalf)()) return;
     this.load();
     return true;
   }
@@ -850,7 +878,7 @@ export class LocalModel {
     const context = this.d.context();
     this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.
-    if (this.revoked(m) || !fits(m, this.hw, context) || (!existsSync(this.file(m)) && !this.mayDownload(m))) {
+    if (this.revoked(m) || !fits(m, this.hw, context) || (!this.here(m) && !this.mayDownload(m))) {
       this.error = this.revoked(m) ? withdrawn(m.name) : !fits(m, this.hw, context) ? tooBig(m.name) : notDownloaded(m.name);
       log.warn("the model can't get ready", { model: m.id, error: this.error });
       this.set("error");
@@ -899,9 +927,7 @@ export class LocalModel {
             : this.d.binary;
       if (!engine) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
-      // Its first file is written last, so with it the model is here; a file the list added since (a vision
-      // encoder), or the MLX runtime it doesn't have yet, is fetched then.
-      downloading = this.downloads(m).some((f) => !existsSync(join(this.dir, f.file)));
+      downloading = this.needsDownload(m);
       const downloaded = downloading ? await this.download(m, signal) : undefined;
       downloading = false;
       this.set("loading");
@@ -915,17 +941,19 @@ export class LocalModel {
         await this.verifyFile(f, signal);
         return installRuntime(this.dir, engine, signal);
       };
-      const [tree, prepared] = await Promise.allSettled([verifiedOmlxFolder(this.dir, m, signal), runtime()]);
+      const [tree, prepared] = await Promise.allSettled([
+        staged(m) ? (downloaded?.folder ?? this.prepareOmlx(m, signal, () => {})) : undefined,
+        runtime(),
+      ]);
       signal.throwIfAborted();
       if (tree.status === "rejected") throw tree.reason;
       if (prepared.status === "rejected") throw prepared.reason;
       const binary = prepared.value;
-      // Only a signed, matching installation can skip its backup tars. Verify
-      // every part before extracting a new installation or repairing a damaged one.
+      // Other formats still require verified local source files before loading.
       if (!tree.value) {
         for (const f of modelFiles(m)) {
           // A just-completed download verified each part before renaming it.
-          if (omlx && downloaded?.has(f.file) && downloaded.get(f.file) === fileIdentity(join(this.dir, f.file))) continue;
+          if (omlx && downloaded?.checked.has(f.file) && downloaded.checked.get(f.file) === fileIdentity(join(this.dir, f.file))) continue;
           await this.verifyFile(f, signal, m);
         }
       }
@@ -992,7 +1020,15 @@ export class LocalModel {
           signal.throwIfAborted();
         }
       }
-      if (omlx && !this.recovering && this.d.readStart && this.d.keepLoaded() && !this.gate.busy && (this.d.mayWork ?? onPowerOrHalf)()) {
+      if (
+        omlx &&
+        !deepSeekOffload(m) &&
+        !this.recovering &&
+        this.d.readStart &&
+        this.d.keepLoaded() &&
+        !this.gate.busy &&
+        (this.d.mayWork ?? onPowerOrHalf)()
+      ) {
         // Prime instructions, tools and the current memory snapshot when enabled. A person arriving now can interrupt the read.
         this.readingStart = true;
         try {
@@ -1040,6 +1076,8 @@ export class LocalModel {
    * read ahead into its own saved cache. False when it wasn't (not Run on this Mac with the shared start, or it gave way).
    */
   prefill(session: string, body: Record<string, unknown>): Promise<boolean> {
+    // DeepSeek streams its experts with the prompt cache disabled.
+    if (this.loaded && deepSeekOffload(this.loaded.spec)) return Promise.resolve(false);
     return this.loaded?.target.start || this.loaded?.target.omlx ? this.gate.prefill(session, body) : Promise.resolve(false);
   }
 
@@ -1070,6 +1108,14 @@ export class LocalModel {
     // On any network: the card's size and time say what it takes. Without room it ends in NO_ROOM, tried again
     // with the next message.
     try {
+      const onProgress = (received: number, total: number) => {
+        const p = this.progress!;
+        if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
+        const rate = (received - p.startedFrom) / Math.max(1, (this.now() - p.startedAt) / 1000);
+        this.progress = { ...p, received, total, ...(rate > 0 && total ? { etaSeconds: Math.round((total - received) / rate) } : {}) };
+        this.d.changed();
+      };
+      if (staged(m)) return { folder: await this.prepareOmlx(m, signal, onProgress), checked: downloaded };
       await downloadModel(files, this.dir, {
         url: (file) => this.url(m, file),
         reserve: this.unpacked(m),
@@ -1077,15 +1123,9 @@ export class LocalModel {
           if (m.engine === "omlx") downloaded.set(f.file, fileIdentity(join(this.dir, f.file)));
         },
         signal,
-        onProgress: (received, total) => {
-          const p = this.progress!;
-          if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
-          const rate = (received - p.startedFrom) / Math.max(1, (this.now() - p.startedAt) / 1000);
-          this.progress = { ...p, received, total, ...(rate > 0 && total ? { etaSeconds: Math.round((total - received) / rate) } : {}) };
-          this.d.changed();
-        },
+        onProgress,
       });
-      return downloaded;
+      return { checked: downloaded, folder: undefined };
     } finally {
       this.progress = undefined;
     }
@@ -1186,6 +1226,8 @@ export class LocalModel {
       p.abort.abort();
       await p.promise.catch(() => {});
     }
+    if (this.catalog.auto.next?.file === m.file) this.dropNext(true);
+    await this.upgrades.get(m.file);
     this.deleteFiles(modelFiles(m).map((f) => f.file));
     this.catalog.unapprove(m.sha256);
     this.d.changed();
@@ -1218,6 +1260,7 @@ export class LocalModel {
     clearInterval(this.timer);
     this.catalog.stop();
     this.leave();
+    await Promise.allSettled(this.upgrades.values());
     await this.pending?.promise.catch(() => {});
     await this.exiting;
   }
