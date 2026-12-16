@@ -349,7 +349,8 @@ function describeElement(el: Element): ElementInfo {
   const storeLink =
     /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) &&
     /^\/(?:convenience\/)?store\//i.test(location.pathname) &&
-    (role === "link" || ctag === "a") &&
+    ((role === "link" && ctag !== "button" && ctag !== "input") || ctag === "a") &&
+    !control.hasAttribute("onclick") &&
     !submits &&
     (!control.hasAttribute("href") ||
       (control instanceof HTMLAnchorElement &&
