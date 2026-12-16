@@ -9,20 +9,18 @@ import { oneLine } from "./tool-display.ts";
 /** Roughly how much earlier conversation a new session is seeded with. */
 const SEED_BUDGET_CHARS = 60_000;
 
-export const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
-
 export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string): string | undefined {
   const sessionId = chats.engineSession(chatId, engine);
   if (sessionId) {
     const seen = chats.engineSeenUpTo(chatId, engine);
     if (!seen) return undefined; // a session from before seen tracking: assume it's current
-    const missed = chats.messagesBetween(chatId, seen, beforeMessageId);
+    const missed = chats.messagesBetween(chatId, seen, beforeMessageId).filter(sent);
     if (!missed.length) return undefined;
     return `While you were away from this chat, it continued (another engine handled these turns):\n\n${transcript(missed)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
-  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId);
+  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId).filter(sent);
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;
   const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));
@@ -32,6 +30,11 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
     parts.push(`(${omitted} earlier message${omitted === 1 ? "" : "s"} not shown; use search_chats or read_chat if you need them.)`);
   if (kept.length) parts.push(`Messages${checkpoint?.summary ? " since the summary" : ""}:\n\n${transcript(kept)}`);
   return parts.join("\n\n");
+}
+
+// Rejected pastes stay visible in history, but were never submitted to an engine.
+function sent(message: Message) {
+  return message.author !== "user" || message.status !== "error";
 }
 
 function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {
@@ -47,11 +50,7 @@ function trimToBudget(messages: Message[], budget: number): { kept: Message[]; o
 }
 
 function transcript(messages: Message[]): string {
-  return messages
-    .map((m, i) =>
-      m.author === "user" && messages[i + 1]?.error === SPLIT_MESSAGE ? "A message was too long and was not sent." : render(m),
-    )
-    .join("\n\n");
+  return messages.map(render).join("\n\n");
 }
 
 function render(m: Message): string {

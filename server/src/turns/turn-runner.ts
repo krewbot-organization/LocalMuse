@@ -30,7 +30,7 @@ import type {
   WorkerHost,
 } from "../runtime/types.ts";
 import { isValidTimeZone } from "../schedules/recurrence.ts";
-import { buildSeed, SPLIT_MESSAGE } from "./seed.ts";
+import { buildSeed } from "./seed.ts";
 import {
   SILENT_AFTER_MS,
   SILENT_CHECK_MS,
@@ -308,6 +308,7 @@ const RUN_ENDING =
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
 /** How an engine says the session to resume is gone. */
+const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
 const SESSION_MISSING = /no conversation found|session.*not found/i;
 
 /**
@@ -1620,8 +1621,7 @@ export class TurnRunner {
         out();
       }
       if (!stream) return;
-      if (this.chats.engineSession(chatId, runtime.engine))
-        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
       else if (o.ok) stream.finish("complete");
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
@@ -1635,6 +1635,16 @@ export class TurnRunner {
   private endSilentSystemTurn(chatId: string, stream: ReplyStream) {
     stream.finish("error", SILENT_SYSTEM_NOTE);
     this.chats.addMessage(chatId, "system", [{ type: "card", card: "stuck", stuck: { on: WAITING_FOR_MODEL } }]);
+  }
+
+  // Messages already queued are in the transcript, but this turn has not seen them.
+  private markSeen(chatId: string, engine: string) {
+    const queued = this.queues
+      .get(chatId)
+      ?.flatMap((item) => (item.kind === "wake" ? [] : [item.message.id]))
+      .sort()[0];
+    const through = this.chats.lastMessageId(chatId, queued);
+    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through);
   }
 
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
@@ -1759,6 +1769,7 @@ export class TurnRunner {
     });
     const started = Date.now();
     let counted = false;
+    let checkingInput = false;
 
     try {
       const base = {
@@ -1787,6 +1798,7 @@ export class TurnRunner {
       // This turn already owns the chat. A summary here must stop BEFORE the incoming batch,
       // including when another message joins the queue while the model is summarizing.
       if (requests.length && !worker && this.env.promptFit && Buffer.byteLength(prompt) >= 8192) {
+        checkingInput = true;
         const prior = this.chats.engineSession(chatId, runtime.engine);
         const used = this.env.usage?.context(chatId)?.tokens ?? 0;
         const plan = await this.env.promptFit(prior, prompt, used, signal);
@@ -1812,6 +1824,7 @@ export class TurnRunner {
           this.chats.clearEngineSession(chatId, runtime.engine);
         }
       }
+      checkingInput = false;
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
       const asked = items.filter((i) => i.kind === "user");
@@ -1881,8 +1894,7 @@ export class TurnRunner {
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted).
-      if (this.chats.engineSession(chatId, runtime.engine))
-        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
         // started has no message to send again: a stuck card offers Retry.
@@ -1899,7 +1911,11 @@ export class TurnRunner {
       } else this.finishFailure(chatId, stream, outcome);
     } catch (err) {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
-      if (signal.aborted) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
+      if (checkingInput) {
+        for (const item of requests)
+          this.chats.updateMessage({ ...item.message, status: "error", error: signal.aborted ? STOPPED : "Not sent" });
+      }
+      if (checkingInput && signal.aborted) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
       else stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
       outputs?.close();

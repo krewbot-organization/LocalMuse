@@ -666,7 +666,13 @@ export class ChatStore {
     return !!this.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND created_at >= ? LIMIT 1").get(chatId, since);
   }
 
-  lastMessageId(chatId: string): string | undefined {
+  lastMessageId(chatId: string, before?: string): string | undefined {
+    if (before)
+      return (
+        this.db.query("SELECT id FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT 1").get(chatId, before) as {
+          id: string;
+        } | null
+      )?.id;
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }
 

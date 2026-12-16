@@ -1,3 +1,4 @@
+import { buildSeed } from "../../src/turns/seed.ts";
 import { MEMORY } from "../../src/memory/wiki.ts";
 import { expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -601,5 +602,22 @@ exercise("stop while preparing a large paste keeps the previous session and chec
   expect((await pending).error).toBe("Stopped");
   expect(chats.engineSession(side, "opencode")).toBe(old);
   expect(chats.latestCheckpoint(side)).toBeUndefined();
+  expect(buildSeed(chats, side, "opencode", "zzzz") ?? "").not.toContain("large-but-fits");
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});
+
+exercise("a paste queued behind a reply stays outside the checkpoint", async (t, side, marker) => {
+  const { chats, turns, localModel } = t.app.services;
+  writeFileSync(marker("hold"), "");
+  const first = t.ask(side, "hold-slot first");
+  try {
+    await waitFor(() => localModel.gate.state().slotsBusy === 1);
+    await t.host.call("messages.send", { chatId: side, text: "large-but-fits " + "x".repeat(9000) });
+  } finally {
+    rmSync(marker("hold"), { force: true });
+  }
+  const through = (await first).id;
+  await turns.idle(side);
+  expect(chats.latestCheckpoint(side)?.upToMessageId).toBe(through);
+  expect(chats.listMessages(side, { limit: 30 }).messages.at(-1)?.status).toBe("complete");
 });
