@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.1...v1.7.2) (2026-12-16)
+
+
+### Features
+
+* add sandboxed oMLX inference and signed concurrency settings on Mac ([#207](https://github.com/krewbot-organization/LocalMuse/issues/207)) ([f86628f](https://github.com/krewbot-organization/LocalMuse/commit/f86628f816e75c9ac02754a2a4acc4c9828b14fa))
+
+
+### Bug Fixes
+
+* **browser:** return retained worker tabs to the originating chat ([#210](https://github.com/krewbot-organization/LocalMuse/issues/210)) ([af7f98c](https://github.com/krewbot-organization/LocalMuse/commit/af7f98cb705eae739d52988e210e0eae9cad6a8c))
+
 ## [1.7.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.0...v1.7.1) (2026-12-16)
 
 
