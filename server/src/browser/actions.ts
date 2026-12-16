@@ -41,7 +41,7 @@ function pays(info: ElementInfo): boolean {
     !info.paymentFrame &&
     !info.checkout &&
     !AT_CHECKOUT.test(info.context ?? "") &&
-    /^(?:(?:go|continue|proceed) to )?check ?out [$€£¥]\s?\d+(?:[.,]\d+)*$/i.test(info.name);
+    /^(?:(?:go|continue|proceed) to )?check ?out\s?[$€£¥]\s?\d+(?:[.,]\d+)*$/i.test(info.name);
   const priced = !toCheckout && PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
   return (
     PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
@@ -338,6 +338,21 @@ function describeElement(el: Element): ElementInfo {
   const loginStep = !!form && !hasPassword && visibleText === 1 && userField && method === "post";
   const composer = editable || (isTextInput && !form && !searchy(control));
   const pageText = document.body?.innerText ?? "";
+  // A store path alone cannot establish what a JavaScript button will do.
+  const link =
+    control instanceof HTMLAnchorElement &&
+    control.origin === location.origin &&
+    /^\/checkout(?:\/|$)/i.test(control.pathname) &&
+    !control.hasAttribute("onclick");
+  const storeCart = /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) && /^\/store\//i.test(location.pathname);
+  const opensCheckout =
+    ((storeCart && !(control instanceof HTMLAnchorElement)) || (link && /^\/(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
+    !form &&
+    window === window.top &&
+    !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
+    !/\b(final review|review (?:your )?order|payment method|paying with|card ending|ending in \d{4}|billing address|place (?:your |my )?order|pay now|will be charged|charge (?:your |my )?card|confirm and pay|total due)\b/i.test(
+      pageText,
+    );
   const checkout =
     /\b(order total|estimated total|grand total|total to pay|total due)\b/i.test(pageText) &&
     /\b(payment method|paying with|card ending|ending in \d{4}|billing address|place (your |my )?order)\b/i.test(pageText);
@@ -356,11 +371,7 @@ function describeElement(el: Element): ElementInfo {
     composer,
     editable,
     checkout,
-    storefront:
-      /^\/(?:store|cart)(?:\/|$)/i.test(location.pathname) &&
-      (/\b(cart|basket|subtotal)\b/i.test(pageText) || /^(?:www\.)?doordash\.com$/i.test(location.hostname)) &&
-      !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
-      !/\b(payment method|paying with|card ending|billing address|place (?:your |my )?order|pay now)\b/i.test(pageText),
+    storefront: opensCheckout,
   };
 }
 

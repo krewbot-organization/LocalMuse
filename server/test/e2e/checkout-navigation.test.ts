@@ -1,9 +1,10 @@
+import { clickNeedsApproval, describeElementSource, type ElementInfo } from "../../src/browser/actions.ts";
 import { test, expect } from "bun:test";
 import { startTestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 for (const provider of ["anthropic", "claude-subscription"] as const)
-  for (const scenario of ["one purchase", "changed total", "new private query"] as const)
+  for (const scenario of ["one purchase", "changed total", "new private query", "final review"] as const)
     test(
       provider + " returning to checkout: " + scenario,
       async () => {
@@ -18,7 +19,9 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
             if (path === "/buy" && req.method === "POST") orders++;
             const html =
               path === "/store/shop"
-                ? `<h1>Your cart</h1><button onclick="location.href='${checkout}'">Checkout $12.30</button>`
+                ? scenario === "final review"
+                  ? `<p>Your cart. Final review. Your Visa ending in 4242 will be charged immediately.</p><button onclick="fetch('/buy',{method:'POST'})">Checkout $12.30</button>`
+                  : `<h1>Your cart</h1><a href="${checkout}"><span>Checkout</span><span>$12.30</span></a>`
                 : path === "/checkout"
                   ? '<p>Order total $13.40 Payment method</p><form method="post" action="/buy"><button>Place Order $13.40</button></form>'
                   : "Thank you";
@@ -31,6 +34,22 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           const w = chats.createWorker(parent, "Shop");
           const url = "http://127.0.0.1:" + site.port;
           const { id, page } = await browsers.openPage(w.id, url + "/store/shop");
+          // Exercise the merchant's button rule against a local DOM. Only the
+          // classifier receives a synthetic location, no request leaves loopback.
+          const classify = (origin: string) =>
+            page.evaluate<string, ElementInfo>(
+              `(origin)=>{
+           const location=new URL("/store/shop", origin);
+           const button=document.createElement("button");
+           button.textContent="Checkout $12.30";
+           document.body.append(button);
+           try{return (${describeElementSource()})(button)}finally{button.remove()}
+          }`,
+              origin,
+            );
+          const cart = await classify("https://www.doordash.com");
+          expect(!!clickNeedsApproval(cart)).toBe(scenario === "final review");
+          expect(clickNeedsApproval(await classify("https://www.doordash.com.example.org"))).toBeDefined();
           browsers.keepOpen(id, w.id, "Review cart");
           chats.endWorker(w.id);
           await browsers.closeFinished(w.id);
@@ -39,7 +58,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
             name: (provider === "anthropic" ? "krewbot_" : "mcp__krewbot__") + name,
             input: { browser: id, ...args },
           });
-          const click = (text: string) => tool("browser_click", { ref: /button "[^"]+" .*?ref=(e\d+)/.exec(text)?.[1] ?? "e0" });
+          const click = (text: string) => tool("browser_click", { ref: /(?:button|link) "[^"]+" .*?ref=(e\d+)/.exec(text)?.[1] ?? "e0" });
           const pending = async () => (await t.host.call("approvals.list", {})).approvals;
           let ref = "";
           t.fake.enqueue(
@@ -60,6 +79,12 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           await t.ask(parent, "Review my cart and order it");
           const cards = await pending();
           expect(cards).toHaveLength(1);
+          if (scenario === "final review") {
+            expect(cards[0]!.kind).toBe("purchase");
+            expect(cards[0]!.action).toContain("Checkout $12.30");
+            expect(orders).toBe(0);
+            return;
+          }
           if (scenario === "new private query") {
             expect(cards[0]!.kind).toBe("private-search");
             expect(page.url()).toBe(url + "/store/shop");
