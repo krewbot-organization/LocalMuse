@@ -58,7 +58,12 @@ export class ImapMail {
       });
     } catch (e) {
       if (connected) throw new MailCheckError("Signed in, but the incoming mail server could not open INBOX.");
-      if (e instanceof Error && "authenticationFailed" in e && e.authenticationFailed === true)
+      if (
+        e instanceof Error &&
+        "authenticationFailed" in e &&
+        e.authenticationFailed === true &&
+        (!("serverResponseCode" in e) || !e.serverResponseCode || e.serverResponseCode === "AUTHENTICATIONFAILED")
+      )
         throw new MailCheckError("The incoming mail server (IMAP) rejected the login.", true);
       throw new MailCheckError("Could not establish an incoming mail session (IMAP). Check the server and try again.");
     }
