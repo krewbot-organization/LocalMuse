@@ -557,7 +557,7 @@
     "on": false
   },
   "localModel.setContext": {
-    "tokens": 131072
+    "tokens": 49152
   },
   "localModel.setServer": {
     "url": "http://ollama:11434",

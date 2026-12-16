@@ -394,7 +394,7 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
     else if (e.chip !== undefined && !CHIPS.includes(e.chip as string)) problems.push(`recommended[${i}]: chip is base, pro, max or ultra`);
     else if (e.minMacOS !== undefined && !macOSVersion(e.minMacOS))
       problems.push(`recommended[${i}]: minMacOS must be major.minor or major.minor.patch`);
-    else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 32768, 65536 or 131072`);
+    else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 32768, 49152, 65536 or 131072`);
     else if (
       recommended.some((x) => x.minMemoryGB === e.minMemoryGB && x.chip === e.chip && macOSVersion(x.minMacOS) === macOSVersion(e.minMacOS))
     )

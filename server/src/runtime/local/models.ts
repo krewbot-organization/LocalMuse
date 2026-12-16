@@ -287,7 +287,7 @@ const OUTPUT_TOKENS = 8192;
  * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end; at SMALL_CONTEXT and
  * below KrewBot lists only its core tools (the rest behind find_tools) to start at ~10k, for Macs with little memory.
  */
-export const CONTEXT_CHOICES = [32_768, 65_536, 131_072] as const;
+export const CONTEXT_CHOICES = [32_768, 49_152, 65_536, 131_072] as const;
 /** The context at or below which a chat lists only KrewBot's core tools (mcp/endpoint.ts CORE_TOOLS). */
 export const SMALL_CONTEXT = 32_768;
 /** Under this much memory a Mac runs only a small model, slowly: Run on this Mac says so (LIMITED_MEMORY_NOTE). */

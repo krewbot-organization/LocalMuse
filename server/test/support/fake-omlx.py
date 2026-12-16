@@ -20,12 +20,13 @@ assert sys.flags.isolated and sys.flags.dont_write_bytecode
 assert arg("--max-concurrent-requests") in {"1", "2"}
 assert "--no-hf-cache" in sys.argv and "--headless" in sys.argv
 settings = json.loads((base / "model_settings.json").read_text())["models"]["weights"]
-assert settings["trust_remote_code"] and settings["max_context_window"] == 65536
+assert settings["trust_remote_code"] and settings["max_context_window"] in (49152, 65536)
 weights = Path(arg("--model-dir")) / "weights"
 assert (weights / "tokenizer.py").read_text() == "reviewed"
 assert not (weights / "extra.py").exists()
 cache = Path(arg("--paged-ssd-cache-dir"))
 cache.mkdir(exist_ok=True)
+(cache / "window").write_text(str(settings["max_context_window"]))
 (cache / "concurrency").write_text(arg("--max-concurrent-requests"))
 
 

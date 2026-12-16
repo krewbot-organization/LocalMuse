@@ -9,7 +9,8 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const withPython = test.skipIf(!existsSync("/usr/bin/python3"));
 
-async function fixture(oneWindow = false) {
+async function fixture(oneWindow = false, context = 65536) {
+  const memoryGB = context === 49_152 ? 32 : 64;
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   let manifest = JSON.stringify({ schema: 1, serial: 1, channel: "dev", models: [], tiers: [] });
   const files = Bun.serve({
@@ -30,7 +31,7 @@ async function fixture(oneWindow = false) {
       configureModel: false,
       sandbox: false,
       localModel: {
-        hardware: { appleSilicon: true, macOS: "15.0", memoryGB: 64, gpuLimitBytes: (oneWindow ? 2 : 48) * 2 ** 30 },
+        hardware: { appleSilicon: true, macOS: "15.0", memoryGB, gpuLimitBytes: (oneWindow ? 2 : memoryGB === 32 ? 64 / 3 : 48) * 2 ** 30 },
         omlxBinary: join(runtime, "omlx"),
         manifestKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64"),
       },
@@ -68,9 +69,10 @@ async function fixture(oneWindow = false) {
         ]),
       ),
       minApp: "1.0.0",
-      slots: 1,
-      slotsByMemory: [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
-      minMemoryGB: 48,
+      slots: memoryGB === 32 ? 2 : 1,
+      slotsByMemory: memoryGB === 32 ? undefined : [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
+      minMemoryGB: Math.min(48, memoryGB),
+      maxContext: context,
       trustRemoteCode: true,
     };
     const list = {
@@ -78,8 +80,8 @@ async function fixture(oneWindow = false) {
       serial: 2,
       channel: "dev",
       models: [model],
-      tiers: [{ minMemoryGB: 48, model: model.id }],
-      recommended: [{ minMemoryGB: 48, model: model.id, context: 65536 }],
+      tiers: [{ minMemoryGB: model.minMemoryGB, model: model.id }],
+      recommended: [{ minMemoryGB: model.minMemoryGB, model: model.id, context }],
     };
     manifest = JSON.stringify(list);
     writeFileSync(join(dest, ".krewbot-sha256"), model.sha256);
@@ -89,6 +91,8 @@ async function fixture(oneWindow = false) {
     await local.refreshList();
     await t.host.call("settings.setModel", { provider: "mac-local" });
     const target = await local.ready();
+    expect(target.omlx?.context).toBe(context);
+    expect(readFileSync(join(dir, "slots", "omlx", "cache", "window"), "utf8")).toBe(String(context));
     expect(target.omlx?.id).toBe("weights");
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));
     expect(target.slots).toBe(oneWindow ? 1 : 2);
@@ -122,6 +126,41 @@ async function fixture(oneWindow = false) {
     throw error;
   }
 }
+
+withPython(
+  "Advanced can switch a running two-slot model to 48K",
+  async () => {
+    const f = await fixture();
+    try {
+      await f.t.host.call("localModel.setContext", { tokens: 49_152 });
+      await waitFor(() => f.t.app.services.settings.file.value.localModel?.context === 49_152);
+      const target = await f.local.ready();
+      expect([target.slots, target.omlx?.context]).toEqual([2, 49_152]);
+      expect(f.local.info().mode).toBe("advanced");
+    } finally {
+      await f.stop();
+    }
+  },
+  60_000,
+);
+
+withPython(
+  "a signed 48K recommendation reaches both oMLX slots and survives restart",
+  async () => {
+    const f = await fixture(false, 49_152);
+    try {
+      expect(f.target.slots).toBe(2);
+      expect(f.local.info().contexts?.find((c) => c.tokens === 49_152)?.fits).toBe(true);
+      await expect(f.t.host.call("localModel.setContext", { tokens: 65_536 })).rejects.toThrow();
+      const restarted = await f.restart();
+      const target = await restarted.app.services.localModel.ready();
+      expect([target.slots, target.omlx?.context]).toEqual([2, 49_152]);
+    } finally {
+      await f.stop();
+    }
+  },
+  60_000,
+);
 
 withPython(
   "signed MLX model, file repair, one prefill refusal, recovery and withdrawal through Run on this Mac",

@@ -124,7 +124,7 @@ describe("reading a manifest", () => {
     ]);
     expect(problems).toEqual([
       "recommended[2]: chip is base, pro, max or ultra",
-      "recommended[3]: context is 32768, 65536 or 131072",
+      "recommended[3]: context is 32768, 49152, 65536 or 131072",
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);

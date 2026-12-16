@@ -288,7 +288,7 @@ final class FixtureTests: XCTestCase {
             ("settings.setPower", PowerParams(keepAwake: true, keepDiskAwake: nil)),
             ("localModel.delete", ["id": "qwen-3.5-9b"]),
             ("localModel.setKeepLoaded", ["on": false]),
-            ("localModel.setContext", ["tokens": 131072]),
+            ("localModel.setContext", ["tokens": 49152]),
             ("localModel.setServer", ModelServerParams(url: "http://ollama:11434", key: "sk-local-example")),
             ("server.erase", EraseParams(confirm: "erase")),
             ("passcode.set", PasscodeSetParams(code: "2468", current: "1357")),
