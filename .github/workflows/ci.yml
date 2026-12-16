@@ -76,12 +76,17 @@ jobs:
           fetch_image() {
             local tag="$1" image="${1%:*}@$2"
             grep -qF "$tag" test/support/mail-servers.ts || return 0
-            if docker pull "mirror.gcr.io/$image"; then
-              docker tag "mirror.gcr.io/$image" "$tag"
-            else
-              docker pull "$image"
-              docker tag "$image" "$tag"
-            fi
+            local delay registry
+            for delay in 0 15 45 90; do
+              sleep "$delay"
+              for registry in mirror.gcr.io docker.io; do
+                if docker pull "$registry/$image"; then
+                  docker tag "$registry/$image" "$tag"
+                  return
+                fi
+              done
+            done
+            return 1
           }
           fetch_image greenmail/standalone:2.1.16 sha256:6922187fce3d4947e558f13e19f0902344506361f45aa765f952d42c0b508a3a
           fetch_image tomsquest/docker-radicale:3.3.0.1 sha256:7ff625d7621744bbfc2d16b8177ed21a9f9cfb94fe2929f5ee99a25ea785257c
