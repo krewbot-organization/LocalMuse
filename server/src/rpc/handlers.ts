@@ -18,7 +18,7 @@ import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
 import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
-import { finishSetup } from "../settings/first-run.ts";
+import { finishSetup, showDiscovery } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, merge, submitSecret, undoChange, type SettingsChange } from "../settings/agent-settings.ts";
 import { removeAccount } from "../mcp/tools/configure.ts";
@@ -147,7 +147,8 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
-    if (clientMsgId === "krewbot-welcome" || clientMsgId === "krewbot-name-invite") throw new RpcError(-32602, "Reserved message id");
+    if (clientMsgId === "krewbot-welcome" || clientMsgId === "krewbot-name-invite" || clientMsgId === "krewbot-inbox")
+      throw new RpcError(-32602, "Reserved message id");
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
@@ -156,7 +157,21 @@ export function buildRouter(s: Services): RpcRouter {
     // A long read on a Mac's model would be seconds of silence on a call.
     if (call && s.settings.model.provider === "mac-local")
       throw RpcError.conflict("Voice calls don't run on the model on this Mac. Choose a cloud model in Settings → Model to call.");
+    const discover = clientMsgId === "krewbot-discover";
+    if (discover) {
+      ownerOnly(device);
+      if (
+        text !== "What can you do?" ||
+        attachmentIds?.length ||
+        via ||
+        chatId !== s.chats.mainChatId() ||
+        s.chats.listMessages(chatId, { limit: 1 }).messages.at(-1)?.clientMsgId !== "krewbot-welcome" ||
+        s.turns.isBusy(chatId)
+      )
+        throw RpcError.conflict("This welcome suggestion is no longer available.");
+    }
     const message = s.turns.send(chatId, text, {
+      respond: discover ? () => showDiscovery(s, chatId) : undefined,
       attachmentIds,
       timeZone,
       clientMsgId,
@@ -800,6 +815,11 @@ export function buildRouter(s: Services): RpcRouter {
   const settleCards = (c: Connector) => {
     if (!c.enabled || c.status !== "ok") return;
     for (const found of s.chats.openCards("connector_request")) {
+      // A welcome card can be completed in Settings without going through the card.
+      if (found.message.clientMsgId === "krewbot-inbox" && found.card.connector?.url === c.url && !found.card.connector.connectorId) {
+        completeCard(s.chats, found);
+        continue;
+      }
       if (found.card.connector?.connectorId !== c.id) continue;
       // Another account: done when that account works, not the app.
       if (found.card.connector.action === "addAccount") {
@@ -1036,7 +1056,8 @@ export function buildRouter(s: Services): RpcRouter {
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note) tellCard({ message }, note);
+    // Dismissing an optional welcome suggestion has no pending task to resume.
+    if (note && message.clientMsgId !== "krewbot-inbox") tellCard({ message }, note);
     return { message };
   });
   r.on("browser.answerSiteLogin", async (p, { device }) => {

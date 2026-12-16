@@ -57,7 +57,8 @@ final class OutboxTests: XCTestCase {
         s.start()
         try await eventually(5, "offline") { if case .offline = s.state { return true } else { return false } }
 
-        s.enqueue("first", in: chat)
+        s.enqueue("first", in: chat, clientMsgId: "same-tap")
+        s.enqueue("first", in: chat, clientMsgId: "same-tap")
         s.enqueue("second", in: chat)
         s.enqueue("third", in: chat)
         XCTAssertEqual(s.outbox[chat]?.map(\.text), ["first", "second", "third"])

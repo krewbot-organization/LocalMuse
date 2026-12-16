@@ -5,6 +5,8 @@ import type { Account } from "../protocol/models.ts";
 import type { MailAccounts } from "./mail-accounts.ts";
 import type { AccountProvider, CalendarEvent, MailMessage, MailSummary, NewEvent, OutgoingMail } from "./types.ts";
 
+export const APP_MAIL = ["composio:gmail", "composio:outlook"];
+
 export class AccountsApi {
   constructor(private readonly mail: MailAccounts) {}
 

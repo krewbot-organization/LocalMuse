@@ -72,3 +72,62 @@ if __name__ == "__main__":
         else:
             raise AssertionError(bug)
     interleavings(None)
+
+
+def first_tap(broken=False):
+    # Both devices send the same starter ID. A normal message closes the window.
+    for events in product(("tap", "task", "mail", "dismiss"), repeat=5):
+        offered = answered = 0
+        fresh, mail, dismissed = True, False, False
+        for e in events:
+            if e == "mail":
+                mail = True
+            if e == "task":
+                fresh = False
+            if e == "dismiss" and offered:
+                dismissed = True
+            if e == "tap" and (fresh or broken):
+                answered += 1
+                offered += int(not mail)
+                assert fresh and not dismissed and offered <= answered <= 1, events
+                fresh = False
+
+
+if __name__ == "__main__":
+    try:
+        first_tap(True)
+    except AssertionError as exc:
+        print("Rejected stale starter", exc)
+    else:
+        raise AssertionError("stale starter passed")
+    first_tap()
+
+
+def inbox(broken):
+    # Settings and chat share sign-in state. Pending sign-in still needs a card.
+    for events in product(("tap", "begin", "connected", "dismiss"), repeat=4):
+        state, tapped, dismissed, visible = "absent", False, False, False
+        for e in events:
+            if e == "begin" and state == "absent":
+                state = "pending"
+            if e == "connected" and state == "pending":
+                state = "ready"
+                if broken != "stale":
+                    visible = False
+            if e == "tap" and not tapped:
+                tapped = True
+                visible = state == "absent" or (state == "pending" and broken != "early")
+            if e == "dismiss" and visible:
+                dismissed, visible = True, False
+            assert visible == (tapped and not dismissed and state != "ready"), events
+
+
+if __name__ == "__main__":
+    for bug in ("early", "stale"):
+        try:
+            inbox(bug)
+        except AssertionError as exc:
+            print("Rejected inbox", bug, exc)
+        else:
+            raise AssertionError(bug)
+    inbox(None)

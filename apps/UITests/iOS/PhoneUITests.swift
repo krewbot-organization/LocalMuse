@@ -27,12 +27,18 @@ final class PhoneUITests: XCTestCase {
         attachSettled(app, "discovery")
         chip.tap()
         XCTAssertFalse(chip.waitForExistence(timeout: 1))
-        let alternate = app.descendants(matching: .any)["Use another email provider"].firstMatch
-        XCTAssertTrue(alternate.waitForExistence(timeout: 15))
+        app.waitFor("Want to start with your inbox?", timeout: 8)
+        let signIn = app.buttons["Sign in to Composio…"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["Use another email provider"].firstMatch.exists)
         attachSettled(app, "gmail")
         XCTAssertTrue(app.buttons["Not now"].firstMatch.exists)
-        alternate.tap()
-        attachSettled(app, "providers")
+        app.composer.tap()
+        app.composer.typeText("I use Outlook.")
+        app.buttons["Send"].tap()
+        app.waitFor("You said: I use Outlook.", timeout: 20)
+        XCTAssertFalse(signIn.exists)
+        attachSettled(app, "alternate")
     }
 
     func testFirstChatNotificationOffer() throws {

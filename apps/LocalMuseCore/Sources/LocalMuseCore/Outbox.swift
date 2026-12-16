@@ -91,8 +91,9 @@ extension Session {
 extension Session {
     /// What the person sends from a chat's composer: shown at once, sent now if connected, otherwise as soon
     /// as the session connects (sending wakes a dozing assistant and retries an offline one).
-    public func enqueue(_ text: String, in chatId: String, attachments: [Attachment] = []) {
-        var item = OutgoingMessage(id: UUID().uuidString, chatId: chatId, text: text, attachments: attachments, createdAt: Date(), status: .sending,
+    public func enqueue(_ text: String, in chatId: String, attachments: [Attachment] = [], clientMsgId: String = UUID().uuidString) {
+        guard outbox[chatId]?.contains(where: { $0.id == clientMsgId }) != true else { return }
+        var item = OutgoingMessage(id: clientMsgId, chatId: chatId, text: text, attachments: attachments, createdAt: Date(), status: .sending,
                                    hosted: isHosted)
         if case .offline(let e) = state, e.needsPairing {
             item.status = .failed(reason: describe(e))

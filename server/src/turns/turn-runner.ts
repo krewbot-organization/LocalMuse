@@ -246,6 +246,8 @@ type UserMessageOptions = {
   /** The sending device's account determines where Mac tools run (security #15). */
   asker?: string;
   idea?: { id: string; brief: string };
+  /** An authored response uses normal message bookkeeping without queueing a model turn. */
+  respond?: () => void;
 };
 
 type MessageNotes = { skipped: string[]; handBacks: string[]; ideaBrief?: string };
@@ -384,7 +386,8 @@ export class TurnRunner {
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
     this.idleCompactions.get(chatId)?.abort();
-    this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
+    if (options.respond) options.respond();
+    else this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
     return message;
   }
 

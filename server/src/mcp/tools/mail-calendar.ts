@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
 import { connectionOf, type Connections } from "../../connections/connections.ts";
 import type { Account, ConnectionId } from "../../protocol/models.ts";
-import { type AccountsApi, hasCalendar, hasMail } from "../../mail/accounts-api.ts";
+import { type AccountsApi, APP_MAIL, hasCalendar, hasMail } from "../../mail/accounts-api.ts";
 import type { CalendarEvent, MailSummary } from "../../mail/types.ts";
 import { withApproval as approve } from "../approval.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
@@ -15,7 +15,6 @@ import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts
  * Connections), checked here.
  */
 /** Apps that hold mail or a calendar, connected as apps (through Composio) rather than as accounts here. */
-const APP_MAIL = ["composio:gmail", "composio:outlook"];
 const APP_CALENDAR = ["composio:googlecalendar", "composio:outlook"];
 
 export function mailCalendarTools(

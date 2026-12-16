@@ -406,7 +406,13 @@ struct ChatView: View {
                         if chat.kind == .main, !readOnly, !waiting, outgoing.isEmpty,
                            let last = messages.last, last.author == .agent,
                            let prompts = Self.starters(for: last.clientMsgId) {
-                            FlowChips(items: prompts) { session.enqueue($0, in: chat.id) }
+                            FlowChips(items: prompts) { prompt in
+                                if last.clientMsgId == "krewbot-welcome" {
+                                    session.enqueue(prompt, in: chat.id, clientMsgId: "krewbot-discover")
+                                } else {
+                                    session.enqueue(prompt, in: chat.id)
+                                }
+                            }
                                 .padding(.top, 10)
                         }
                         if fallback == nil {
@@ -1504,7 +1510,7 @@ struct PartView: View {
             case .tailscaleSignin: if !session.isHosted { TailscaleCard(session: session) }
             case .skillCreated: SkillCreatedCard(session: session, messageId: messageId, card: card)
             case .vaultRequest: VaultRequestCard(session: session, messageId: messageId, card: card)
-            case .connectorRequest: ConnectorRequestCard(cardChat: message.chatId, session: session, messageId: messageId, card: card)
+            case .connectorRequest: ConnectorRequestCard(session: session, messageId: messageId, card: card)
             case .browser: BrowserCard(session: session, card: card)
             case .browserLogin:
                 if card.login?.newPassword == true { NewPasswordCard(session: session, messageId: messageId, card: card) }

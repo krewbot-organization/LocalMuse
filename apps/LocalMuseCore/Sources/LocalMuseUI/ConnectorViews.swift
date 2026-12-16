@@ -310,7 +310,6 @@ struct AddConnectorForm: View {
 /// The agent's request in a chat ("Connect Linear", design §15): Add opens the add-and-sign-in sheet;
 /// for an app that's added but not working, Reconnect signs in again and Turn on turns it on.
 struct ConnectorRequestCard: View {
-    let cardChat: String
     let session: Session
     let messageId: String
     let card: CardPart
@@ -356,16 +355,6 @@ struct ConnectorRequestCard: View {
                             .buttonStyle(MusePrimaryButtonStyle())
                             .disabled(!session.isConnected || busy)
                         if busy { ProgressView().controlSize(.small) }
-                    }
-                    if req.name.lowercased() == "gmail", action != .addAccount {
-                        Menu("Use another email provider") {
-                            ForEach(["Outlook", "iCloud", "Yahoo", "Other"], id: \.self) { provider in
-                                Button(provider) {
-                                    session.enqueue(provider == "Other" ? "Help me connect another email provider." : "Connect \(provider) email instead.", in: cardChat)
-                                }
-                            }
-                        }
-                        .disabled(busy || !session.isConnected)
                     }
                     DeclineCardButton(session: session, messageId: messageId, error: $error)
                         .disabled(busy)

@@ -32,12 +32,22 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "discovery")
         chip.click()
         XCTAssertFalse(chip.waitForExistence(timeout: 1))
-        let alternate = app.descendants(matching: .any)["Use another email provider"].firstMatch
-        XCTAssertTrue(alternate.waitForExistence(timeout: 15))
+        app.waitFor("Want to start with your inbox?", timeout: 8)
+        let signIn = app.buttons["Sign in to Composio…"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["Use another email provider"].firstMatch.exists)
         attachSettled(app.windows.firstMatch, "gmail")
         XCTAssertTrue(app.buttons["Not now"].firstMatch.exists)
-        alternate.click()
-        attachSettled(app.windows.firstMatch, "providers")
+        app.buttons["Not now"].firstMatch.click()
+        app.composer.click()
+        app.composer.typeText("hello from the Mac\r")
+        app.waitFor("You said: hello from the Mac", timeout: 20)
+        app.terminate()
+        app.launch()
+        app.waitFor("You said: hello from the Mac", timeout: 20)
+        XCTAssertFalse(chip.exists)
+        XCTAssertFalse(signIn.exists)
+        attachSettled(app.windows.firstMatch, "relaunch")
     }
 
     func testFirstChatNotificationOffer() throws {

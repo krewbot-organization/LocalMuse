@@ -2201,8 +2201,10 @@ from the default Mac browser.
   saved the provider is asked once with it (its model list; OpenRouter's key page): a clear refusal (401, 403,
   Google's 400) stops it with "<provider> refused this key"; no answer saves it as before.
 - **Discovery (2026-12-16)**. The user's task takes priority over an ordered walkthrough.
-  The shared prompt and built-in `krewbot-setup` skill introduce one relevant capability at a time,
-  starting with Gmail when exploring email. Show other providers and a way to decline. Connecting
+  The first “What can you do?” tap uses one shared outbox ID (`krewbot-discover`) for an authored
+  answer and an optional Gmail card. An established inbox skips the offer. Not now dismisses it quietly.
+  Typed questions and other providers stay in chat. The shared prompt and built-in `krewbot-setup`
+  skill introduce one relevant capability at a time. Connecting
   resumes a requested task. Ask before new work. At a natural pause after a useful result,
   `offer_setup` can invite naming once. The existing message deduplication index owns both one-time
   invitations across devices. See `verification/models/discovery.py` and `server/test/e2e/discovery.test.ts`.

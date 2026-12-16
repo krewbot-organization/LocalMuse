@@ -1,4 +1,7 @@
 import type { ChatStore } from "../chats/chat-store.ts";
+import type { Services } from "../app.ts";
+import { BUNDLED_LOGOS } from "../apps/logos.ts";
+import { APP_MAIL, hasMail } from "../mail/accounts-api.ts";
 import { RpcError } from "../core/errors.ts";
 import { serial } from "../core/serial.ts";
 import type { TurnRunner } from "../turns/turn-runner.ts";
@@ -36,4 +39,37 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
       chats.addMessage(main, "agent", [{ type: "text", text }], "complete", "krewbot-welcome");
     settings.finishSetup();
   });
+}
+
+/** Only the first welcome chip opts into this response. Typed questions stay conversational. */
+export function showDiscovery(s: Services, chatId: string) {
+  const mailApps = s.connectors.list().filter((c) => APP_MAIL.includes(c.url));
+  const hasInbox = s.accountsApi.all().some(hasMail) || mailApps.some((c) => c.enabled && c.status === "ok");
+  const existing = mailApps.find((c) => c.enabled);
+  const offer = !hasInbox && (existing || !mailApps.length);
+  const intro = "I can plan trips, book flights, and catch important emails before you miss them.";
+  s.chats.addMessage(chatId, "agent", [{ type: "text", text: offer ? intro + "\n\nWant to start with your inbox?" : intro }]);
+  if (!offer) return;
+  // A sign-in started from Settings can be resumed here. Respect the provider already chosen.
+  const needsSignIn = !s.settings.hasComposioKey && !s.connectors.composioSignedIn();
+  s.chats.addMessage(
+    chatId,
+    "system",
+    [
+      {
+        type: "card",
+        card: "connector_request",
+        connector: {
+          name: existing?.name ?? "Gmail",
+          url: existing?.url ?? "composio:gmail",
+          logo: BUNDLED_LOGOS[existing?.url.slice("composio:".length) ?? "gmail"],
+          reason: "Flag important emails for you.",
+          ...(existing ? { action: "signin" as const, connectorId: existing.id } : needsSignIn ? { action: "composio" as const } : {}),
+        },
+      },
+    ],
+    "complete",
+    "krewbot-inbox",
+    "",
+  );
 }
