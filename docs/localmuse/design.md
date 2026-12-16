@@ -1901,9 +1901,10 @@ Messages and container behaviour:
   - Mac: the trackpad and the mouse wheel scroll the page under the pointer.
   - Snapshots start with the focused field and open dialogs, which pages often put at their very end (past
     the 30,000-character cut).
-- A tab left open for the user by a finished worker still counts toward the browser limit. It counts
-  toward the worker limit only while its worker is active, including a new turn after handback.
-  The original worker keeps ownership. A new worker can use a free slot without closing the old tab.
+- When an interactive worker finishes, its kept tab moves to the originating chat for the same
+  requester. The tab keeps its ID and counts toward the browser limit. A sibling worker cannot use it.
+  The parent can list, inspect or close it. Reporting completion leaves it available until use or idle expiry.
+  Approval decisions stay with the original action.
 - **The browser machine** (hosted only; owner, 2026-12-05): a hosted assistant's shared CPU runs out of burst on
   heavy pages, and then the browser, the live view and the assistant itself crawl. So a hosted assistant has a
   second machine with a dedicated CPU, made by the cloud the first time it's needed, where a browser session can run.

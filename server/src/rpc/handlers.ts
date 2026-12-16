@@ -144,14 +144,14 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   /** What a new user message in a chat does before its turn (messages.send, ideas.start). */
-  const movesOn = (chatId: string) => {
+  const movesOn = (chatId: string, asker: string) => {
     // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
     s.chromeSetup.dismiss(chatId);
     // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
     // that very page, so it stays for this turn and closes with it, unless the agent uses it.
     for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId, f.message.id);
     // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
-    s.browsers.handBackForMessage(chatId);
+    s.browsers.handBackForMessage(chatId, asker);
   };
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
@@ -159,7 +159,7 @@ export function buildRouter(s: Services): RpcRouter {
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
-    movesOn(chatId);
+    movesOn(chatId, s.account.macAccount(device));
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
     // A long read on a Mac's model would be seconds of silence on a call.
@@ -271,7 +271,7 @@ export function buildRouter(s: Services): RpcRouter {
     // Its instructions reach the turn as a note (agentNotes), never as the user's words; the brief checks skipParts.
     const brief = s.ideas.brief(id, skipParts);
     const idea = s.ideas.get(id);
-    movesOn(chatId);
+    movesOn(chatId, s.account.macAccount(device));
     // Queued first: the turn may start (and read its notes) as soon as the message is in.
     s.ideas.queueBrief(chatId, brief);
     let message;
@@ -991,6 +991,9 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
   r.on("browser.handBack", async ({ id }, { device }) => {
+    const inherited = s.browsers.inheritedAsker(id);
+    if (inherited !== undefined && inherited !== s.account.macAccount(device))
+      throw RpcError.forbidden("Only the person who started this task can hand it back.");
     const { browser, note } = s.browsers.handBack(id, "button");
     // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
     const asker = s.account.macAccount(device);

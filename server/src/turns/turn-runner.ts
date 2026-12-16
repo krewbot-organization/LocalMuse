@@ -132,6 +132,7 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
+  finishWorkerPages?(id: string): void;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
@@ -1122,6 +1123,7 @@ export class TurnRunner {
         // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
         this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
+        this.env.finishWorkerPages?.(worker.id);
       },
     };
   }
@@ -1272,6 +1274,7 @@ export class TurnRunner {
     this.env.runtime()?.closeChat?.(id);
     if (!this.chats.exists(id)) return this.fillSlots(); // deleted meanwhile
     const ended = this.chats.endWorker(id);
+    this.env.finishWorkerPages?.(id);
     this.fillSlots();
     if (!this.chats.exists(w.chatId)) return;
     const last = this.chats

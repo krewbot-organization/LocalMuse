@@ -923,6 +923,34 @@ describe("browsers for workers", () => {
     await t.app.services.turns.idle(t.mainChatId);
   }, 60_000);
 
+  test("the parent can continue a native worker's retained page after its report", async () => {
+    const { browsers, turns } = t.app.services;
+    let id = "";
+    t.fake.enqueue(
+      {
+        tools: [
+          { name: "Agent", input: { description: "Read cart", prompt: "Read cart", subagent_type: "worker", run_in_background: true } },
+        ],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_keep_open", { browser: id, reason: "Review cart" })] };
+      },
+      { text: "Cart available." },
+    );
+    await t.ask(t.mainChatId, "show the cart");
+    await until("report", () => t.fake.mainRequests.some((r) => r.lastUser.includes("<task-notification>")), 30_000);
+    await turns.idle(t.mainChatId);
+    expect(browsers.get(id)?.chatId).toBe(t.mainChatId);
+    expect(await snapshot(browsers.forAgent(id, t.mainChatId))).toContain("Place order");
+    await browsers.closeFinished(t.mainChatId);
+    expect(browsers.get(id)).toBeUndefined();
+  }, 60_000);
+
   test("a finished worker's retained checkout leaves the other hosted slot available", async () => {
     const { browsers, chats } = t.app.services;
     const opts = browsers["o"];
@@ -938,6 +966,14 @@ describe("browsers for workers", () => {
       chats.endWorker(first.id);
       await t.host.call("approvals.decide", { id: old.id, decision: "reject" });
       await browsers.closeFinished(first.id);
+      const asker = chats.askerOf(first.id);
+      browsers.inherit(first.id, t.mainChatId, asker);
+      expect(browsers.list(first.id)).toEqual([]);
+      await expect(browsers.openPage(first.id, at("/shop"))).rejects.toThrow("already finished");
+      chats.setAsker(t.mainChatId, "another-account");
+      expect(browsers.list(t.mainChatId)).toEqual([]);
+      expect(() => browsers.forAgent(id, t.mainChatId)).toThrow("no browser");
+      chats.setAsker(t.mainChatId, asker);
       expect(chats.usingWorkerSlot(first.id)).toBe(false);
       chats.setBusy(first.id, true);
       expect(chats.usingWorkerSlot(first.id)).toBe(true);
@@ -976,7 +1012,7 @@ describe("browsers for workers", () => {
       await until("the next worker to open a separate tab", () => results.length === 2, 20_000);
       expect(results[0]).toContain("no browser");
       expect(results[1]).toContain("Opened browser");
-      expect(browsers.list(first.id).map((b) => b.id)).toEqual([id]);
+      expect(browsers.list(t.mainChatId).map((b) => b.id)).toEqual([id]);
       const pending = () => t.app.services.approvals.list().find((a) => a.kind === "purchase" && a.status === "pending" && a.id > old.id);
       await until("a separate purchase approval", () => !!pending(), 15_000);
       const next = pending()!;

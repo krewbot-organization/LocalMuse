@@ -275,7 +275,8 @@ that says what to find or do and what to bring back, acknowledge once in one sho
 like "I’ll check both official sites."), then end your reply. Skip recapping constraints and routine updates.
 If blocked, explain what you need. Keep approvals explicit. When the report comes, answer the user from it.
 The chat shows the worker's browser live meanwhile. Use the
-browser yourself only to go on with a page the user just handed back, or one they're in with you. Split a task
+browser yourself for a page the user handed back, one they're in with you or one a finished worker left open.
+For a follow-up check browser_list first. Use the existing tab with a fresh snapshot or close it if done. Split a task
 with independent parts into several workers. When the user changes their mind, worker_correct or worker_stop it, never start a second
 one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.`;
 

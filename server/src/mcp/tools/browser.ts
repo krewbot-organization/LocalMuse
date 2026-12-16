@@ -235,8 +235,8 @@ export function browserTools(
     if (worker || browsers.userHadOne(chatId)) return undefined;
     return "KrewBot: browsing is a worker's job. Start a worker for this with your subagent tool (the worker type), with a brief saying what to find or do; tell the user in a line that you're on it and end your reply. The chat shows the worker's browser live; answer from its report.";
   };
-  const browsing = (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
-    const no = mayBrowse(ctx.chatId);
+  const browsing = (ctx: McpCallContext, id: string | undefined, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
+    const no = id && browsers.inheritedBy?.(id, ctx.chatId) ? undefined : mayBrowse(ctx.chatId);
     return no ? Promise.resolve({ text: no, isError: true }) : guarded(ctx, fn);
   };
   const loginFor = (url: string) => {
@@ -403,7 +403,7 @@ export function browserTools(
           ),
       },
       handler: (ctx, { url, profile }) =>
-        browsing(ctx, async () => {
+        browsing(ctx, undefined, async () => {
           const picker = chromeProfiles?.();
           if (profile && picker) {
             const chosen = picker.find(profile);
@@ -432,7 +432,7 @@ export function browserTools(
       description: 'Load another URL in an open browser (or go back with url "back").',
       input: { browser, intent, url: z.string().max(4000) },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
@@ -451,7 +451,7 @@ export function browserTools(
       input: { browser },
       readOnly: true,
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           return (
             (await botCheck(ctx, args.browser, p)) ?? {
@@ -469,7 +469,7 @@ export function browserTools(
       input: { browser },
       readOnly: true,
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const blocked = await botCheck(ctx, args.browser, p);
           if (blocked) return blocked;
@@ -490,7 +490,7 @@ export function browserTools(
         "Click an element by ref. Clicks that submit a form or commit to something (buy, pay, post, send, confirm, delete…) need the user's approval: the first call queues it; after approval call again with the same arguments.",
       input: { browser, intent, ref },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const info = await inspect(p, args.ref);
           const click = async () => {
@@ -521,7 +521,7 @@ export function browserTools(
         "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault (an ID number): type {{vault:name}} and KrewBot fills it in; you never see the value.",
       input: { browser, intent, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const ref = byRef(args.ref);
           if (await p.callOn(ref, (el: HTMLInputElement) => el.type === "password").catch(() => false)) {
@@ -562,7 +562,7 @@ export function browserTools(
       description: "Choose option(s) in a select element by ref.",
       input: { browser, intent, ref, values: z.array(z.string()).min(1).max(20) },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const picked = await p.select(byRef(args.ref), args.values);
           return after(ctx, args.browser, p, `Selected ${picked.map((v) => `“${v}”`).join(", ")}.`);
@@ -577,7 +577,7 @@ export function browserTools(
         "Press a key on the focused element (e.g. Escape, Tab, ArrowDown, Enter). Enter or Space on a submit button, Enter in a form field that submits, or Enter in a message box needs approval like a click.",
       input: { browser, intent, key: z.string().min(1).max(40) },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const press = async () => {
             await p.press(args.key);
@@ -606,7 +606,7 @@ export function browserTools(
       description: "Scroll the page down (or up) to load or reveal more.",
       input: { browser, intent, direction: z.enum(["down", "up"]).default("down") },
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           await p.wheel(args.direction === "up" ? -700 : 700);
           await Bun.sleep(300);
@@ -627,7 +627,7 @@ export function browserTools(
       },
       readOnly: true,
       handler: (ctx, args) =>
-        browsing(ctx, async () => {
+        browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const timeout = args.seconds * 1000;
           const found = args.text ? await p.waitForText(args.text, timeout) : await p.waitForLoad("networkidle", timeout);
