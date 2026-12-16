@@ -36,7 +36,8 @@ public enum VoiceModelSet {
     public static func load(root: URL, voice: String = defaultVoice, download: Bool = false) async throws -> LoadedVoiceModels {
         ModelHub.offlineMode = !download
         if !download { ModelRegistry.baseURL = base.appendingPathComponent(version).absoluteString }
-        let asr = StreamingEouAsrManager(chunkSize: chunk, eouDebounceMs: 800)
+        // Confirm one quiet chunk after Parakeet detects the end of the utterance.
+        let asr = StreamingEouAsrManager(chunkSize: chunk, eouDebounceMs: 320)
         try await asr.loadModels(to: asrRoot(root))
         let tts = PocketTtsManager(defaultVoice: voices.contains(voice) ? voice : defaultVoice, directory: ttsRoot(root))
         try await tts.initialize()

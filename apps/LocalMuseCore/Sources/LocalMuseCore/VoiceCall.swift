@@ -126,13 +126,15 @@ public enum CheckIn {
 // MARK: - Cutting in
 
 public enum BargeIn {
-    /// Whether words heard while the assistant speaks are the user cutting in: two words or more (a cough isn't), and
+    /// Whether words heard while the assistant speaks are the user cutting in: an explicit stop or two or more words, and
     /// not mostly the words it's saying. At a call's start, before echo cancellation has adapted, the microphone
     /// hears the assistant's own voice and it cut itself off (TestFlight 2026-12-02).
     public static func isUser(_ heard: String, saying: [String]) -> Bool {
         let words = Self.words(heard)
-        guard words.count >= 2 else { return false }
         let said = Set(saying.flatMap(Self.words))
+        // A short stop command can follow a fragment of our own playback.
+        if words.last == "stop", !said.contains("stop") { return true }
+        guard words.count >= 2 else { return false }
         let echoed = words.filter(said.contains).count
         return Double(echoed) / Double(words.count) < 0.5
     }
@@ -209,10 +211,9 @@ public struct CallFollower: Sendable {
     /// The user cut in: what's left of the current reply isn't said.
     public mutating func interrupted(_ messages: [Message]) {
         for m in replies(messages) {
-            var s = streams[m.id] ?? SentenceStream()
-            _ = s.flush(m.text)
-            streams[m.id] = s
-            if m.status != .streaming { finished.insert(m.id) }
+            // The stream may keep growing before the interruption becomes a sent message.
+            finished.insert(m.id)
+            streams[m.id] = nil
         }
     }
 

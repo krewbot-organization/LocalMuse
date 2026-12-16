@@ -121,12 +121,12 @@ public final class CallAudio: @unchecked Sendable {
     private let listener: CallListener
     private let speaker: CallSpeaker
     private let lock = NSLock()
-    private var queue: [String] = []
-    private var speakingTask: Task<Void, Never>?
+    // Serialize enqueue, cancellation and scheduling with the call controller. Synthesis
+    // remains asynchronous and the microphone tap never waits for the main actor.
+    @MainActor private var queue: [String] = []
+    @MainActor private var speakingTask: Task<Void, Never>?
     private var toneTask: Task<Void, Never>?
-    private var generation = 0
     private var _muted = false
-    private var _speaking = false
     /// When the assistant last finished saying everything: what's heard just after is its own voice's tail (EchoTail).
     private var _doneSpeakingAt: Date?
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
@@ -146,7 +146,7 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     /// Whether a sentence is being said or waits to be.
-    public var speaking: Bool { lock.withLock { _speaking } }
+    @MainActor public var speaking: Bool { speakingTask != nil }
 
     /// What the microphone has sent since it (re)started.
     public var health: MicHealth { lock.withLock { _health } }
@@ -182,6 +182,7 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     /// Starts the microphone again on a new engine (it sent nothing).
+    @MainActor
     public func restart() throws {
         stopSpeaking()
         teardown()
@@ -190,6 +191,7 @@ public final class CallAudio: @unchecked Sendable {
         try start()
     }
 
+    @MainActor
     public func stop() {
         stopSpeaking()
         setWorking(false)
@@ -222,22 +224,17 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     /// Say a sentence after the ones already queued.
+    @MainActor
     public func say(_ sentence: String) {
-        lock.withLock {
-            queue.append(sentence)
-            _speaking = true
-        }
+        queue.append(sentence)
         setWorking(false)
-        pump()
+        if speakingTask == nil { pump() }
     }
 
     /// Stop talking now and drop what's queued (the user cut in).
+    @MainActor
     public func stopSpeaking() {
-        lock.withLock {
-            queue.removeAll()
-            generation += 1
-            _speaking = false
-        }
+        queue.removeAll()
         speakingTask?.cancel()
         speakingTask = nil
         player.stop()
@@ -248,6 +245,7 @@ public final class CallAudio: @unchecked Sendable {
     public func resetListening() { listener.reset() }
 
     /// A soft low bubble every few seconds while the assistant works and says nothing.
+    @MainActor
     public func setWorking(_ on: Bool) {
         toneTask?.cancel()
         toneTask = nil
@@ -261,32 +259,32 @@ public final class CallAudio: @unchecked Sendable {
         }
     }
 
+    @MainActor
     private func pump() {
-        guard speakingTask == nil else { return }
-        let gen = lock.withLock { generation }
         speakingTask = Task { [weak self] in
-            while let self, let next = self.lock.withLock({ self.queue.isEmpty ? nil : self.queue.removeFirst() }) {
+            while let self, !Task.isCancelled {
+                guard !self.queue.isEmpty else {
+                    self.lock.withLock { self._doneSpeakingAt = Date() }
+                    self.speakingTask = nil
+                    self.continuation.yield(.doneSpeaking)
+                    return
+                }
+                let next = self.queue.removeFirst()
                 do {
                     let buffers = try await self.speaker.audio(for: next)
-                    guard !Task.isCancelled, self.lock.withLock({ self.generation }) == gen else { return }
-                    for b in buffers { await self.play(b) }
+                    for buffer in buffers {
+                        // stopSpeaking can run during synthesis or while a buffer plays.
+                        guard !Task.isCancelled else { return }
+                        await self.play(buffer)
+                    }
                 } catch {
                     if !Task.isCancelled { self.continuation.yield(.failed("Couldn't speak: \(error.localizedDescription)")) }
                 }
-                guard !Task.isCancelled, self.lock.withLock({ self.generation }) == gen else { return }
             }
-            guard let self else { return }
-            let done = self.lock.withLock { () -> Bool in
-                guard self.generation == gen else { return false }
-                self._speaking = false
-                self._doneSpeakingAt = Date()
-                return true
-            }
-            self.speakingTask = nil
-            if done { self.continuation.yield(.doneSpeaking) }
         }
     }
 
+    @MainActor
     private func play(_ buffer: AVAudioPCMBuffer) async {
         let b = buffer.format == playFormat ? buffer : (Self.convert(buffer, to: playFormat) ?? buffer)
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
@@ -364,28 +362,66 @@ public enum WorkingTone {
 public final class ParakeetListener: CallListener, @unchecked Sendable {
     public var onPartial: (@Sendable (String) -> Void)?
     public var onTurn: (@Sendable (String) -> Void)?
-    private let asr: StreamingEouAsrManager
-    private let stream: AsyncStream<AVAudioPCMBuffer>
-    private let input: AsyncStream<AVAudioPCMBuffer>.Continuation
+    // A playback boundary invalidates queued microphone buffers and callbacks from an
+    // in-flight decode. Only the consumer touches the recognizer, between complete packets.
+    private struct Packet: @unchecked Sendable {
+        let generation: Int
+        let buffer: AVAudioPCMBuffer
+    }
+    private let lock = NSLock()
+    private var generation = 0
+    private var decoding = -1
+    private var ended = false
+    private let input: AsyncStream<Packet>.Continuation
     private var task: Task<Void, Never>?
 
     public init(asr: StreamingEouAsrManager) async {
-        self.asr = asr
-        (stream, input) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self, bufferingPolicy: .bufferingNewest(64))
-        await asr.reset()
-        await asr.setPartialCallback { [weak self] text in self?.onPartial?(text) }
+        let (stream, input) = AsyncStream.makeStream(of: Packet.self, bufferingPolicy: .bufferingNewest(64))
+        self.input = input
+        await asr.setPartialCallback { [weak self] text in
+            guard let self, self.lock.withLock({ self.decoding == self.generation }) else { return }
+            self.onPartial?(text)
+        }
         await asr.setEouCallback { [weak self] text in
             guard let self else { return }
+            let current = self.lock.withLock {
+                self.ended = true
+                return self.decoding == self.generation
+            }
             let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !said.isEmpty { self.onTurn?(said) }
-            Task { try? await self.asr.rearm(keepTranscript: false) }
+            if current, !said.isEmpty { self.onTurn?(said) }
         }
-        task = Task { [asr, stream] in
-            for await buffer in stream { _ = try? await asr.process(audioBuffer: buffer) }
+        task = Task { [weak self] in
+            for await packet in stream {
+                guard let self, !Task.isCancelled else { break }
+                guard self.lock.withLock({ packet.generation == self.generation }) else { continue }
+                if self.lock.withLock({ self.decoding != packet.generation }) {
+                    // After playback even a fraction of a buffered word can be the assistant's.
+                    await asr.reset()
+                    // Give the first word a quiet lead-in without replaying the speaker or
+                    // waiting for another live chunk during the echo suppression interval.
+                    let frames = AVAudioFrameCount(MicFormat.listen.sampleRate * 0.16)
+                    if let quiet = AVAudioPCMBuffer(pcmFormat: MicFormat.listen, frameCapacity: frames) {
+                        quiet.frameLength = quiet.frameCapacity
+                        quiet.floatChannelData?[0].update(repeating: 0, count: Int(quiet.frameLength))
+                        _ = try? await asr.process(audioBuffer: quiet)
+                    }
+                    self.lock.withLock { self.decoding = packet.generation }
+                }
+                guard !Task.isCancelled else { break }
+                _ = try? await asr.process(audioBuffer: packet.buffer)
+                let rearm = self.lock.withLock {
+                    defer { self.ended = false }
+                    return self.ended && self.decoding == self.generation
+                }
+                // Between user turns preserve any new speech during the debounce window.
+                if rearm, !Task.isCancelled { try? await asr.rearm(keepTranscript: false) }
+            }
         }
     }
 
     public func feed(_ buffer: AVAudioPCMBuffer) {
+        let epoch = lock.withLock { generation }
         // The tap reuses its buffer: copy it before it crosses threads.
         guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return }
         copy.frameLength = buffer.frameLength
@@ -393,12 +429,13 @@ public final class ParakeetListener: CallListener, @unchecked Sendable {
         if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
             for c in 0..<channels { dst[c].update(from: src[c], count: Int(buffer.frameLength)) }
         }
-        input.yield(copy)
+        input.yield(Packet(generation: epoch, buffer: copy))
     }
 
-    public func reset() { Task { try? await asr.rearm(keepTranscript: false) } }
+    public func reset() { lock.withLock { generation += 1 } }
 
     public func stop() {
+        reset()
         input.finish()
         task?.cancel()
     }

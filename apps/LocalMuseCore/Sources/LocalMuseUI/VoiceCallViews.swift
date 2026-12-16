@@ -325,7 +325,8 @@ public final class VoiceCallController {
             guard phase != .speaking else { return }
             userSaid(text)
         case .doneSpeaking:
-            guard phase == .speaking else { return }
+            // A new sentence may already have started while this completion was queued.
+            guard phase == .speaking, audio?.speaking == false else { return }
             audio?.resetListening()
             phase = waitingForReply ? .thinking : .listening
             if waitingForReply { audio?.setWorking(true) }
