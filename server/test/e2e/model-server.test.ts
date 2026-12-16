@@ -58,6 +58,14 @@ afterAll(async () => {
   server.stop(true);
 }, 30_000);
 
+test("first run probes the selected model on a server with no provider default", async () => {
+  const { info } = await t.host.call("setup.finish", {});
+  expect(info.setupDone).toBe(true);
+  expect(info.model.status).toBe("ok");
+  const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+  expect(messages.map((m) => m.clientMsgId)).toEqual(["krewbot-welcome"]);
+}, 30000);
+
 test("a model server reading a long prompt in silence isn't cut off: the turn ends with its answer", async () => {
   const { chat } = await t.host.call("chats.create", { title: "Long read" });
   const reply = await t.ask(chat.id, "long-read this");

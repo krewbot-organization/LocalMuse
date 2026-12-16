@@ -1,7 +1,6 @@
 import type { ChatStore } from "../chats/chat-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { serial } from "../core/serial.ts";
-import { PROVIDERS } from "../runtime/providers.ts";
 import type { TurnRunner } from "../turns/turn-runner.ts";
 import type { Settings } from "./settings.ts";
 
@@ -18,6 +17,7 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
       const result = await d.turns.runHidden({
         chatId: main,
         passId: "setup",
+        model: settings.model.model,
         timeZone: "UTC",
         systemPrompt: "This is a connection check. Reply with OK.",
         prompt: "Reply with OK.",
@@ -26,9 +26,7 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
       });
       if (revision !== settings.modelRevision) throw RpcError.conflict("The selected model changed. Try again.");
       if (!result.ok || !result.text)
-        throw RpcError.conflict(
-          `The model didn't answer: ${result.error ?? "no reply"}.${PROVIDERS[provider]?.keyless ? " Try again in a minute." : " Check the key and try again."}`,
-        );
+        throw RpcError.conflict(result.error ? `The model didn't answer: ${result.error}` : "The model didn't answer. Try again.");
 
       settings.setModelStatus("ok");
     }
