@@ -91,3 +91,19 @@ question keeps the worker in control. A canceled purchase stays canceled.
 See the [ownership model](../../verification/models/browser_owner.py),
 [engine tests](../../server/test/e2e/worker-question.test.ts) and
 [checkout tests](../../server/test/e2e/browser.test.ts).
+
+## Cart and checkout
+
+A store or cart can display a subtotal on the button that opens checkout.
+[Browser actions](../../server/src/browser/actions.ts) recognize a priced checkout
+label on a cart or known storefront before payment. A price alone would ask too
+early. Skipping every checkout label could miss a final purchase. Payment frames,
+form submissions with a priced checkout label, payment language and final review
+stay protected. The final action still requires its own approval. A changed
+button total invalidates the match.
+
+[Navigation](../../server/src/mcp/tools/browser.ts) can return to an exact checkout
+URL from the same tab's same-origin history. A changed private query, a different
+origin or missing history still goes through privacy review. See the
+[model](../../verification/models/checkout_navigation.py) and
+[Chromium replay](../../server/test/e2e/checkout-navigation.test.ts).
