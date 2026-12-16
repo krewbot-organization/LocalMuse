@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DISK_HEADROOM, download, freeBytes, LowDiskError, sha256File, WordsError, type ModelFile } from "./download.ts";
-import { extractShard, MARK, omlxFolder, verifiedOmlxFolder, verifyInstallation } from "./lamq.ts";
+import { assembleShards, extractShard, MARK, omlxFolder, verifiedOmlxFolder, verifyInstallation } from "./lamq.ts";
 import { modelFiles, totalBytes, type LocalModelSpec } from "./models.ts";
 
 export function staged(m: LocalModelSpec) {
@@ -15,12 +15,15 @@ function plan(dir: string, m: LocalModelSpec) {
   const checkpoint = join(work, "progress");
   const files = modelFiles(m).sort((a, b) => b.sizeBytes - a.sizeBytes);
   const key = [m.treeSha256, ...files.map((f) => f.sha256)].join(":");
+  const shards = files.map((_, i) => join(work, String(i)));
   let done = 0;
-  if (existsSync(part) && existsSync(checkpoint)) {
-    const [saved, n] = readFileSync(checkpoint, "utf8").split("\n");
-    if (saved === key && Number.isInteger(Number(n)) && Number(n) > 0 && Number(n) <= files.length) done = Number(n);
+  if (existsSync(checkpoint) && readFileSync(checkpoint, "utf8") === key) {
+    for (const shard of shards) {
+      if (!existsSync(shard)) break;
+      done++;
+    }
   }
-  return { dest, work, part, checkpoint, files, key, done };
+  return { dest, work, part, checkpoint, files, key, shards, done };
 }
 
 export function stagedBytes(dir: string, m: LocalModelSpec) {
@@ -68,7 +71,7 @@ async function install(dir: string, m: LocalModelSpec, o: Options) {
   if (!staged(m) || !m.treeSha256) throw new Error("Missing signed oMLX tree");
   const { signal, runtime } = o;
   signal.throwIfAborted();
-  const { dest, work, part, checkpoint, files, key, done } = plan(dir, m);
+  const { dest, work, part, checkpoint, files, key, shards, done } = plan(dir, m);
   const free = o.free ?? freeBytes;
   const total = totalBytes(m) + (runtime?.sizeBytes ?? 0);
   const present = (f: ModelFile) => existsSync(join(dir, f.file));
@@ -88,7 +91,7 @@ async function install(dir: string, m: LocalModelSpec, o: Options) {
       if (!files.every(present)) throw new WordsError("The installed model was damaged. Choose it again to download a verified copy.");
     }
     if (!done) rmSync(work, { recursive: true, force: true });
-    else rmSync(join(work, "extract"), { recursive: true, force: true });
+    else if (shards[done]) rmSync(shards[done] + ".part", { recursive: true, force: true });
     for (const f of files.slice(0, done)) rmSync(join(dir, f.file), { force: true });
     const left = files.slice(done);
     const sizes = left.map((f) => {
@@ -100,6 +103,7 @@ async function install(dir: string, m: LocalModelSpec, o: Options) {
     const needed = peakInstallBytes(sizes) + extra + reserve;
     if (free(dir) < needed) throw new LowDiskError(needed);
     mkdirSync(part, { recursive: true, mode: 0o700 });
+    if (!done) writeFileSync(checkpoint, key, { mode: 0o600 });
     let received = stagedBytes(dir, m);
     for (const [i, f] of left.entries()) {
       signal.throwIfAborted();
@@ -120,15 +124,14 @@ async function install(dir: string, m: LocalModelSpec, o: Options) {
       }
       signal.throwIfAborted();
       if (free(dir) < f.sizeBytes + reserve) throw new LowDiskError(f.sizeBytes + reserve);
-      await extractShard(path, part);
-      // A restart before the atomic checkpoint replays this checked tar.
-      writeFileSync(checkpoint + ".tmp", key + "\n" + (done + i + 1), { mode: 0o600 });
-      renameSync(checkpoint + ".tmp", checkpoint);
+      // A crash leaves either a disposable .part or a complete checkpoint.
+      await extractShard(path, shards[done + i]!);
       rmSync(path);
       received += f.sizeBytes;
       o.onProgress(received, total);
     }
     signal.throwIfAborted();
+    assembleShards(shards, part);
     // Never use an embedded receipt or a progress record as authentication.
     rmSync(join(part, MARK), { force: true });
     if (!(await verifyInstallation(part, m.treeSha256, signal))) {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { renameSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
@@ -159,6 +159,55 @@ test("preflight uses peak live bytes and rejects a one-byte shortfall before fet
     await expect(installOmlx(f.dir, f.model, { ...f.opts, free: () => budget - 1 })).rejects.toThrow(LowDiskError);
     expect(f.requests).toEqual([]);
     await installOmlx(f.dir, f.model, { ...f.opts, free: () => budget });
+  } finally {
+    f.stop();
+  }
+});
+
+test("restart at the original peak after checkpoint rename or interrupted final assembly", async () => {
+  const f = await fixture();
+  try {
+    const { dir, opts, model, large, small, config, dest } = f;
+    const abort = new AbortController();
+    await expect(
+      installOmlx(dir, model, {
+        ...opts,
+        signal: abort.signal,
+        onProgress() {
+          if (stagedBytes(dir, model) === large.spec.sizeBytes + small.spec.sizeBytes) abort.abort();
+        },
+      }),
+    ).rejects.toThrow();
+    // Crash after the second directory rename, before unlinking the tar.
+    const path = join(dir, small.spec.file);
+    writeFileSync(path, small.bytes);
+    const work = join(dest, "../install");
+    const abort2 = new AbortController();
+    const free = () => {
+      const occupied =
+        60000 +
+        25000 +
+        (existsSync(path) ? small.spec.sizeBytes : 0) +
+        (existsSync(join(dir, config.spec.file)) ? config.spec.sizeBytes : 0);
+      return 2 * large.spec.sizeBytes + DISK_HEADROOM + CACHE_RESERVE - occupied;
+    };
+    await expect(
+      installOmlx(dir, model, {
+        ...opts,
+        free,
+        signal: abort2.signal,
+        onProgress() {
+          if (stagedBytes(dir, model) === large.spec.sizeBytes + small.spec.sizeBytes + config.spec.sizeBytes) abort2.abort();
+        },
+      }),
+    ).rejects.toThrow();
+    expect(existsSync(path)).toBe(false);
+    expect(f.requests).toHaveLength(3);
+    // One shard moved when the app stopped. Its empty directory still counts.
+    renameSync(join(work, "0", "b.safetensors"), join(work, "weights", "b.safetensors"));
+    await installOmlx(dir, model, { ...opts, free });
+    expect(await treeDigest(dest)).toBe(model.treeSha256!);
+    expect(f.requests).toHaveLength(3);
   } finally {
     f.stop();
   }

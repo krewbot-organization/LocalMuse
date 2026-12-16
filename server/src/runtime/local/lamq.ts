@@ -214,22 +214,20 @@ async function extractArchive(tar: string, dir: string, flags: string[]) {
   if (code !== 0) throw new Error(`tar: ${message.slice(0, 300)}`);
 }
 
-// Keep a failed or interrupted tar isolated from the checkpointed files.
-// Both folders are on the same volume, so merging files takes no copy.
-export async function extractShard(tar: string, part: string) {
-  const temp = join(dirname(part), "extract");
-  rmSync(temp, { recursive: true, force: true });
-  mkdirSync(temp, { mode: 0o700 });
-  try {
-    await extractArchive(tar, temp, ["-x"]);
-    const names = treeFiles(temp);
-    treeFiles(part);
-    for (const name of names) {
+// untar publishes the entire shard directory by rename, including all its files.
+export function extractShard(tar: string, checkpoint: string) {
+  return untar([tar], checkpoint, ["-x"], undefined, true);
+}
+
+// Empty directories remain as checkpoints until the full tree is verified.
+// Replaying a merge moves only files that are still in the shard directories.
+export function assembleShards(shards: string[], part: string) {
+  treeFiles(part);
+  for (const shard of shards) {
+    for (const name of treeFiles(shard)) {
       const file = join(part, name);
       mkdirSync(dirname(file), { recursive: true });
-      renameSync(join(temp, name), file);
+      renameSync(join(shard, name), file);
     }
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
   }
 }
