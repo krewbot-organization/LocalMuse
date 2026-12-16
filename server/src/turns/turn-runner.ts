@@ -2180,7 +2180,7 @@ class ReplyStream {
     if (key !== RETRY_KEY && this.textParts.has(RETRY_KEY)) this.retrying(undefined);
     let index = this.textParts.get(key);
     if (index === undefined) {
-      index = this.message.parts.push({ type: "text", text: "" }) - 1;
+      index = this.message.parts.push({ type: "text", text: "", startedAt: Date.now() }) - 1;
       this.textParts.set(key, index);
       this.persist(true);
     }

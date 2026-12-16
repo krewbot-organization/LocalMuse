@@ -10,6 +10,8 @@ export type Author = Static<typeof Author>;
 export const TextPart = Type.Object({
   type: Type.Literal("text"),
   text: Type.String(),
+  /** Server time of the first delta (Unix ms), for ordering a preview against its worker's result. */
+  startedAt: Type.Optional(Type.Integer()),
   /** `friend`: a note carrying a friend's assistant's words (friends.md); bug reports leave it out. */
   from: Type.Optional(Type.Literal("friend")),
   /**
