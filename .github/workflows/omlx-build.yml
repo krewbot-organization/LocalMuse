@@ -80,30 +80,7 @@ jobs:
             [ "$(sed -n 's/^Authority=//p' <<<"$info" | head -1)" = "$KREWBOT_SIGNER" ] || { echo "$f: not signed by $KREWBOT_SIGNER" >&2; exit 1; }
           done < machos.txt
           echo "signed $(wc -l < machos.txt) files"
-      - name: Notarize
-        env:
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          # Apple's notary takes a zip; a folder of loose binaries has nothing to staple to, so Gatekeeper looks its
-          # ticket up online.
-          trap 'rm -f "$RUNNER_TEMP/asc.p8"' EXIT
-          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8"
-          ditto -c -k --keepParent pack/omlx omlx.zip
-          result="$(xcrun notarytool submit omlx.zip --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-            --wait --timeout 30m --output-format json)"
-          echo "$result"
-          id="$(plutil -extract id raw - <<<"$result")"
-          status="$(plutil -extract status raw - <<<"$result")"
-          if [ "$status" != "Accepted" ]; then
-            xcrun notarytool log "$id" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
-            echo "notarization: $status" >&2
-            exit 1
-          fi
-          rm -f "$RUNNER_TEMP/asc.p8" omlx.zip
-      - name: Verify the extracted candidate and record pin inputs
+      - name: Verify the distribution archive before submitting to Apple
         run: |
           set -euo pipefail
           archive=omlx-runtime-macos-arm64.tar.gz
@@ -125,6 +102,29 @@ jobs:
             echo "sizeBytes=$(stat -f %z "$archive")"
             echo "treeSha256=$tree"
           } | tee candidate.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Notarize
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          # Apple's notary takes a zip; a folder of loose binaries has nothing to staple to, so Gatekeeper looks its
+          # ticket up online.
+          trap 'rm -f "$RUNNER_TEMP/asc.p8"' EXIT
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          ditto -c -k --keepParent extracted/omlx omlx.zip
+          result="$(xcrun notarytool submit omlx.zip --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m --output-format json)"
+          echo "$result"
+          id="$(plutil -extract id raw - <<<"$result")"
+          status="$(plutil -extract status raw - <<<"$result")"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            echo "notarization: $status" >&2
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/asc.p8" omlx.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: omlx-macos-${{ matrix.macos }}-${{ github.run_attempt }}
