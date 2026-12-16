@@ -28,6 +28,7 @@ import { ChromeAccessError } from "../../browser/user-chrome.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { EventHub } from "../../core/events.ts";
 import { maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
+import { privateQuery } from "../../permissions/search.ts";
 import { withApproval } from "../approval.ts";
 import { challengeOn } from "../../browser/challenge.ts";
 import type { HarnessGate } from "../../browser/harness-gate.ts";
@@ -434,12 +435,22 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
-          if (args.url === "back") await p.goBack(15_000);
-          else {
-            await logins?.(args.url, ctx.chatId).catch(() => {});
-            await p.goto(checkUrl(args.url), 30_000);
-          }
-          return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
+          const navigate = async () => {
+            if (args.url === "back") await p.goBack(15_000);
+            else {
+              await logins?.(args.url, ctx.chatId).catch(() => {});
+              await p.goto(checkUrl(args.url), 30_000);
+            }
+            return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
+          };
+          const ask = browsers.inheritedBy?.(args.browser, ctx.chatId) && URL.canParse(args.url) && privateQuery(new URL(args.url));
+          if (!ask) return navigate();
+          return held(ctx.chatId, args.browser, () =>
+            withApproval(approvals, ctx, "browser_navigate", { browser: args.browser, url: args.url }, ask.action, navigate, {
+              kind: ask.kind,
+              askOnly: true,
+            }),
+          );
         }),
     }),
     defineTool({

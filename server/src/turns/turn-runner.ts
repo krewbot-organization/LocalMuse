@@ -1305,6 +1305,7 @@ export class TurnRunner {
     this.approvals.expire("the worker was stopped", () => true, workerId);
     if (this.slept.delete(workerId)) {
       this.chats.endWorker(workerId); // held for the sleep: it just ends
+      this.env.finishWorkerPages?.(workerId);
       return;
     }
     // Its own session (a scheduled run; one that waited for its slot): its turn is cancelled, and
@@ -1322,6 +1323,7 @@ export class TurnRunner {
     const m = this.chats.addMessage(workerId, "agent", [], "complete");
     this.chats.updateMessage({ ...m, error: STOPPED });
     this.chats.endWorker(workerId);
+    this.env.finishWorkerPages?.(workerId);
   }
 
   /**
