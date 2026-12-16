@@ -157,7 +157,57 @@ async function monitor(api, run, sha, ref, wait) {
   throw Error("Timed out waiting for Xcode Cloud");
 }
 
-export async function check({ tag, sha, mode, api = apple, wait = sleep }) {
+// Serialized by the workflow. Persist the reservation before sending a POST,
+// even when Apple loses the response or takes time to list the resulting run.
+function releaseStatus(sha, tag) {
+  const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: id, GH_TOKEN } = process.env;
+  const context = "TestFlight fallback / " + tag;
+  const request = async (path, body) => {
+    const response = await fetch(
+      "https://api.github.com/repos/" + repo + "/" + path,
+      {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(30000),
+        headers: {
+          Authorization: "Bearer " + GH_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: body && JSON.stringify(body),
+      },
+    );
+    if (!response.ok)
+      throw Error("GitHub release status HTTP " + response.status);
+    return response.json();
+  };
+  return {
+    async exists() {
+      for (let page = 1; ; page++) {
+        const rows = await request(
+          "commits/" + sha + "/statuses?per_page=100&page=" + page,
+        );
+        if (rows.some((row) => row.context === context)) return true;
+        if (rows.length < 100) return false;
+      }
+    },
+    set(state) {
+      return request("statuses/" + sha, {
+        state,
+        context,
+        target_url: "https://github.com/" + repo + "/actions/runs/" + id,
+      });
+    },
+  };
+}
+
+export async function check({
+  tag,
+  sha,
+  mode,
+  api = apple,
+  wait = sleep,
+  marker = releaseStatus(sha, tag),
+}) {
   if (
     !/^v\d+\.\d+\.\d+$/.test(tag) ||
     !/^[a-f0-9]{40}$/.test(sha) ||
@@ -182,6 +232,22 @@ export async function check({ tag, sha, mode, api = apple, wait = sleep }) {
     throw Error(
       "Existing upload without matching run. Verify its origin manually.",
     );
+  const reserved = await marker.exists();
+  if (!run && reserved)
+    throw Error(
+      "Prior submission recorded. Check Apple manually before any new request.",
+    );
+  if (!run) await marker.set("pending");
+  try {
+    await deliver(api, target, tag, sha, ref, run, wait);
+  } catch (error) {
+    if (reserved || !run) await marker.set("error");
+    throw error;
+  }
+  if (reserved || !run) await marker.set("success");
+}
+
+async function deliver(api, target, tag, sha, ref, run, wait) {
   if (!run) {
     console.log(
       "Requesting one build. If interrupted, inspect Apple before retrying.",

@@ -6,6 +6,14 @@ const tag = "v1.7.1";
 const sha = "a".repeat(40);
 function fixture(options = {}) {
   const posts = [];
+  const states = [];
+  const marker = {
+    exists: async () => states.length > 0,
+    set: async (state) => {
+      if (options.readonly) throw Error("marker unavailable");
+      states.push(state);
+    },
+  };
   let tick = 0;
   const wait = async () => tick++;
   const build = {
@@ -94,7 +102,8 @@ function fixture(options = {}) {
   };
   return {
     posts,
-    start: (mode = "ensure") => check({ api, tag, sha, mode, wait }),
+    states,
+    start: (mode = "ensure") => check({ api, tag, sha, mode, wait, marker }),
   };
 }
 
@@ -138,3 +147,23 @@ for (const [label, opts, error, count = 0] of [
     await assert.rejects(f.start(), error);
     assert.equal(f.posts.length, count);
   });
+
+test("stale Apple list across retries after a lost response", async () => {
+  const f = fixture({ lost: true });
+  await assert.rejects(f.start(), /lost response/);
+  await assert.rejects(f.start(), /Prior submission/);
+  assert.deepEqual(f.states, ["pending", "error"]);
+  assert.equal(f.posts.length, 1);
+});
+test("failed reservation prevents a submission", async () => {
+  const f = fixture({ readonly: true });
+  await assert.rejects(f.start(), /marker unavailable/);
+  assert.equal(f.posts.length, 0);
+});
+test("retry follows the accepted build once it appears", async () => {
+  const f = fixture({ lost: true, auto: 7 });
+  await assert.rejects(f.start(), /lost response/);
+  await f.start();
+  assert.equal(f.posts.length, 1);
+  assert.deepEqual(f.states, ["pending", "error", "success"]);
+});

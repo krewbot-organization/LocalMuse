@@ -13,6 +13,7 @@ on:
         default: inspect
 permissions:
   contents: read
+  statuses: write
 
 concurrency:
   group: testflight-${{ inputs.tag }}
@@ -44,6 +45,7 @@ jobs:
           echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Check Xcode Cloud and TestFlight
         env:
+          GH_TOKEN: ${{ inputs.mode == 'ensure' && github.token || '' }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}

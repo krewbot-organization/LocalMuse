@@ -66,7 +66,10 @@ at most one build of the exact tag. It follows an existing run, refuses a confli
 unknown tag, and requires a successful matching commit and a valid build in internal testing.
 A build already uploaded outside Xcode Cloud needs manual verification. No external groups are changed.
 
-Requests for a tag are serialized. Apple can still start a build between the final read and
+Requests for a tag are serialized. Before submitting, ensure records a commit status for this
+tag. A retry can monitor an existing run, but cannot resubmit if that status exists, even after
+a lost response. An interruption after reservation may require a manual build in Xcode Cloud.
+Apple can still start a build between the final read and
 submission. After a timeout, cancellation or lost response, inspect Apple's runs and uploads
 before retrying. Never move a published tag to force a build. See the [bounded checks](../verification/models/testflight.py)
 and [API replay tests](../.github/scripts/testflight.test.mjs).
