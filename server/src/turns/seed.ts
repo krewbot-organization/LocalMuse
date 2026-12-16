@@ -9,6 +9,8 @@ import { oneLine } from "./tool-display.ts";
 /** Roughly how much earlier conversation a new session is seeded with. */
 const SEED_BUDGET_CHARS = 60_000;
 
+export const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
+
 export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string): string | undefined {
   const sessionId = chats.engineSession(chatId, engine);
   if (sessionId) {
@@ -45,7 +47,11 @@ function trimToBudget(messages: Message[], budget: number): { kept: Message[]; o
 }
 
 function transcript(messages: Message[]): string {
-  return messages.map(render).join("\n\n");
+  return messages
+    .map((m, i) =>
+      m.author === "user" && messages[i + 1]?.error === SPLIT_MESSAGE ? "A message was too long and was not sent." : render(m),
+    )
+    .join("\n\n");
 }
 
 function render(m: Message): string {

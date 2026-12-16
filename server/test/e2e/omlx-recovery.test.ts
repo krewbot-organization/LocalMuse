@@ -568,3 +568,38 @@ withPython(
   },
   60000,
 );
+
+exercise("a large paste compacts only prior history and a rejected paste leaves the next turn usable", async (t, side, marker) => {
+  const { chats } = t.app.services;
+  const prior = await t.ask(side, "first");
+  const old = chats.engineSession(side, "opencode");
+  const paste = await t.ask(side, "large-but-fits " + "x".repeat(9000));
+  expect(textOf(paste)).toBe("Recovered.");
+  expect(existsSync(marker("summary-request"))).toBe(true);
+  expect(chats.latestCheckpoint(side)?.upToMessageId).toBe(prior.id);
+  const session = chats.engineSession(side, "opencode");
+  expect(session).toBeDefined();
+  expect(session).not.toBe(old);
+  const rejected = await t.ask(side, "x".repeat(92000));
+  expect(rejected.error).toContain("Split");
+  expect(chats.engineSession(side, "opencode")).toBe(session);
+  expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});
+
+exercise("stop while preparing a large paste keeps the previous session and checkpoint", async (t, side, marker) => {
+  const { chats } = t.app.services;
+  await t.ask(side, "first");
+  const old = chats.engineSession(side, "opencode");
+  writeFileSync(marker("hold-summary"), "");
+  const pending = t.ask(side, "large-but-fits " + "x".repeat(9000));
+  try {
+    await waitFor(() => existsSync(marker("summarizing")));
+    expect((await t.host.call("turn.cancel", { chatId: side })).cancelled).toBe(true);
+  } finally {
+    rmSync(marker("hold-summary"), { force: true });
+  }
+  expect((await pending).error).toBe("Stopped");
+  expect(chats.engineSession(side, "opencode")).toBe(old);
+  expect(chats.latestCheckpoint(side)).toBeUndefined();
+  expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});

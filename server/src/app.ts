@@ -1896,6 +1896,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
             coreOnly: coreOnly(),
           }),
     stable: stableChat,
+    promptFit: async (session, prompt, used, signal) =>
+      settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx"
+        ? localModel.gate.promptFit(session, prompt, used, signal)
+        : "fit",
     memoryChanges: (chatId) => chatSnapshots.changes(snapOf(chatId)),
     notesLast: local,
     startedFresh: (chatId) => {

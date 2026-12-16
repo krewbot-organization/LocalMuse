@@ -54,6 +54,8 @@ class Service(BaseHTTPRequestHandler):
         assert data["model"] == "weights"
         assert not {"cache_prompt", "id_slot"} & data.keys()
         if self.path == "/v1/tokenize":
+            if "large-but-fits" in str(data["messages"]) and "stream" not in data:
+                return self.reply({"count": 62000 if len(data["messages"]) == 1 else 63500})
             return self.reply({"count": 65530})
         assert self.path == "/v1/chat/completions"
         if not data["stream"]:

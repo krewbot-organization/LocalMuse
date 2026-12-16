@@ -30,7 +30,7 @@ import type {
   WorkerHost,
 } from "../runtime/types.ts";
 import { isValidTimeZone } from "../schedules/recurrence.ts";
-import { buildSeed } from "./seed.ts";
+import { buildSeed, SPLIT_MESSAGE } from "./seed.ts";
 import {
   SILENT_AFTER_MS,
   SILENT_CHECK_MS,
@@ -77,6 +77,7 @@ export interface TurnEnvironment {
    * joins it (its memory snapshot is taken then); one started before keeps the old layout.
    */
   stable?(chatId: string): boolean;
+  promptFit?(session: string | undefined, prompt: string, used: number, signal: AbortSignal): Promise<"fit" | "compact" | "split">;
   /** On the stable context: the memory changes since the snapshot the chat (or a worker's chat) reads, as notes. */
   memoryChanges?(chatId: string): string[];
   model(): string | undefined;
@@ -1252,11 +1253,10 @@ export class TurnRunner {
     }
   }
 
-  private async compactNow(chatId: string, signal: AbortSignal): Promise<boolean> {
+  private async compactNow(chatId: string, signal: AbortSignal, through = this.chats.lastMessageId(chatId) ?? null): Promise<boolean> {
     const runtime = this.env.runtime();
     const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
     if (!runtime?.compact || !sessionId) return false;
-    const through = this.chats.lastMessageId(chatId) ?? null;
     const stable = this.env.stable?.(chatId) ?? false;
     const r = await runtime.compact({
       chatId,
@@ -1784,6 +1784,34 @@ export class TurnRunner {
         onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
       };
       const firstId = items[0]!.message.id;
+      // This turn already owns the chat. A summary here must stop BEFORE the incoming batch,
+      // including when another message joins the queue while the model is summarizing.
+      if (requests.length && !worker && this.env.promptFit && Buffer.byteLength(prompt) >= 8192) {
+        const prior = this.chats.engineSession(chatId, runtime.engine);
+        const used = this.env.usage?.context(chatId)?.tokens ?? 0;
+        const plan = await this.env.promptFit(prior, prompt, used, signal);
+        signal.throwIfAborted();
+        if (plan === "split") throw new Error(SPLIT_MESSAGE);
+        if (plan === "compact" && prior) {
+          const through = this.chats.engineSeenUpTo(chatId, runtime.engine);
+          if (
+            this.env.runtime() !== runtime ||
+            this.chats.engineSession(chatId, runtime.engine) !== prior ||
+            !through ||
+            through >= firstId ||
+            this.chats.unendedWorkers().some((w) => w.chatId === chatId)
+          )
+            throw new Error(SPLIT_MESSAGE);
+          if (!(await this.compactNow(chatId, signal, through))) throw new Error(SPLIT_MESSAGE);
+          signal.throwIfAborted();
+          // The old session may retain a long recent exchange alongside its summary.
+          // Start from the committed checkpoint, then submit the new message exactly once.
+          if (this.chats.engineSession(chatId, runtime.engine) !== prior) throw new Error(SPLIT_MESSAGE);
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(prior);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
+      }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
       const asked = items.filter((i) => i.kind === "user");
@@ -1871,7 +1899,8 @@ export class TurnRunner {
       } else this.finishFailure(chatId, stream, outcome);
     } catch (err) {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
-      stream.finish("error", err instanceof Error ? err.message : String(err));
+      if (signal.aborted) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
+      else stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
       outputs?.close();
       signal.removeEventListener("abort", onTurnStop);

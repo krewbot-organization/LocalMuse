@@ -943,6 +943,32 @@ export class LocalGate {
     for (const [i, { f, size }] of files.entries()) if ((used += size) > budget && i > 0) rmSync(join(this.d.slotsDir, f), { force: true });
   }
 
+  /** Admit a large paste before the engine persists it. The final request still has its exact check. */
+  async promptFit(session: string | undefined, prompt: string, used: number, signal: AbortSignal): Promise<"fit" | "compact" | "split"> {
+    const target = await this.waitForModel(signal);
+    if (!target.omlx) return "fit";
+    const { id, context } = target.omlx;
+    const prefix = (session ? this.lastBodies.get(session) : undefined) ?? this.sharedOmlx;
+    const count = async (messages: unknown[], tools: unknown = undefined) => {
+      const r = await this.post(target, "/v1/tokenize", { model: id, messages, tools }, signal);
+      if (!r.ok) {
+        await r.body?.cancel();
+        throw new Error("Couldn't check the message length. Try again.");
+      }
+      const { count } = (await r.json()) as { count: number };
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error("Couldn't check the message length. Try again.");
+      return count;
+    };
+    const input = [{ role: "user", content: prompt }];
+    const incoming = await count(input);
+    // Allow room for the turn notes, chat framing and an answer.
+    const limit = context - 1024;
+    if (incoming >= limit) return "split";
+    if (session && used > 0 && incoming + used < limit) return "fit";
+    if (prefix && (await count([...instructions(prefix), ...input], prefix.tools)) >= limit) return "split";
+    return session && used > 0 ? "compact" : "fit";
+  }
+
   private async omlxChat(target: GateTarget, body: Record<string, unknown>, signal: AbortSignal) {
     const { id, context } = target.omlx!;
     const request = { ...body, model: id };
