@@ -84,6 +84,8 @@ interface Open {
   keep?: string;
   /** Its "I need you in the browser" cards still open (message ids): done once the user hands it back. */
   cards?: string[];
+  /** A browser card can get a chat reply before the user ever takes control. */
+  shown?: { asker: string; until: number; replied: boolean };
   /** While the user has it: what they did (counts only, never what they typed), for the log and the agent. */
   use?: { since: number; clicks: number; keys: number; chars: number };
   /** The user's input still landing: the next waits for it (the apps send without waiting for replies). */
@@ -314,6 +316,40 @@ export class Browsers {
     return !!b?.inherited && this.accessible(b, chatId);
   }
 
+  /** A message is context, never a click, a credential transfer or an approval. */
+  shownForMessage(chatId: string, asker: string): string[] {
+    const notes: string[] = [];
+    for (const b of this.open.values()) {
+      if (
+        b.chatId !== chatId ||
+        !b.shown ||
+        b.shown.asker !== asker ||
+        b.shown.until <= this.now() ||
+        b.takenOver ||
+        b.challenge ||
+        (b.inherited && b.inherited.asker !== asker)
+      )
+        continue;
+      b.shown.replied = true;
+      notes.push(
+        `Browser ${b.id} is still open. If this reply concerns it, take a fresh snapshot and continue there. No Hand back tap is needed. The message alone proves no step was completed.`,
+      );
+    }
+    return notes;
+  }
+
+  canContinueShown(id: string, chatId: string): boolean {
+    const b = this.open.get(id);
+    return (
+      !!b?.shown?.replied &&
+      b.shown.until > this.now() &&
+      !b.challenge &&
+      !b.takenOver &&
+      this.accessible(b, chatId) &&
+      b.shown.asker === (this.o.asker?.(chatId) ?? "")
+    );
+  }
+
   inheritedAsker(id: string): string | undefined {
     return this.open.get(id)?.inherited?.asker;
   }
@@ -485,7 +521,10 @@ export class Browsers {
     const b = this.open.get(id);
     if (!b) return;
     (b.holds ??= new Map()).set(key, { until: this.now() + HOLD_MS, pending });
-    if (cardMessageId) (b.cards ??= []).push(cardMessageId);
+    if (cardMessageId) {
+      (b.cards ??= []).push(cardMessageId);
+      b.shown = { asker: this.o.asker?.(b.chatId) ?? "", until: this.now() + HOLD_MS, replied: false };
+    }
   }
 
   /** The agent keeps the page open past its turn's end, for a reason (the user will likely look at it, the task goes on there). */
@@ -537,7 +576,9 @@ export class Browsers {
   async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false): Promise<string[]> {
     const now = this.now();
     const done = [...this.open.values()].filter((b) => {
-      if (!this.accessible(b, chatId) || b.inherited?.unused) return false;
+      if (!this.accessible(b, chatId)) return false;
+      if (b.shown?.replied && b.shown.asker === (this.o.asker?.(chatId) ?? "")) b.shown.replied = false;
+      if (b.inherited?.unused) return false;
       const kept = b.keep !== undefined;
       b.keep = undefined;
       const done = !kept && !b.takenOver && !b.challenge && !this.held(b, now) && !waitingOnUser(b.id);
@@ -562,6 +603,7 @@ export class Browsers {
   setTakenOver(id: string, takenOver: boolean): BrowserInfo {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
+    if (takenOver) b.shown = undefined;
     if (takenOver && !b.takenOver) {
       b.use = { since: this.now(), clicks: 0, keys: 0, chars: 0 };
       log.info("the user took over a browser", { id, chatId: b.chatId });
@@ -623,6 +665,8 @@ export class Browsers {
    * hands itself back once solved). The notes for the agent come with the message's turn (`takeAgentNotes`).
    */
   handBackForMessage(chatId: string, asker?: string): void {
+    const shown = this.shownForMessage(chatId, asker ?? this.o.asker?.(chatId) ?? "");
+    if (shown.length) this.notes.set(chatId, [...(this.notes.get(chatId) ?? []), ...shown]);
     for (const b of this.open.values())
       if (b.chatId === chatId && (!b.inherited || b.inherited.asker === (asker ?? this.o.asker?.(chatId))) && b.takenOver && !b.challenge) {
         const notes = this.notes.get(chatId) ?? [];

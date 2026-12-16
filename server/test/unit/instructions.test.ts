@@ -258,3 +258,13 @@ test("a small context (core tools only): no workers, and the browser through its
   expect(small).not.toContain("browser-harness <<'PY'");
   expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
 });
+
+test("both browser paths distinguish a supplied verification code from payment approval", async () => {
+  const { wiki, dir } = await memory();
+  for (const harness of [true, false]) {
+    const text = build(wiki, dir, { harness });
+    expect(text).toContain("Never solicit verification codes in chat");
+    expect(text).toContain("same site and tab");
+    expect(text).toContain("payment approval");
+  }
+});
