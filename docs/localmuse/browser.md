@@ -96,7 +96,8 @@ See the [ownership model](../../verification/models/browser_owner.py),
 
 A store or cart can display a subtotal on the button that opens checkout.
 [Browser actions](../../server/src/browser/actions.ts) recognize a priced checkout
-label on a same-origin checkout link from a cart or store before payment. A price alone would ask too
+label on a same-origin checkout link from a cart or store before payment,
+including DoorDash store links using client-side routing. A price alone would ask too
 early. Skipping every checkout label could miss a final purchase. Payment frames,
 form submissions with a priced checkout label, payment language and final review
 stay protected. The final action still requires its own approval. A changed
