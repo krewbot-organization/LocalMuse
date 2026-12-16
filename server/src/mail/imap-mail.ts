@@ -65,7 +65,7 @@ export class ImapMail {
         (!("serverResponseCode" in e) || !e.serverResponseCode || e.serverResponseCode === "AUTHENTICATIONFAILED")
       )
         throw new MailCheckError("The incoming mail server (IMAP) rejected the login.", true);
-      throw new MailCheckError("Could not establish an incoming mail session (IMAP). Check the server and try again.");
+      throw new MailCheckError("Couldn't sign in to incoming mail (IMAP). Check the server connection and try again.");
     }
     try {
       await this.transport().verify();
