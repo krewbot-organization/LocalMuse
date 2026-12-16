@@ -22,6 +22,7 @@ import {
   CONTEXT_CHOICES,
   LIMITED_MEMORY_NOTE,
   DEFAULT_CONTEXT,
+  deepSeekOffload,
   ds4Fields,
   fits,
   hardware,
@@ -1019,7 +1020,15 @@ export class LocalModel {
           signal.throwIfAborted();
         }
       }
-      if (omlx && !this.recovering && this.d.readStart && this.d.keepLoaded() && !this.gate.busy && (this.d.mayWork ?? onPowerOrHalf)()) {
+      if (
+        omlx &&
+        !deepSeekOffload(m) &&
+        !this.recovering &&
+        this.d.readStart &&
+        this.d.keepLoaded() &&
+        !this.gate.busy &&
+        (this.d.mayWork ?? onPowerOrHalf)()
+      ) {
         // Prime instructions, tools and the current memory snapshot when enabled. A person arriving now can interrupt the read.
         this.readingStart = true;
         try {
@@ -1067,6 +1076,8 @@ export class LocalModel {
    * read ahead into its own saved cache. False when it wasn't (not Run on this Mac with the shared start, or it gave way).
    */
   prefill(session: string, body: Record<string, unknown>): Promise<boolean> {
+    // DeepSeek streams its experts with the prompt cache disabled.
+    if (this.loaded && deepSeekOffload(this.loaded.spec)) return Promise.resolve(false);
     return this.loaded?.target.start || this.loaded?.target.omlx ? this.gate.prefill(session, body) : Promise.resolve(false);
   }
 

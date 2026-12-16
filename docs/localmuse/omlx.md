@@ -105,3 +105,9 @@ The preload mode restarts the server in a temporary home and waits for automatic
 For bundled runtimes the timing series also uses the launched profile to verify that both private Metal directories work and writes to their parent and shared counterparts fail. Repeat with a fresh app home to measure reuse across process restarts.
 
 The foreground series records time to a nonempty text delta at the device and through completion, pair contention, manual tool use, context pressure, prefix reuse and deletion. The background series also enables stable context, exercises a sustained answer, runs hidden turns during foreground messages and terminates the disposable engine to verify recovery. The client observes RPC events on loopback. Physical display, network transit and answer quality require separate evidence.
+
+## Optional DeepSeek V4.1 Flash 1214
+
+The signed oQ2e MTP tree has a dedicated launch profile for 96 GB and 128 GB Apple silicon Macs. It uses one slot, up to 65,536 tokens, a 76 GB process memory guard and SSD offloading for Engram and expert weights. Each layer retains 80 of its 384 experts in memory. Prompt caching and speculative background reads are disabled for this profile. Other model trees keep their existing cache settings.
+
+Select it under Advanced. For a first installation, allow 350 GB of free storage and a 313 GB download. For long chats, start at 32K and allow extra time to read the prompt at 64K. The 96 GB Studio was used for live qualification. The 128 GB tier has the same conservative settings and was checked for selection in software.

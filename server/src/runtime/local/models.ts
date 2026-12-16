@@ -421,11 +421,17 @@ export function slotsFor(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">) {
   return selected?.slots ?? m.slots;
 }
 
+/** The SSD profile was qualified with this exact signed DeepSeek V4.1 Flash oQ2e tree. */
+export function deepSeekOffload(m: LocalModelSpec) {
+  return m.engine === "omlx" && m.treeSha256 === "02f19650b9f29cb629699c0fe828cdabe2fb41eef925933a7fe5fd7c1f5afbb3";
+}
+
 /**
  * A model can be picked only when its weights (every part) and its context (each slot's) fit the GPU's limit: a
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
+  (!deepSeekOffload(m) || ((hw.memoryGB === 96 || hw.memoryGB === 128) && slotsFor(m, hw) === 1 && context <= 65536)) &&
   (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB && context <= (m.maxContext ?? 65536))) &&
   gpuBytes(m) + context * slotsFor(m, hw) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
 /** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
