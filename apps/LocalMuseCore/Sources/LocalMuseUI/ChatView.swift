@@ -1146,26 +1146,32 @@ struct MessageView: View {
         func slot(_ start: Int, worker: Worker?, direct: Bool = false) -> Int {
             // A launch reply may already be complete while its worker is browsing.
             // Preserve that order through finish, close and reconnect, before the next reply.
-            if !direct, let worker, let firstText, case .text(let text) = parts[firstText],
-               worker.unended || (text.startedAt ?? .max) < (worker.endedAt ?? .min) {
-                return max(start, firstText)
+            if !direct, let worker, let firstText, case .text(let text) = parts[firstText] {
+                if worker.unended { return max(start, firstText) }
+                if let began = text.startedAt, let end = worker.endedAt, began < end { return max(start, firstText) }
             }
             if trailingAnswer && (endsGroup || direct) { return start }
             return max(start, firstText ?? start)
         }
         var launch: Int?
-        var firstUse: [String: Int] = [:]
+        var firstUse: [String: Int] = [:], continued = Set<String>()
         for (i, part) in parts.enumerated() {
             guard case .tool(let t) = part else { continue }
             if launch == nil && ChatView.startsWorker(t) { launch = i }
-            if let id = ChatView.usedBrowser(t), firstUse[id] == nil { firstUse[id] = i }
+            if let id = ChatView.usedBrowser(t) {
+                if firstUse[id] == nil { firstUse[id] = i }
+                if let firstText, i > firstText { continued.insert(id) }
+            }
         }
         if let launch {
             for worker in completed { result.snapshots[slot(launch, worker: worker), default: []].append(worker) }
         }
         for browser in browsers {
             guard let start = firstUse[browser.id] ?? launch else { continue }
-            result.live[slot(start, worker: owners[browser.id], direct: firstUse[browser.id] != nil), default: []].append(browser)
+            // A folded action on this page after the line also proves the lookup continued.
+            let index = continued.contains(browser.id) ? max(start, firstText ?? start)
+                : slot(start, worker: owners[browser.id], direct: firstUse[browser.id] != nil)
+            result.live[index, default: []].append(browser)
         }
         // A preview can arrive before the first token. Show it immediately with one temporary line.
         if firstText == nil {

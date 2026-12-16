@@ -45,7 +45,9 @@ Use server milliseconds on the text and its owning worker in
 [MessageView.placeCards](../../apps/LocalMuseCore/Sources/LocalMuseUI/ChatView.swift).
 The last visible line alone cannot distinguish these cases. For older history
 without timing, prefer the answer-last layout once work ends. A direct lookup
-does not inherit timing from another worker.
+does not inherit timing from another worker. When the same page is used
+again after the line, put the preview below that line even if the later
+action is folded. Ignore unrelated steps.
 
 The client matches the owning worker's start time to its launch reply. For pages
 shared with the parent chat, the server supplies a stable opening time. Older

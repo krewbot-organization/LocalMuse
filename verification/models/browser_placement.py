@@ -96,3 +96,17 @@ assert check_waiting(lambda first, end: end is None or first < end)
 assert not check_waiting(lambda first, end: False)  # 1.7.0: lone text is always final
 assert not check_waiting(lambda first, end: end is None)  # jumps at finish
 assert not check_waiting(lambda first, end: True)  # hides a lone answer above the page
+
+
+# One direct lookup, one line and up to two later folded actions. Only
+# another action on the same page confirms browsing continued after the line.
+def check_direct(rule):
+    for steps in product(("other", "b1", "b2"), repeat=2):
+        if rule(steps) != ("b1" in steps):
+            return False
+    return True
+
+
+assert check_direct(lambda steps: any(step == "b1" for step in steps))
+assert not check_direct(lambda steps: False)
+assert not check_direct(lambda steps: any(step != "other" for step in steps))

@@ -85,6 +85,14 @@ final class UILogicTests: XCTestCase {
         let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, completed: [])
         XCTAssertEqual(direct.live[1]?.map(\.id), ["b1"])
         XCTAssertEqual(direct.live.count, 1)
+        func click(_ id: String) -> Part {
+            .tool(ToolPart(toolCallId: "c", name: "Click", rawName: "browser_click", status: .running,
+                           summary: "", input: #"{"browser":"\#(id)"}"#, output: nil))
+        }
+        let browsing = MessageView.placeCards([open, ack, click("b1")], browsers: pages, completed: [])
+        XCTAssertEqual(browsing.live[1]?.first?.id, "b1")
+        let unrelated = MessageView.placeCards([open, answer, click("b2")], browsers: pages, completed: [])
+        XCTAssertEqual(unrelated.live[0]?.first?.id, "b1")
         let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: [])
         XCTAssertEqual(summaryOnly.live[0]?.map(\.id), ["b1"], "The only text after a direct lookup is the answer")
         let continuing = MessageView.placeCards([start, ack, start], browsers: pages, completed: [worker], endsGroup: false)
