@@ -1,0 +1,2 @@
+mlx @ https://files.pythonhosted.org/packages/68/68/208316be3ce92e004d9eaf3d8bc67605fc7a2e9edeb2b4e89e2a838f7c3f/mlx-0.32.5-cp312-cp312-macosx_26_0_arm64.whl#sha256=6f0173bd5e58f71f8067d9784a9e9f0fcff797bc7820d698afc07482fd4674e1
+mlx-metal @ https://files.pythonhosted.org/packages/e7/a3/d8420d6f61fb704fd14be453eb1993baa01310155783c128739db3d7acd7/mlx_metal-0.32.5-py3-none-macosx_26_0_arm64.whl#sha256=b63657c86bcdce634536717b2415464da7b944ef09134cb96e90b3dc8ad043eb
