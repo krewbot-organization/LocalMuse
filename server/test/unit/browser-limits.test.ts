@@ -175,3 +175,30 @@ test("a note about a closed bot check that can't be sent doesn't stop the sweep"
   expect(b.list()).toEqual([]);
   await b.stop();
 });
+
+test("a reply only resumes the shown tab for that requester, until turn end or expiry", async () => {
+  let now = 100;
+  let asker = "owner";
+  const b = new Browsers({ profileDir: dir, events, now: () => now, asker: () => asker, launch: async () => fakeEngine() });
+  const { id } = await b.openPage("chat", "about:blank");
+  const other = await b.openPage("chat", "about:blank");
+  b.hold(id, "card");
+  expect(b.canContinueShown(id, "chat")).toBe(false);
+  expect(b.shownForMessage("chat", "guest")).toEqual([]);
+  expect(b.shownForMessage("other", "owner")).toEqual([]);
+  expect(b.shownForMessage("chat", "owner")).toHaveLength(1);
+  expect(b.canContinueShown(id, "chat")).toBe(true);
+  expect(b.canContinueShown(other.id, "chat")).toBe(false);
+  asker = "guest";
+  expect(b.canContinueShown(id, "chat")).toBe(false);
+  asker = "owner";
+  await b.closeFinished("chat");
+  expect(b.canContinueShown(id, "chat")).toBe(false);
+  now += HOLD_MS;
+  expect(b.shownForMessage("chat", "owner")).toEqual([]);
+  b.hold(id, "again");
+  b.setTakenOver(id, true);
+  expect(b.shownForMessage("chat", "owner")).toEqual([]);
+  await b.close(id);
+  expect(b.shownForMessage("chat", "owner")).toEqual([]);
+});
