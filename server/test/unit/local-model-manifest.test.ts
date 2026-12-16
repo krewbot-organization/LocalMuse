@@ -592,7 +592,10 @@ describe("the list on a Mac", () => {
     served = { text: "", sig: "" };
   });
 
-  const v1 = { schema: 1, models: [model("old")], tiers: [{ minMemoryGB: 32, model: "old" }] };
+  // prepare() can verify the installed file before the next manifest arrives.
+  const weights = Buffer.alloc(1000, "w");
+  const old = model("old", { sizeBytes: weights.length, sha256: createHash("sha256").update(weights).digest("hex") });
+  const v1 = { schema: 1, models: [old], tiers: [{ minMemoryGB: 32, model: "old" }] };
   const v2 = {
     schema: 1,
     models: [model("new"), model("later", { minApp: "99.0.0" })],
@@ -630,7 +633,7 @@ describe("the list on a Mac", () => {
   }
   const download = (dataDir: string, id: string) => {
     mkdirSync(join(dataDir, "models"), { recursive: true });
-    writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
+    writeFileSync(join(dataDir, "models", `${id}.gguf`), weights);
   };
 
   test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
@@ -684,8 +687,8 @@ describe("the list on a Mac", () => {
     // First run: no model named, so Recommended, KrewBot's pick.
     settings.model = lm.choose(undefined);
     lm.choosing();
-    lm.prepare();
     download(dataDir, "old");
+    lm.prepare();
     expect([settings.model, lm.current()?.id]).toEqual(["", "old"]);
 
     publish(v2);
@@ -708,8 +711,8 @@ describe("the list on a Mac", () => {
     await lm.refreshList();
     settings.model = lm.choose("old");
     lm.choosing();
-    lm.prepare();
     download(dataDir, "old");
+    lm.prepare();
     publish(v2);
     await lm.refreshList();
     expect([lm.info().mode, lm.info().recommended, lm.info().newRecommended, lm.info().upgrade, lm.current()?.id]).toEqual([
