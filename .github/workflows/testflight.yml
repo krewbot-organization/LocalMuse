@@ -1,0 +1,52 @@
+name: TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published dev release (vX.Y.Z)
+        type: string
+        required: true
+      mode:
+        description: Inspect only, or start a missing build and verify internal delivery
+        type: choice
+        options: [inspect, ensure]
+        default: inspect
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: testflight-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      # Run reviewed code from main only. Never execute code from the input tag here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check release and resolve the immutable source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'select(.draft == false and .prerelease == true) | .target_commitish')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$sha" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" --jq .merge_base_commit.sha)" == "$sha" ]]
+          echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Check Xcode Cloud and TestFlight
+        env:
+          GH_TOKEN: ${{ inputs.mode == 'ensure' && github.token || '' }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: node .github/scripts/testflight.mjs

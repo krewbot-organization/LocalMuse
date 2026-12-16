@@ -50,7 +50,29 @@ When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary),
 5. builds the container image (`image.yml`: `:X.Y.Z`, `:edge`, `:sha-<commit>`) and the hosted assistants' image
    (`fly-image.yml`, below).
 
-Xcode Cloud sees the same tag and sends the iPhone build to the TestFlight group **Dev Team**.
+Xcode Cloud normally sees the same tag and sends the iPhone build to internal TestFlight.
+A green Mac release alone cannot establish iPhone delivery. If no build appears, use the
+[manual check](../.github/workflows/testflight.yml) on main for a published GitHub pre-release.
+
+```sh
+gh workflow run testflight.yml --ref main -f tag=v1.7.1 -f mode=inspect
+# After checking the result, request a missing build and verify internal delivery
+gh workflow run testflight.yml --ref main -f tag=v1.7.1 -f mode=ensure
+```
+
+The [check](../.github/scripts/testflight.mjs) uses the release environment's App Store Connect key.
+Inspection only reads Apple data. Ensure waits three minutes for an automatic run, then requests
+at most one build of the exact tag. It follows an existing run, refuses a conflicting upload or
+unknown tag, and requires a successful matching commit and a valid build in internal testing.
+A build already uploaded outside Xcode Cloud needs manual verification. No external groups are changed.
+
+Requests for a tag are serialized. Before submitting, ensure records a commit status for this
+tag. A retry can monitor an existing run, but cannot resubmit if that status exists, even after
+a lost response. An interruption after reservation may require a manual build in Xcode Cloud.
+Apple can still start a build between the final read and
+submission. After a timeout, cancellation or lost response, inspect Apple's runs and uploads
+before retrying. Never move a published tag to force a build. See the [bounded checks](../verification/models/testflight.py)
+and [API replay tests](../.github/scripts/testflight.test.mjs).
 
 A failed run: **Re-run failed jobs** on it (e.g. the DMG job "was not acquired by Runner" when GitHub has no macOS runner free). A bad release is fixed by the next one (roll forward): Sparkle never
 installs an older version.
