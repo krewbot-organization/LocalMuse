@@ -10,7 +10,9 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
       async () => {
         const t = await startTestServer({ provider, allowBrowser: true, chatsBrowse: false });
         let orders = 0;
-        const checkout = "/checkout?cart=123456789";
+        const prefix = provider === "anthropic" ? "/convenience" : "";
+        const store = prefix + "/store/shop";
+        const checkout = prefix + "/checkout?cart=123456789";
         const site = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
@@ -18,11 +20,11 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
             const path = new URL(req.url).pathname;
             if (path === "/buy" && req.method === "POST") orders++;
             const html =
-              path === "/store/shop"
+              path === store
                 ? scenario === "final review"
                   ? `<p>Your cart. Final review. Your Visa ending in 4242 will be charged immediately.</p><button onclick="fetch('/buy',{method:'POST'})">Checkout $12.30</button>`
                   : `<h1>Your cart</h1><a href="${checkout}"><span>Checkout</span><span>$12.30</span></a>`
-                : path === "/checkout"
+                : path === prefix + "/checkout"
                   ? '<p>Order total $13.40 Payment method</p><form method="post" action="/buy"><button>Place Order $13.40</button></form>'
                   : "Thank you";
             return new Response(html, { headers: { "Content-Type": "text/html" } });
@@ -33,13 +35,13 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           const parent = t.mainChatId;
           const w = chats.createWorker(parent, "Shop");
           const url = "http://127.0.0.1:" + site.port;
-          const { id, page } = await browsers.openPage(w.id, url + "/store/shop");
+          const { id, page } = await browsers.openPage(w.id, url + store);
           // Exercise the merchant's button rule against a local DOM. Only the
           // classifier receives a synthetic location, no request leaves loopback.
           const classify = (origin: string) =>
             page.evaluate<string, ElementInfo>(
               `(origin)=>{
-           const location=new URL("/store/shop", origin);
+           const location=new URL("${store}", origin);
            const button=document.createElement("button");
            button.textContent="Checkout $12.30";
            document.body.append(button);
@@ -87,7 +89,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           }
           if (scenario === "new private query") {
             expect(cards[0]!.kind).toBe("private-search");
-            expect(page.url()).toBe(url + "/store/shop");
+            expect(page.url()).toBe(url + store);
             expect(orders).toBe(0);
             return;
           }
