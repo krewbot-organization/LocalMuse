@@ -136,6 +136,7 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
+  finishWorkerPages?(id: string): void;
   manualPage?(id: string): string | undefined;
   closeWorkerPages?(id: string): Promise<void>;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
@@ -1147,6 +1148,7 @@ export class TurnRunner {
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
         if (status === "completed" && this.pauseForInput(worker.id)) return;
         const ended = this.chats.endWorker(worker.id);
+        this.env.finishWorkerPages?.(worker.id);
         const asker = this.chats.askerOf(worker.id);
         // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
         // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
@@ -1378,7 +1380,9 @@ export class TurnRunner {
     this.env.runtime()?.closeChat?.(id);
     if (!this.chats.exists(id)) return;
     if (interactive && reply?.status === "complete" && !reply.error && this.pauseForInput(id)) return;
-    return { ended: this.chats.endWorker(id), text: reply ? textOf(reply) || reply.error || "" : "" };
+    const ended = this.chats.endWorker(id);
+    if (interactive) this.env.finishWorkerPages?.(id);
+    return { ended, text: reply ? textOf(reply) || reply.error || "" : "" };
   }
 
   private async runWaiting(id: string): Promise<void> {

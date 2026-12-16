@@ -1051,6 +1051,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }
   };
   const browsers = new Browsers({
+    endedWorker: (id) => chats.exists(id) && !!chats.parentOf(id) && !chats.usingWorkerSlot(id),
+    asker: (id) => chats.askerOf(id),
     profileDir: join(paths.dataDir, "browser"),
     debugPort: chromeDebugPort,
     events,
@@ -1926,7 +1928,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         for (const { id, note } of browsers.handBackForMessage(w.id)) services.turns.handBackWorker(w.id, id, note);
       }
       const handBacks = browsers
-        .handBackForMessage(chatId)
+        .handBackForMessage(chatId, asker)
         .map(({ note }) => note + " They did so by sending the message below; take a fresh snapshot before using it.");
       return { skipped: notes, handBacks, ideaBrief };
     },
@@ -2020,6 +2022,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     manualPage: (id) => browsers.list(id).find((b) => b.takenOver)?.id,
     closeWorkerPages: async (id) => {
       await Promise.all(browsers.list(id).map((b) => browsers.close(b.id)));
+    },
+    finishWorkerPages: (id) => {
+      const w = chats.worker(id);
+      if (w.scheduleId || !chats.exists(w.chatId)) return;
+      if (w.state === "done") browsers.inherit(id, w.chatId, chats.askerOf(id));
+      else
+        for (const b of browsers.list(id))
+          void browsers.close(b.id).catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
     },
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
