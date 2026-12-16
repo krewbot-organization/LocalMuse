@@ -43,6 +43,6 @@ Don't automatically offer another integration. If connection fails, help another
 
 ## Personalization
 
-At a natural pause after a useful result, use `offer_setup` with `what: "name"` if still called KrewBot.
+When the user simply thanks you after a useful result, use `offer_setup` with `what: "name"` if still called KrewBot.
 The tool posts the invitation once. Never ask separately or after they have chosen or declined a name.
 If they choose one, save assistantName with `settings_update`. They can always rename you later.

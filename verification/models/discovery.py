@@ -51,20 +51,22 @@ def step(s, e, bug=None):
         return s._replace(card=False)
     if e in ("side", "idle"):
         return s._replace(side=e == "side")
-    if e in ("task", "refuse") and s.last != "working":
+    if e == "refuse" and s.last == "working" and bug == "dropped refusal":
+        return s
+    if e in ("task", "refuse"):
         if s.card and bug == "blocked":
             return s
         return s._replace(last="working", card=False, refused=s.refused or e == "refuse")
     if e in ("result", "question", "error") and s.last == "working":
         return s._replace(last=e)
     # A model attempts to invite on a follow-up. It can be wrong about eligibility.
-    if e == "invite" and (s.last == "result" or (bug == "clarification" and s.last == "question")):
+    if (e == "invite" or (e == "continue" and bug == "interruption")) and (s.last == "result" or (bug == "clarification" and s.last == "question")):
         if (not s.side or bug == "busy") and (not s.refused or bug == "refusal") and (not s.invited or bug == "repeat"):
             return s._replace(invited=s.invited + 1, last="invitation")
     return s
 
 
-EVENTS = "probe rotate failure finish restart mac phone begin connected dismiss side idle task refuse result question error invite".split() + ["other inbox"]
+EVENTS = "probe rotate failure finish restart mac phone begin connected dismiss side idle task refuse result question error invite continue".split() + ["other inbox"]
 
 
 def explore(bug=None):
@@ -94,8 +96,10 @@ def explore(bug=None):
                 if e == "dismiss":
                     assert not t.card, trace
             assert not t.card or (t.tap == 1 and t.last == "discovery" and t.mail != "ready"), trace
+            if s.welcome and (s.refused or e == "refuse"):
+                assert t.refused, trace
             if t.invited > s.invited:
-                assert s.last == "result" and not s.side and not s.refused and not s.invited, trace
+                assert e == "invite" and s.last == "result" and not s.side and not s.refused and not s.invited, trace
             # Constructive progress: every reachable prefix can reach a completed ordinary
             # task without tapping discovery, connecting mail, naming, or clearing side work.
             r = t
@@ -128,6 +132,7 @@ def witnesses():
         "setup mailbox mac task",
         "setup phone mailbox restart task",
         "setup question invite",
+        "setup task continue",
         "setup task refuse invite",
         "setup task invite invite",
         "setup task side invite idle invite",
@@ -137,7 +142,8 @@ def witnesses():
         for action in path.split():
             for e in {"setup": ("probe", "finish"), "mailbox": ("other inbox",),
                       "task": ("task", "result"), "question": ("task", "question"),
-                      "refuse": ("refuse", "result"), "invite": ("invite", "task", "result")}.get(action, (action,)):
+                      "refuse": ("refuse", "result"), "continue": ("continue", "task", "result"),
+                      "invite": ("invite", "task", "result")}.get(action, (action,)):
                 s = step(s, e)
             steps.append([action, s.welcome, s.tap, int(s.card), s.invited])
         yield steps
@@ -146,7 +152,7 @@ def witnesses():
 if __name__ == "__main__":
     explore()
     for fault in ("credential", "duplicate", "stale tap", "early", "stale card", "blocked",
-                  "clarification", "busy", "refusal", "repeat", "wrong provider"):
+                  "clarification", "busy", "refusal", "repeat", "wrong provider", "dropped refusal", "interruption"):
         try:
             explore(fault)
         except AssertionError as exc:

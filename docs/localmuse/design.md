@@ -2205,7 +2205,7 @@ from the default Mac browser.
   answer and an optional Gmail card. An established inbox skips the offer. Not now dismisses it quietly.
   Typed questions and other providers stay in chat. The shared prompt and built-in `krewbot-setup`
   skill introduce one relevant capability at a time. Connecting
-  resumes a requested task. Ask before new work. At a natural pause after a useful result,
+  resumes a requested task. Ask before new work. When the user simply thanks the assistant after a useful result,
   `offer_setup` can invite naming once. The existing message deduplication index owns both one-time
   invitations across devices. See `verification/models/discovery.py` and `server/test/e2e/discovery.test.ts`.
 - **Container first run and pairing (approved 2026-11-07):** the container prints its pairing QR as text

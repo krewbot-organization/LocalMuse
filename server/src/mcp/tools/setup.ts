@@ -117,7 +117,7 @@ export function setupTools(
       name: "offer_setup",
       core: true,
       title: "Offer setup",
-      description: `Show the user a card that opens a piece of setup on their device. "connection" connects one built-in service, in \`connections\`: ${CONNECTION_IDS.join(", ")}. Other apps (Gmail, Google Calendar, Google Drive, Outlook and the rest) are connected with connector_request. The others: ${kinds}. "name" posts a one-time invitation to name KrewBot after a useful result. Show the card in the same reply as soon as the user's request needs it; don't ask first. Sign-ins happen in the user's browser; secrets are typed on the card's screen, never in the chat. For Messages on the Mac use mac_request_access.`,
+      description: `Show the user a card that opens a piece of setup on their device. "connection" connects one built-in service, in \`connections\`: ${CONNECTION_IDS.join(", ")}. Other apps (Gmail, Google Calendar, Google Drive, Outlook and the rest) are connected with connector_request. The others: ${kinds}. "name" posts a one-time invitation to name KrewBot when the user simply thanks you after a useful result. Show the card in the same reply as soon as the user's request needs it; don't ask first. Sign-ins happen in the user's browser; secrets are typed on the card's screen, never in the chat. For Messages on the Mac use mac_request_access.`,
       input: {
         what: z.enum([...KINDS, "name"] as const),
         connections: z
@@ -137,16 +137,19 @@ export function setupTools(
           const history = chats.listMessages(ctx.chatId, { limit: 50 }).messages;
           const current = history.findLastIndex((m) => m.author === "user");
           const previous = history[current - 1];
+          // Fail closed on ambiguous follow-ups: a city, another task or an attachment
+          // can continue the work even when the previous reply ended with a period.
+          const parts = history[current]?.parts;
+          const closing =
+            parts?.length === 1 &&
+            parts[0]?.type === "text" &&
+            /^(?:(?:thanks|thank you)(?: so much)?|grazie(?: mille)?|👍|🙏)[.!\s]*$/iu.test(parts[0].text.trim());
           // If the user already brought up naming (including a refusal), leave it to them.
           // Only offer while the entire first conversation is still in view.
           const namingDiscussed = history.some(
             (m) =>
               m.author === "user" &&
-              m.parts.some(
-                (p) =>
-                  p.type === "text" &&
-                  /\b(?:your name|(?:re)?nam(?:e|ing) you|call you|give you a name|never ask(?: me)? again)\b/i.test(p.text),
-              ),
+              m.parts.some((p) => p.type === "text" && /\b(?:(?:re)?nam(?:e|ing)|call you|never ask(?: me)? again)\b/i.test(p.text)),
           );
           // A clarification is still work in progress. This turn itself owns one active slot.
           const reply = previous?.parts
@@ -155,6 +158,7 @@ export function setupTools(
             .join("")
             .trim();
           if (
+            !closing ||
             previous?.author !== "agent" ||
             previous.status !== "complete" ||
             previous.clientMsgId?.startsWith("krewbot-") ||

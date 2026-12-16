@@ -59,7 +59,7 @@ history. It does not cover a crash inside a write, arbitrary networking, multipl
 mailboxes, legacy profiles, permissions, push delivery or the separate Mac model download.
 The phone and Mac represent two owner clients of one server. In the model a question,
 completed result and refusal are distinct inputs. The implementation uses conversation
-history and language cues. No proof establishes semantic understanding or model compliance.
+history and language cues. The invitation requires a standalone acknowledgment in English or Italian or a thumbs-up or folded-hands emoji. Ambiguous replies skip it. No proof establishes semantic understanding or model compliance.
 
 [Replay tests](../server/test/e2e/discovery-model.test.ts) drive a paired client and host
 through [selected paths](discovery.json) on both scripted engines, checking observations

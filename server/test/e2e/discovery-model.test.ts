@@ -75,13 +75,14 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
                       action === "question"
                         ? "Plan a weekend."
                         : action === "refuse"
-                          ? "Please never ask me about naming you."
+                          ? "Please never suggest a new name for yourself."
                           : "What is two plus two?",
                     ),
                   ),
                 ).toBe(reply);
                 break;
               }
+              case "continue":
               case "invite":
                 t.fake.enqueue(
                   {
@@ -94,7 +95,10 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
                   },
                   { text: "Okay." },
                 );
-                await t.ask(chatId, path.some(([e]) => e === "question") ? "Rome" : "Thanks.");
+                await t.ask(
+                  chatId,
+                  action === "continue" ? "Please tell me more." : path.some(([e]) => e === "question") ? "Rome" : "Thanks.",
+                );
                 break;
               default:
                 throw new Error(action);
