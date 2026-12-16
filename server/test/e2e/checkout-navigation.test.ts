@@ -36,22 +36,23 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           const w = chats.createWorker(parent, "Shop");
           const url = "http://127.0.0.1:" + site.port;
           const { id, page } = await browsers.openPage(w.id, url + store);
-          // Exercise the merchant's button rule against a local DOM. Only the
-          // classifier receives a synthetic location, no request leaves loopback.
-          const classify = (origin: string) =>
+          // A priced button on a store page can still commit an order.
+          const classify = (context: string) =>
             page.evaluate<string, ElementInfo>(
-              `(origin)=>{
-           const location=new URL("${store}", origin);
-           const button=document.createElement("button");
-           button.textContent="Checkout $12.30";
-           document.body.append(button);
-           try{return (${describeElementSource()})(button)}finally{button.remove()}
-          }`,
-              origin,
+              `(context)=>{
+                const section=document.createElement("section");
+                section.textContent=context;
+                const button=document.createElement("button");
+                button.textContent="Checkout $12.30";
+                section.append(button);
+                document.body.append(section);
+                try{return (${describeElementSource()})(button)}finally{section.remove()}
+              }`,
+              context,
             );
-          const cart = await classify("https://www.doordash.com");
-          expect(!!clickNeedsApproval(cart)).toBe(scenario === "final review");
-          expect(clickNeedsApproval(await classify("https://www.doordash.com.example.org"))).toBeDefined();
+          for (const text of ["Your cart", "Confirm purchase", "By clicking Checkout, you agree to pay $12.30"]) {
+            expect(clickNeedsApproval(await classify(text))).toBeDefined();
+          }
           browsers.keepOpen(id, w.id, "Review cart");
           chats.endWorker(w.id);
           await browsers.closeFinished(w.id);

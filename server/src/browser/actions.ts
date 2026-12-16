@@ -344,14 +344,13 @@ function describeElement(el: Element): ElementInfo {
     control.origin === location.origin &&
     /^\/(?:convenience\/)?checkout(?:\/|$)/i.test(control.pathname) &&
     !control.hasAttribute("onclick");
-  const storeCart = /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) && /^\/(?:convenience\/)?store\//i.test(location.pathname);
   const opensCheckout =
-    ((storeCart && !(control instanceof HTMLAnchorElement)) ||
-      (link && /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
+    link &&
+    /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname) &&
     !form &&
     window === window.top &&
     !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
-    !/\b(final review|review (?:your )?order|payment method|paying with|card ending|ending in \d{4}|billing address|place (?:your |my )?order|pay now|will be charged|charge (?:your |my )?card|confirm and pay|total due)\b/i.test(
+    !/\b(final review|confirm (?:your )?(?:purchase|order)|agree to pay|review (?:your )?order|payment method|paying with|card ending|ending in \d{4}|billing address|place (?:your |my )?order|pay now|will be charged|charge (?:your |my )?card|confirm and pay|total due)\b/i.test(
       pageText,
     );
   const checkout =
