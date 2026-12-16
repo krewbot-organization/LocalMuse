@@ -6,7 +6,22 @@ import { ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./mod
 
 export type OmlxRuntime = MlxRuntime & { engine: "omlx" };
 // Populated only after the archived, signed runtime passes app qualification on the corresponding OS.
-const builds: Partial<Record<15 | 26, OmlxRuntime & { treeSha256: string }>> = {};
+const builds: Partial<Record<15 | 26, OmlxRuntime & { treeSha256: string }>> = {
+  15: {
+    engine: "omlx",
+    build: "0.8.5-macos15-1a878899e-49876611072-1",
+    sha256: "ece9acf0eaa935d349eb2ad4466ee64c66a4c2e93c92c3861e67ae8342f2b7df",
+    sizeBytes: 628352000,
+    treeSha256: "5c534b8a85358617859f3af387851721408cf0dcf2dff68ef8b9c3d350b978b3",
+  },
+  26: {
+    engine: "omlx",
+    build: "0.8.5-macos26-1a878899e-49876611072-1",
+    sha256: "d6d0859d9c7e8c6180b412b830fd0263e2263f8b139d7bc568a19b7fd74ed95a",
+    sizeBytes: 657409615,
+    treeSha256: "4c96491905d51fa260d294748d67553e82f1e9a5128a6f25d02cf3b60f56aff2",
+  },
+};
 export function pinnedOmlx(hw: Hardware) {
   const target = omlxTarget(hw);
   return target && builds[target];

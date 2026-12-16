@@ -1,6 +1,6 @@
 # Testing oMLX in Run on this Mac
 
-The development integration uses KrewBot's server, OpenCode, model proxy, local queue and device RPCs. The Mac app and iPhone use the existing provider and model picker. The signed channel catalog and the runtime available to the server determine which models appear. No production model or release runtime is enabled by this change.
+KrewBot runs oMLX through its server, OpenCode, model proxy, local queue and device RPCs. The Mac app and iPhone use the existing provider and model picker. The signed channel catalog and the runtime available to the server determine which models appear. When needed, the Mac downloads oMLX 0.8.5 from the update server. macOS 15.x uses the Sequoia build of MLX 0.32.5. macOS 26.2 and later use the newer build of the same version.
 
 Advanced and Recommended use the macOS version of the Mac running inference, including when a phone opens Settings. Both require Apple Silicon and a compatible runtime. On macOS 14, macOS 26.0–26.1 or an unknown OS version, Advanced omits oMLX and rejects a direct selection. Recommended skips those entries and tries the next compatible pick, then the catalog tiers. Include a llama.cpp fallback for older Macs.
 
