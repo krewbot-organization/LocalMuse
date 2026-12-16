@@ -85,7 +85,7 @@ for (const accepted of ["alex", "alex@icloud.com", "neither", "smtp-failure", "s
             : accepted === "smtp-failure"
               ? "SMTP"
               : accepted === "unavailable-failure"
-                ? "establish"
+                ? "server connection"
                 : "INBOX",
         );
         expect(users.length).toBe(accepted === "neither" ? 2 : 1);
