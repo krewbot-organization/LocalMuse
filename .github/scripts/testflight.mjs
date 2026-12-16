@@ -88,6 +88,9 @@ async function resolveWorkflow(api) {
   return { workflow: workflow.id, repo: repo.id };
 }
 
+const uploadFilter = (tag) =>
+  `filter[app]=${app}&filter[preReleaseVersion.platform]=IOS&filter[preReleaseVersion.version]=${tag.slice(1)}`;
+
 async function inspect(api, { repo, workflow }, tag, sha) {
   const refs = await list(
     api,
@@ -124,7 +127,7 @@ async function inspect(api, { repo, workflow }, tag, sha) {
       );
     return false;
   });
-  const query = `filter[app]=${app}&filter[preReleaseVersion.platform]=IOS&filter[preReleaseVersion.version]=${tag.slice(1)}`;
+  const query = uploadFilter(tag);
   const uploads = await list(api, "builds?" + query + "&limit=200");
   console.log(
     `Matching workflow runs: ${matching.length}. TestFlight uploads: ${uploads.length}.`,
@@ -262,11 +265,24 @@ async function deliver(api, target, tag, sha, ref, run, wait) {
   }
   await monitor(api, run, sha, ref, wait);
   for (let i = 0; i < 18; i++) {
-    const result = await api(
-      `ciBuildRuns/${run.id}/builds?filter[app]=${app}&filter[preReleaseVersion.platform]=IOS&filter[preReleaseVersion.version]=${tag.slice(1)}&include=buildBetaDetail,betaGroups`,
+    // The Xcode Cloud relationship can return a sparse build with null
+    // attributes. Keep its identity, then read the TestFlight record itself.
+    const linked = await api(
+      `ciBuildRuns/${run.id}/builds?${uploadFilter(tag)}&limit=2`,
     );
-    if (result.data.length) {
-      const build = one(result.data, "iOS upload");
+    if (linked.data.length) {
+      const { id } = one(linked.data, "iOS upload");
+      if (!id) throw Error("Missing Xcode Cloud build ID");
+      const result = await api(
+        `builds?${uploadFilter(tag)}&filter[id]=${encodeURIComponent(id)}&include=buildBetaDetail,betaGroups&limit=2`,
+      );
+      if (!result.data.length) {
+        console.log("Awaiting the matching TestFlight upload.");
+        await wait(30000);
+        continue;
+      }
+      const build = one(result.data, "TestFlight upload");
+      if (build.id !== id) throw Error("Unexpected TestFlight build ID");
       const { processingState, version, expired } = build.attributes;
       const state = result.included?.find((i) => i.type === "buildBetaDetails")
         ?.attributes.internalBuildState;
@@ -279,6 +295,8 @@ async function deliver(api, target, tag, sha, ref, run, wait) {
       if (expired || ["FAILED", "INVALID"].includes(processingState))
         throw Error("Invalid TestFlight build");
       if (
+        version &&
+        expired === false &&
         processingState === "VALID" &&
         state === "IN_BETA_TESTING" &&
         internal

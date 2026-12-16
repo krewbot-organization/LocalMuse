@@ -18,7 +18,11 @@ function fixture(options = {}) {
   const wait = async () => tick++;
   const build = {
     id: "ios",
-    attributes: { version: "102", processingState: "VALID" },
+    attributes: {
+      version: "102",
+      processingState: "VALID",
+      expired: !!options.expired,
+    },
   };
   const run = {
     id: "run",
@@ -77,14 +81,29 @@ function fixture(options = {}) {
         };
       case "ciWorkflows/flow/buildRuns":
         return { data: tick >= options.auto ? [run] : [] };
-      case "builds":
-        return { data: options.upload ? [build] : [] };
       case "ciBuildRuns/run":
         return { data: run };
       case "ciBuildRuns/run/builds":
         assert.match(path, /filter\[preReleaseVersion.version\]=1\.7\.1&/);
         return {
-          data: [build],
+          data: [
+            {
+              id: build.id,
+              attributes: { version: null, processingState: null },
+            },
+          ],
+        };
+      case "builds":
+        if (!path.includes("filter[id]"))
+          return { data: options.upload ? [build] : [] };
+        assert.match(
+          path,
+          /filter\[id\]=ios&include=buildBetaDetail,betaGroups/,
+        );
+        assert.match(path, /filter\[preReleaseVersion.version\]=1\.7\.1&/);
+        if (options.pending) return { data: [] };
+        return {
+          data: [options.mismatch ? { ...build, id: "other" } : build],
           included: [
             {
               type: "buildBetaDetails",
@@ -139,6 +158,9 @@ for (const [label, opts, error, count = 0] of [
   ["unknown upload", { upload: true }, /Existing upload/],
   ["failed archive", { auto: 0, status: "FAILED" }, /successful build/],
   ["wrong commit", { auto: 0, sha: "b".repeat(40) }, /conflicting/],
+  ["wrong upload ID", { auto: 0, mismatch: true }, /Unexpected TestFlight/],
+  ["expired upload", { auto: 0, expired: true }, /Invalid TestFlight/],
+  ["not listed yet", { auto: 0, pending: true }, /not confirmed/],
   ["external only", { auto: 0, external: true }, /not confirmed/],
   ["lost response", { lost: true }, /lost response/, 1],
 ])
