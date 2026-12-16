@@ -86,8 +86,23 @@ A finished interactive worker cannot answer a new request. After normal turn cle
 originating chat. Reopening could lose a form or checkout. The same requester can
 use browser_list, take a fresh snapshot and continue or close the tab. The worker's
 report alone does not close it. Idle expiry still applies. An unanswered worker
-question keeps the worker in control. A canceled purchase stays canceled.
+question keeps the worker in control. An ordinary browser card offers a view and
+allows the worker to finish so the parent can handle replies without forwarding
+private messages. Takeover, bot checks, sign-up requests and pending approvals
+still pause the worker. A canceled purchase stays canceled.
 
 See the [ownership model](../../verification/models/browser_owner.py),
 [engine tests](../../server/test/e2e/worker-question.test.ts) and
 [checkout tests](../../server/test/e2e/browser.test.ts).
+
+## Replying to a browser card
+
+A person can reply without opening the live view. A private note points the agent back
+to the shown tab for a fresh snapshot. Only the same requester in that chat can resume
+it this way. Taking control and bot checks keep their separate handback rules.
+
+Never ask for sign-in codes in chat. If the person volunteers one for an unambiguous
+sign-in they initiated, use it once on that site and tab. A reply alone never fills a
+field or authorizes payment. Ask for clarification when the destination is unclear.
+See [browser tests](../../server/test/e2e/browser.test.ts) and
+[access tests](../../server/test/unit/browser-limits.test.ts).
