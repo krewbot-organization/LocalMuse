@@ -34,7 +34,8 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
 
 // Rejected pastes stay visible in history, but were never submitted to an engine.
 function sent(message: Message) {
-  return message.author !== "user" || message.status !== "error";
+  if (message.author === "user") return message.status !== "error";
+  return message.author !== "agent" || !message.error || message.parts.length > 0;
 }
 
 function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {
