@@ -1,4 +1,5 @@
 import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
+import { APP_MAIL, hasMail } from "../mail/accounts-api.ts";
 import type { Services } from "../app.ts";
 import { importCookies } from "../browser/cookie-import.ts";
 import { loginFromCard } from "../browser/login-card.ts";
@@ -810,10 +811,25 @@ export function buildRouter(s: Services): RpcRouter {
     return out;
   });
   r.on("connectors.signIn", ({ id }) => s.connectors.signIn(id));
+  // The welcome suggestion is optional. A different inbox satisfies it without
+  // claiming Gmail was connected or waking the agent to start an unrequested task.
+  const retireInboxOffer = (connectedUrl?: string) => {
+    const message = s.chats.findByClientId(s.chats.mainChatId(), "krewbot-inbox");
+    if (!message) return;
+    const found = currentConnectorCard(message.id);
+    if (found && found.card.connector?.url !== connectedUrl)
+      completeCard(s.chats, found, (card) => {
+        card.skipped = true;
+      });
+  };
+  s.events.subscribe((e) => {
+    if (e.type === "account.upserted" && e.account.status === "ok" && hasMail(e.account)) retireInboxOffer();
+  });
   // The agent's connector cards are done once the app works, not when it's added: until the user has
   // signed in, the card offers "Sign in…" (a cancelled or failed sign-in leaves it there).
   const settleCards = (c: Connector) => {
     if (!c.enabled || c.status !== "ok") return;
+    if (APP_MAIL.includes(c.url)) retireInboxOffer(c.url);
     for (const found of s.chats.openCards("connector_request")) {
       // A welcome card can be completed in Settings without going through the card.
       if (found.message.clientMsgId === "krewbot-inbox" && found.card.connector?.url === c.url && !found.card.connector.connectorId) {

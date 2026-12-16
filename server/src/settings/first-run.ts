@@ -44,7 +44,7 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
 /** Only the first welcome chip opts into this response. Typed questions stay conversational. */
 export function showDiscovery(s: Services, chatId: string) {
   const mailApps = s.connectors.list().filter((c) => APP_MAIL.includes(c.url));
-  const hasInbox = s.accountsApi.all().some(hasMail) || mailApps.some((c) => c.enabled && c.status === "ok");
+  const hasInbox = s.accountsApi.all().some((a) => a.status === "ok" && hasMail(a)) || mailApps.some((c) => c.enabled && c.status === "ok");
   const existing = mailApps.find((c) => c.enabled);
   const offer = !hasInbox && (existing || !mailApps.length);
   const intro = "I can plan trips, book flights, and catch important emails before you miss them.";

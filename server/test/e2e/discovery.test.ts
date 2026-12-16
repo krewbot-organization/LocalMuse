@@ -244,9 +244,13 @@ test("an existing mailbox removes the inbox question and connection card", async
   }
 }, 30000);
 
-for (const before of [true, false])
+for (const [before, app] of [
+  [true, "gmail"],
+  [false, "gmail"],
+  [false, "outlook"],
+] as const)
   test(
-    "Gmail in Settings " + (before ? "before" : "after") + " the first tap settles the same card",
+    app + " in Settings " + (before ? "before" : "after") + " the first tap settles the same card",
     async () => {
       const hub = startFakeComposioConnect();
       const t = await startTestServer({ configureModel: false, composioConnectUrl: hub.url });
@@ -260,13 +264,15 @@ for (const before of [true, false])
         const { authUrl } = await t.host.call("apps.setUpComposio", {});
         const callbackUrl = (await fetch(authUrl!, { redirect: "manual" })).headers.get("location")!;
         await t.host.call("connectors.completeSignIn", { callbackUrl });
-        await t.host.call("apps.connect", { id: "gmail" });
+        await t.host.call("apps.connect", { id: app });
         if (before) await tap();
         expect(cards()).toHaveLength(1);
         if (before) expect(cards()[0]?.card.connector?.action).toBe("signin");
-        hub.connected.add("gmail");
+        hub.connected.add(app);
         await until("Gmail card closed", () => cards().length === 0, 20000);
-        expect(t.app.services.connectors.list().some((c) => c.url === "composio:gmail" && c.status === "ok")).toBe(true);
+        const receipt = t.app.services.chats.findByClientId(chatId, "krewbot-inbox")!.parts[0]!;
+        if (app === "outlook") expect(receipt).toMatchObject({ done: true, skipped: true });
+        expect(t.app.services.connectors.list().some((c) => c.url === "composio:" + app && c.status === "ok")).toBe(true);
       } finally {
         await t.stop();
         hub.stop();

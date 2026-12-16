@@ -45,6 +45,31 @@ The [RPC replay](../server/test/e2e/approval-model.test.ts) checks ordering and 
 answers. [Worker tests](../server/test/e2e/worker-question.test.ts) separately cover stop
 and late answers. None of those checks establishes that a card is visible on a device.
 
+### First chat and recovery
+
+[Discovery](models/discovery.py) explores a finite graph to closure from a fresh assistant.
+It tracks model verification (including stale credentials), the shared welcome, first tap,
+open inbox offer, mail readiness, work in a second chat and naming. Every reachable state
+has a route to an answered task assuming a successful model check and reply. No route needs
+to accept a suggestion. This is reachability, not a time bound or a guarantee of success
+if a provider fails. The check rejects deliberate faults and prints shortest failing prefixes.
+
+The model serializes server events. A restart is between events, preserving committed chat
+history. It does not cover a crash inside a write, arbitrary networking, multiple simultaneous
+mailboxes, legacy profiles, permissions, push delivery or the separate Mac model download.
+The phone and Mac represent two owner clients of one server. In the model a question,
+completed result and refusal are distinct inputs. The implementation uses conversation
+history and language cues. No proof establishes semantic understanding or model compliance.
+
+[Replay tests](../server/test/e2e/discovery-model.test.ts) drive a paired client and host
+through [selected paths](discovery.json) on both scripted engines, checking observations
+after each action. They actually restart the server on the same temporary data. Other
+[discovery tests](../server/test/e2e/discovery.test.ts) cover in-flight credential changes,
+Gmail and Outlook completion, morning checks and task interleavings. A green replay
+establishes correspondence for those paths, not every implementation state.
+When changing the model, run `python verification/models/discovery.py --write`, review the
+trace diff, then run `cd server && bun test test/e2e/discovery{,-model}.test.ts`.
+
 ## Running the checks
 
 From the repository root, use a Python 3.12 virtual environment.

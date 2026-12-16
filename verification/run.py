@@ -21,7 +21,7 @@ if __name__ == "__main__":
         run("witnesses.py")
         run("examples.py")
         models = sorted((ROOT / "models").glob("*.py"))
-        required = {"clients", "directory", "grants", "interrupted", "replacement", "reports", "requests", "shared_page", "turn_stop", "worker"}
+        required = {"clients", "directory", "discovery", "grants", "interrupted", "replacement", "reports", "requests", "shared_page", "turn_stop", "worker"}
         if missing := required - {m.stem for m in models}:
             raise RuntimeError(f"Missing event models: {missing}")
         for model in models:

@@ -104,7 +104,11 @@ export function setupDone(s: Services): (offer: SetupOffer) => boolean {
 /**
  * Setup is available whenever a task needs it.
  */
-export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => boolean, s: Pick<Services, "connections" | "settings">) {
+export function setupTools(
+  chats: ChatStore,
+  done: () => (offer: SetupOffer) => boolean,
+  s: Pick<Services, "connections" | "settings" | "turns">,
+) {
   const kinds = KINDS.filter((k) => k !== "connection")
     .map((k) => `"${k}" (${WHAT[k as Exclude<SetupKind, "connection">]})`)
     .join(", ");
@@ -140,9 +144,16 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
               m.author === "user" &&
               m.parts.some(
                 (p) =>
-                  p.type === "text" && /\b(?:your name|(?:re)?name you|call you|give you a name|never ask(?: me)? again)\b/i.test(p.text),
+                  p.type === "text" &&
+                  /\b(?:your name|(?:re)?nam(?:e|ing) you|call you|give you a name|never ask(?: me)? again)\b/i.test(p.text),
               ),
           );
+          // A clarification is still work in progress. This turn itself owns one active slot.
+          const reply = previous?.parts
+            .filter((p) => p.type === "text")
+            .map((p) => p.text)
+            .join("")
+            .trim();
           if (
             previous?.author !== "agent" ||
             previous.status !== "complete" ||
@@ -150,7 +161,9 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
             !history.slice(0, current).some((m) => m.author === "user") ||
             namingDiscussed ||
             chats.openCardsIn(ctx.chatId, ["connector_request", "setup", "mac_access"]).length > 0 ||
-            !previous.parts.some((p) => p.type === "text" && p.text.trim()) ||
+            !reply ||
+            /[?？؟][\s"'”’)*_]*$/u.test(reply) ||
+            s.turns.busyCount() > 1 ||
             ctx.chatId !== chats.mainChatId() ||
             chats.askerOf(ctx.chatId) ||
             s.settings.file.value.assistantName ||

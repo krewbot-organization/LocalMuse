@@ -35,6 +35,7 @@ const APPS: Record<string, FakeAction[]> = {
     { slug: "GITHUB_DELETE_A_REPOSITORY", description: "Delete a repository", run: () => ({ deleted: true }), schemaRef: true },
   ],
   slack: [{ slug: "SLACK_SEND_MESSAGE", description: "Send a message to a Slack channel", run: () => ({ ok: true }) }],
+  outlook: [{ slug: "OUTLOOK_LIST_MESSAGES", description: "Fetch emails", run: () => ({}) }],
   gmail: [
     {
       slug: "GMAIL_FETCH_EMAILS",
