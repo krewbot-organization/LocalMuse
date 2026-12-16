@@ -605,7 +605,7 @@ switch (command) {
   case "finish-setup": {
     const c = await localClient();
     await c.call("setup.finish", {});
-    console.log("Set up: the model answered, and the assistant greeted you in the main chat.");
+    console.log("Setup complete. Open the main chat to get started.");
     c.close();
     break;
   }

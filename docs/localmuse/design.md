@@ -1025,13 +1025,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it
     anywhere (Settings, the account page through a joined device, `krewbot name`, the assistant's
     settings_update, the file) renames it everywhere; a hosted assistant sends it to the cloud's copy with its
-    device list. A new assistant gets a generated name at its first start, from the curated list in
-    `server/src/settings/assistant-names.ts` (about 200 short first names that read well in any language and
-    aren't tied to a gender; never "KrewBot"). The first run starts with it in an editable field, with Another
-    name (`settings.suggestAssistantName {avoid}`, never one of the device's other assistants) and Skip (keeps
-    it); a container's log says how to keep or change it (`krewbot name`). An existing assistant still on the
-    old default ("KrewBot", or none) gets a generated name once, at its first start on this version; a name a
-    person set (kv `assistant.nameChosen`, set by any rename) is never replaced.
+    device list. New assistants start as KrewBot. Existing names stay unchanged. Naming is optional in
+    chat or Settings. The CLI can still generate an alternative with `krewbot name --another`.
   - Built-in instructions are ours and update with the app.
   - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
     Undo for the assistant's latest change.
@@ -1439,7 +1434,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   reminders are never shifted; they fire on time.
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
-- **Alerts:** it messages the main chat and sends an alert only when something is urgent.
+- **Alerts (2026-12-16)**. Urgent work takes precedence. The morning check-in can also post an
+  optional connection card with an alert when a known user goal makes it useful. Wait an hour after
+  chat activity and a week after a connection offer. Suppress stale proposals when the chat changes.
+  The app comes from the existing directory. Connecting it still requires the user's action.
 - **Cheap skip:** if no **new** email arrived and the calendar didn't change, there's no model call. The
   morning pass never skips.
 - **Tools: an allow-list** (2026-11-08). It reads mail, calendars, Tracking, the Feed, past chats and
@@ -1690,8 +1688,8 @@ Messages and container behaviour:
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
-- Not tied to a task, asked at the moment of need, never at first launch: Notifications when the first
-  notification would go out; Paste from other apps when Quick Ask or the clipboard first needs it (macOS
+- Not tied to a task, asked at the moment of need, never at first launch: Notifications when the user enables an alert source.
+  Ask before opening the system dialog. Paste from other apps when Quick Ask or the clipboard first needs it (macOS
   asks); Local Network by macOS when first needed; Start at login above. Quick Ask's Finder selection is
   something the user asked for there and then, so macOS asks itself.
 
@@ -2184,12 +2182,11 @@ from the default Mac browser.
   is final, so the log keeps one copy of each message. Live clients already had them; catch-up gets the
   final version. The log's numbering then has holes, so a catch-up applies what's there and doesn't treat
   the holes as missing events.
-- **First run (approved 2026-11-07):** on the Mac, two screens before the first chat: connect a model (all
-  five providers side by side) and name the assistant (since generated names, the first screen: its generated name,
-  editable, with Another name and Skip, on every device that runs the first run, hosted ones included). Finishing (`setup.finish`) posts "KrewBot is set
-  up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
-  doesn't work returns to the model screen with the reason. Servers that already had a model count as
-  set up.
+- **First run (2026-12-16)**. Mac and iPhone use Welcome → Choose AI → Chat. The Mac hosting
+  option appears on the AI picker. `settings/first-run.ts` checks the provider in a hidden tool-free turn
+  so a rejected key keeps setup open. A local download can continue after setup. Serialized retries
+  share the fixed welcome in the main chat. Its single suggestion sends a normal user message.
+  Servers with an existing model from before first run still count as set up.
   The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Connect my AI provider and Run on
   this Mac (where it can run), with the share box. "Choose a provider": Claude and ChatGPT (plans) and Gemini (a key,
   with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
@@ -2203,20 +2200,16 @@ from the default Mac browser.
   check-ins, and changed in Settings → Model from a menu (OpenRouter's hundreds are searched). Before a key is
   saved the provider is asked once with it (its model list; OpenRouter's key page): a clear refusal (401, 403,
   Google's 400) stops it with "<provider> refused this key"; no answer saves it as before.
-- **Guided setup (approved 2026-11-08):** after the greeting the assistant walks through the optional
-  setup as a conversation, one step at a time: mail and calendar, the iPhone, Messages on the Mac, web
-  search. It asks, waits, and shows that step's card only on a yes (`offer_setup`, whose
-  state comes from the server's accounts and devices, or `mac_request_access`). The steps are a built-in
-  skill, `krewbot-setup`: it ships inside the server like the manual, is always on and read-only, is
-  written into the engines' skills folder next to the user's own, and isn't listed in Settings. The user
-  can ask for it again any time ("help me set things up"). Outside it, asking first doesn't apply: when a
-  request needs a connection that isn't there (Drive, say), the card shows in that same reply. After the setup steps it shows what it can do
-  (approved 2026-11-08): one concrete offer at a time, done on a yes: a weekday briefing schedule, a
-  goal to track, a browser task, a Space.
+- **Discovery (2026-12-16)**. The user's task takes priority over an ordered walkthrough.
+  The shared prompt and built-in `krewbot-setup` skill introduce one relevant capability at a time,
+  starting with Gmail when exploring email. Show other providers and a way to decline. Connecting
+  resumes a requested task. Ask before new work. At a natural pause after a useful result,
+  `offer_setup` can invite naming once. The existing message deduplication index owns both one-time
+  invitations across devices. See `verification/models/discovery.py` and `server/test/e2e/discovery.test.ts`.
 - **Container first run and pairing (approved 2026-11-07):** the container prints its pairing QR as text
   in the terminal (`docker logs`, compose or SSH) with the `krewbot://pair` link under it; a Mac clicks
   or pastes the link, a phone scans or pastes it. The first device to pair, iPhone or Mac, gets the
-  first-run screens (model, name) and the greeting.
+  first-run screens (welcome, model) and the greeting.
 - **Google on a container (approved 2026-11-07):** the device signs in and the server exchanges the code
   (the client secret and the tokens stay on the server). The Mac catches the redirect on its own
   loopback with the existing Desktop client; the iPhone uses Apple's sign-in sheet with an iOS OAuth
@@ -2357,7 +2350,7 @@ the same subscription through Stripe). Closed without paying, the page is back w
 paid, "Creating your private server…" while the app nudges the cloud with the Checkout session (every 2 s for 20 s,
 then the account's status until the server shows; after 2 minutes an error with Try again, which asks for the paid
 server again rather than paying twice), then "ready", whose Set it up brings the new assistant to the front (joining
-it from the account if needed) so its first run asks its name and the AI it uses. An account whose server runs hears
+it from the account if needed) so its first run asks which AI to use. An account whose server runs hears
 "At the moment you can only have one hosted server."; one whose subscription ended resubscribes here, and the
 paused banner's Resubscribe opens the same Checkout. A Stripe subscription's Manage subscription (Settings → Account)
 opens Stripe's Customer Portal in the same sheet, an App Store one Apple's subscriptions page; the iPhone says "Paid
@@ -2502,7 +2495,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     error), done (briefly, after a turn) and happy (empty states). She dozes while the server is offline.
   - Her glow color is a setting (`appearance.avatarColor`: coral, ocean, forest, sunset, lilac, mono).
 - **Theme:** the apps follow the system, and `appearance.theme` (system, light, dark) overrides it.
-- **Your name:** `user.name` (asked at first run, editable in Settings → KrewBot) is used in the greeting.
+- **Your name:** `user.name` (optional, editable in Settings → KrewBot) is used in the greeting.
 - **Chat:**
   - Messages are grouped iMessage-style. A time label appears when 30 minutes pass between messages.
   - Replies fade in word by word as they stream. The view follows only when you're at the bottom;

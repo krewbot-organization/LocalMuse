@@ -1,4 +1,4 @@
-// Generated assistant names: a new assistant is named from this list, never "KrewBot". Short, friendly
+// Optional suggestions for a rename. Short, friendly
 // first names that read well in any language and aren't tied to a gender. Curated by hand: none is a common word in a
 // major language, a brand, a famous person or character, a deity, or rude in a major language (checked against
 // English, Spanish, Portuguese, French, Italian, German, Dutch, the Nordic languages, Polish, Czech, Hungarian,
@@ -6,8 +6,7 @@
 // Chinese, Japanese and Korean slang). The server is the only place that draws one: the apps ask it
 // (settings.suggestAssistantName), so there's one list and an app never needs updating to change it.
 
-/** The name an assistant had before generated names when nobody named it. */
-export const OLD_DEFAULT_NAME = "KrewBot";
+export const DEFAULT_ASSISTANT_NAME = "KrewBot";
 
 export const ASSISTANT_NAMES: readonly string[] = [
   "Ada",
@@ -223,9 +222,4 @@ export function drawAssistantName(avoid: Iterable<string> = [], random: () => nu
   const free = ASSISTANT_NAMES.filter((n) => !taken.has(key(n)));
   const from = free.length ? free : ASSISTANT_NAMES;
   return from[Math.min(from.length - 1, Math.floor(random() * from.length))]!;
-}
-
-/** A name nobody gave (none, blank, or the old default "KrewBot"). */
-export function isUnnamed(name: string | undefined): boolean {
-  return !name?.trim() || key(name) === key(OLD_DEFAULT_NAME);
 }

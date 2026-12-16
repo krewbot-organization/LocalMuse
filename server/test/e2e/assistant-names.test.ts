@@ -1,14 +1,11 @@
-// Generated assistant names: a new assistant is named from a curated list, never "KrewBot"; setup
-// offers another (avoiding the device's other assistants); an assistant still on the old default gets a name once at
-// its next start, never one a person chose; and a hosted assistant's name reaches the cloud's copy (lm-devices
-// `assistantName`), again on every rename.
+// Default name, explicit suggestions and renaming across devices.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase, kvSet } from "../../src/db/database.ts";
 import { FileSecretStore } from "../../src/secrets/secret-store.ts";
-import { ASSISTANT_NAMES, drawAssistantName, isUnnamed } from "../../src/settings/assistant-names.ts";
+import { ASSISTANT_NAMES, drawAssistantName } from "../../src/settings/assistant-names.ts";
 import { Settings } from "../../src/settings/settings.ts";
 import { SettingsFile, type SettingsData } from "../../src/settings/settings-file.ts";
 import { generateIdentity } from "../../src/relay/signed.ts";
@@ -47,11 +44,6 @@ describe("the list", () => {
     }
     expect(ASSISTANT_NAMES).toContain(drawAssistantName(ASSISTANT_NAMES));
   });
-
-  test("unnamed means none, blank or the old default", () => {
-    for (const n of [undefined, "", "  ", "KrewBot", "krewbot "]) expect(isUnnamed(n)).toBe(true);
-    for (const n of ["Juno", "KrewBot 2", "Bob"]) expect(isUnnamed(n)).toBe(false);
-  });
 });
 
 describe("An existing assistant's name, at its first start on this version", () => {
@@ -64,27 +56,26 @@ describe("An existing assistant's name, at its first start on this version", () 
     for (const [k, v] of Object.entries(kv)) kvSet(db, k, v);
     const secrets = new FileSecretStore(join(dir, "secrets.json"), Buffer.alloc(32, 1));
     const start = () => new Settings(db, secrets, new SettingsFile(path, join(dir, "no-policy.json")));
-    const onDisk = () => (JSON.parse(readFileSync(path, "utf8")) as SettingsData).assistantName;
-    return { start, onDisk, path };
+    return { start, path };
   }
 
-  test("a new assistant gets a generated name in settings.json", () => {
-    const s = server(undefined);
-    const name = s.start().assistantName;
-    expect(ASSISTANT_NAMES).toContain(name);
-    expect(s.onDisk()).toBe(name);
+  test("new and legacy unnamed assistants keep KrewBot across restarts", () => {
+    for (const file of [undefined, { fullAccess: true }, { assistantName: "KrewBot" }]) {
+      const s = server(file);
+      expect(s.start().assistantName).toBe("KrewBot");
+      expect(s.start().assistantName).toBe("KrewBot");
+      if (file?.fullAccess) expect(s.start().fullAccess).toBe(true);
+    }
   });
 
-  test("the old default (KrewBot, or none) is replaced once; later starts leave it", () => {
-    for (const before of [{ assistantName: "KrewBot" }, {}]) {
-      const s = server({ ...before, fullAccess: true });
-      const first = s.start();
-      expect(ASSISTANT_NAMES).toContain(first.assistantName);
-      expect(first.fullAccess).toBe(true); // the rest of the file is kept
-      // Set back to KrewBot by hand while stopped: the draw was once, so it stays.
-      writeFileSync(s.path, JSON.stringify({ assistantName: "KrewBot" }));
-      expect(s.start().assistantName).toBe("KrewBot");
-    }
+  test("a restart after choosing a model does not skip an unfinished first run", async () => {
+    const s = server(undefined);
+    const settings = s.start();
+    await settings.setModel("opencode-free", undefined);
+    expect(s.start().setupDone).toBe(false);
+    settings.finishSetup();
+    expect(s.start().setupDone).toBe(true);
+    expect(server({ model: { provider: "opencode-free" } }).start().setupDone).toBe(true);
   });
 
   test("a name a person gave is never touched, even KrewBot chosen on purpose", () => {
@@ -94,21 +85,12 @@ describe("An existing assistant's name, at its first start on this version", () 
     expect(chosen.start().assistantName).toBe("KrewBot");
   });
 
-  test("renamed after the draw counts as chosen", () => {
-    const s = server(undefined);
-    const settings = s.start();
-    expect(settings.assistantNameChosen).toBe(false);
-    settings.setAssistantName("KrewBot");
-    expect(settings.assistantNameChosen).toBe(true);
-    expect(s.start().assistantName).toBe("KrewBot");
-  });
-
-  test("an invalid settings.json isn't overwritten: the draw waits for a valid file", () => {
+  test("an invalid settings.json isn't overwritten: the default is still usable", () => {
     const s = server({ assistantName: "KrewBot", fullAccess: "yes" } as unknown as SettingsData);
     s.start();
     expect(JSON.parse(readFileSync(s.path, "utf8"))).toEqual({ assistantName: "KrewBot", fullAccess: "yes" });
     writeFileSync(s.path, JSON.stringify({ assistantName: "KrewBot" }));
-    expect(ASSISTANT_NAMES).toContain(s.start().assistantName);
+    expect(s.start().assistantName).toBe("KrewBot");
   });
 });
 
@@ -121,9 +103,9 @@ describe("on a server", () => {
     await t?.stop();
   }, 30_000);
 
-  test("it has a generated name; Another name suggests one the device doesn't have, without saving it", async () => {
+  test("explicit rename suggests one the device doesn't have, without saving it", async () => {
     const { assistantName } = await t.host.call("server.info", {});
-    expect(ASSISTANT_NAMES).toContain(assistantName);
+    expect(assistantName).toBe("KrewBot");
     // The one name left: never the drawn one (a draw of the first name used to leave none).
     const left = ASSISTANT_NAMES.find((n) => n !== assistantName)!;
     const avoid = [assistantName, ...ASSISTANT_NAMES.filter((n) => n !== left && n !== assistantName)];
@@ -161,7 +143,7 @@ describe("a hosted assistant's name at its gateway", () => {
     gw?.stop();
   }, 30_000);
 
-  test("the up report carries its generated name; a rename reaches the cloud's copy at once", async () => {
+  test("the up report carries its default name; a rename reaches the cloud's copy at once", async () => {
     const { assistantName } = await t.host.call("server.info", {});
     await until("the up report with the name", () => gw.assistantName === assistantName);
     expect(gw.of("lm-devices")[0]!.assistantName).toBe(assistantName);

@@ -1,4 +1,4 @@
-// The first run on the iPhone: the assistant's name first (its generated name, Another name, Skip), then the
+// Welcome, then the
 // AI choice as one list: Claude and ChatGPT plans that sign in at once in their row, a Gemini key, the free models
 // (and this Mac where it can run), the other keys under More options. Needs a server whose setup isn't done:
 //   SERVER_ARGS="--seed --first-run" apps/scripts/ui-tests.sh ios
@@ -11,33 +11,18 @@ final class FirstRunUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = try launchApp()
-        // The first run starts with the assistant's name.
-        guard app.textFields["firstrun.name"].waitForExistence(timeout: 20) else {
+        guard app.buttons["firstrun.welcome"].waitForExistence(timeout: 20) else {
             throw XCTSkip("The server is set up: run with SERVER_ARGS=\"--seed --first-run\"")
         }
     }
 
-    func testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain() {
-        let field = app.textFields["firstrun.name"]
-        let generated = field.value as? String ?? ""
-        XCTAssertFalse(generated.isEmpty)
-        XCTAssertNotEqual(generated, "KrewBot")
-        attachSettled(app, "first-run-name")
-        // Another name: a different one, in the field.
-        app.buttons["firstrun.anotherName"].tap()
-        let drawn = NSPredicate { _, _ in (field.value as? String ?? generated) != generated }
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: drawn, evaluatedWith: nil)], timeout: 10), .completed, "no new name")
-        // Typed: Continue saves it, and the AI choice follows.
-        field.doubleTap() // a generated name is one word: selected, then replaced
-        field.typeText("Pixel Test")
-        app.buttons["firstrun.keepName"].tap()
+    func testWelcomeHasNoNamingGate() {
+        XCTAssertFalse(app.textFields["firstrun.name"].exists)
+        attachSettled(app, "first-run-welcome")
+        app.buttons["firstrun.welcome"].tap()
         XCTAssertTrue(app.buttons["firstrun.opencode-free"].waitForExistence(timeout: 10))
-        // Back shows the name it now has; Skip keeps it.
         app.buttons["Back"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "Pixel Test")
-        app.buttons["firstrun.skipName"].tap()
-        XCTAssertTrue(app.buttons["firstrun.opencode-free"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.welcome"].waitForExistence(timeout: 5))
     }
 
     override func tearDown() {
@@ -45,8 +30,7 @@ final class FirstRunUITests: XCTestCase {
     }
 
     func testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders() {
-        // Skip keeps the generated name.
-        app.buttons["firstrun.skipName"].tap()
+        app.buttons["firstrun.welcome"].tap()
         // How it thinks: the free models (they finish at once), a plan, the share switch in the same card.
         XCTAssertTrue(app.buttons["firstrun.subscription"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["firstrun.opencode-free"].exists)

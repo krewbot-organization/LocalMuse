@@ -15,9 +15,11 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         app.launchEnvironment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] = name.contains("Relaunch") ? "alreadyHave" : "explain"
         app.launchEnvironment["KREWBOT_UI_TEST_CHECKOUT"] = "paid"
         app.launch()
-        guard app.textFields["firstrun.name"].waitForExistence(timeout: 20) else {
+        guard app.buttons["firstrun.welcome"].waitForExistence(timeout: 20) else {
             throw XCTSkip("The server is set up: run with SERVER_ARGS=\"--seed --first-run --phone\"")
         }
+        XCTAssertFalse(app.buttons["firstrun.privateServer"].exists)
+        app.buttons["firstrun.welcome"].click()
     }
 
     override func tearDown() {
@@ -48,7 +50,7 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         setUp.click()
         app.waitUntilGone("Your private server is ready", timeout: 20)
         // The hosted assistant's own first run: its name, and no private server offered again.
-        XCTAssertTrue(app.textFields["firstrun.name"].waitForExistence(timeout: 20), "not the hosted assistant's first run")
+        XCTAssertTrue(app.buttons["firstrun.welcome"].waitForExistence(timeout: 20), "not the hosted assistant's first run")
         XCTAssertFalse(app.buttons["firstrun.privateServer"].exists, "offered again on the hosted assistant's first run")
         XCTAssertFalse(app.buttons["rail.addAssistant"].exists, "a rail with this Mac's half-set-up assistant")
         attachSettled(app.windows.firstMatch, "hosted-first-run")
@@ -64,7 +66,7 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "after-relaunch")
         app.buttons["privateServer.setUp"].firstMatch.click()
         app.waitUntilGone("You have a private server", timeout: 20)
-        XCTAssertTrue(app.textFields["firstrun.name"].waitForExistence(timeout: 20), "not the hosted assistant's first run")
+        XCTAssertTrue(app.buttons["firstrun.welcome"].waitForExistence(timeout: 20), "not the hosted assistant's first run")
         XCTAssertFalse(app.buttons["firstrun.privateServer"].exists, "still this Mac's own first run")
     }
 
@@ -85,7 +87,7 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["privateServer.checkout"].firstMatch.waitForExistence(timeout: 10))
         app.buttons["Not now"].firstMatch.click()
         app.waitUntilGone("Your private server", timeout: 10)
-        XCTAssertTrue(app.textFields["firstrun.name"].exists, "not the first page")
+        XCTAssertTrue(app.buttons["firstrun.opencode-free"].exists)
         XCTAssertTrue(app.buttons["firstrun.privateServer"].exists)
     }
 }

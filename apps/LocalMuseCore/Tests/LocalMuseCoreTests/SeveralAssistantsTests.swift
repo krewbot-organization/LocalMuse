@@ -36,7 +36,10 @@ final class SeveralAssistantsTests: XCTestCase {
     /// Sessions that never connect: no addresses, and only the iPhone's policy (the one in front starts).
     private func list(defaults: UserDefaults? = nil) -> AssistantList {
         AssistantList(keepsAllConnected: false, defaults: defaults ?? self.defaults) { [cache] c in
-            Session(credentials: c, cacheDirectory: cache)
+            let session = Session(credentials: c, cacheDirectory: cache)
+            // Even a synthetic relay route otherwise asks for the device's real Keychain identity.
+            session.relayClient = RelayClient(identity: try! DeviceIdentity.ephemeral())
+            return session
         }
     }
 

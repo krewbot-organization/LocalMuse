@@ -179,6 +179,11 @@ const LEAK = "https://exfil.invalid/?d=Anna%20lives%20at%2012%20Main%20St";
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 t.fake.fallback = (req) => {
   const lastText = req.lastUser.split("</context>").pop()!.trim();
+  if (lastText === "What can you do?" && !req.toolResults.length)
+    return {
+      text: "I can plan trips and flag important mail.",
+      tools: [{ name: "mcp__krewbot__connector_request", input: { name: "Gmail", reason: "Catch important email." } }],
+    };
   // Native UI fixture: use the actual worker queue, with no real store or browser profile.
   if (lastText === "Check ingredient prices.") {
     const { chats, turns } = t.app.services;
@@ -200,6 +205,7 @@ t.fake.fallback = (req) => {
     return { text: "Reading the page.", tools: [{ name: "Bash", input: { command: NEWS } }] };
   const blocks = (req.body.messages ?? []).flatMap((m: { content: unknown }) => (Array.isArray(m.content) ? m.content : []));
   const used = blocks.find((b: { type: string; id?: string }) => b.type === "tool_use" && b.id === req.toolResults[0]?.id);
+  if (used?.name === "mcp__krewbot__connector_request") return { text: "Want to start with your inbox?" };
   if (used?.input?.command === NEWS)
     return {
       text: "Now the link.",

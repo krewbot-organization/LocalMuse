@@ -5,7 +5,6 @@ import LocalMuseCore
 import LocalMuseUI
 import AVFoundation
 import SwiftUI
-import UserNotifications
 import VisionKit
 
 struct PairingView: View {
@@ -169,7 +168,6 @@ struct PairingView: View {
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }
                 }
                 try Task.checkCancellation()
-                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                 onPaired(creds)
             } catch is CancellationError {
             } catch RelayError.refused("sign_in_needed") {

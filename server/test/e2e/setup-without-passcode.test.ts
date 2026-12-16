@@ -14,7 +14,6 @@ afterAll(async () => {
 
 test("setup finishes without a passcode; another device's critical change is one tap, announced", async () => {
   await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
-  t.fake.enqueue({ text: "Hi!" });
   const { info } = await t.host.call("setup.finish", {});
   expect(info.setupDone).toBe(true);
   expect(info.passcode).toEqual({ set: false, version: 0 });

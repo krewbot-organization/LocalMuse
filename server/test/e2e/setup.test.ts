@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { startApp } from "../../src/app.ts";
 import { pairDevice } from "../../src/client/client.ts";
 import { setupDone, watchSetupCards } from "../../src/mcp/tools/setup.ts";
-import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -35,6 +34,10 @@ describe("first run", () => {
     t.fake.rejectAuth = false;
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
     await t.host.call("settings.setAssistantName", { name: "Muse" });
+    const { info } = await t.host.call("setup.finish", {});
+    expect(info.setupDone).toBe(true);
+    const first = await t.host.call("messages.list", { chatId: t.mainChatId });
+    expect(first.messages.map((m) => textOf(m))).toEqual(["Hey! 👋 I'm Muse, your personal assistant."]);
     t.fake.enqueue(
       {
         tools: [
@@ -42,18 +45,13 @@ describe("first run", () => {
           tool("offer_setup", { what: "iphone", reason: "To reach me anywhere" }),
         ],
       },
-      { text: "Hi, I'm Muse." },
+      { text: "Here are your setup cards." },
     );
-    const { info } = await t.host.call("setup.finish", {});
-    expect(info.setupDone).toBe(true);
-
-    const greeting = t.fake.mainRequests.at(0)!;
-    expect(greeting.lastUser).toContain(`[KrewBot] ${SETUP_DONE_TEXT}`);
-    expect(JSON.stringify(greeting.body.system)).toContain("## First run");
+    await t.ask(t.mainChatId, "Help me set up mail and my iPhone");
     const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
     const cards = messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "card" && p.card === "setup" ? [p.setup!.what] : [])));
     expect(cards).toEqual(["connection", "iphone"]);
-    expect(messages.some((m) => m.author === "agent" && textOf(m) === "Hi, I'm Muse.")).toBe(true);
+    expect(messages.some((m) => m.author === "agent" && textOf(m) === "Here are your setup cards.")).toBe(true);
 
     // Done is done: a second call doesn't greet again.
     const before = t.fake.mainRequests.length;

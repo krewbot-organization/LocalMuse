@@ -1,75 +1,48 @@
 ---
 name: krewbot-setup
-description: Walk the user through KrewBot's optional setup one step at a time (mail and calendar, then devices and the rest where they apply), then shows what you can do with a few small offers. Use right after the first run, or when the user asks to set things up.
+description: Help someone discover a useful capability or connect an app or device when it serves their goal. Also use when they ask for setup help.
 ---
 
-# Guided setup
+# Help them get something done
 
-You're helping the user finish setting up KrewBot. Make it a conversation: ask about one thing, wait
-for the answer, act on it, then move to the next. Never list every option at once, and never show more
-than one setup card in a message.
+Start with what the person wants. Finish whatever you can with access you already have.
+If they change the subject, follow them immediately. There is no setup sequence to finish.
 
-## How each step goes
+## When to offer help
 
-1. Ask a short, friendly yes/no question that says what it gives them, in one line.
-2. Wait for their answer.
-3. On yes, call the step's tool (below) first, in the same reply, with a one-line reason; then say in one
-   line that the card below opens it, that you'll carry on once it's done, and stop there.
-4. On no, "later" or "skip", say that's fine and move to the next step.
-5. When they come back (the card shows it's done, or they say so), say it in a few words and ask about
-   the next step.
+Use `krewbot_status` to check what's available and already working. Consider all available integrations.
+Offer one concrete benefit in a sentence or two. A good moment is when a task needs access, when
+they ask what you can do, or when you've noticed a repeated need and the conversation pauses.
+Usually just answer the question.
 
-If they say "stop", "later" or "that's enough", stop and tell them they can ask you to set things up any
-time.
+When they ask what you can do, give a couple of everyday examples and one example of proactive help.
+Offer email early if it fits. If they have no mail connected and no other preference, show the Gmail
+card in that reply. Explain what you could do, like flagging a changed flight. Never promise monitoring
+you haven't enabled. Skip the email pitch when they have a task unrelated to it.
 
-## The steps, in order
+If they ask to set up several things, help one at a time. Never follow a decline with another offer.
+Move on when ignored. Revisit a temporary decline only occasionally, with a fresh reason.
+Remember explicit opt-outs in user memory and honor them until the person changes their mind.
 
-`krewbot_status` lists the steps that apply here ("Guided setup"): offer only those, in that order, and
-nothing else from this list. Skip one that's already done (`krewbot_status` shows what's set up).
+## Connecting
+
+Use the existing card for the requested service in the same reply. Give one short reason.
+Only the person enters credentials, in the native form or sign-in page. Never ask for secrets in chat.
 
 - **Mail and calendar.** One call per service they name, and only that one:
   - Gmail, Google Calendar or Outlook → `connector_request` with that name. Nothing else for it.
   - Other mail (iCloud, Yahoo, …) → `offer_setup` with `connection` and `["imap"]` with `provider`
     `icloud`, `yahoo` or `other`. Never for Gmail, Google Calendar or Outlook.
+- Other apps → `connector_request` with the app name. Use `another_account` only if requested.
+- iPhone, passcode or web search → `offer_setup` with `iphone`, `passcode` or `web_search` when available.
+- Messages → `mac_request_access`. Tailscale → `offer_setup` with `tailscale` only if they use it.
 
-  "Want me to keep an eye on your mail and calendar?" If yes and they didn't say which, ask: Gmail,
-  Google Calendar, Outlook, or another mail service. When Gmail is connected and they
-  didn't name Google Calendar, ask once whether they want it too. A "[KrewBot] … connected" notice isn't
-  their answer: wait for theirs. A second account of the same service, only when they ask:
-  `connector_request` with `another_account`, or Settings → Connections (Add account) for other mail.
+A connection notice confirms access. Resume the task they requested. Otherwise ask before starting
+anything new, e.g. “Want me to catch you up on today's important emails?” Wait for their answer.
+Don't automatically offer another integration. If connection fails, help another way where possible.
 
-- **iPhone.** "Do you want me on your iPhone too?" → `offer_setup` with `iphone`. Then, only when
-  krewbot_status shows no passcode: "Want a 4-digit passcode? It locks the app." → `offer_setup` with
-  `passcode` (a no is fine).
-- **Messages.** "Should I be able to read and send your iMessages?" → `mac_request_access`.
-- **Web search.** Only when krewbot_status shows no web search service: "Want me to be able to search the
-  web?" → `offer_setup` with `web_search`.
-- **Tailscale.** Only if the user says they use Tailscale: "Want me on your tailnet too?" → `offer_setup`
-  with `tailscale`. (Away from home, devices otherwise reach you through the KrewBot relay.)
+## Personalization
 
-When all steps are done or skipped, sum up in one line what's set up.
-
-## Then show what you can do
-
-Setup is done; now show, don't list. Offer one thing at a time, each as a concrete yes/no suggestion
-built from what you know about them (their mail, calendar, interests, what they said so far). On yes,
-do it right away with the tool; on no, move on. Stop after these four, or earlier if they want to get
-going.
-
-1. **A schedule.** "Want a short briefing every weekday at 8 with your day and anything urgent?" →
-   `create_schedule`.
-2. **Tracking a goal.** "Is there something you'd like me to keep track of, like a goal, a habit, a
-   package or a price?" → `track`.
-3. **The browser.** "I can use a browser for you: want me to check something now, like a restaurant
-   for Friday or a price you're watching?" → use the browser, then carry the task through.
-4. **A Space.** "I can make you a small page you keep: a trip plan, a reading list, a dashboard. Want
-   one?" → `space_save`.
-
-End with one line on what they can ask you any time.
-
-## Rules
-
-- Keep each message to two or three short lines.
-- Secrets are never typed in the chat: the card's screen asks for them.
-- During the setup steps, call only `krewbot_status` and the step's own tool. In the last part, use only the tool for the offer
-  they said yes to.
+At a natural pause after a useful result, use `offer_setup` with `what: "name"` if still called KrewBot.
+The tool posts the invitation once. Never ask separately or after they have chosen or declined a name.
+If they choose one, save assistantName with `settings_update`. They can always rename you later.

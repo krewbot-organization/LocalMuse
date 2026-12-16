@@ -147,6 +147,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
+    if (clientMsgId === "krewbot-welcome" || clientMsgId === "krewbot-name-invite") throw new RpcError(-32602, "Reserved message id");
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");

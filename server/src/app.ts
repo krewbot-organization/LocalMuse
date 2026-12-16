@@ -1862,7 +1862,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
             // A model the person runs hears it at the end of each message instead (notesLast).
             writingFrom: local() ? undefined : lastPlatform(),
             harness: harnessGate.available,
-            firstRun: !settings.setupDone && !local(),
             friends: !friendsOn()
               ? undefined
               : late.friends
@@ -2448,6 +2447,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     timeZone: () => userTimeZone(),
   });
   services.checkIn = new CheckIn({
+    discovery: {
+      available: () => services.directory.list(),
+      added: (url) => connectors.list().some((c) => c.url === url),
+      idle: () => settings.setupDone && !services.turns.isBusy(chats.mainChatId()),
+      alert: (messageId, app) =>
+        events.publish({
+          type: "alert",
+          chatId: chats.mainChatId(),
+          messageId,
+          title: settings.assistantName,
+          body: `I have an idea for how ${app} could help you.`,
+        }),
+    },
     db,
     settings: () => settings.checkIn,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),

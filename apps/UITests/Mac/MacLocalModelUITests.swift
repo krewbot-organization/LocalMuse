@@ -27,10 +27,10 @@ final class MacLocalModelUITests: XCTestCase {
 
     /// Seen on a 24 GB Mac: clicking the card did nothing visible, while Use free models worked.
     func testTheFirstRunsCardStartsTheModelOnThisMac() throws {
-        guard app.textFields["firstrun.name"].waitForExistence(timeout: 20) else {
+        guard app.buttons["firstrun.welcome"].waitForExistence(timeout: 20) else {
             throw XCTSkip("The server is set up: run with SERVER_ARGS=\"--seed --first-run --mac-model\"")
         }
-        app.buttons["firstrun.skipName"].click()
+        app.buttons["firstrun.welcome"].click()
         let card = app.descendants(matching: .any)["firstrun.mac-local"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10), "no Run on this Mac card: run with --mac-model")
         XCTAssertTrue(card.isEnabled, "the card is greyed")

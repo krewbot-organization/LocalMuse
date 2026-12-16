@@ -34,10 +34,10 @@ describe("the assistant configures KrewBot", () => {
   }, 60_000);
 
   test("an ordinary change applies at once with an Undo card; Undo puts it back", async () => {
-    // The assistant already has its generated name (Grace isn't on the list).
+    // The default has no explicit value in settings.json.
     const generated = (await t.host.call("server.info", {})).assistantName;
     expect(await agentCalls("settings_update", { change: { checkIn: { startHour: 9 }, assistantName: "Grace" } })).toContain(
-      `assistantName: "${generated}" → "Grace"`,
+      `assistantName: null → "Grace"`,
     );
     expect((await t.host.call("server.info", {})).checkIn.startHour).toBe(9);
     const card = await lastCard("settings_changed");

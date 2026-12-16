@@ -690,7 +690,10 @@ export const Message = Type.Object({
   parts: Type.Array(Part),
   error: Type.Optional(Type.String()),
   clientMsgId: Type.Optional(
-    Type.String({ description: "A user message: the id its app sent it with (messages.send), so the app's outbox knows it's delivered" }),
+    Type.String({
+      description:
+        "Message deduplication key. Apps supply it for user messages. The server reserves krewbot-welcome and krewbot-name-invite for one-time agent messages.",
+    }),
   ),
   /** A user message sent by an idea's Let's do it (ideas.start): the apps quote the idea above it. */
   ideaId: Type.Optional(Id),

@@ -32,7 +32,7 @@ export const SettingsSchema = Type.Object(
         minLength: 1,
         maxLength: 60,
         description:
-          "What the assistant is called, everywhere (the apps, the account page, notifications, friends); the user can rename it. A new assistant gets a generated name",
+          "What the assistant is called, everywhere (the apps, the account page, notifications, friends); the user can rename it. A new assistant starts as KrewBot",
       }),
     ),
     user: Type.Optional(

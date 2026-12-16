@@ -15,14 +15,55 @@ final class MacUITests: XCTestCase {
         app = try launchApp()
     }
 
+    func testFirstChatDiscovery() throws {
+        let start = app.buttons["firstrun.welcome"]
+        guard start.waitForExistence(timeout: 12) else { throw XCTSkip("Use --first-run --phone") }
+        attachSettled(app.windows.firstMatch, "welcome")
+        start.click()
+        app.buttons["firstrun.subscription"].click()
+        let plan = app.buttons["firstrun.provider.claude-subscription"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 8))
+        plan.click()
+        let next = app.buttons["firstrun.continue"]
+        XCTAssertEqual(next.label, "Next")
+        next.click()
+        let chip = app.buttons["What can you do?"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 20))
+        attachSettled(app.windows.firstMatch, "discovery")
+        chip.click()
+        XCTAssertFalse(chip.waitForExistence(timeout: 1))
+        let alternate = app.descendants(matching: .any)["Use another email provider"].firstMatch
+        XCTAssertTrue(alternate.waitForExistence(timeout: 15))
+        attachSettled(app.windows.firstMatch, "gmail")
+        XCTAssertTrue(app.buttons["Not now"].firstMatch.exists)
+        alternate.click()
+        attachSettled(app.windows.firstMatch, "providers")
+    }
+
+    func testFirstChatNotificationOffer() throws {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_NOTIFICATION"] = "1"
+        app.launch()
+        let field = app.composer
+        guard field.waitForExistence(timeout: 12) else { throw XCTSkip("Use --phone with setup finished") }
+        let enable = app.buttons["Enable notifications"]
+        XCTAssertFalse(enable.exists)
+        field.click()
+        field.typeText("track:Flight prices\r")
+        XCTAssertTrue(enable.waitForExistence(timeout: 12))
+        attachSettled(app.windows.firstMatch, "notification-offer")
+        app.buttons["Not now"].firstMatch.click()
+        XCTAssertFalse(enable.waitForExistence(timeout: 1))
+    }
+
     func testUsagePrivacyOnboarding() throws {
         app.terminate()
         app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
         app.launch()
-        guard app.buttons["firstrun.skipName"].waitForExistence(timeout: 12) else {
+        guard app.buttons["firstrun.welcome"].waitForExistence(timeout: 12) else {
             throw XCTSkip("Use a seeded first-run server")
         }
-        app.buttons["firstrun.skipName"].click()
+        app.buttons["firstrun.welcome"].click()
         let usage = app.buttons["firstrun.clientUsage"]
         let chats = app.buttons["firstrun.share"]
         XCTAssertTrue(usage.waitForExistence(timeout: 10))

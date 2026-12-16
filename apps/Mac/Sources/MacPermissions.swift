@@ -105,7 +105,7 @@ enum MacPermissions {
             default: .off
             }
             out.append(MacPermission(id: "notifications", name: "Notifications",
-                                     purpose: "Tells you when an approval is waiting, and the assistant's alerts. Asked when the first one goes out.",
+                                     purpose: "Tells you when an approval is waiting, and the assistant's alerts. You can enable these when setting up alerts.",
                                      state: notes,
                                      howTo: (notes == .notAsked ? "Allow it here the first time. After that: " : "")
                                          + "System Settings → Notifications → KrewBot → Allow notifications: on to allow, off to stop.",

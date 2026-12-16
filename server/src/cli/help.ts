@@ -19,7 +19,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "krewbot name                 its name",
       "krewbot name <name>          rename it (everywhere: the apps, the account page, friends)",
       "krewbot name --another       a new generated name, saved",
-      "A new assistant gets a generated name; it's settings.json's assistantName.",
+      "A new assistant starts as KrewBot; it's settings.json's assistantName.",
     ],
   },
   pair: {

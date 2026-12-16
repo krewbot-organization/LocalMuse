@@ -1,43 +1,40 @@
 import type { ChatStore } from "../chats/chat-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { serial } from "../core/serial.ts";
-import { FIRST_RUN_NOTE } from "../memory/instructions.ts";
-import { isLocal, PROVIDERS } from "../runtime/providers.ts";
+import { PROVIDERS } from "../runtime/providers.ts";
 import type { TurnRunner } from "../turns/turn-runner.ts";
 import type { Settings } from "./settings.ts";
 
-/** What the main chat shows when setup finishes; the agent's instructions say how to greet (memory/instructions). */
-export const SETUP_DONE_TEXT = "KrewBot is set up.";
-
-/**
- * The end of the first run (decisions of 2026-11-07): the assistant greets the user in the main chat with
- * a model-written message. That reply is also the model check: setup finishes only if it worked, so the
- * Mac app can stay on the model screen and show why.
- */
-export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: TurnRunner; passcode: { isSet: boolean } }): Promise<void> {
+export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: TurnRunner }): Promise<void> {
   return serial("setup.finish", async () => {
-    if (d.settings.setupDone) return;
-    if (d.settings.model.status === "not_configured") throw RpcError.conflict("Connect a model first.");
-    // The passcode is optional (decisions of 2026-11-12): the first run doesn't ask for one. Without it, the
-    // server's own machine works as before, and other devices are asked to set one for critical changes.
-    const main = d.chats.mainChatId();
-    // A model the person runs, and the stable context, get how to greet with this message; a cloud one has it in its
-    // instructions.
-    const note = isLocal(d.settings.model.provider) || d.settings.stableContext;
-    const greeting = d.turns.systemReply(main, SETUP_DONE_TEXT, note ? { note: FIRST_RUN_NOTE } : {});
-    // The local model may still be downloading. Its greeting waits for the download.
-    if (d.settings.model.provider === "mac-local") return d.settings.finishSetup();
-    const reply = await greeting;
-    if (!reply || reply.status === "error") {
-      // A keyless provider (the free models) has no key to check.
-      const keyless = PROVIDERS[d.settings.model.provider as keyof typeof PROVIDERS]?.keyless;
-      throw RpcError.conflict(
-        `The model didn't answer: ${reply?.error ?? "no reply"}.${keyless ? " Try again, or pick another model." : " Check the key and try again."}`,
-      );
+    const { settings, chats } = d;
+    if (settings.setupDone) return;
+    const { provider, status, model } = settings.model;
+    if (!provider || status === "not_configured") throw RpcError.conflict("Connect a model first.");
+    const main = chats.mainChatId();
+    // This Mac can still be downloading its model. Its existing readiness UI owns that wait.
+    if (provider !== "mac-local") {
+      const result = await d.turns.runHidden({
+        chatId: main,
+        passId: "setup",
+        timeZone: "UTC",
+        systemPrompt: "This is a connection check. Reply with OK.",
+        prompt: "Reply with OK.",
+        onlyTools: [],
+        refuse: () => "No tools during setup.",
+      });
+      if (!result.ok || !result.text)
+        throw RpcError.conflict(
+          `The model didn't answer: ${result.error ?? "no reply"}.${PROVIDERS[provider]?.keyless ? " Try again in a minute." : " Check the key and try again."}`,
+        );
+      if (settings.model.provider !== provider || settings.model.model !== model)
+        throw RpcError.conflict("The selected model changed. Try again.");
+      settings.setModelStatus("ok");
     }
-    // The greeting got through: the model works. (A keyless provider never passes our proxy, which is what
-    // otherwise marks it ok.)
-    d.settings.setModelStatus("ok");
-    d.settings.finishSetup();
+    const name = settings.file.value.user?.name?.trim();
+    const text = `Hey${name ? " " + name : ""}! 👋 I'm ${settings.assistantName}, your personal assistant.`;
+    if (!chats.findByClientId(main, "krewbot-welcome"))
+      chats.addMessage(main, "agent", [{ type: "text", text }], "complete", "krewbot-welcome");
+    settings.finishSetup();
   });
 }

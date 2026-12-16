@@ -60,7 +60,7 @@ async function record(
 }
 
 live(
-  "first run: greets by name, asks about one setup step, uses no other tools",
+  "first run: fixed welcome leaves setup optional",
   async () => {
     await t.host.call("settings.setAssistantName", { name: "Muse" });
     await record(
@@ -73,13 +73,13 @@ live(
       },
       async (r) => {
         expect(r.reply).toMatch(/Muse/);
-        expect(r.reply).toMatch(/mail|calendar/i);
-        // Only the setup's own tools: nothing else on the first message.
-        const allowed = ["offer_setup", "connector_request", "krewbot_status", "Skill", "skill", "manual_read"];
-        expect(r.tools.filter((n) => !allowed.some((a) => isTool(n, a)))).toEqual([]);
+        expect(r.reply).toContain("your personal assistant");
+        expect(r.tools).toEqual([]);
         const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
-        const cards = messages.flatMap((m) => m.parts.filter((p) => p.type === "card" && p.card === "setup"));
-        expect(cards.length).toBeLessThanOrEqual(1);
+        const cards = messages.flatMap((m) =>
+          m.parts.filter((p) => p.type === "card" && (p.card === "setup" || p.card === "connector_request")),
+        );
+        expect(cards).toHaveLength(0);
       },
     );
   },

@@ -52,10 +52,9 @@ describe("the container", () => {
     await phone.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
     await phone.call("settings.setAssistantName", { name: "Muse" });
     await phone.call("passcode.set", { code: "2468" });
-    t.fake.enqueue({ text: "Hi, I'm Muse." });
     expect((await phone.call("setup.finish", {})).info.setupDone).toBe(true);
     const { messages } = await phone.call("messages.list", { chatId: t.mainChatId });
-    expect(messages.some((m) => m.author === "agent" && textOf(m) === "Hi, I'm Muse.")).toBe(true);
+    expect(messages.some((m) => m.author === "agent" && textOf(m) === "Hey! 👋 I'm Muse, your personal assistant.")).toBe(true);
 
     // Started again, it says how to add another device instead of printing a code.
     expect(await welcome()).toContain("1 device paired. To add another, run: krewbot pair");

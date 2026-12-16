@@ -42,7 +42,7 @@ describe("skills", () => {
   test("the built-in setup skill reaches the engine but isn't listed in Settings", async () => {
     const { chat } = await t.host.call("chats.create", {});
     await t.ask(chat.id, "help me set things up");
-    expect(seen("Walk the user through KrewBot's optional setup")).toBe(true);
+    expect(seen("Help someone discover a useful capability")).toBe(true);
     expect((await t.host.call("skills.list", {})).skills.some((s) => s.name === "krewbot-setup")).toBe(false);
   }, 30_000);
 

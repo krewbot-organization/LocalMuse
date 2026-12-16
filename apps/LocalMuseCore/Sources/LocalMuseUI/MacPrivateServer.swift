@@ -3,7 +3,7 @@
 // with Apple first, then what a private server is, then the purchase. The Mac app is a Developer ID build, so it
 // can't use StoreKit: it sells the same subscription through Stripe, whose Checkout opens in a sheet in the app
 //. Paid, the cloud places the server and the app nudges it until it's there; the last step's Set it up
-// brings it to the front, where its first run asks its name and its AI.
+// brings it to the front, where its first run offers a choice of AI.
 #if os(macOS)
 import LocalMuseCore
 import SwiftUI
@@ -290,7 +290,7 @@ struct PrivateServerPage: View {
         close?()
     }
 
-    /// The new server in front: its first run (FirstRunView: name, then the AI and its key) shows at once. Not on
+    /// The new server in front: its first run (FirstRunView: welcome, then the AI and its key) shows at once. Not on
     /// this Mac yet, it's joined from the account first (AccountJoin), which brings it to the front.
     /// The ready page stays until it's here: a join that fails says why (its switcher row's words) and offers it again,
     /// instead of falling back to the buy page.

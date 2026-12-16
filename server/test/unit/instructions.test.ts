@@ -3,13 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
-import {
-  buildSystemInstructions,
-  FIRST_RUN_NOTE,
-  jobSystemPrompt,
-  memory as memorySection,
-  setupStepsHere,
-} from "../../src/memory/instructions.ts";
+import { buildSystemInstructions, jobSystemPrompt, memory as memorySection, setupStepsHere } from "../../src/memory/instructions.ts";
 import { MemorySnapshot } from "../../src/memory/snapshot.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
@@ -100,7 +94,7 @@ test("one home per fact: what a call's reply says isn't repeated in the prompt (
   // The guided setup's steps are in the skill and krewbot_status, not here.
   expect(text).not.toContain("Setup steps");
   expect(text).not.toContain("## First run");
-  expect(build(wiki, dir, { firstRun: true })).toContain("## First run");
+  expect(text).toContain("Write like a capable friend");
   // What a tool's description says isn't repeated here.
   for (const said of [
     "{{vault:name.password}}",
@@ -144,8 +138,8 @@ test("the guided setup's steps that apply where the assistant runs and where the
   expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
 });
 
-test("the setup skill: the step's tool first, in the same reply; the mail step leads with its action", () => {
-  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("call the step's tool (below) first, in the same reply");
+test("the setup skill: contextual offers, one service per card", () => {
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("Never follow a decline with another offer");
   // Then (seen 2026-12-07) it also called offer_setup for iCloud twice: one tool per service.
   expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("- **Mail and calendar.** One call per service they name, and only that one:");
   expect(BUILTIN_SKILLS["krewbot-setup"]).toContain(
@@ -232,19 +226,6 @@ test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' mean
   const text = build(wiki, dir, { paired: ["mac"], runsOn: "mac" });
   expect(text).toContain("For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or osascript.");
   expect(text).toContain('"Keep an eye on X" or "watch X" means tracking it: call track.');
-});
-
-test("a local model's greeting asks the first setup question itself, with no tool (seen 2026-12-06: gpt-oss pasted the setup skill into it)", () => {
-  expect(FIRST_RUN_NOTE).toContain(
-    "ask in one line whether they'd like you to keep an eye on their mail and calendar. Call no tool in this message.",
-  );
-  expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
-  // Seen 2026-12-07: answered "Yes please, I use Gmail.", it said it would set it up and stopped.
-  // Then it also loaded the skill and added two iCloud cards: one call, nothing else (worded as a step: as
-  // "your whole answer is one call" it wrote the call's arguments out as its reply).
-  expect(FIRST_RUN_NOTE).toContain(
-    "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name; then write one short sentence saying the card below connects it. No other tool.",
-  );
 });
 
 test("a small context (core tools only): no workers, and the browser through its page tools even with browser-harness (no shell there)", async () => {

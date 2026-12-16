@@ -765,7 +765,7 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
     public var status: Status
     public var parts: [Part]
     public var error: String?
-    /// A user message: the id its app sent it with, so the outbox knows it's delivered.
+    /// Deduplication key for outgoing messages and one-time server greetings.
     public var clientMsgId: String? = nil
     /// "Let's do it: <title>" sent by ideas.start: the idea it started, quoted above the bubble (ideas.md, 2026-12-06).
     public var ideaId: String? = nil

@@ -1,26 +1,10 @@
 import LocalMuseCore
 import SwiftUI
 
-/// The first run (decisions of 2026-11-07, kept as short as possible 2026-11-12 and 2026-11-14): the assistant's name
-/// (its generated name in an editable field, Another name to draw again, Skip keeps it), then choose the AI from one
-/// list (a Claude or ChatGPT plan signed in to inline, a Gemini key, the free models, this Mac; the other keys under
-/// More options), and it greets you in the main chat. Every
-/// device that runs a first run shows it: the Mac in Host mode, the first device on a container, a hosted assistant
-/// after its purchase.
-/// No macOS permissions are asked here: each is asked when a task first needs it (a mac_access card before
-/// macOS would prompt, design §13; the browser's own card for Chrome). The greeting is also the model check: a model that doesn't
-/// answer brings you back to the choice with the reason. Not asked: the user's name and the passcode (both
-/// optional, in Settings; the passcode only locks the app).
+/// Welcome, choose an AI, then open the main chat.
 public struct FirstRunView: View {
     let session: Session
-    @State private var step = Step.name
-    /// The name typed (Continue saves it) and the last suggestion (Skip keeps it).
-    @State private var name = ""
-    @State private var suggestion = ""
-    @State private var drawing = false
-    @State private var savingName = false
-    /// A server from before generated names has no suggestions: Another name isn't offered.
-    @State private var canDraw = true
+    @State private var step = Step.welcome
     @Environment(\.museAssistants) private var assistants
     /// This Mac's own first run: a private server can be bought instead (the Mac app sets it; nil elsewhere).
     @Environment(\.museUseHosted) private var useHosted
@@ -40,8 +24,8 @@ public struct FirstRunView: View {
     private var compact: Bool { false }
     #endif
 
-    /// The name, then how it thinks (free, a plan, this Mac), then, for a plan, which one ("Choose a provider").
-    enum Step { case name, choose, plan }
+    /// Welcome, then how it thinks (free, a plan, this Mac), then, for a plan, which one ("Choose a provider").
+    enum Step { case welcome, choose, plan }
 
     /// The provider picked on "Choose a provider" (its radio), and whether its sign-in or key fields are open under it.
     @State private var open: ModelProvider?
@@ -101,14 +85,13 @@ public struct FirstRunView: View {
         .museSession(session, pointer: pointer)
         .animation(.snappy, value: step)
         .animation(.easeInOut(duration: 0.35), value: busy)
-        .task { startNaming() }
     }
 
     private var choosing: some View {
         // Compact after the first screen, so the card fits a small window without scrolling.
         VStack(spacing: step == .choose || (compact && step == .plan) ? 16 : 22) {
             // The list needs the room: without the avatar, it and Continue fit a 700-point window.
-            if step == .name { MuseAvatar(size: 84, mood: .happy).padding(.top, 8) }
+            if step == .welcome { MuseAvatar(size: 84, mood: .happy).padding(.top, 8) }
             VStack(spacing: 8) {
                 Text(heading).font(MuseTheme.display).multilineTextAlignment(.center)
                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
@@ -123,23 +106,7 @@ public struct FirstRunView: View {
             if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center).frame(maxWidth: 520) }
             Group {
                 switch step {
-                case .name:
-                    VStack(spacing: 12) {
-                        TextField("Name", text: $name)
-                            .textFieldStyle(MuseFieldStyle())
-                            .multilineTextAlignment(.center)
-                            .font(.title3)
-                            .autocorrectionDisabled()
-                            .onSubmit { keepName() }
-                            .accessibilityIdentifier("firstrun.name")
-                        if canDraw {
-                            Button("Another name", systemImage: "dice") { drawName() }
-                                .buttonStyle(.borderless)
-                                .disabled(drawing)
-                                .accessibilityIdentifier("firstrun.anotherName")
-                        }
-                    }
-                    .frame(maxWidth: 360)
+                case .welcome: EmptyView()
                 case .choose:
                     // One card of choices, separate device usage and conversation controls.
                     VStack(spacing: 0) {
@@ -222,20 +189,12 @@ public struct FirstRunView: View {
             .disabled(busy)
             .frame(maxWidth: 520)
             switch step {
-            case .name:
-                HStack(spacing: 12) {
-                    Button("Skip") { skipName() }
-                        .buttonStyle(MuseSecondaryButtonStyle())
-                        .disabled(savingName || suggestion.isEmpty)
-                        .accessibilityIdentifier("firstrun.skipName")
-                    Spacer()
-                    Button("Continue") { keepName() }
-                        .buttonStyle(MusePrimaryButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(savingName || drawing || !Self.validName(name))
-                        .accessibilityIdentifier("firstrun.keepName")
-                }
-                .frame(maxWidth: 520)
+            case .welcome:
+                Button("Continue") { withAnimation { step = .choose } }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("firstrun.welcome")
+            case .choose:
                 #if os(macOS)
                 if useHosted != nil {
                     // Or a server KrewBot runs (Stripe's Checkout, the rail's page): no setup on this Mac.
@@ -254,9 +213,8 @@ public struct FirstRunView: View {
                     }
                 }
                 #endif
-            case .choose:
                 HStack {
-                    Button("Back") { withAnimation { step = .name } }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Back") { withAnimation { step = .welcome } }.buttonStyle(MuseSecondaryButtonStyle())
                     Spacer()
                 }
                 .frame(maxWidth: 520)
@@ -464,7 +422,7 @@ public struct FirstRunView: View {
     private var heading: String {
         switch step {
         // On the Mac running the assistant this is the first screen of all (no Host / Connect choice for now).
-        case .name: session.thisDeviceIsHost ? "Welcome to KrewBot" : "Meet your assistant"
+        case .welcome: "Welcome to KrewBot"
         case .choose: "Choose your AI"
         case .plan: "Choose a provider"
         }
@@ -472,95 +430,11 @@ public struct FirstRunView: View {
 
     private var subtitle: String {
         switch step {
-        case .name: session.thisDeviceIsHost
-            ? "A personal assistant for your mail, calendar, the web and your Mac. To set it up here, start with its name: keep this one, type another, or draw again. You can rename it any time in Settings."
-            : "This is its name: keep it, type another, or draw again. You can rename it any time in Settings."
+        case .welcome: "Your personal assistant can plan trips, keep up with your inbox and spot things you might miss."
         case .choose: session.thisDeviceIsHost
             ? "Choose the AI it thinks with. You can change it any time in Settings."
             : "Your assistant thinks with the AI you choose. You can change it any time in Settings."
         case .plan: "Sign in with a plan or enter an API key."
-        }
-    }
-
-    // MARK: - The name
-
-    /// The names of this device's other assistants (its switcher) and of the account's: a suggestion is never one of them.
-    private var otherNames: [String] {
-        let mine = session.credentials.relay?.aid
-        let here = (assistants?.sessions ?? []).filter { $0 !== session }.map { $0.info?.assistantName ?? $0.credentials.name }
-        let account = (KrewBotAccount.shared.status?.hostedAssistants ?? []).filter { $0.aid != mine }.compactMap(\.name)
-        return here + account
-    }
-
-    /// A name the field can be saved with: 1 to 60 characters once trimmed (settings.json's limit).
-    static func validName(_ name: String) -> Bool {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !n.isEmpty && n.count <= 60
-    }
-
-    /// The same name as another assistant's, ignoring case and spaces at the ends.
-    static func clashes(_ name: String, with others: [String]) -> Bool {
-        let key = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        return others.contains { key($0) == key(name) }
-    }
-
-    /// The assistant's generated name in the field; drawn again while another assistant here or on the account has it.
-    private func startNaming() {
-        guard suggestion.isEmpty, let current = session.info?.assistantName else { return }
-        suggestion = current
-        name = current
-        if Self.clashes(current, with: otherNames) { drawName() }
-    }
-
-    /// Another name (never the one shown, nor another assistant's).
-    private func drawName() {
-        guard !drawing else { return }
-        drawing = true
-        Task {
-            defer { drawing = false }
-            var avoid = otherNames + [name, suggestion]
-            for _ in 0..<3 {
-                guard let next = try? await session.suggestAssistantName(avoid: avoid) else {
-                    canDraw = false // a server from before generated names
-                    return
-                }
-                if !Self.clashes(next, with: otherNames) {
-                    suggestion = next
-                    name = next
-                    return
-                }
-                avoid.append(next)
-            }
-        }
-    }
-
-    /// Continue: the typed name, saved when it's not what the assistant has already.
-    private func keepName() {
-        guard Self.validName(name) else { return }
-        saveName(name.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    /// Skip: the suggestion stays (saved when it was drawn here).
-    private func skipName() {
-        guard !suggestion.isEmpty else { return }
-        name = suggestion
-        saveName(suggestion)
-    }
-
-    private func saveName(_ chosen: String) {
-        guard !savingName else { return }
-        error = nil
-        guard chosen != session.info?.assistantName else { return withAnimation { step = .choose } }
-        savingName = true
-        Task {
-            defer { savingName = false }
-            do {
-                try await session.setAssistantName(chosen)
-                suggestion = chosen // back on this step, Skip keeps what was saved
-                withAnimation { step = .choose }
-            } catch {
-                self.error = error.localizedDescription
-            }
         }
     }
 

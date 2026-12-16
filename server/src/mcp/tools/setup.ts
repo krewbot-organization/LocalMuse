@@ -102,10 +102,9 @@ export function setupDone(s: Services): (offer: SetupOffer) => boolean {
 }
 
 /**
- * Setup the agent can offer at any time (decisions of 2026-11-07 and 2026-11-08), most of all in its
- * first-run greeting: a card that opens that flow on the device the user taps it on.
+ * Setup is available whenever a task needs it.
  */
-export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => boolean, s: Pick<Services, "connections">) {
+export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => boolean, s: Pick<Services, "connections" | "settings">) {
   const kinds = KINDS.filter((k) => k !== "connection")
     .map((k) => `"${k}" (${WHAT[k as Exclude<SetupKind, "connection">]})`)
     .join(", ");
@@ -114,9 +113,9 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
       name: "offer_setup",
       core: true,
       title: "Offer setup",
-      description: `Show the user a card that opens a piece of setup on their device. "connection" connects one built-in service, in \`connections\`: ${CONNECTION_IDS.join(", ")}. Other apps (Gmail, Google Calendar, Google Drive, Outlook and the rest) are connected with connector_request. The others: ${kinds}. Show the card in the same reply as soon as the user's request needs it; don't ask first (asking first is only for the guided setup). Sign-ins happen in the user's browser; secrets are typed on the card's screen, never in the chat. For Messages on the Mac use mac_request_access.`,
+      description: `Show the user a card that opens a piece of setup on their device. "connection" connects one built-in service, in \`connections\`: ${CONNECTION_IDS.join(", ")}. Other apps (Gmail, Google Calendar, Google Drive, Outlook and the rest) are connected with connector_request. The others: ${kinds}. "name" posts a one-time invitation to name KrewBot after a useful result. Show the card in the same reply as soon as the user's request needs it; don't ask first. Sign-ins happen in the user's browser; secrets are typed on the card's screen, never in the chat. For Messages on the Mac use mac_request_access.`,
       input: {
-        what: z.enum(KINDS),
+        what: z.enum([...KINDS, "name"] as const),
         connections: z
           .array(z.enum(CONNECTION_IDS))
           .min(1)
@@ -129,6 +128,19 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
         reason: z.string().min(3).max(300).describe("One line on what it gives them, shown on the card"),
       },
       handler: (ctx, { what, connections, provider, reason }) => {
+        if (what === "name") {
+          const key = "krewbot-name-invite";
+          if (
+            ctx.chatId !== chats.mainChatId() ||
+            chats.askerOf(ctx.chatId) ||
+            s.settings.file.value.assistantName ||
+            !chats.findByClientId(ctx.chatId, "krewbot-welcome") ||
+            chats.findByClientId(ctx.chatId, key)
+          )
+            return { text: "Skip naming. Do not ask again." };
+          chats.addMessage(ctx.chatId, "agent", [{ type: "text", text: "By the way, want to give me a name?" }], "complete", key);
+          return { text: "The invitation is visible. Do not repeat it or ask anything else." };
+        }
         const offer: SetupOffer =
           what === "connection" ? { what, connections: [...new Set(connections ?? [])], ...(provider ? { provider } : {}) } : { what };
         const card = {

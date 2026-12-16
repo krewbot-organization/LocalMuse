@@ -97,7 +97,7 @@ export async function serverWelcome(
 
   const paired = s.devices.list().filter((d) => !d.isHost).length;
   if (paired === 0) {
-    // The container's first setup shows the generated name, and how to keep, change or redraw it.
+    // The container's first setup shows the current name, and how to keep, change or redraw it.
     const cli = `${inContainer ? "docker exec <container> " : ""}krewbot name`;
     say(`Your assistant is called ${s.settings.assistantName}. To rename it: ${cli} <name>; for another suggestion: ${cli} --another.`);
     say("(Or rename it later in the app: Settings.)");

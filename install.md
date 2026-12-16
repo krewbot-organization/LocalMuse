@@ -241,8 +241,8 @@ _Ask:_ "Which model provider should the assistant use?"
    exclude chat content, account and relay IDs. The assistant authorizes each upload using a
    fresh digest. It receives neither the report nor its random ID. This choice is local to the app.
 
-5. Finish the first run. The assistant writes its greeting in the main chat; this also proves the model
-   works:
+5. Finish the first run. KrewBot checks the provider separately and opens the main chat with a fixed welcome.
+   A model downloading on the Mac can finish loading afterward.
 
    ```sh
    krewbot finish-setup
@@ -280,9 +280,9 @@ time it connects at home. Over Tailscale (optional) it pairs over the tailnet.
 
 ## 5. Optional extras
 
-Offer these, one at a time. Skip any the person doesn't want.
+Offer a connection when it helps with the person's goal. Ask before starting new work.
 
-- **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says
+- **Name the assistant.** It starts as KrewBot (`krewbot name` prints it; the container's log says
   it too). To keep it, do nothing. To rename it: `krewbot name <name>`; for another suggestion:
   `krewbot name --another`. It's `"assistantName"` in `settings.json`; a rename shows everywhere (the apps,
   the KrewBot account page, friends).
@@ -400,7 +400,7 @@ full JSON Schema with each key's description.
 
 | Key | Default | What |
 | --- | --- | --- |
-| `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
+| `assistantName` | KrewBot | What the assistant is called, everywhere |
 | `user.name` | none | What the assistant calls the person; the apps greet them with it |
 | `timeZone` | the one the apps last sent, else the server's | The person's time zone (IANA, e.g. `Europe/Rome`), for check-ins and schedules |
 | `appearance.theme` / `appearance.avatarColor` | `system` / `coral` | The apps' look (`system`, `light`, `dark`) and the glow of the assistant's face (`coral`, `ocean`, `forest`, `sunset`, `lilac`, `mono`) |
@@ -495,7 +495,7 @@ What is **not** in `settings.json`:
 | `krewbot secret set model-token [--provider <p>] [--model <m>]\|tavily-key\|composio\|metrics-token\|model-server-key` | Store a secret, encrypted: asked for (hidden) at a terminal, or read from stdin                                             |
 | `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
 | `krewbot sign-in chatgpt` | Connect a ChatGPT Plus or Pro plan: a link and a code to finish on any device; waits, then the plan is the model |
-| `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
+| `krewbot finish-setup`                                                               | Check the provider and open the fixed welcome (Mac downloads may continue)                                                                                  |
 | `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |
 | `krewbot name [<name>\|--another]` | Show the assistant's name, rename it, or draw another generated one |
 | `krewbot start-fresh` | Start the main chat fresh: the assistant forgets the conversation (not its memory); the messages stay |

@@ -60,8 +60,7 @@ timeout).
 - **The To-do list** holds open loops that need action from the user or from you; **the Feed** things worth
   knowing with nothing to do.
 - **The background check-in** runs during the day on the fast model. It reads what's new in mail, calendars
-  and the apps it may read, and updates the To-do list and the Feed. It messages the main chat only for urgent
-  things. It may only read and organize: search and read mail, save drafts, list the calendar, the To-do list,
+  and the apps it may read, and updates the To-do list and the Feed. It alerts the main chat about urgent work. A morning check-in can also suggest a relevant app. It may only read and organize: search and read mail, save drafts, list the calendar, the To-do list,
   the Feed, past chats, schedules, this manual and krewbot_status; it never edits memory. Anything else (sending,
   calendar changes, schedules, web search, settings) it puts in the To-do list for the user to ask about.
   - On a hosted assistant each check-in runs a fixed 0–10 minutes after its hour (the same for this assistant

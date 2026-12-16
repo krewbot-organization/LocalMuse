@@ -310,6 +310,7 @@ struct AddConnectorForm: View {
 /// The agent's request in a chat ("Connect Linear", design §15): Add opens the add-and-sign-in sheet;
 /// for an app that's added but not working, Reconnect signs in again and Turn on turns it on.
 struct ConnectorRequestCard: View {
+    let cardChat: String
     let session: Session
     let messageId: String
     let card: CardPart
@@ -329,7 +330,7 @@ struct ConnectorRequestCard: View {
                              : action == .addAccount ? "Added another **\(req.name)** account" : "Connected **\(req.name)**") {
                 if let reason = req.reason { Text(reason).foregroundStyle(.secondary) }
                 if action == .composio, !signedIn {
-                    Text("\(req.name) connects through Composio. Sign in to your Composio account first.")
+                    Text("First, sign in to Composio.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 // Mail and calendar content passes through Composio: said where they're connected (2026-11-16).
@@ -356,6 +357,18 @@ struct ConnectorRequestCard: View {
                             .disabled(!session.isConnected || busy)
                         if busy { ProgressView().controlSize(.small) }
                     }
+                    if req.name.lowercased() == "gmail", action != .addAccount {
+                        Menu("Use another email provider") {
+                            ForEach(["Outlook", "iCloud", "Yahoo", "Other"], id: \.self) { provider in
+                                Button(provider) {
+                                    session.enqueue(provider == "Other" ? "Help me connect another email provider." : "Connect \(provider) email instead.", in: cardChat)
+                                }
+                            }
+                        }
+                        .disabled(busy || !session.isConnected)
+                    }
+                    DeclineCardButton(session: session, messageId: messageId, error: $error)
+                        .disabled(busy)
                     if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
                 }
             }

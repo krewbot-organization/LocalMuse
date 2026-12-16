@@ -3,6 +3,7 @@
 // upcoming fire times so they fire exactly (design §12). Tapping one opens its chat.
 import LocalMuseCore
 import UserNotifications
+import SwiftUI
 
 /// Which assistant a notification is from, with several paired: a tap switches to it first, its id keeps its
 /// notifications apart from the others' (and its reminders in step with its own schedules only), and `name`, when
@@ -33,9 +34,9 @@ public enum LocalNotifications {
         source.map { "\($0.id)/\(id)" } ?? id
     }
 
-    public static func alert(_ a: Alert, from source: NotificationSource? = nil) { deliver(alertRequest(a, from: source)) }
+    public static func alert(_ a: LocalMuseCore.Alert, from source: NotificationSource? = nil) { deliver(alertRequest(a, from: source)) }
 
-    static func alertRequest(_ a: Alert, from source: NotificationSource? = nil) -> UNNotificationRequest {
+    static func alertRequest(_ a: LocalMuseCore.Alert, from source: NotificationSource? = nil) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = a.title
         content.body = a.body
@@ -80,14 +81,11 @@ public enum LocalNotifications {
         return UNNotificationRequest(identifier: identifier("unsent", source), content: content, trigger: nil)
     }
 
-    /// Asks macOS or iOS for permission the first time a notification goes out (never at launch, design
-    /// §13), then delivers it.
+    /// Background delivery never initiates a permission prompt.
     public static func deliver(_ request: UNNotificationRequest) {
         Task {
             let center = UNUserNotificationCenter.current()
-            if await center.notificationSettings().authorizationStatus == .notDetermined {
-                _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-            }
+            guard await center.notificationSettings().authorizationStatus != .notDetermined else { return }
             try? await center.add(request)
         }
     }
@@ -221,5 +219,58 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// `tapped(_:then:)`, awaited.
     func tapped(_ info: [AnyHashable: Any], isPush: Bool = false) async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in tapped(info, isPush: isPush) { c.resume() } }
+    }
+}
+
+/// Only a new capability on an already synchronized device can offer notifications.
+struct NotificationOffer: View {
+    let session: Session
+    @AppStorage("krewbot.notificationOfferDismissed") private var dismissed = false
+    private var testOffer: Bool {
+        #if DEBUG
+        UITestServer.credentials() != nil && ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_NOTIFICATION"] == "1"
+        #else
+        false
+        #endif
+    }
+    @State private var show = false
+
+    private var sources: Set<String>? {
+        guard session.isConnected else { return nil }
+        var ids = Set(session.schedules.filter { !$0.paused }.map(\.id))
+        ids.formUnion(session.trackingItems.filter { $0.state == .open }.map(\.id))
+        ids.formUnion(session.accounts.filter { $0.status == .ok }.map(\.id))
+        ids.formUnion(session.connectors.filter { $0.enabled && $0.status == .ok }.map(\.id))
+        return ids
+    }
+
+    var body: some View {
+        Group {
+            if show && (!dismissed || testOffer) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Want a heads-up when something needs your attention?")
+                    HStack {
+                        Button("Enable notifications") {
+                            show = false
+                            guard !testOffer else { return }
+                            dismissed = true
+                            Task {
+                                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                            }
+                        }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        Button("Not now") { show = false; if !testOffer { dismissed = true } }
+                    }
+                }
+                .padding(14)
+                .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.top, 10)
+            }
+        }
+        .onChange(of: sources) { before, after in
+            guard !dismissed || testOffer, let before, let after, !after.isSubset(of: before) else { return }
+            if testOffer { show = true; return }
+            Task { show = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined }
+        }
     }
 }

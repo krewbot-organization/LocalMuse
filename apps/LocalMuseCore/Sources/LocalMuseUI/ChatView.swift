@@ -403,6 +403,12 @@ struct ChatView: View {
                                 .id("local-model")
                                 .transition(.opacity)
                         }
+                        if chat.kind == .main, !readOnly, !waiting, outgoing.isEmpty,
+                           let last = messages.last, last.author == .agent,
+                           let prompts = Self.starters(for: last.clientMsgId) {
+                            FlowChips(items: prompts) { session.enqueue($0, in: chat.id) }
+                                .padding(.top, 10)
+                        }
                         if fallback == nil {
                             ForEach(placed.unplaced) { browser in browserCard(browser) }
                         }
@@ -429,6 +435,7 @@ struct ChatView: View {
                                 .padding(.top, 10)
                                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
                         }
+                        if !readOnly { NotificationOffer(session: session) }
                         Color.clear.frame(height: 1).id("bottom")
                             // In the lazy stack only: a plain stack's marker appears once (StaysAtEnd says it there).
                             .onAppear { if ChatStack<EmptyView>.lazy { end.atBottom = true; end.newBelow = false } }
@@ -634,6 +641,14 @@ struct ChatView: View {
         }
         .onChange(of: chat.unreadCount) { _, n in
             if n > 0, !readOnly { Task { await session.markRead(chat.id) } }
+        }
+    }
+
+    static func starters(for key: String?) -> [String]? {
+        switch key {
+        case "krewbot-welcome": ["What can you do?"]
+        case "krewbot-name-invite": ["Suggest names", "Keep KrewBot"]
+        default: nil
         }
     }
 
@@ -1489,7 +1504,7 @@ struct PartView: View {
             case .tailscaleSignin: if !session.isHosted { TailscaleCard(session: session) }
             case .skillCreated: SkillCreatedCard(session: session, messageId: messageId, card: card)
             case .vaultRequest: VaultRequestCard(session: session, messageId: messageId, card: card)
-            case .connectorRequest: ConnectorRequestCard(session: session, messageId: messageId, card: card)
+            case .connectorRequest: ConnectorRequestCard(cardChat: message.chatId, session: session, messageId: messageId, card: card)
             case .browser: BrowserCard(session: session, card: card)
             case .browserLogin:
                 if card.login?.newPassword == true { NewPasswordCard(session: session, messageId: messageId, card: card) }
