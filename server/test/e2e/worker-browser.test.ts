@@ -33,6 +33,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         const waiting = await worker();
         expect(waiting.state).toBe("running");
         expect(waiting.question).toBeDefined();
+        expect(browsers.get(id)?.chatId).toBe(w.id);
         if (answer === "stop") {
           await t.host.call("workers.stop", { id: w.id });
           expect((await worker()).state).toBe("stopped");

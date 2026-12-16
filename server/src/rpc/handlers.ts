@@ -994,6 +994,8 @@ export function buildRouter(s: Services): RpcRouter {
     if (!current) throw RpcError.notFound("Browser");
     if (!current.takenOver) return { browser: current };
     const asker = s.account.macAccount(device);
+    const inherited = s.browsers.inheritedAsker(id);
+    if (inherited !== undefined && inherited !== asker) throw RpcError.forbidden("Only the person who started this task can hand it back.");
     const owner = current.chatId;
     const worker = s.chats.parentOf(owner) && !s.chats.worker(owner).scheduleId;
     if (worker && s.chats.askerOf(owner) !== asker) throw RpcError.forbidden("Only the person who started this task can hand it back.");

@@ -78,3 +78,16 @@ requires fresh permission. Blank and browser error pages are excluded from previ
 and dismissal. [Chrome setup tests](../../server/test/unit/chrome-setup.test.ts) cover
 the permission guide. Inspect the live view separately because these models cannot
 establish what the user sees.
+
+## Following up on a worker's page
+
+A finished interactive worker cannot answer a new request. After normal turn cleanup,
+[the server](../../server/src/browser/browsers.ts) hands its retained page to the
+originating chat. Reopening could lose a form or checkout. The same requester can
+use browser_list, take a fresh snapshot and continue or close the tab. The worker's
+report alone does not close it. Idle expiry still applies. An unanswered worker
+question keeps the worker in control. A canceled purchase stays canceled.
+
+See the [ownership model](../../verification/models/browser_owner.py),
+[engine tests](../../server/test/e2e/worker-question.test.ts) and
+[checkout tests](../../server/test/e2e/browser.test.ts).

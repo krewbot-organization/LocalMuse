@@ -48,6 +48,9 @@ export type FrameSink = (f: Frame) => boolean;
 interface Open {
   id: string;
   chatId: string;
+  /** A retained page stays in the parent until used or idle expiry. Its requester stays the same. */
+  inherited?: { asker: string; unused: boolean };
+  retained?: boolean;
   page: Tab;
   openedAt: number;
   lastUsedAt: number;
@@ -87,6 +90,8 @@ interface Open {
 }
 
 export interface BrowsersOptions {
+  asker?: (chatId: string) => string;
+  endedWorker?: (chatId: string) => boolean;
   /** The persistent Chromium profile (cookies shared by every browser and kept). */
   profileDir: string;
   events: EventHub;
@@ -285,8 +290,31 @@ export class Browsers {
     return this.o.hosted?.() ? HOSTED_MAX_BROWSERS : MAX_BROWSERS;
   }
 
+  /** Only pages that survived turn cleanup can move. A late close must never republish a dead tab. */
+  inherit(workerId: string, parent: string, asker: string): void {
+    for (const b of this.open.values()) {
+      if (b.chatId !== workerId || !b.retained) continue;
+      b.chatId = parent;
+      b.inherited = { asker, unused: true };
+      this.publish(b);
+    }
+  }
+
+  private accessible(b: Open, chatId: string): boolean {
+    return b.chatId === chatId && (!b.inherited || b.inherited.asker === this.o.asker?.(chatId));
+  }
+
+  inheritedBy(id: string, chatId: string): boolean {
+    const b = this.open.get(id);
+    return !!b?.inherited && this.accessible(b, chatId);
+  }
+
+  inheritedAsker(id: string): string | undefined {
+    return this.open.get(id)?.inherited?.asker;
+  }
+
   list(chatId?: string): BrowserInfo[] {
-    return [...this.open.values()].filter((b) => !chatId || b.chatId === chatId).map((b) => this.info(b));
+    return [...this.open.values()].filter((b) => !chatId || this.accessible(b, chatId)).map((b) => this.info(b));
   }
 
   async openPage(chatId: string, url: string): Promise<{ id: string; page: Tab }> {
@@ -305,6 +333,11 @@ export class Browsers {
       page = await (await this.ctx(chatId)).newTab(() => this.o.blockedPorts?.() ?? [], url);
     } finally {
       this.opening--;
+    }
+    // The worker may have finished while Chrome started. Never register a late orphan.
+    if (this.o.endedWorker?.(chatId)) {
+      await page.close().catch(() => page.cdp.close());
+      throw new Error("This worker has already finished.");
     }
     // A new tab comes up in front: the page streamed as video stays in front (the stream is that part of the screen).
     for (const o of this.open.values()) if (o.video) void o.page.bringToFront();
@@ -351,7 +384,7 @@ export class Browsers {
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
   forAgent(id: string, chatId: string): Tab {
     const b = this.open.get(id);
-    if (!b || b.chatId !== chatId)
+    if (!b || !this.accessible(b, chatId))
       throw new Error(
         `There's no browser ${id} in this chat. Open browsers: ${
           this.list(chatId)
@@ -363,6 +396,8 @@ export class Browsers {
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
     b.heldUntil = undefined;
+    if (b.inherited) b.inherited.unused = false;
+    b.retained = false;
     b.finished = false;
     return b.page;
   }
@@ -387,7 +422,7 @@ export class Browsers {
   /** The user has one of the chat's browsers, or handed one back in the last half hour: its agent goes on with it. */
   userHadOne(chatId: string): boolean {
     const since = this.now() - 30 * 60_000;
-    return [...this.open.values()].some((b) => b.chatId === chatId && (b.takenOver || (b.handedBackAt ?? 0) > since));
+    return [...this.open.values()].some((b) => this.accessible(b, chatId) && (b.takenOver || (b.handedBackAt ?? 0) > since));
   }
 
   keepOpen(id: string, chatId: string, reason: string): void {
@@ -426,10 +461,12 @@ export class Browsers {
   async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false): Promise<string[]> {
     const now = this.now();
     const done = [...this.open.values()].filter((b) => {
-      if (b.chatId !== chatId) return false;
+      if (!this.accessible(b, chatId) || b.inherited?.unused) return false;
       const kept = b.keep !== undefined;
       b.keep = undefined;
-      return !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id);
+      const done = !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id);
+      b.retained = !done || watched(b);
+      return done;
     });
     // One the user is watching doesn't go blank under them: it closes when they stop watching.
     for (const b of done) if (watched(b)) b.finished = true;
@@ -505,10 +542,10 @@ export class Browsers {
    * The user sent a chat message while using one of this chat's browsers: that hands it back (a bot check
    * hands itself back once solved). The notes for the agent come with the message's turn.
    */
-  handBackForMessage(chatId: string) {
+  handBackForMessage(chatId: string, asker?: string) {
     const notes: { id: string; note: string }[] = [];
     for (const b of this.open.values())
-      if (b.chatId === chatId && b.takenOver && !b.challenge) {
+      if (b.chatId === chatId && (!b.inherited || b.inherited.asker === (asker ?? this.o.asker?.(chatId))) && b.takenOver && !b.challenge) {
         notes.push({ id: b.id, note: this.handBack(b.id, "message").note });
       }
     return notes;

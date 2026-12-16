@@ -201,17 +201,58 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
               },
             ],
           },
+          {
+            tools: [
+              {
+                name: provider === "anthropic" ? "krewbot_browser_keep_open" : "mcp__krewbot__browser_keep_open",
+                input: { browser: "b1", reason: "Continue in chat" },
+              },
+            ],
+          },
           { text: "Finished the public task." },
         );
         const w = chats.createWorker(t.mainChatId, "Public page", { waiting: true });
         chats.addMessage(w.id, "system", [{ type: "text", text: "Visit the public page." }]);
         turns.fillSlots();
         await until("worker ended", () => chats.workers().some((worker) => worker.id === w.id && !!worker.endedAt), 15000);
-        expect(JSON.stringify(t.fake.workerRequests.at(-1)?.body)).toContain("Public catalogue");
+        expect(JSON.stringify(t.fake.workerRequests.map((r) => r.body))).toContain("Public catalogue");
         expect(visited).toEqual(["https://example.com/"]);
         for (const id of [w.id, t.mainChatId]) expect(chats.openCardsIn(id, ["mac_access", "site_login"])).toHaveLength(0);
         expect(chats.worker(w.id).state).toBe("done");
         expect((await t.host.call("approvals.list", { status: "pending" })).approvals).toHaveLength(0);
+        await turns.idle(t.mainChatId);
+        const { browsers } = t.app.services;
+        expect(browsers.get("b1")?.chatId).toBe(t.mainChatId);
+        expect(browsers.list(w.id)).toHaveLength(0);
+        const other = chats.create("Unrelated");
+        expect(() => browsers.forAgent("b1", other.id)).toThrow();
+        expect(() => browsers.forAgent("b1", w.id)).toThrow();
+        const results: string[] = [];
+        const tool = (action: string, input: Record<string, string>) => ({
+          name: (provider === "anthropic" ? "krewbot_" : "mcp__krewbot__") + "browser_" + action,
+          input,
+        });
+        t.fake.enqueue(
+          { tools: [tool("list", {})] },
+          (req) => {
+            results.push(req.toolResults.at(-1)!.text);
+            return { tools: [tool("snapshot", { browser: "b1" })] };
+          },
+          (req) => {
+            results.push(req.toolResults.at(-1)!.text);
+            return { tools: [tool("close", { browser: "b1" })] };
+          },
+          (req) => {
+            results.push(req.toolResults.at(-1)!.text);
+            return { text: "Done." };
+          },
+        );
+        await t.ask(t.mainChatId, "Check that page and close it.");
+        expect(results[0]).toContain("b1");
+        expect(results[1]).toContain("Public catalogue");
+        expect(results[2]).toContain("Closed b1");
+        expect(browsers.list()).toHaveLength(0);
+        expect(visited).toEqual(["https://example.com/"]);
       } finally {
         await t.stop();
       }
