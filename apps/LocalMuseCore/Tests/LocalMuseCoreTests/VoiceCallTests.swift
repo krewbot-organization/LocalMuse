@@ -52,6 +52,15 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(BargeIn.isUser("stopping", saying: saying))
     }
 
+    func testInterruptionAfterAnEchoedPhrase() {
+        let reply = ["We can take the train to the park."]
+        XCTAssertTrue(BargeIn.isUser("we can change the subject", saying: reply))
+        XCTAssertTrue(BargeIn.isUser("take the train actually cancel", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("we can take the trai", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("we can take the plane", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("park train please wait", saying: reply))
+    }
+
     // MARK: Yes or no
 
     func testShortYesOrNo() {

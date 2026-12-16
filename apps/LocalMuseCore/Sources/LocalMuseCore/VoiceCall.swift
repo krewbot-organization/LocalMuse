@@ -131,12 +131,24 @@ public enum BargeIn {
     /// hears the assistant's own voice and it cut itself off (TestFlight 2026-12-02).
     public static func isUser(_ heard: String, saying: [String]) -> Bool {
         let words = Self.words(heard)
-        let said = Set(saying.flatMap(Self.words))
+        let sentences = saying.map(Self.words)
+        let said = Set(sentences.joined())
         // A short stop command can follow a fragment of our own playback.
         if words.last == "stop", !said.contains("stop") { return true }
         guard words.count >= 2 else { return false }
         let echoed = words.filter(said.contains).count
-        return Double(echoed) / Double(words.count) < 0.5
+        if echoed * 2 < words.count { return true }
+
+        // A microphone can catch the start of playback and then the user's words in
+        // the same partial ("we can" + "change the subject"). Ignore an exact run of
+        // playback words only when the remainder has at least two new words.
+        let novel = words.count - echoed
+        guard novel >= 2 else { return false }
+        let prefix = words.prefix(while: said.contains)
+        guard prefix.count >= 2, novel * 2 > words.count - prefix.count else { return false }
+        return sentences.contains { sentence in
+            sentence.indices.contains { sentence[$0...].starts(with: prefix) }
+        }
     }
 
     private static func words(_ s: String) -> [String] {

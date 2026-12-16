@@ -100,7 +100,7 @@ public final class VoiceCallController {
     /// The approval a spoken yes or no answers now.
     private var voiceApproval: Int?
     private var waitingForReply = false
-    /// The last few sentences given to say: words heard that are mostly these are its own voice (BargeIn).
+    /// Only sentences that reached the player can come back through the microphone.
     private var saying: [String] = []
     private var tasks: [Task<Void, Never>] = []
     #if os(iOS)
@@ -315,18 +315,26 @@ public final class VoiceCallController {
         case .level(let l):
             levels.removeFirst()
             levels.append(l)
+        case .playbackStarted(let sentence):
+            guard phase == .speaking else { return }
+            saying = Array((saying + [sentence]).suffix(3))
         case .partial(let text):
             heard = text
             // Talking over the assistant stops it; its own voice coming back doesn't.
             if phase == .speaking, BargeIn.isUser(text, saying: saying) { bargeIn() }
         case .turn(let text):
             heard = ""
-            // While it speaks, what's heard is its own voice unless the user cut in (which moves to listening).
-            guard phase != .speaking else { return }
+            // A final can arrive without a usable partial. Never take that shortcut
+            // for a spoken approval while its prompt may still be playing.
+            if phase == .speaking {
+                guard voiceApproval == nil, BargeIn.isUser(text, saying: saying) else { return }
+                bargeIn()
+            }
             userSaid(text)
         case .doneSpeaking:
             // A new sentence may already have started while this completion was queued.
             guard phase == .speaking, audio?.speaking == false else { return }
+            saying = []
             audio?.resetListening()
             phase = waitingForReply ? .thinking : .listening
             if waitingForReply { audio?.setWorking(true) }
@@ -336,12 +344,12 @@ public final class VoiceCallController {
     }
 
     private func say(_ sentence: String) {
-        saying = Array((saying + [sentence]).suffix(3))
         audio?.say(sentence)
     }
 
     private func bargeIn() {
         audio?.stopSpeaking()
+        saying = []
         if let session, let chatId { follower?.interrupted(session.messages[chatId] ?? []) }
         phase = .listening
     }

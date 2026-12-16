@@ -30,6 +30,8 @@ public enum CallAudioEvent: Sendable, Equatable {
     case turn(String)
     /// The microphone's level, 0…1, for the waveform.
     case level(Float)
+    /// First audio buffer for a sentence. Queued or failed sentences cannot echo.
+    case playbackStarted(String)
     /// Everything queued has been said.
     case doneSpeaking
     case failed(String)
@@ -272,9 +274,14 @@ public final class CallAudio: @unchecked Sendable {
                 let next = self.queue.removeFirst()
                 do {
                     let buffers = try await self.speaker.audio(for: next)
-                    for buffer in buffers {
+                    var started = false
+                    for buffer in buffers where buffer.frameLength > 0 {
                         // stopSpeaking can run during synthesis or while a buffer plays.
                         guard !Task.isCancelled else { return }
+                        if !started {
+                            self.continuation.yield(.playbackStarted(next))
+                            started = true
+                        }
                         await self.play(buffer)
                     }
                 } catch {

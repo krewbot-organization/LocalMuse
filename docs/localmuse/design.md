@@ -2693,7 +2693,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **Voices:** Michael by default; Settings → Voice offers Michael, Alba, George, Mary and Vera. A
     settings.json still naming a Kokoro voice keeps loading and calls use Michael.
   - **Cutting in.** Two or more words interrupt playback when most differ from the assistant's recent
-    speech. A transcript ending in “stop” also interrupts, even after an echoed fragment, unless the assistant
+    speech. The call compares recognition with the last three sentences that reached playback. Sentences
+    still queued cannot displace the one being spoken. After an exact echoed phrase, the remaining words can
+    interrupt when at least two are new and those form a majority.
+    A transcript ending in “stop” also interrupts, even after an echoed fragment, unless the assistant
     itself recently said “stop”. The call skips the remaining buffers and later sentences of that reply.
     The assistant can finish the work in chat.
   - **Listening between turns.** Parakeet confirms the end of a turn after one more quiet 320 ms chunk.
