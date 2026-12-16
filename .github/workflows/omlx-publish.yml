@@ -1,0 +1,68 @@
+# Publish only the exact archive tested in KrewBot. No model or app channel is advanced here.
+name: omlx-publish
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Qualified build ID from candidate.txt
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the archive tested in KrewBot
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 30
+    env:
+      BUILD: ${{ inputs.build }}
+      SHA256: ${{ inputs.sha256 }}
+      ARCHIVE: omlx-runtime-macos-arm64.tar.gz
+    steps:
+      - name: Fetch the signed artifact from the main branch build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILD" =~ ^0\.8\.5-macos(15|26)-([0-9a-f]{9})-([0-9]+)-([0-9]+)$ ]]
+          target=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]} run=${BASH_REMATCH[3]} attempt=${BASH_REMATCH[4]}
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" > run.json
+          jq -e --arg commit "$commit" '
+            .path == ".github/workflows/omlx-build.yml" and .event == "workflow_dispatch"
+            and .head_branch == "main" and (.head_sha | startswith($commit))
+          ' run.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs" |
+            jq -e --arg name "build ($target)" 'any(.jobs[]; .name == $name and .conclusion == "success")' >/dev/null
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "omlx-macos-$target-$attempt" -D candidate
+          cd candidate
+          test -f "$ARCHIVE" && test ! -L "$ARCHIVE"
+          grep -Fxq "build=$BUILD" candidate.txt
+          grep -Fxq "sha256=$SHA256" candidate.txt
+          grep -Fxq "sizeBytes=$(stat -c %s "$ARCHIVE")" candidate.txt
+          grep -Eq '^treeSha256=[0-9a-f]{64}$' candidate.txt
+          echo "$SHA256  $ARCHIVE" | sha256sum --check
+      - name: Create the immutable object and verify it from R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          key="omlx/$BUILD/$ARCHIVE"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3api put-object --endpoint-url "$endpoint" --bucket krewbot-updates --key "$key" \
+            --body "candidate/$ARCHIVE" --content-type application/gzip --if-none-match '*' >/dev/null
+          got=$(aws s3 cp --endpoint-url "$endpoint" --only-show-errors "s3://krewbot-updates/$key" - | sha256sum | cut -d' ' -f1)
+          test "$got" = "$SHA256"
+          echo "Verified $key ($got)" >> "$GITHUB_STEP_SUMMARY"
