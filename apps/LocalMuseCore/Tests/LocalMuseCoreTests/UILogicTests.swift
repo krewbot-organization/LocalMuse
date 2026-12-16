@@ -53,42 +53,57 @@ final class UILogicTests: XCTestCase {
         let ack = Part.text(TextPart(text: "I'll check both pages."))
         let answer = Part.text(TextPart(text: "Here are the headings."))
         let pages = ["b1", "b2"].map { BrowserInfo(id: $0, chatId: "chat", url: "", title: "", takenOver: false, lastUsedAt: 0, paused: nil) }
-        let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, completed: false)
+        var worker = Worker(id: "search", title: "Look up", chatId: "chat", state: .running, startedAt: 10)
+        var line = TextPart(text: "Checking.")
+        line.startedAt = 12
+        let pending = [start, Part.text(line)]
+        let waiting = MessageView.placeCards(pending, browsers: pages, completed: [], owners: ["b1": worker])
+        XCTAssertEqual(waiting.live[1]?.first?.id, "b1")
+        worker.state = .done
+        worker.endedAt = 20
+        let finished = MessageView.placeCards(pending, browsers: pages, completed: [], owners: ["b1": worker])
+        XCTAssertEqual(finished.live[1]?.first?.id, "b1")
+        XCTAssertEqual(MessageView.placeCards(pending, browsers: [], completed: [worker]).snapshots[1]?.first?.id, "search")
+        line.startedAt = 20
+        let final = MessageView.placeCards([start, .text(line)], browsers: pages, completed: [worker], owners: ["b1": worker])
+        XCTAssertEqual(final.live[0]?.first?.id, "b1")
+        XCTAssertEqual(final.snapshots[0]?.first?.id, "search")
+        let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, completed: [])
         XCTAssertEqual(early.acknowledgeAt, 0)
         XCTAssertEqual(early.live[0]?.map(\.id), ["b1", "b2"])
         for parts in [[start, ack, answer], [ack, start, answer]] {
-            let live = MessageView.placeCards(parts, browsers: pages, completed: false)
+            let live = MessageView.placeCards(parts, browsers: pages, completed: [])
             XCTAssertNil(live.acknowledgeAt)
             XCTAssertEqual(live.live[1]?.map(\.id), ["b1", "b2"])
-            let done = MessageView.placeCards(parts, browsers: pages, completed: true)
-            XCTAssertEqual(done.completedAt, 1)
+            let done = MessageView.placeCards(parts, browsers: pages, completed: [worker])
+            XCTAssertEqual(done.snapshots[1]?.first?.id, worker.id)
             XCTAssertNil(done.acknowledgeAt)
             XCTAssertEqual(done.live[1]?.map(\.id), ["b1", "b2"])
         }
-        XCTAssertEqual(MessageView.placeCards([start], browsers: [], completed: true).acknowledgeAt, 0)
-        XCTAssertNil(MessageView.placeCards([start], browsers: [], completed: false).acknowledgeAt)
-        let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, completed: false)
+        XCTAssertEqual(MessageView.placeCards([start], browsers: [], completed: [worker]).acknowledgeAt, 0)
+        XCTAssertNil(MessageView.placeCards([start], browsers: [], completed: []).acknowledgeAt)
+        let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, completed: [])
         XCTAssertEqual(direct.live[1]?.map(\.id), ["b1"])
         XCTAssertEqual(direct.live.count, 1)
-        let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: false)
+        let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: [])
         XCTAssertEqual(summaryOnly.live[0]?.map(\.id), ["b1"], "The only text after a direct lookup is the answer")
-        let continuing = MessageView.placeCards([start, ack, start], browsers: pages, completed: true, endsGroup: false)
-        XCTAssertEqual(continuing.completedAt, 1)
+        let continuing = MessageView.placeCards([start, ack, start], browsers: pages, completed: [worker], endsGroup: false)
+        XCTAssertEqual(continuing.snapshots[1]?.first?.id, worker.id)
         XCTAssertEqual(continuing.live[1]?.first?.id, "b1")
         for name in ["TaskOutput", "Read", "WebSearch", "Agent"] {
             let hidden = Part.tool(ToolPart(toolCallId: "h", name: name, rawName: name, status: .done,
                                             summary: "", input: nil, output: nil))
             for tool in [open, start] {
                 let parts = [tool, answer, hidden, .text(TextPart(text: "  ")), hidden]
-                let cards = MessageView.placeCards(parts, browsers: pages, completed: true)
+                let cards = MessageView.placeCards(parts, browsers: pages, completed: [worker])
                 XCTAssertEqual(cards.live[0]?.first?.id, "b1", name)
-                if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(cards.completedAt, 0) }
+                if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(cards.snapshots[0]?.first?.id, worker.id) }
             }
         }
         for tool in [open, start] {
-            let onlyAnswer = MessageView.placeCards([tool, answer, .text(TextPart(text: "  "))], browsers: pages, completed: true)
+            let onlyAnswer = MessageView.placeCards([tool, answer, .text(TextPart(text: "  "))], browsers: pages, completed: [worker])
             XCTAssertEqual(onlyAnswer.live[0]?.first?.id, "b1")
-            if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(onlyAnswer.completedAt, 0) }
+            if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(onlyAnswer.snapshots[0]?.first?.id, worker.id) }
         }
     }
 
@@ -712,7 +727,7 @@ final class UILogicTests: XCTestCase {
             let placed = ChatView.placeBrowsers([page], in: original + [next], workers: [worker])
             XCTAssertEqual(placed.after.keys.sorted(), ["a4"])
             XCTAssertTrue(placed.unplaced.isEmpty)
-            let inline = MessageView.placeCards(original[4].parts, browsers: placed.after["a4"] ?? [], completed: false, endsGroup: false)
+            let inline = MessageView.placeCards(original[4].parts, browsers: placed.after["a4"] ?? [], completed: [], endsGroup: false)
             XCTAssertEqual(inline.live[1]?.map(\.id), ["b1"])
             // A later tool explicitly targeting this page moves its one card.
             let reuse = m("a7", .agent, [open("7", "Opened browser b1.")])
@@ -725,12 +740,12 @@ final class UILogicTests: XCTestCase {
         let b = Worker(id: "B", title: "Second", chatId: "c1", state: .running, startedAt: 21)
         let history = original + [next]
         let delegatedPage = ChatView.placeBrowsers([page], in: original, workers: [a])
-        XCTAssertEqual(delegatedPage.active["b1"]?.id, a.id)
+        XCTAssertEqual(delegatedPage.owners["b1"]?.id, a.id)
         var mixed = original
         mixed[4].parts.append(open("direct", "Opened browser b1."))
         let directPage = ChatView.placeBrowsers([page], in: mixed, workers: [a])
         XCTAssertEqual(directPage.after.keys.sorted(), ["a4"])
-        XCTAssertNil(directPage.active["b1"])
+        XCTAssertNil(directPage.owners["b1"])
         var legacy = page
         legacy.openedAt = nil
         XCTAssertEqual(ChatView.placeBrowsers([legacy], in: history, workers: [a]).after.keys.sorted(), ["a4"])

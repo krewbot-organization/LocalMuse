@@ -254,20 +254,20 @@ struct ChatView: View {
     }
 
     static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workers: [Worker] = [])
-        -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo], active: [String: Worker]) {
+        -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo], owners: [String: Worker]) {
         guard !browsers.isEmpty else { return ([:], [], [:]) }
         let history = BrowserHistory(messages, ids: Set(browsers.map(\.id)))
         var after: [String: [BrowserInfo]] = [:], unplaced: [BrowserInfo] = []
-        var active: [String: Worker] = [:]
+        var owners: [String: Worker] = [:]
         for browser in browsers {
             guard let owner = history.owner(browser, workers: workers) else {
                 unplaced.append(browser)
                 continue
             }
             after[owner.reply, default: []].append(browser)
-            if let worker = owner.worker, worker.unended { active[browser.id] = worker }
+            owners[browser.id] = owner.worker
         }
-        return (after, unplaced, active)
+        return (after, unplaced, owners)
     }
 
     /// Between steps show just the site. A full URL can include private query parameters.
@@ -383,7 +383,7 @@ struct ChatView: View {
                                         lively: message.id == lastAgentId,
                                         mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
                                         showsTyping: typing == .inMessage(message.id),
-                                        browsers: placed.after[message.id] ?? [], activeBrowsers: placed.active,
+                                        browsers: placed.after[message.id] ?? [], browserOwners: placed.owners,
                                         completed: completed[message.id] ?? [])
                                 .id(message.id)
                                 .padding(.top, Self.startsGroup(list, i) ? 10 : 0)
@@ -1122,19 +1122,20 @@ struct MessageView: View {
     /// Cards stay with the reply that opened them, even when another question arrives.
     var browsers: [BrowserInfo] = []
 
-    var activeBrowsers: [String: Worker] = [:]
+    var browserOwners: [String: Worker] = [:]
     var completed: [Worker] = []
 
     /// Keep the original part order for approvals, copy and history. Only the cards move.
     struct CardPlacement {
         var live: [Int: [BrowserInfo]] = [:]
-        var completedAt: Int?
+        var snapshots: [Int: [Worker]] = [:]
         var acknowledgeAt: Int?
     }
 
-    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: Bool, endsGroup: Bool = true) -> CardPlacement {
+    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: [Worker],
+                           owners: [String: Worker] = [:], endsGroup: Bool = true) -> CardPlacement {
         var result = CardPlacement()
-        guard !browsers.isEmpty || completed else { return result }
+        guard !browsers.isEmpty || !completed.isEmpty else { return result }
         let firstText = parts.firstIndex { part in
             if case .text = part { return AgentBlock.isVisible(part) }
             return false
@@ -1142,7 +1143,13 @@ struct MessageView: View {
         // A single trailing line can be the answer. Keep it below both live and completed pages.
         // If a separate reply follows, the launch message's text is still its acknowledgment.
         let trailingAnswer = firstText == parts.lastIndex(where: AgentBlock.isVisible)
-        func slot(_ start: Int, direct: Bool = false) -> Int {
+        func slot(_ start: Int, worker: Worker?, direct: Bool = false) -> Int {
+            // A launch reply may already be complete while its worker is browsing.
+            // Preserve that order through finish, close and reconnect, before the next reply.
+            if !direct, let worker, let firstText, case .text(let text) = parts[firstText],
+               worker.unended || (text.startedAt ?? .max) < (worker.endedAt ?? .min) {
+                return max(start, firstText)
+            }
             if trailingAnswer && (endsGroup || direct) { return start }
             return max(start, firstText ?? start)
         }
@@ -1153,14 +1160,16 @@ struct MessageView: View {
             if launch == nil && ChatView.startsWorker(t) { launch = i }
             if let id = ChatView.usedBrowser(t), firstUse[id] == nil { firstUse[id] = i }
         }
-        if completed, let launch { result.completedAt = slot(launch) }
+        if let launch {
+            for worker in completed { result.snapshots[slot(launch, worker: worker), default: []].append(worker) }
+        }
         for browser in browsers {
             guard let start = firstUse[browser.id] ?? launch else { continue }
-            result.live[slot(start, direct: firstUse[browser.id] != nil), default: []].append(browser)
+            result.live[slot(start, worker: owners[browser.id], direct: firstUse[browser.id] != nil), default: []].append(browser)
         }
         // A preview can arrive before the first token. Show it immediately with one temporary line.
         if firstText == nil {
-            result.acknowledgeAt = (Array(result.live.keys) + [result.completedAt].compactMap { $0 }).min()
+            result.acknowledgeAt = (Array(result.live.keys) + result.snapshots.keys).min()
         }
         return result
     }
@@ -1184,7 +1193,7 @@ struct MessageView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     let cards = Self.placeCards(message.parts, browsers: browsers,
-                                                completed: !completed.isEmpty, endsGroup: endsGroup)
+                                                completed: completed, owners: browserOwners, endsGroup: endsGroup)
                     let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in
                         switch block.kind {
@@ -1201,7 +1210,7 @@ struct MessageView: View {
                                 .padding(.horizontal, 16).padding(.vertical, 12)
                                 .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
-                        ForEach(cards.completedAt == block.id ? completed : []) { worker in
+                        ForEach(cards.snapshots[block.id] ?? []) { worker in
                             if let page = session.finishedBrowsers[worker.id] ?? session.finishedBrowsers[message.chatId] {
                                 FinishedBrowserCard(finished: page, task: worker.title)
                                     .frame(maxWidth: 420, alignment: .leading)
@@ -1210,7 +1219,7 @@ struct MessageView: View {
                             }
                         }
                         ForEach(cards.live[block.id] ?? []) { browser in
-                            let worker = activeBrowsers[browser.id]
+                            let worker = browserOwners[browser.id].flatMap { $0.unended ? $0 : nil }
                             BrowserSessionCard(session: session, browser: browser,
                                                activity: worker.map { ChatView.browserStep($0, url: browser.url) } ?? (message.status == .streaming
                                                    ? ChatView.browserActivity(message.parts, browserId: browser.id) : nil),

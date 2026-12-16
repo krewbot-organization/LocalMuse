@@ -62,3 +62,37 @@ def check_projection(**options):
 assert check_projection()
 assert not check_projection(guess=True)
 assert not check_projection(count_hidden=True)
+
+
+# One worker, one page, one optional acknowledgment, one answer. Events are
+# atomic, with strictly ordered server times. A snapshot can replace the live
+# page after finish. Recompute every prefix from persisted facts (reconnect).
+def check_waiting(rule):
+    for ack, stopped in product((False, True), repeat=2):
+        events = ["page", "finish", "close", "refresh"]
+        if ack:
+            events.append("ack")
+        if not stopped:
+            events.append("answer")
+        for order in permutations(events):
+            if not order.index("page") < order.index("finish") < order.index("close"):
+                continue
+            if ack and order.index("ack") > order.index("finish"):
+                continue
+            if not stopped and order.index("answer") < order.index("finish"):
+                continue
+            for i in range(order.index("page"), len(order)):
+                seen = order[:i + 1]
+                texts = [e for e in seen if e in ("ack", "answer")]
+                if len(texts) != 1:
+                    continue  # zero and two texts use the existing placement rules
+                end = seen.index("finish") if "finish" in seen else None
+                if rule(seen.index(texts[0]), end) != (texts == ["ack"]):
+                    return False
+    return True
+
+
+assert check_waiting(lambda first, end: end is None or first < end)
+assert not check_waiting(lambda first, end: False)  # 1.7.0: lone text is always final
+assert not check_waiting(lambda first, end: end is None)  # jumps at finish
+assert not check_waiting(lambda first, end: True)  # hides a lone answer above the page
