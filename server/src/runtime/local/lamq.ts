@@ -37,7 +37,7 @@ export const LAMQ_RUNTIME: LamqRuntime = {
 const UPDATES = "https://krewbot-updates.threenineosevenllc.workers.dev";
 /** Unpacked, the runtime takes about this many times its download. */
 const UNPACKED_RATIO = 4;
-const MARK = ".krewbot-sha256";
+export const MARK = ".krewbot-sha256";
 
 /** The pinned runtime, or undefined while none is. */
 export const pinnedRuntime = (): LamqRuntime | undefined => (LAMQ_RUNTIME.build ? LAMQ_RUNTIME : undefined);
@@ -146,7 +146,7 @@ export async function treeDigest(dir: string, signal?: AbortSignal) {
 
 // Cache only data shard hashes. Metadata detects ordinary edits, not adversarial
 // replacement of both the data and its receipt. Never use this for executable code.
-async function verifyInstallation(dir: string, expected: string, signal?: AbortSignal) {
+export async function verifyInstallation(dir: string, expected: string, signal?: AbortSignal) {
   const names = treeFiles(dir);
   const marker = join(dir, MARK);
   const weights = names.filter((name) => name.endsWith(".safetensors"));
@@ -188,10 +188,7 @@ async function untar(tars: string[], dest: string, flags: string[], mark: string
   rmSync(part, { recursive: true, force: true });
   mkdirSync(part, { recursive: true, mode: 0o700 });
   try {
-    for (const tar of tars) {
-      const p = Bun.spawn(lowPriority([systemBin("tar"), ...flags, "-f", tar, "-C", part]), { stdout: "ignore", stderr: "pipe" });
-      if ((await p.exited) !== 0) throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
-    }
+    for (const tar of tars) await extractArchive(tar, part, flags);
     if (plain) plainOnly(part);
     if (mark !== undefined) writeFileSync(join(part, MARK), mark);
     rmSync(dest, { recursive: true, force: true });
@@ -207,5 +204,32 @@ function plainOnly(dir: string) {
   for (const name of readdirSync(dir, { recursive: true }) as string[]) {
     const s = lstatSync(join(dir, name));
     if (!s.isDirectory() && !(s.isFile() && s.nlink === 1)) throw new Error(`the model's tar holds ${name}, not a plain file`);
+  }
+}
+
+async function extractArchive(tar: string, dir: string, flags: string[]) {
+  const p = Bun.spawn(lowPriority([systemBin("tar"), ...flags, "-f", tar, "-C", dir]), { stdout: "ignore", stderr: "pipe" });
+  const errors = new Response(p.stderr).text();
+  const [code, message] = await Promise.all([p.exited, errors]);
+  if (code !== 0) throw new Error(`tar: ${message.slice(0, 300)}`);
+}
+
+// Keep a failed or interrupted tar isolated from the checkpointed files.
+// Both folders are on the same volume, so merging files takes no copy.
+export async function extractShard(tar: string, part: string) {
+  const temp = join(dirname(part), "extract");
+  rmSync(temp, { recursive: true, force: true });
+  mkdirSync(temp, { mode: 0o700 });
+  try {
+    await extractArchive(tar, temp, ["-x"]);
+    const names = treeFiles(temp);
+    treeFiles(part);
+    for (const name of names) {
+      const file = join(part, name);
+      mkdirSync(dirname(file), { recursive: true });
+      renameSync(join(temp, name), file);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 }
