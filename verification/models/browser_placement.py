@@ -98,15 +98,22 @@ assert not check_waiting(lambda first, end: end is None)  # jumps at finish
 assert not check_waiting(lambda first, end: True)  # hides a lone answer above the page
 
 
-# One direct lookup, one line and up to two later folded actions. Only
-# another action on the same page confirms browsing continued after the line.
+# One direct page and one line. Model each prefix from the first visible
+# token through completion, with up to two folded actions. The line is
+# provisional while streaming. On completion only same-page activity after
+# the line can distinguish progress from an answer.
 def check_direct(rule):
     for steps in product(("other", "b1", "b2"), repeat=2):
-        if rule(steps) != ("b1" in steps):
-            return False
+        for length in range(3):
+            actions = steps[:length]
+            for streaming in (True, False):
+                last_use = max(i for i, part in enumerate(("b1", "text") + actions) if part == "b1")
+                if rule(streaming, last_use) != (streaming or "b1" in actions):
+                    return False
     return True
 
 
-assert check_direct(lambda steps: any(step == "b1" for step in steps))
-assert not check_direct(lambda steps: False)
-assert not check_direct(lambda steps: any(step != "other" for step in steps))
+assert check_direct(lambda streaming, last: streaming or last > 1)
+assert not check_direct(lambda streaming, last: last > 1)
+assert not check_direct(lambda streaming, last: streaming)
+assert not check_direct(lambda streaming, last: True)

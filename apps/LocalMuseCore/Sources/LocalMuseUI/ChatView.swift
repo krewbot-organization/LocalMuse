@@ -1133,7 +1133,7 @@ struct MessageView: View {
     }
 
     static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: [Worker],
-                           owners: [String: Worker] = [:], endsGroup: Bool = true) -> CardPlacement {
+                           owners: [String: Worker] = [:], endsGroup: Bool = true, streaming: Bool = false) -> CardPlacement {
         var result = CardPlacement()
         guard !browsers.isEmpty || !completed.isEmpty else { return result }
         let firstText = parts.firstIndex { part in
@@ -1150,6 +1150,7 @@ struct MessageView: View {
                 if worker.unended { return max(start, firstText) }
                 if let began = text.startedAt, let end = worker.endedAt, began < end { return max(start, firstText) }
             }
+            if direct && streaming { return max(start, firstText ?? start) }
             if trailingAnswer && (endsGroup || direct) { return start }
             return max(start, firstText ?? start)
         }
@@ -1199,7 +1200,8 @@ struct MessageView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     let cards = Self.placeCards(message.parts, browsers: browsers,
-                                                completed: completed, owners: browserOwners, endsGroup: endsGroup)
+                                                completed: completed, owners: browserOwners, endsGroup: endsGroup,
+                                                streaming: message.status == .streaming)
                     let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in
                         switch block.kind {

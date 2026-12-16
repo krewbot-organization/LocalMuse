@@ -89,6 +89,8 @@ final class UILogicTests: XCTestCase {
             .tool(ToolPart(toolCallId: "c", name: "Click", rawName: "browser_click", status: .running,
                            summary: "", input: #"{"browser":"\#(id)"}"#, output: nil))
         }
+        let provisional = MessageView.placeCards([open, ack], browsers: pages, completed: [], streaming: true)
+        XCTAssertEqual(provisional.live[1]?.first?.id, "b1")
         let browsing = MessageView.placeCards([open, ack, click("b1")], browsers: pages, completed: [])
         XCTAssertEqual(browsing.live[1]?.first?.id, "b1")
         let unrelated = MessageView.placeCards([open, answer, click("b2")], browsers: pages, completed: [])
