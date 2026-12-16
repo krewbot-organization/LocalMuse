@@ -24,3 +24,18 @@ def check(unscoped=False):
 
 assert check(True)
 assert check() is None
+
+
+# At worker completion an offered page alone can pass to the parent.
+# Actual requests and active manual use keep the worker waiting.
+def check_pause(block_all=False):
+    for offered, manual, request in product((False, True), repeat=3):
+        paused = manual or request or (block_all and offered)
+        inherited = offered and not paused
+        if inherited != (offered and not (manual or request)):
+            return offered, manual, request
+    return None
+
+
+assert check_pause(True)
+assert check_pause() is None

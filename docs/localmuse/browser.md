@@ -86,7 +86,10 @@ A finished interactive worker cannot answer a new request. After normal turn cle
 originating chat. Reopening could lose a form or checkout. The same requester can
 use browser_list, take a fresh snapshot and continue or close the tab. The worker's
 report alone does not close it. Idle expiry still applies. An unanswered worker
-question keeps the worker in control. A canceled purchase stays canceled.
+question keeps the worker in control. An ordinary browser card offers a view and
+allows the worker to finish so the parent can handle replies without forwarding
+private messages. Takeover, bot checks, sign-up requests and pending approvals
+still pause the worker. A canceled purchase stays canceled.
 
 See the [ownership model](../../verification/models/browser_owner.py),
 [engine tests](../../server/test/e2e/worker-question.test.ts) and
