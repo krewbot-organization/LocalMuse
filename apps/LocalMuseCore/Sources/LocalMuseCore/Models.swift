@@ -93,6 +93,8 @@ public enum ToolStatus: String, Codable, Sendable, OpenEnum {
 
 public struct TextPart: Codable, Hashable, Sendable {
     public var text: String
+    /// First delta on the server, in Unix milliseconds. Absent in older history.
+    public var startedAt: Int64? = nil
     /// "friend": a note carrying a friend's assistant's words (friends.md).
     public var from: String?
     /// A finished ask in pieces, shown as a message from the friend's assistant (2026-11-27); `text` is the whole note.

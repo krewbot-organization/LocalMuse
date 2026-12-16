@@ -43,6 +43,8 @@ describe("OpenCode workers", () => {
 
     const reply = await t.ask(chat.id, "find me flights to Lisbon");
     expect(textOf(reply)).toContain("started a worker");
+    const started = reply.parts.find((p) => p.type === "text")?.startedAt;
+    expect(started).toBeGreaterThanOrEqual(reply.createdAt);
     expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({ name: "Start a worker", summary: "Compare flights" });
     await until("the worker", async () => !!(await workerOf(chat.id)));
     const worker = await workerOf(chat.id);

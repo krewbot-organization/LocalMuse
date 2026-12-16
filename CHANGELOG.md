@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.0...v1.7.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* keep browser previews between the acknowledgment and final answer ([#208](https://github.com/krewbot-organization/LocalMuse/issues/208)) ([67fbf37](https://github.com/krewbot-organization/LocalMuse/commit/67fbf37d825f252adb89d2363bacaf38d6811c37))
+
 ## [1.7.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.30...v1.7.0) (2026-12-15)
 
 

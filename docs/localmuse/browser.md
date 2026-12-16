@@ -37,6 +37,20 @@ that launched it, including after the worker finishes. An explicit later use of
 the same browser moves its card to that reply. Launching another worker, handing
 back a page or refreshing its picture leaves the card in place.
 
+Show the acknowledgment, then the preview, then the answer. A worker can
+finish before the answer arrives. Keep its preview below text that began
+while that worker was running, even after closing the page or reloading.
+A lone text beginning at or after completion stays below the preview.
+Use server milliseconds on the text and its owning worker in
+[MessageView.placeCards](../../apps/LocalMuseCore/Sources/LocalMuseUI/ChatView.swift).
+The last visible line alone cannot distinguish these cases. For older history
+without timing, prefer the answer-last layout once work ends. A direct lookup
+does not inherit timing from another worker. Treat its only line as provisional
+while streaming. If it ends without another step or text, move the page
+above this sole answer. When the same page is used
+again after the line, put the preview below that line even if the later
+action is folded. Ignore unrelated steps.
+
 The client matches the owning worker's start time to its launch reply. For pages
 shared with the parent chat, the server supplies a stable opening time. Older
 servers have only the last use time, so only a single running worker can

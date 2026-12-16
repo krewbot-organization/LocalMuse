@@ -5,7 +5,7 @@
   "createdAt": 1762534800000,
   "status": "complete",
   "parts": [
-    { "type": "text", "text": "I checked your calendar." },
+    { "type": "text", "text": "I checked your calendar.", "startedAt": 1762534800100 },
     {
       "type": "attachment",
       "attachmentId": "0mh8x2k1c0abcdefghijkl",

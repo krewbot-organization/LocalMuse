@@ -20,6 +20,8 @@ final class FixtureTests: XCTestCase {
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
         XCTAssertEqual(message.parts.count, 30)
+        guard case .text(let first) = message.parts.first else { return XCTFail() }
+        XCTAssertEqual(first.startedAt, 1762534800100)
         guard case .card(let disk) = message.parts[29] else { return XCTFail("expected a Mac permission card") }
         XCTAssertEqual(disk.access?.kind, "full-disk-access")
         guard case .tool(let sent) = message.parts[28] else { return XCTFail("expected a tool part") }
