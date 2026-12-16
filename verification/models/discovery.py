@@ -35,3 +35,40 @@ if __name__ == "__main__":
         raise AssertionError("broken model passed")
     check()
     print("Discovery model passed")
+
+
+def interleavings(broken):
+    # A probe owns the selected revision. An invitation needs an earlier result and no
+    # outstanding work on either device. Include stale, repeated and reversed events.
+    for events in product(("start", "rotate", "reply", "work", "result", "invite", "refuse"), repeat=5):
+        epoch, probe, busy, results, refused = 0, None, 0, 0, False
+        for event in events:
+            if event == "start":
+                probe = epoch
+            elif event == "rotate":
+                epoch += 1
+            elif event == "reply" and probe is not None:
+                if broken == "credential" or probe == epoch:
+                    assert probe == epoch, events
+                probe = None
+            elif event == "work":
+                busy += 1
+            elif event == "result" and busy:
+                busy -= 1
+                results += 1
+            elif event == "refuse":
+                refused = True
+            elif event == "invite" and not refused:
+                if (results or broken == "early") and (not busy or broken == "busy"):
+                    assert results and not busy, events
+
+
+if __name__ == "__main__":
+    for bug in ("credential", "early", "busy"):
+        try:
+            interleavings(bug)
+        except AssertionError as exc:
+            print("Rejected", bug, exc)
+        else:
+            raise AssertionError(bug)
+    interleavings(None)

@@ -130,7 +130,16 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
       handler: (ctx, { what, connections, provider, reason }) => {
         if (what === "name") {
           const key = "krewbot-name-invite";
+          const history = chats.listMessages(ctx.chatId, { limit: 50 }).messages;
+          const current = history.findLastIndex((m) => m.author === "user");
+          const previous = history[current - 1];
           if (
+            previous?.author !== "agent" ||
+            previous.status !== "complete" ||
+            previous.clientMsgId?.startsWith("krewbot-") ||
+            !history.slice(0, current).some((m) => m.author === "user") ||
+            chats.cardsIn(ctx.chatId, ["connector_request", "setup", "mac_access"]).some(({ card }) => !card.done) ||
+            !previous.parts.some((p) => p.type === "text" && p.text.trim()) ||
             ctx.chatId !== chats.mainChatId() ||
             chats.askerOf(ctx.chatId) ||
             s.settings.file.value.assistantName ||

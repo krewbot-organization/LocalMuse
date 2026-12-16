@@ -2450,7 +2450,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     discovery: {
       available: () => services.directory.list(),
       added: (url) => connectors.list().some((c) => c.url === url),
-      idle: () => settings.setupDone && !services.turns.isBusy(chats.mainChatId()),
+      idle: () => settings.setupDone && services.turns.busyCount() === 0,
       alert: (messageId, app) =>
         events.publish({
           type: "alert",

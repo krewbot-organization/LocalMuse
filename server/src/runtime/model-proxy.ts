@@ -47,6 +47,7 @@ export class ModelProxy implements ModelAccess {
     const presented = CREDENTIAL_HEADERS.map((h) => (req.headers.get(h) ?? "").replace(/^Bearer\s+/i, "")).filter(Boolean);
     if (!presented.includes(this.dummyToken)) return new Response("forbidden", { status: 403 });
 
+    const revision = this.settings.modelRevision;
     const provider = this.settings.model.provider;
     const stable = req.method === "POST" ? await this.memoryFor?.(req) : undefined;
     if (stable) req = await stableRequest(req, stable.memory, isLocal(provider), stable.summary);
@@ -55,12 +56,13 @@ export class ModelProxy implements ModelAccess {
     if (provider === "mac-local") {
       if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
       const res = await this.local(req, path);
-      if (req.method === "POST" && res.ok) this.settings.setModelStatus("ok");
+      if (revision === this.settings.modelRevision && req.method === "POST" && res.ok) this.settings.setModelStatus("ok");
       return res;
     }
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
     const token = server ? await this.settings.modelServerKey() : await this.settings.modelToken();
+    if (revision !== this.settings.modelRevision) return jsonError(409, "api_error", "Model changed. Try again.");
     if (!provider || (!token && !server))
       return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");
     const spec = PROVIDERS[provider];
@@ -107,7 +109,7 @@ export class ModelProxy implements ModelAccess {
     }
 
     // Model calls are POSTs on every provider; their auth result is the token's status.
-    if (req.method === "POST" && !path.includes("count_tokens")) {
+    if (revision === this.settings.modelRevision && req.method === "POST" && !path.includes("count_tokens")) {
       if (res.status === 401 || res.status === 403) this.settings.setModelStatus("needs_replacing");
       else if (res.ok) this.settings.setModelStatus("ok");
     }

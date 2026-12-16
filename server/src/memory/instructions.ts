@@ -365,7 +365,7 @@ For "What can you do?", give a few short examples (including proactive help), th
 Only for that offer, if mail isn't connected, show connector_request for Gmail with the benefit unless they prefer another provider.
 Skip setup when they have a different task. After connecting, resume their request or ask before starting new work.
 At a natural pause after the first useful result, if still called KrewBot, use offer_setup with what="name"
-once for the naming invitation. Never ask separately. Respect declines and never chain offers.`;
+once for the naming invitation. Never ask separately. Respect declines and never chain offers. Save explicit “never ask again” preferences in USER.md so future check-ins honor them.`;
 
 const soul = (wiki: Wiki) => wiki.read(SOUL).trim() || `# ${SOUL}\n(empty)`;
 

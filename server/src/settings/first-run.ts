@@ -9,11 +9,12 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
   return serial("setup.finish", async () => {
     const { settings, chats } = d;
     if (settings.setupDone) return;
-    const { provider, status, model } = settings.model;
+    const { provider, status } = settings.model;
     if (!provider || status === "not_configured") throw RpcError.conflict("Connect a model first.");
     const main = chats.mainChatId();
     // This Mac can still be downloading its model. Its existing readiness UI owns that wait.
     if (provider !== "mac-local") {
+      const revision = settings.modelRevision;
       const result = await d.turns.runHidden({
         chatId: main,
         passId: "setup",
@@ -23,12 +24,12 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
         onlyTools: [],
         refuse: () => "No tools during setup.",
       });
+      if (revision !== settings.modelRevision) throw RpcError.conflict("The selected model changed. Try again.");
       if (!result.ok || !result.text)
         throw RpcError.conflict(
           `The model didn't answer: ${result.error ?? "no reply"}.${PROVIDERS[provider]?.keyless ? " Try again in a minute." : " Check the key and try again."}`,
         );
-      if (settings.model.provider !== provider || settings.model.model !== model)
-        throw RpcError.conflict("The selected model changed. Try again.");
+
       settings.setModelStatus("ok");
     }
     const name = settings.file.value.user?.name?.trim();

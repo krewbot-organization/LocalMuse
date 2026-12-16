@@ -36,6 +36,16 @@ type Listener = () => void;
  * in the SecretStore, and the server's own state (its id, the first run, the model's status) in SQLite.
  */
 export class Settings {
+  private revision = 0;
+  get modelRevision() {
+    return this.revision;
+  }
+
+  private invalidateModel() {
+    this.revision++;
+    kvSet(this.db, "model.status", "unknown");
+  }
+
   private listeners = new Set<Listener>();
 
   constructor(
@@ -51,7 +61,8 @@ export class Settings {
     if (kvGet(db, "setup.done") === undefined && file.usable) kvSet(db, "setup.done", file.value.model?.provider ? "1" : "0");
     file.onChange((next, prev) => {
       // A different model or provider hasn't been tried yet.
-      if (JSON.stringify(next.model ?? {}) !== JSON.stringify(prev.model ?? {})) kvSet(this.db, "model.status", "unknown");
+      if (JSON.stringify(next.model ?? {}) !== JSON.stringify(prev.model ?? {}) || next.localModel?.url !== prev.localModel?.url)
+        this.invalidateModel();
       this.changed();
     });
   }
@@ -140,7 +151,7 @@ export class Settings {
   /** A keyless provider (OpenCode's free models) takes no token; any stored one is kept for switching back. */
   async setModel(provider: ProviderId, token: string | undefined, opts: { model?: string; fastModel?: string; voiceModel?: string } = {}) {
     if (token?.trim()) await this.secrets.set(MODEL_TOKEN, token.trim());
-    kvSet(this.db, "model.status", "unknown");
+    this.invalidateModel();
     const model = {
       provider,
       model: opts.model?.trim() ?? "",
@@ -221,6 +232,7 @@ export class Settings {
     if (!url || key !== undefined || url !== this.file.value.localModel?.url) {
       if (url && key?.trim()) await this.secrets.set(MODEL_SERVER_KEY, key.trim());
       else await this.secrets.delete(MODEL_SERVER_KEY);
+      this.invalidateModel();
       kvSet(this.db, "localModel.key", url && key?.trim() ? "1" : "");
     }
     this.file.update((d) => {
