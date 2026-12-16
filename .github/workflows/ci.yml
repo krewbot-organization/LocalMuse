@@ -38,6 +38,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      - name: Test TestFlight release decisions without credentials
+        run: node --test .github/scripts/testflight.test.mjs
       - name: Check transition contracts and generated server cases
         run: |
           python3 -m venv "$RUNNER_TEMP/proof"
