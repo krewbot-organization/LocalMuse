@@ -506,6 +506,15 @@ export class ChatStore {
     this.db.query("UPDATE messages SET status = 'taken' WHERE id = ? AND hidden = 1").run(id);
   }
 
+  /** Reject an unsent row without making a private note searchable or broadcasting it. */
+  rejectQueued(message: Message): void {
+    const error = "Not sent because the sender could not be verified.";
+    const row = this.db.query("UPDATE messages SET status = 'error', error = ? WHERE id = ? RETURNING hidden").get(error, message.id) as {
+      hidden: number;
+    } | null;
+    if (row && !row.hidden) this.events.publish({ type: "message.upserted", message: { ...message, status: "error", error } });
+  }
+
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
   updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
     this.db
@@ -622,6 +631,7 @@ export class ChatStore {
         continue;
       }
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
+      if (m.status === "error") continue;
       if (m.author === "user" || (row.hidden && row.status !== "taken"))
         left.unshift({
           message: m,

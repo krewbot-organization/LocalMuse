@@ -585,6 +585,7 @@ export class TurnRunner {
             : sender === "" || guests.includes(sender)
               ? sender
               : null;
+        if (asker === null) this.chats.rejectQueued(message);
         return { message, asker, askedAgain, ideaBrief };
       });
       if (!left.length) continue;
@@ -995,7 +996,10 @@ export class TurnRunner {
       if (gone && !split) {
         q.unshift(...batch.filter((i) => personOf(i) === undefined));
         batch = batch.filter((i) => personOf(i) !== undefined);
-        for (const i of batch) if (i.kind === "system") i.onReply?.();
+        for (const i of batch) {
+          if (i.kind !== "wake") this.chats.rejectQueued(i.message);
+          if (i.kind === "system") i.onReply?.();
+        }
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
       const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");

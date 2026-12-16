@@ -32,10 +32,10 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   return parts.join("\n\n");
 }
 
-// Rejected pastes stay visible in history, but were never submitted to an engine.
+// Rejected inputs stay visible in history, but were never submitted to an engine.
 function sent(message: Message) {
-  if (message.author === "user") return message.status !== "error";
-  return message.author !== "agent" || !message.error || message.parts.length > 0;
+  if (message.author !== "agent") return message.status !== "error";
+  return !message.error || message.parts.length > 0;
 }
 
 function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {

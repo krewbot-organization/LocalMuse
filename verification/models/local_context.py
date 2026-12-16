@@ -31,3 +31,21 @@ assert check()
 assert not check(fence=False)
 assert not check(check_owner=False)
 assert not check(once=False)
+
+
+# A queued request may be denied at drain time or after restart. Neither
+# a session catch-up nor another restart may submit a denied request.
+def denied_stays_out(mark=True):
+    for order in permutations(("deny", "restart", "catchup")):
+        denied = False
+        failed = False
+        for event in order:
+            if event == "deny":
+                denied, failed = True, mark
+            elif denied and not failed:
+                return False
+    return True
+
+
+assert denied_stays_out()
+assert not denied_stays_out(False)
