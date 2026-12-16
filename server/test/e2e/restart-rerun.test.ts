@@ -357,7 +357,12 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     expect(wakes).toEqual([false]);
     const { chats } = t.app.services;
     chats.addHiddenMessage(chatId, "system", [{ type: "text", text: "hiddenmarker123" }], "guest-account");
+    for (let n = 0; n < 51; n++)
+      chats.addMessage(chatId, "user", [{ type: "text", text: "removedmarker" + n }], "complete", undefined, "guest-account");
     await turns.resumeQueued();
+    await turns.resumeQueued();
+    expect(chats.unansweredMessages(chatId)).toHaveLength(0);
+    expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("removedmarker");
     expect(chats.search("hiddenmarker123")).toEqual([]);
     expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("hiddenmarker123");
   } finally {

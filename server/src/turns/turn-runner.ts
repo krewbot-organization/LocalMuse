@@ -588,6 +588,7 @@ export class TurnRunner {
         if (asker === null) this.chats.rejectQueued(message);
         return { message, asker, askedAgain, ideaBrief };
       });
+      if (left.length > 50) left.splice(0, left.length - 50); // Bound replay only after every sender has been checked.
       if (!left.length) continue;
       type Left = (typeof left)[number];
       const recent = (l: Left) => l.message.createdAt >= since;

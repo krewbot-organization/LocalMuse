@@ -617,7 +617,8 @@ export class ChatStore {
    * Interactive workers close on restart. Only ordinary chats recover queued messages.
    */
   unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> {
-    const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
+    // Stop reading at the first reply or divider, even in a long chat. Sender checks cover the whole pending tail.
+    const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC").iterate(chatId) as Iterable<
       MessageRow & { hidden: number; sender: string | null; idea_brief: string | null }
     >;
     // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
@@ -633,14 +634,14 @@ export class ChatStore {
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
       if (m.status === "error") continue;
       if (m.author === "user" || (row.hidden && row.status !== "taken"))
-        left.unshift({
+        left.push({
           message: m,
           ...(row.idea_brief ? { ideaBrief: row.idea_brief } : {}),
           ...(row.sender !== null ? { sender: row.sender } : {}),
           ...(askedAgain && m.author === "user" ? { askedAgain: true as const } : {}),
         });
     }
-    return left;
+    return left.reverse();
   }
 
   /** The chats (not workers'), the one with the latest message first. */
