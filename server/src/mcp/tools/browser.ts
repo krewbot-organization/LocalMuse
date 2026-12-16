@@ -261,13 +261,13 @@ export function browserTools(
     // Before the first browser: import the user's Chrome profile, or start fresh (asked once).
     if (profiles?.pending()) return profiles.ask(chatId);
     if (chats.parentOf(chatId)) {
-      // One browser at a time each, and one of the five always kept for the chats' own agents.
+      // Retained pages still count toward the total. Only active workers count toward the worker limit.
       const mine = browsers.list(chatId)[0];
       if (mine)
         return `You have browser ${mine.id} open already, and a worker uses one at a time: use it, or close it (browser_close) first.`;
       const free = () =>
         workerMayOpen(
-          browsers.list().map((b) => !!chats.parentOf(b.chatId)),
+          browsers.list().map((b) => chats.usingWorkerSlot(b.chatId)),
           browsers.max,
         );
       // shortcut: two workers opening at the same moment can both pass; openPage still holds the five.
@@ -276,8 +276,10 @@ export function browserTools(
         const end = Date.now() + CHECKOUT_WAIT_MS;
         while (!free() && Date.now() < end) await Bun.sleep(500);
         // Still none: its row keeps saying so across its next wait, not "Running" between two.
-        if (!free())
-          return "All browsers are in use. Waiting for one: open it again (the same call) to keep waiting, nothing else meanwhile.";
+        if (!free()) {
+          const why = browsers.list().length >= browsers.max ? "All browsers are in use." : "The worker browser limit is reached.";
+          return why + " Wait by repeating this open call. Do not ask the user to close tabs or assume another chat is responsible.";
+        }
       }
       chats.waitForBrowser(chatId, false);
     }

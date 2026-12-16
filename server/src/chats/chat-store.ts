@@ -231,6 +231,12 @@ export class ChatStore {
     );
   }
 
+  /** A finished worker can still own a tab for the user, or be busy again after a handback. */
+  usingWorkerSlot(chatId: string): boolean {
+    const row = this.row(chatId);
+    return !!row.parent_chat_id && (row.ended_at === null || this.busy.has(chatId));
+  }
+
   parentOf(chatId: string): string | undefined {
     return this.row(chatId).parent_chat_id ?? undefined;
   }

@@ -923,6 +923,74 @@ describe("browsers for workers", () => {
     await t.app.services.turns.idle(t.mainChatId);
   }, 60_000);
 
+  test("a finished worker's retained checkout leaves the other hosted slot available", async () => {
+    const { browsers, chats } = t.app.services;
+    const opts = browsers["o"];
+    const hosted = opts.hosted;
+    opts.hosted = () => true;
+    try {
+      const first = chats.createWorker(t.mainChatId, "First checkout");
+      const { id } = await browsers.openPage(first.id, at("/shop"));
+      browsers.keepOpen(id, first.id, "Review checkout");
+      expect(chats.usingWorkerSlot(first.id)).toBe(true);
+      const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: id, url: at("/shop") } });
+      const old = t.app.services.approvals.queue(first.id, "browser_click", key, "Click “Place order”", { kind: "purchase" });
+      chats.endWorker(first.id);
+      await t.host.call("approvals.decide", { id: old.id, decision: "reject" });
+      await browsers.closeFinished(first.id);
+      expect(chats.usingWorkerSlot(first.id)).toBe(false);
+      chats.setBusy(first.id, true);
+      expect(chats.usingWorkerSlot(first.id)).toBe(true);
+      chats.setBusy(first.id, false);
+      const results: string[] = [];
+      const before = site.orders.length;
+      t.fake.enqueue(
+        {
+          tools: [
+            {
+              name: "Agent",
+              input: { description: "New checkout", prompt: "Read cart", subagent_type: "worker", run_in_background: true },
+            },
+          ],
+        },
+        { text: "Started." },
+      );
+      t.fake.enqueueWorker(
+        { tools: [tool("browser_close", { browser: id })] },
+        (req) => {
+          results.push(lastResult(req));
+          return { tools: [tool("browser_open", { url: at("/shop") })] };
+        },
+        (req) => {
+          results.push(lastResult(req));
+          return {
+            tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Place order") })],
+          };
+        },
+        (req) => {
+          results.push(lastResult(req));
+          return { text: "Stopped." };
+        },
+      );
+      await t.ask(t.mainChatId, "check the cart");
+      await until("the next worker to open a separate tab", () => results.length === 2, 20_000);
+      expect(results[0]).toContain("no browser");
+      expect(results[1]).toContain("Opened browser");
+      expect(browsers.list(first.id).map((b) => b.id)).toEqual([id]);
+      const pending = () => t.app.services.approvals.list().find((a) => a.kind === "purchase" && a.status === "pending" && a.id > old.id);
+      await until("a separate purchase approval", () => !!pending(), 15_000);
+      const next = pending()!;
+      expect(next.chatId).not.toBe(first.id);
+      expect(t.app.services.approvals.get(old.id).status).toBe("rejected");
+      expect(site.orders.length).toBe(before);
+      await t.host.call("approvals.decide", { id: next.id, decision: "reject" });
+      await until("the worker to finish", () => results.length === 3, 10_000);
+      expect(site.orders.length).toBe(before);
+    } finally {
+      opts.hosted = hosted;
+    }
+  }, 60_000);
+
   test("a worker waits for a free browser, shown in its row, then uses one at a time", async () => {
     const results: string[] = [];
     // The chat's own agent has all five, held for the user (so they stay open past its answers).
