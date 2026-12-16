@@ -64,10 +64,11 @@ describe("push notifications", () => {
     expect(r.path).toBe(`/3/device/${token}`);
     expect(r.topic).toBe("com.example.krewbot");
     expect(r.pushType).toBe("alert");
-    // Titled with the assistant's own (generated) name, never "KrewBot".
-    const { assistantName } = await t.host.call("server.info", {});
-    expect(assistantName).not.toBe("KrewBot");
-    expect(r.body.aps.alert).toEqual({ title: assistantName, body: "Push notifications work." });
+    // A new assistant starts as KrewBot. The next push must pick up a name chosen later in chat.
+    expect(r.body.aps.alert).toEqual({ title: "KrewBot", body: "Push notifications work." });
+    await t.host.call("settings.setAssistantName", { name: "Nova" });
+    expect(await t.host.call("push.test", {})).toEqual({ sent: 1, errors: [] });
+    expect(apns.received.at(-1)!.body.aps.alert).toEqual({ title: "Nova", body: "Push notifications work." });
     expect(jwtValid(r.jwt, publicKey, "KEY1234567", "TEAM123456")).toBe(true);
   });
 
