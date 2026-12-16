@@ -20,6 +20,8 @@ export interface LocalModelSpec {
   minMemoryGB: number;
   /** Conversations the engine keeps at once (llama-server's slots, ds4-server's batched sessions). */
   slots: number;
+  /** Signed oMLX overrides. Each tier specifies an exact count for this artifact. */
+  slotsByMemory?: { minMemoryGB: number; slots: number }[];
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
   note?: string;
@@ -39,7 +41,15 @@ export interface LocalModelSpec {
    * with the model (lamq.ts), whose model is a folder shipped as tars (`file` and its parts, unpacked into one folder);
    * llama-server when absent.
    */
-  engine?: "ds4" | "lamq";
+  engine?: "ds4" | "lamq" | "omlx";
+  /** oMLX only. Permission comes from the current signed catalog, never from a saved user preference. */
+  trustRemoteCode?: boolean;
+  /** Digest of the sorted unpacked file names and SHA-256s. Without it, extract afresh on every start. */
+  treeSha256?: string;
+  /** Qwen4's PLE tables stay on SSD on the builds measured with this setting. */
+  pleOffload?: boolean;
+  /** Largest context tested with this exact MLX configuration. */
+  maxContext?: number;
   /** The weights' bytes in GPU memory when that's less than the files (ds4 keeps n-gram tables on disk; llama-server MoE experts kept on the CPU, settings.cpuMoeLayers); the files' when absent. */
   gpuBytes?: number;
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
@@ -277,7 +287,7 @@ const OUTPUT_TOKENS = 8192;
  * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end; at SMALL_CONTEXT and
  * below KrewBot lists only its core tools (the rest behind find_tools) to start at ~10k, for Macs with little memory.
  */
-export const CONTEXT_CHOICES = [32_768, 65_536, 131_072] as const;
+export const CONTEXT_CHOICES = [32_768, 49_152, 65_536, 131_072] as const;
 /** The context at or below which a chat lists only KrewBot's core tools (mcp/endpoint.ts CORE_TOOLS). */
 export const SMALL_CONTEXT = 32_768;
 /** Under this much memory a Mac runs only a small model, slowly: Run on this Mac says so (LIMITED_MEMORY_NOTE). */
@@ -318,6 +328,8 @@ export type Chip = "base" | "pro" | "max" | "ultra";
 export interface Hardware {
   /** An Apple Silicon Mac: only there does llama-server run on the GPU (Metal). */
   appleSilicon: boolean;
+  /** Product version of the Mac running inference, independent of the connected client. */
+  macOS?: string;
   memoryGB: number;
   /** How much memory macOS lets the GPU wire, in bytes. */
   gpuLimitBytes: number;
@@ -344,7 +356,23 @@ export function hardware(): Hardware {
       .trim();
   const wiredMb = appleSilicon ? Number(sysctl("iogpu.wired_limit_mb")) || 0 : 0;
   const chip = appleSilicon ? chipClass(sysctl("machdep.cpu.brand_string")) : undefined;
-  return { appleSilicon, memoryGB: Math.round(bytes / 2 ** 30), gpuLimitBytes: gpuLimit(bytes, wiredMb), ...(chip ? { chip } : {}) };
+  const macOS = appleSilicon ? sysctl("kern.osproductversion") : undefined;
+  return { appleSilicon, macOS, memoryGB: Math.round(bytes / 2 ** 30), gpuLimitBytes: gpuLimit(bytes, wiredMb), ...(chip ? { chip } : {}) };
+}
+
+/** Order product versions numerically, including e.g. 15.10 after 15.9. */
+export function macOSVersion(value: unknown): number | undefined {
+  if (typeof value !== "string" || !/^[1-9]\d{0,2}\.\d{1,3}(?:\.\d{1,3})?$/.test(value)) return;
+  const [major, minor, patch = 0] = value.split(".").map(Number);
+  return major! * 1_000_000 + minor! * 1000 + patch;
+}
+
+/** The MLX wheel labelled 26.0 actually requires 26.2. Unknown versions fail closed. */
+export function omlxTarget(hw: Hardware): 15 | 26 | undefined {
+  const version = macOSVersion(hw.macOS);
+  if (!hw.appleSilicon || !version) return;
+  if (version >= macOSVersion("15.0")! && version < macOSVersion("16.0")!) return 15;
+  if (version >= macOSVersion("26.2")!) return 26;
 }
 
 export function gpuLimit(memBytes: number, wiredLimitMb = 0): number {
@@ -365,10 +393,13 @@ export interface Recommendation {
  * the default context.
  */
 export function recommended(list: ModelList, hw: Hardware): Recommendation | undefined {
+  const version = macOSVersion(hw.macOS) ?? 0;
   const entries = (list.recommended ?? [])
     .filter((e) => e.minMemoryGB <= hw.memoryGB && (!e.chip || e.chip === hw.chip))
-    .sort((a, b) => b.minMemoryGB - a.minMemoryGB || Number(!!b.chip) - Number(!!a.chip));
-  for (const e of entries) {
+    .map((entry) => ({ entry, minimum: entry.minMacOS === undefined ? 0 : (macOSVersion(entry.minMacOS) ?? Infinity) }))
+    .filter(({ minimum }) => minimum <= version)
+    .sort((a, b) => b.entry.minMemoryGB - a.entry.minMemoryGB || Number(!!b.entry.chip) - Number(!!a.entry.chip) || b.minimum - a.minimum);
+  for (const { entry: e } of entries) {
     const model = list.models.find((m) => m.id === e.model);
     if (!model) break;
     if (fits(model, hw, e.context)) return { model, context: e.context };
@@ -381,12 +412,22 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
   return model && { model, context: DEFAULT_CONTEXT };
 }
 
+/** Resolve the signed count without changing the model record checked at launch. */
+export function slotsFor(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">) {
+  let selected: NonNullable<LocalModelSpec["slotsByMemory"]>[number] | undefined;
+  for (const tier of m.slotsByMemory ?? []) {
+    if (tier.minMemoryGB <= hw.memoryGB && (!selected || tier.minMemoryGB > selected.minMemoryGB)) selected = tier;
+  }
+  return selected?.slots ?? m.slots;
+}
+
 /**
  * A model can be picked only when its weights (every part) and its context (each slot's) fit the GPU's limit: a
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  gpuBytes(m) + context * m.slots * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
+  (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB && context <= (m.maxContext ?? 65536))) &&
+  gpuBytes(m) + context * slotsFor(m, hw) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
 /** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
 const draftBytesPerToken = (m: LocalModelSpec) =>
   m.draft ? Math.ceil(m.draft.bytesPerToken * CACHE_TYPES[m.settings?.draftCacheType ?? "f16"]) : 0;

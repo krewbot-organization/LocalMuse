@@ -197,7 +197,7 @@ export const Methods = {
   "chats.rename": { params: Type.Object({ chatId: Id, title: Type.String({ minLength: 1, maxLength: 200 }) }), result: one("chat", Chat) },
   "chats.archive": { params: Type.Object({ chatId: Id, archived: Type.Boolean() }), result: one("chat", Chat) },
   "chats.delete": { params: Type.Object({ chatId: Id }), result: Ok },
-  "chats.markRead": { params: Type.Object({ chatId: Id }), result: one("chat", Chat) },
+  "chats.markRead": { params: Type.Object({ chatId: Id, through: Type.Optional(Id) }), result: one("chat", Chat) },
   /**
    * Start fresh in the main chat: its reply under way stops, and its next turn starts a new engine session with
    * nothing carried over (no summary). A started_fresh divider marks the place; the messages stay, in search too.
@@ -930,7 +930,7 @@ export const Methods = {
   "localModel.setKeepLoaded": { params: Type.Object({ on: Type.Boolean() }), result: Info },
   /** Tokens per chat for this Mac's model or your model server (settings.json localModel.context). */
   "localModel.setContext": {
-    params: Type.Object({ tokens: Type.Union([Type.Literal(32_768), Type.Literal(65_536), Type.Literal(131_072)]) }),
+    params: Type.Object({ tokens: Type.Union([Type.Literal(32_768), Type.Literal(49_152), Type.Literal(65_536), Type.Literal(131_072)]) }),
     result: Info,
   },
   /**

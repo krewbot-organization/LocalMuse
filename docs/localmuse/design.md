@@ -889,6 +889,23 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Requests to OpenRouter carry its app-attribution headers (`HTTP-Referer: https://www.krewbot.com`,
     `X-OpenRouter-Title: KrewBot`): the app's name and website only, no user data. They give KrewBot an
     OpenRouter app page and a place in its public rankings. No other provider's requests carry them.
+- **Run on this Mac** uses a single local model process. The signed model entry selects
+  an engine. The [oMLX development integration](omlx.md) shares prefix caching
+  across calls while OpenCode owns the individual conversations. The local queue
+  reserves capacity for foreground turns and gives a background prompt another
+  chance if stopped before generation. The app supervisor alone holds the key to
+  load the selected model. Deleting a chat drains active requests, stops oMLX and
+  removes the shared prompt cache before serving more requests. The bundled
+  interpreter also uses macOS's per-bundle Metal cache for GPU compilation.
+  This cache survives chat deletion and engine restarts. Keep Loaded prepares
+  installed oMLX models in the background on startup and after prompt-cache
+  removal when power permits. For a signed model tree, the app verifies weight
+  shards at installation and reuses their hashes while file identities match.
+  Each load hashes other model files and checks the signed tree digest. In
+  parallel the app verifies the complete runtime against its build pin.
+  With both tree digests pinned, only installation and repair read the archives. If two calls lose
+  the engine during prompt processing, both can join one restart. The gate
+  stops retrying once generation or a tool call starts.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,

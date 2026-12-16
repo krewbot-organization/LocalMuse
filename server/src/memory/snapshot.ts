@@ -178,7 +178,16 @@ export class ChatSnapshots {
     for (const f of readdirSync(this.dir)) if (f.endsWith(".json")) this.take(f.slice(0, -5));
   }
 
-  /** Drops the snapshots of chats that are gone. */
+  /** Delete private memory with the chat. Startup pruning retries any filesystem failure. */
+  drop(chatId: string): void {
+    if (!SAFE_ID.test(chatId)) return;
+    try {
+      rmSync(join(this.dir, chatId + ".json"), { force: true });
+    } catch (err) {
+      log.warn("couldn't remove a deleted chat's memory snapshot", { error: String(err) });
+    }
+  }
+
   prune(exists: (chatId: string) => boolean): void {
     for (const f of readdirSync(this.dir)) {
       const id = f.endsWith(".json") ? f.slice(0, -5) : undefined;

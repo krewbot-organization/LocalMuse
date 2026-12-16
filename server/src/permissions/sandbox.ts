@@ -184,7 +184,22 @@ ${protectedRules(p)}
  * cache. shortcut: the GPU rules are from Metal's documented needs, not yet watched on an Apple Silicon Mac; if
  * llama-server can't reach the GPU there, its log names the denied operation to add.
  */
-export function modelServerProfile(p: { binDir: string; models: string; slots: string }): string {
+export function modelServerProfile(p: {
+  binDir: string;
+  models: string;
+  slots: string;
+  privateTemp?: boolean;
+  metalCache?: string;
+}): string {
+  const cache = p.privateTemp && p.metalCache;
+  // Metal compiles source in a separate service. It needs a sandbox extension only
+  // for the front-end module directory, never for model files or the user's cache root.
+  const metal = cache
+    ? `
+(allow mach-lookup (global-name "com.apple.bsd.dirhelper"))
+(allow file-read* file-write* (subpath ${q(cache + "/com.apple.metal")}) (subpath ${q(cache + "/com.apple.metalfe")}))
+(allow file-issue-extension (require-all (extension-class "com.apple.app-sandbox.read-write") (literal ${q(cache + "/com.apple.metalfe")})))`
+    : "";
   return `(version 1)
 (deny default)
 (allow process-exec (subpath ${q(p.binDir)}))
@@ -197,9 +212,9 @@ export function modelServerProfile(p: { binDir: string; models: string; slots: s
   (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/dtracehelper")
   (subpath ${q(p.binDir)}) (subpath ${q(p.models)}))
 (allow file-read* file-write*
-  (subpath ${q(p.slots)}) (subpath "/private/var/folders") (subpath "/private/tmp")
+  (subpath ${q(p.slots)})${p.privateTemp ? "" : ' (subpath "/private/var/folders") (subpath "/private/tmp")'}
   (literal "/dev/null"))
-(allow iokit-open)
+(allow iokit-open)${metal}
 (allow mach-lookup
   (global-name "com.apple.MTLCompilerService") (global-name "com.apple.gpumemd.source")
   (global-name "com.apple.system.notification_center") (global-name "com.apple.logd") (global-name "com.apple.system.logger")

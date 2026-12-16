@@ -1,6 +1,6 @@
 // A model's download: resumed where it stopped (a quit, a sleep, a dropped network) with an HTTP range, checked
 // against its pinned SHA-256 at the end, and only started with room on the disk for it and 2 GB more.
-import { createReadStream, existsSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -17,9 +17,19 @@ export class LowDiskError extends Error {
   }
 }
 
-export async function sha256File(path: string): Promise<string> {
+/** Cheap change detection for files whose contents have already been checked. */
+export function fileIdentity(path: string) {
+  const s = lstatSync(path, { bigint: true });
+  if (!s.isFile() || s.nlink !== 1n) throw new Error("Expected a regular file with one link");
+  return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
+}
+
+export async function sha256File(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) {
+    signal?.throwIfAborted();
+    hash.update(chunk as Buffer);
+  }
   return hash.digest("hex");
 }
 
@@ -86,7 +96,7 @@ export async function download(
       throw new WordsError("The model's download was bigger than expected, so it was stopped and deleted. Try again.");
     }
   }
-  const sum = await sha256File(part);
+  const sum = await sha256File(part, o.signal);
   if (sum !== o.sha256.toLowerCase()) {
     rmSync(part, { force: true });
     throw new WordsError("The downloaded model didn't match its checksum; it was deleted. Try again.");
@@ -112,6 +122,7 @@ export async function downloadModel(
   dir: string,
   o: {
     url(file: string): string;
+    verified?(file: ModelFile): void;
     signal: AbortSignal;
     onProgress(received: number, total: number): void;
     free?: (dir: string) => number;
@@ -126,7 +137,11 @@ export async function downloadModel(
   const left = files.reduce((n, f) => n + (here(f) ? 0 : f.sizeBytes - partial(f)), 0) + (o.reserve ?? 0);
   if ((o.free ?? freeBytes)(dir) < left + DISK_HEADROOM) throw new LowDiskError(left + DISK_HEADROOM);
   const opts = (f: ModelFile) => ({ sha256: f.sha256, size: f.sizeBytes, signal: o.signal, ...(o.free ? { free: o.free } : {}) });
-  if (!rest.length) return download(o.url(first.file), join(dir, first.file), { ...opts(first), onProgress: o.onProgress });
+  if (!rest.length) {
+    await download(o.url(first.file), join(dir, first.file), { ...opts(first), onProgress: o.onProgress });
+    o.verified?.(first);
+    return;
+  }
   const total = files.reduce((n, f) => n + f.sizeBytes, 0);
   let done = 0;
   for (const f of [...rest, first]) {
@@ -135,6 +150,7 @@ export async function downloadModel(
       continue;
     }
     await download(o.url(f.file), join(dir, f.file), { ...opts(f), onProgress: (received) => o.onProgress(done + received, total) });
+    o.verified?.(f);
     done += f.sizeBytes;
   }
 }

@@ -294,6 +294,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.context, 65536)
         XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["32K true", "64K true", "128K false"])
         XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true, true])
+        local.contexts?.insert(.init(tokens: 49_152, fits: true), at: 1)
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map(\.label), ["32K", "48K", "64K", "128K"])
         // A Mac with little memory for a model: the caution under Run on this Mac, only where it can run one.
         XCTAssertEqual(local.cautionNote, "Limited memory: replies may be slow. We recommend 24 GB or more.")
         var small = info

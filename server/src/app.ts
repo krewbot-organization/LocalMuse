@@ -96,10 +96,11 @@ import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-e
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
-import { startAfterSummary } from "./runtime/local/gate.ts";
+import { CONTEXT_EXCEEDED, startAfterSummary } from "./runtime/local/gate.ts";
 import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
+import { localOmlx, pinnedOmlx, type OmlxRuntime } from "./runtime/local/omlx.ts";
 import { localLamq, pinnedRuntime, type LamqRuntime } from "./runtime/local/lamq.ts";
-import { DEFAULT_CONTEXT, SMALL_CONTEXT, type Hardware } from "./runtime/local/models.ts";
+import { DEFAULT_CONTEXT, SMALL_CONTEXT, hardware, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
 import { isLocal, PROVIDERS } from "./runtime/providers.ts";
@@ -395,6 +396,8 @@ export interface AppOptions {
     ds4Binary?: string;
     /** lamq: a local one's bin/lamq, or the runtime it downloads. */
     lamqBinary?: string;
+    omlxBinary?: string;
+    omlxRuntime?: OmlxRuntime;
     lamqRuntime?: LamqRuntime;
     manifestKey?: string;
     /** The disk its caches are saved to, free and total bytes; default: the real one's. */
@@ -1208,10 +1211,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
   // On a small context (a Mac with little memory) only the core tools are listed: the rest wait behind find_tools.
   // The stable context has its own core (STABLE_CORE): this applies only while it's off.
+  // Omitted means automatic for oMLX. An explicit false keeps the original layout.
+  const stableContext = (): boolean =>
+    settingsFile.value.model?.stableContext ?? (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx");
   const coreOnly = () =>
-    !settings.stableContext &&
-    isLocal(settings.model.provider) &&
-    (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
+    !stableContext() && isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
   mcp.useCoreOnly(coreOnly);
   // A mail or calendar account added or removed: KrewBot's mail and calendar tools come or go there.
   events.subscribe((e) => {
@@ -1222,6 +1226,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
   // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.
+  const localHardware = opts.localModel?.hardware ?? hardware();
   const localModel = new LocalModel({
     dataDir: paths.dataDir,
     ...((opts.sandbox ?? process.platform === "darwin") ? { runDir: paths.run } : {}),
@@ -1236,16 +1241,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
     changed: () => publishInfo(),
     binary: opts.localModel?.binary ?? findLlamaServer(),
     ds4Binary: opts.localModel?.ds4Binary ?? findDs4Server(),
+    omlxRuntime: opts.localModel?.omlxRuntime ?? pinnedOmlx(localHardware),
+    omlxBinary: opts.localModel?.omlxBinary ?? localOmlx(localHardware),
     lamqBinary: opts.localModel?.lamqBinary ?? localLamq(),
     lamqRuntime: opts.localModel?.lamqRuntime ?? pinnedRuntime(),
-    ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
+    hardware: localHardware,
     // The Mac app passes its update channel: the Macs on it read that channel's model manifest.
     ...(process.env.KREWBOT_UPDATE_CHANNEL ? { channel: process.env.KREWBOT_UPDATE_CHANNEL } : {}),
     ...(opts.localModel?.manifestKey ? { manifestKey: opts.localModel.manifestKey } : {}),
     ...(opts.localModel?.disk ? { disk: opts.localModel.disk } : {}),
     first: (session) => services.turns?.personWaits(session) ?? false,
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
-    stableStart: () => settings.stableContext,
+    localTurn: (session) => opencode.localTurn(session),
+    stage: (session, stage) => {
+      const id = services.turns?.chatForSession(session);
+      if (id) chats.setModelWait(id, stage);
+    },
+    stableStart: stableContext,
+    warmMemory: () => memoryText(memorySection(wiki)),
     // A hidden turn as a chat's (same instructions, tools and model): the gate reads its start and answers it.
     readStart: (marker) =>
       services.turns.runHidden({
@@ -1256,9 +1269,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         timeZone: userTimeZone(),
         refuse: () => "Reading the start ahead: no tools.",
         asChat: true,
-        // It runs only on the stable context (stableStart): its instructions and tool list, the same for every chat.
-        stable: true,
-        systemPrompt: stableInstructions(),
+        // Ordinary oMLX chats use the current system prompt and tools. Do not change their context mode.
+        ...(stableContext() ? { stable: true, systemPrompt: stableInstructions() } : {}),
       }),
   });
   const modelAccess = use.modelAccess({
@@ -1677,7 +1689,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return p === "mac" || p === "iphone" || p === "cli" ? p : undefined;
   };
   const runsOn = (): "mac" | "hosted" | "server" => (onMac ? "mac" : settingsFile.value.gateway?.url ? "hosted" : "server");
-  localModel.start();
   /** A Mac for what only the Mac app does (the mac_* tools, a cookie import): this one, or a paired one. */
   const macAround = () => hasMac({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform) });
   const userTimeZone = (): string => {
@@ -1719,8 +1730,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (next.model?.provider !== "mac-local") {
       localModel.leave();
       // Its chats' caches go too: they'd be read by no one, or by a llama-server reading changed chats.
-      if (prev.model?.provider === "mac-local") localModel.gate.forget();
+      if (prev.model?.provider === "mac-local") localModel.forgetCaches();
     } else if (prev.model?.provider !== "mac-local" || next.model.model !== prev.model?.model) localModel.prepare();
+    else if (prev.localModel?.keepLoaded === false && next.localModel?.keepLoaded !== false) localModel.preload();
     if (next.network?.lanPort !== prev.network?.lanPort || next.network?.tailnetPort !== prev.network?.tailnetPort) {
       log.warn("settings.json: port changes apply at the next start");
     }
@@ -1760,12 +1772,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     join(paths.dataDir, "context"),
   );
   startWrite(() => chatSnapshots.prune((id) => chats.exists(id)));
+  events.subscribe((e) => {
+    if (e.type === "chat.deleted") chatSnapshots.drop(e.chatId);
+    if (e.type === "worker.deleted") chatSnapshots.drop(e.workerId);
+  });
   /** Whose snapshot a chat reads: a worker's is its chat's (its brief says what changed since). */
   const snapOf = (chatId: string) => chats.parentOf(chatId) ?? chatId;
   /** The stable context: the chat's memory snapshot. */
-  const stableMemoryOf = (chatId: string): string | undefined => (settings.stableContext ? chatSnapshots.text(snapOf(chatId)) : undefined);
+  const stableMemoryOf = (chatId: string): string | undefined => (stableContext() ? chatSnapshots.text(snapOf(chatId)) : undefined);
   // Turned off, every chat is back on the old layout at once (its instructions carry memory again).
-  const onStable = (chatId: string) => settings.stableContext && chatSnapshots.has(snapOf(chatId));
+  const onStable = (chatId: string) => stableContext() && chatSnapshots.has(snapOf(chatId));
   /**
    * Why the chat's cache is gone anyway, so its snapshot is taken again at no cost: a cloud model's, idle past
    * its engine's cache lifetime (CACHE_IDLE_MS, or CLAUDE_CACHE_IDLE_MS on the Claude engine); this Mac's, no cache saved. Your model server's isn't known: kept until its compaction.
@@ -1773,7 +1789,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const cacheGone = (chatId: string): string | undefined => {
     if (settings.model.provider === "mac-local") {
       const session = chats.engineSession(chatId, "opencode");
-      return session && !localModel.gate.cached(session) ? "no saved cache" : undefined;
+      if (session && localModel.current()?.engine === "omlx")
+        return localModel.gate.lastReuse(session)?.matched === 0 ? "no saved cache" : undefined;
+      return session && localModel.gate.cached(session) === false ? "no saved cache" : undefined;
     }
     const at = local() ? undefined : usage.context(chatId)?.updatedAt;
     const provider = settings.model.provider;
@@ -1798,7 +1816,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return true;
     }
     if (
-      !settings.stableContext ||
+      !stableContext() ||
       chats.parentOf(chatId) ||
       !chats.exists(chatId) ||
       (["claude", "opencode"] as const).some((e) => chats.engineSession(chatId, e))
@@ -1814,7 +1832,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   // Our tools such a chat lists: a model the person runs gets the core, a cloud model all (settings.json model.contextTools).
   mcp.useStable({
-    on: () => settings.stableContext,
+    on: () => stableContext(),
     core: () =>
       (settings.file.value.model?.contextTools?.[local() ? "local" : "cloud"] ?? (local() ? "core" : "all")) === "core"
         ? STABLE_CORE
@@ -1822,7 +1840,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     howTo,
   });
   settingsFile.onChange((next, prev) => {
-    if (!!next.model?.stableContext !== !!prev.model?.stableContext) mcp.relist();
+    if (
+      next.model?.stableContext !== prev.model?.stableContext ||
+      next.model?.provider !== prev.model?.provider ||
+      next.model?.model !== prev.model?.model
+    )
+      mcp.relist();
   });
   /** The stable context's instructions: the same for every chat. */
   const stableInstructions = () =>
@@ -1875,8 +1898,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
             coreOnly: coreOnly(),
           }),
     stable: stableChat,
+    promptRejected: (error) =>
+      settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx" && error === CONTEXT_EXCEEDED,
+    promptFit: async (session, prompt, used, signal) =>
+      settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx"
+        ? localModel.gate.promptFit(session, prompt, used, signal)
+        : "fit",
     memoryChanges: (chatId) => chatSnapshots.changes(snapOf(chatId)),
     notesLast: local,
+    startedFresh: (chatId) => {
+      // The new session has seen neither the old memory notes nor the connected apps.
+      chatSnapshots.drop(chatId);
+      if (local() && !stableContext()) memorySnapshot.refresh();
+    },
     compacted: (chatId) => {
       // The stable context: only this chat's snapshot is taken again (a worker's is its chat's: kept).
       if (onStable(chatId)) {
@@ -2047,7 +2081,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   services.idleCompaction = new IdleCompaction({
     contexts: () => usage.contexts({ withWorkers: true }),
-    stable: onStable,
+    stable: (id) => onStable(id) || (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx"),
     engine: () => (settings.model.provider ? PROVIDERS[settings.model.provider].engine : undefined),
     local,
     limited: modelLimited,
@@ -2055,7 +2089,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     compact: async (chatId) => {
       // Run on this Mac: the chat's request from before its summary, for reading its new start ahead after it.
       const session = settings.model.provider === "mac-local" ? chats.engineSession(chatId, "opencode") : undefined;
-      const last = session ? localModel.gate.lastRequest(session) : undefined;
+      const last = session ? localModel.gate.lastRequest(session, onStable(chatId) && !chats.parentOf(chatId)) : undefined;
+      // Never wake an unloaded model or contend with a foreground prefill.
+      if (settings.model.provider === "mac-local" && (localModel.info().state !== "ready" || localModel.gate.busy)) return false;
       const done = await services.turns.compactIdle(chatId);
       if (done && session && last) beforeSummary.set(chatId, { session, last });
       return done;
@@ -2069,8 +2105,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const summary = chats.latestCheckpoint(chatId)?.summary;
     // The memory message of the snapshot its compaction took (compacted), as its next call will have it.
     const memory = stableMemoryOf(chatId);
-    if (before && summary && memory !== undefined)
-      void localModel.prefill(before.session, startAfterSummary(before.last, summary, memoryText(memory)));
+    if (before && summary && !services.turns.personWaits(before.session) && chats.engineSession(chatId, "opencode") === before.session)
+      void localModel.prefill(
+        before.session,
+        startAfterSummary(before.last, summary, memory === undefined ? undefined : memoryText(memory)),
+      );
   });
   if (!opts.standby) services.idleCompaction.start();
   reach.start();
@@ -2811,7 +2850,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       };
       clearInterval(ticker);
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
-      localModel.stop();
+      await step("local model", () => localModel.stop());
       stopPush();
       await step("schedules", () => services.schedules.stop());
       await step("check-in", () => services.checkIn.stop());
@@ -2889,6 +2928,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     stopping = Promise.resolve();
   }
 
+  localModel.start();
+  localModel.preload();
   return { services, ports, hostTokenPath, stop };
 }
 

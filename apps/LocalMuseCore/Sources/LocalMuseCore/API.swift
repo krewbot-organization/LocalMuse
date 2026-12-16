@@ -340,8 +340,8 @@ public extension Connection {
     func startFresh() async throws {
         _ = try await call("chats.startFresh", EmptyParams(), as: OkResult.self)
     }
-    func markRead(_ chatId: String) async throws -> Chat {
-        try await call("chats.markRead", ["chatId": chatId], as: ChatResult.self).chat
+    func markRead(_ chatId: String, through: String? = nil) async throws -> Chat {
+        try await call("chats.markRead", MarkReadParams(chatId: chatId, through: through), as: ChatResult.self).chat
     }
 
     func messages(_ chatId: String, before: String? = nil, limit: Int = 50) async throws -> MessagesResult {
@@ -786,6 +786,7 @@ public extension Connection {
 
 struct TitleParams: Encodable { let title: String? }
 struct ArchiveParams: Encodable { let chatId: String; let archived: Bool }
+struct MarkReadParams: Encodable { let chatId: String; let through: String? }
 struct MessagesParams: Encodable { let chatId: String; let before: String?; let limit: Int }
 struct SendParams: Encodable { let chatId: String; let text: String; let attachmentIds: [String]; let timeZone: String; var clientMsgId: String? = nil; var via: String? = nil }
 struct DecideParams: Encodable {

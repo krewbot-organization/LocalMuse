@@ -129,11 +129,11 @@ export async function stableRequest(req: Request, memory: string, local = false,
   try {
     body = JSON.parse(raw);
   } catch {
-    return new Request(req.url, { method: req.method, headers: req.headers, body: raw });
+    return new Request(req.url, { signal: req.signal, method: req.method, headers: req.headers, body: raw });
   }
   const out =
     body && typeof body === "object" && !Array.isArray(body) ? JSON.stringify(stableBody(body as Json, memory, local, summary)) : raw;
   const headers = new Headers(req.headers);
   headers.delete("content-length");
-  return new Request(req.url, { method: req.method, headers, body: out });
+  return new Request(req.url, { signal: req.signal, method: req.method, headers, body: out });
 }

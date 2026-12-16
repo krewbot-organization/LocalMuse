@@ -77,6 +77,8 @@ export interface TurnEnvironment {
    * joins it (its memory snapshot is taken then); one started before keeps the old layout.
    */
   stable?(chatId: string): boolean;
+  promptRejected?(error: string): boolean;
+  promptFit?(session: string | undefined, prompt: string, used: number, signal: AbortSignal): Promise<"fit" | "compact" | "split">;
   /** On the stable context: the memory changes since the snapshot the chat (or a worker's chat) reads, as notes. */
   memoryChanges?(chatId: string): string[];
   model(): string | undefined;
@@ -124,6 +126,7 @@ export interface TurnEnvironment {
   notesLast?(): boolean;
   /** A chat's conversation was compacted (the local model's memory snapshot is taken again then). */
   compacted?(chatId: string): void;
+  startedFresh?(chatId: string): void;
   /**
    * Fills {{vault:…}} placeholders in allowed commands (design §15); `sendsTo` says whether the secrets may go
    * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
@@ -307,6 +310,7 @@ const RUN_ENDING =
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
 /** How an engine says the session to resume is gone. */
+const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
 const SESSION_MISSING = /no conversation found|session.*not found/i;
 
 /**
@@ -372,6 +376,7 @@ export class TurnRunner {
   send(chatId: string, text: string, options: UserMessageOptions = {}): Message {
     const { attachmentIds = [], timeZone, clientMsgId, platform, via, asker = "", idea } = options;
     if (this.frozen) throw RpcError.conflict(this.frozen);
+    this.chats.assertOpen(chatId);
     const parts: Part[] = [];
     for (const id of attachmentIds) {
       const a = this.attachments.get(id);
@@ -398,6 +403,7 @@ export class TurnRunner {
   /** `note`: said to the agent after the text, never shown in the chat. */
   /** `asker`: whose it is (security #15): it runs in a turn of that person's, on their Mac. */
   sendSystem(chatId: string, text: string, opts: SystemOptions = {}, onReply?: (reply?: Message) => void): Message {
+    this.chats.assertOpen(chatId);
     const parts: Part[] = [{ type: "text", text }];
     const message = opts.hidden
       ? this.chats.addHiddenMessage(chatId, "system", parts, opts.asker)
@@ -531,8 +537,12 @@ export class TurnRunner {
 
   /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
   personWaits(session: string | undefined): boolean {
-    const chatId = session && this.sessionChats.get(session);
+    const chatId = session && this.chatForSession(session);
     return !!chatId && this.ownerTurns.has(chatId);
+  }
+
+  chatForSession(session: string): string | undefined {
+    return this.sessionChats.get(session);
   }
 
   /**
@@ -576,8 +586,10 @@ export class TurnRunner {
             : sender === "" || guests.includes(sender)
               ? sender
               : null;
+        if (asker === null) this.chats.rejectQueued(message);
         return { message, asker, askedAgain, ideaBrief };
       });
+      if (left.length > 50) left.splice(0, left.length - 50); // Bound replay only after every sender has been checked.
       if (!left.length) continue;
       type Left = (typeof left)[number];
       const recent = (l: Left) => l.message.createdAt >= since;
@@ -986,7 +998,10 @@ export class TurnRunner {
       if (gone && !split) {
         q.unshift(...batch.filter((i) => personOf(i) === undefined));
         batch = batch.filter((i) => personOf(i) !== undefined);
-        for (const i of batch) if (i.kind === "system") i.onReply?.();
+        for (const i of batch) {
+          if (i.kind !== "wake") this.chats.rejectQueued(i.message);
+          if (i.kind === "system") i.onReply?.();
+        }
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
       const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");
@@ -1131,7 +1146,7 @@ export class TurnRunner {
       },
       end: (status, summary) => {
         this.unwatch(watched);
-        if (!this.chats.exists(worker.id)) return; // its chat was deleted
+        if (this.chats.isClosing(chatId) || !this.chats.exists(worker.id)) return; // its chat is being deleted
         const note = this.stoppedNote(watched);
         if (note) {
           status = "failed";
@@ -1208,8 +1223,9 @@ export class TurnRunner {
    */
   async compact(chatId: string): Promise<void> {
     // A reply under way first: its turn would record the same summary again.
-    await this.idle(chatId);
-    await this.compactNow(chatId, new AbortController().signal);
+    while (this.running.has(chatId) || this.queues.get(chatId)?.length) await this.idle(chatId);
+    if (this.frozen || this.shuttingDown) throw new Error(this.frozen ?? "KrewBot is stopping.");
+    await this.runCompaction(chatId, false);
   }
 
   /**
@@ -1219,13 +1235,22 @@ export class TurnRunner {
   async compactIdle(chatId: string): Promise<boolean> {
     if (this.running.has(chatId) || this.queues.get(chatId)?.length || this.frozen || this.shuttingDown) return false;
     if (this.chats.workers().some((w) => w.chatId === chatId && w.state === "running")) return false;
+    return this.runCompaction(chatId, true);
+  }
+
+  private async runCompaction(chatId: string, background: boolean): Promise<boolean> {
     const ctl = new AbortController();
     this.running.set(chatId, ctl);
-    this.idleCompactions.set(chatId, ctl);
+    if (background) this.idleCompactions.set(chatId, ctl);
     try {
-      await this.compactNow(chatId, ctl.signal);
-      return !ctl.signal.aborted;
+      this.chats.assertOpen(chatId);
+      if (background) {
+        const last = this.chats.lastMessageId(chatId);
+        if (!last || this.chats.latestCheckpoint(chatId)?.upToMessageId === last) return false;
+      }
+      return await this.compactNow(chatId, ctl.signal);
     } catch (err) {
+      if (!background) throw err;
       if (!ctl.signal.aborted) log.warn("idle compaction failed", { chatId, error: String(err) });
       return false;
     } finally {
@@ -1237,10 +1262,10 @@ export class TurnRunner {
     }
   }
 
-  private async compactNow(chatId: string, signal: AbortSignal): Promise<void> {
+  private async compactNow(chatId: string, signal: AbortSignal, through = this.chats.lastMessageId(chatId) ?? null): Promise<boolean> {
     const runtime = this.env.runtime();
     const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
-    if (!runtime?.compact || !sessionId) return;
+    if (!runtime?.compact || !sessionId) return false;
     const stable = this.env.stable?.(chatId) ?? false;
     const r = await runtime.compact({
       chatId,
@@ -1248,7 +1273,14 @@ export class TurnRunner {
       prompt: "",
       images: [],
       systemPrompt: this.env.systemPrompt(chatId),
-      ...(stable ? { stable } : {}),
+      ...(stable
+        ? {
+            stable,
+            descriptions: this.mcp.stableDescriptions(),
+            hiddenTools: this.mcp.hiddenFor(chatId, stable),
+            workersListed: !this.chats.parentOf(chatId),
+          }
+        : {}),
       model: this.env.model(),
       cwd: this.env.cwd,
       mcp: { url: this.env.mcpUrl, token: "" },
@@ -1258,10 +1290,13 @@ export class TurnRunner {
       signal,
     });
     if (!r.ok) throw new Error(r.error);
-    if (r.summary) this.chats.addCheckpoint(chatId, runtime.engine, r.summary);
+    if (signal.aborted || this.chats.engineSession(chatId, runtime.engine) !== sessionId) return false;
+    if (!r.summary.trim()) throw new Error("The model returned an empty summary.");
+    this.chats.addCheckpoint(chatId, runtime.engine, r.summary, through);
     this.mcp.compacted(chatId);
     this.env.usage?.compacted(chatId, runtime.engine);
     this.env.compacted?.(chatId);
+    return true;
   }
 
   /**
@@ -1270,13 +1305,16 @@ export class TurnRunner {
    * session they started from.
    */
   async startFresh(chatId: string): Promise<Message> {
-    if (this.chats.unendedWorkers().some((w) => w.chatId === chatId && this.chats.taskOf(w.id)))
+    if (this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.scheduleId))
       throw RpcError.conflict("I'm still working in this chat. Wait until I finish or stop the work before starting fresh.");
     this.drop(chatId);
     await this.idle(chatId);
     this.stoppedLast.delete(chatId);
     this.env.runtime()?.closeChat?.(chatId);
-    return this.chats.startFresh(chatId);
+    const divider = this.chats.startFresh(chatId);
+    this.mcp.compacted(chatId);
+    this.env.startedFresh?.(chatId);
+    return divider;
   }
 
   /** The chat is being deleted: nothing of it keeps running (its workers stop with its process). */
@@ -1367,6 +1405,7 @@ export class TurnRunner {
   fillSlots(): void {
     if (this.shuttingDown) return;
     for (const w of this.chats.waitingWorkers()) {
+      if (this.chats.isClosing(w.chatId) || this.chats.isClosing(w.id)) continue;
       if (this.expireWorker(w.id)) continue;
       const { used, max } = this.chatSlots();
       if (used >= max) return;
@@ -1401,7 +1440,7 @@ export class TurnRunner {
       brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
     const run = await this.finishWorkerSession(id, reply, true);
     this.fillSlots();
-    if (!run || !this.chats.exists(w.chatId)) return;
+    if (!run || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
     const { ended, text: report } = run;
     if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
     this.sendSystem(
@@ -1464,7 +1503,7 @@ export class TurnRunner {
       this.mcp.scheduleRunEnded(worker.id),
     );
     const run = await this.finishWorkerSession(worker.id, reply);
-    if (!run) return { result: "deleted" };
+    if (!run || this.chats.isClosing(chatId)) return { result: "deleted" };
     const { ended, text } = run;
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
@@ -1537,6 +1576,7 @@ export class TurnRunner {
     const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
     if (!runtime || !open || !this.chats.exists(chatId)) return;
     const stable = this.env.stable?.(chatId) ?? false;
+    const through = this.chats.lastMessageId(chatId) ?? null;
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
     const out = () =>
@@ -1546,7 +1586,7 @@ export class TurnRunner {
       textDelta: (key, text) => out().text(key, text),
       toolStarted: (t) => out().toolStarted(t.toolCallId, t.rawName, t.input),
       toolFinished: (t) => out().toolFinished(t.toolCallId, t.ok, t.output),
-      checkpoint: (summary) => this.chats.addCheckpoint(chatId, runtime.engine, summary),
+      checkpoint: (summary) => this.chats.addCheckpoint(chatId, runtime.engine, summary, through),
       generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
       session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
@@ -1591,8 +1631,7 @@ export class TurnRunner {
         out();
       }
       if (!stream) return;
-      if (this.chats.engineSession(chatId, runtime.engine))
-        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
       else if (o.ok) stream.finish("complete");
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
@@ -1606,6 +1645,16 @@ export class TurnRunner {
   private endSilentSystemTurn(chatId: string, stream: ReplyStream) {
     stream.finish("error", SILENT_SYSTEM_NOTE);
     this.chats.addMessage(chatId, "system", [{ type: "card", card: "stuck", stuck: { on: WAITING_FOR_MODEL } }]);
+  }
+
+  // Messages already queued are in the transcript, but this turn has not seen them.
+  private markSeen(chatId: string, engine: string) {
+    const queued = this.queues
+      .get(chatId)
+      ?.flatMap((item) => (item.kind === "wake" ? [] : [item.message.id]))
+      .sort()[0];
+    const through = this.chats.lastMessageId(chatId, queued);
+    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through);
   }
 
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
@@ -1708,7 +1757,7 @@ export class TurnRunner {
         outputs?.finish(t);
       },
       checkpoint: (summary) => {
-        this.chats.addCheckpoint(chatId, runtime.engine, summary);
+        this.chats.addCheckpoint(chatId, runtime.engine, summary, items.at(-1)!.message.id);
         this.mcp.compacted(chatId);
         this.env.usage?.compacted(chatId, runtime.engine);
         this.env.compacted?.(chatId);
@@ -1730,6 +1779,7 @@ export class TurnRunner {
     });
     const started = Date.now();
     let counted = false;
+    let checkingInput = false;
 
     try {
       const base = {
@@ -1755,8 +1805,45 @@ export class TurnRunner {
         onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
       };
       const firstId = items[0]!.message.id;
+      // This turn already owns the chat. A summary here must stop BEFORE the incoming batch,
+      // including when another message joins the queue while the model is summarizing.
+      if (requests.length && !worker && this.env.promptFit && Buffer.byteLength(prompt) >= 8192) {
+        checkingInput = true;
+        const prior = this.chats.engineSession(chatId, runtime.engine);
+        const used = this.env.usage?.context(chatId)?.tokens ?? 0;
+        const plan = await this.env.promptFit(prior, prompt, used, signal);
+        signal.throwIfAborted();
+        if (plan === "split") throw new Error(SPLIT_MESSAGE);
+        if (plan === "compact" && prior) {
+          const through = this.chats.engineSeenUpTo(chatId, runtime.engine);
+          if (
+            this.env.runtime() !== runtime ||
+            this.chats.engineSession(chatId, runtime.engine) !== prior ||
+            !through ||
+            through >= firstId ||
+            this.chats.unendedWorkers().some((w) => w.chatId === chatId)
+          )
+            throw new Error(SPLIT_MESSAGE);
+          if (!(await this.compactNow(chatId, signal, through))) throw new Error(SPLIT_MESSAGE);
+          signal.throwIfAborted();
+          // The old session may retain a long recent exchange alongside its summary.
+          // Start from the committed checkpoint, then submit the new message exactly once.
+          if (this.chats.engineSession(chatId, runtime.engine) !== prior) throw new Error(SPLIT_MESSAGE);
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(prior);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
+      }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
+      // When rotating sessions the checkpoint itself now takes room. Check the actual
+      // seed too, before OpenCode can persist either the history or this new input.
+      if (checkingInput && seed && this.env.promptFit) {
+        const fit = await this.env.promptFit(undefined, seed + "\n\n" + prompt, 0, signal);
+        signal.throwIfAborted();
+        if (fit === "split") throw new Error(SPLIT_MESSAGE);
+      }
+      checkingInput = false;
       const asked = items.filter((i) => i.kind === "user");
       let outcome = await traced(
         this.env.telemetry,
@@ -1821,11 +1908,30 @@ export class TurnRunner {
         cacheWrite: cache.write,
         input: cache.input,
       });
+      // Tools, memory and provider framing can change after the estimate. A definitive
+      // refusal before any output must not pin the next message to a rejected prompt.
+      if (
+        !outcome.ok &&
+        !outcome.cancelled &&
+        !signal.aborted &&
+        requests.length &&
+        !worker &&
+        !reply.parts.length &&
+        this.env.promptRejected?.(outcome.error)
+      ) {
+        const current = this.chats.engineSession(chatId, runtime.engine);
+        if (current && !this.chats.unendedWorkers().some((w) => w.chatId === chatId)) {
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(current);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
+        checkingInput = true;
+        throw new Error(SPLIT_MESSAGE);
+      }
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted).
-      if (this.chats.engineSession(chatId, runtime.engine))
-        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
         // started has no message to send again: a stuck card offers Retry.
@@ -1842,7 +1948,12 @@ export class TurnRunner {
       } else this.finishFailure(chatId, stream, outcome);
     } catch (err) {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
-      stream.finish("error", err instanceof Error ? err.message : String(err));
+      if (checkingInput) {
+        for (const item of requests)
+          this.chats.updateMessage({ ...item.message, status: "error", error: signal.aborted ? STOPPED : "Not sent" });
+      }
+      if (checkingInput && signal.aborted) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
+      else stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
       outputs?.close();
       signal.removeEventListener("abort", onTurnStop);

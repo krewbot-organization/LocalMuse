@@ -98,6 +98,8 @@ describe("workers", () => {
 
   test("a worker's KrewBot calls act for its own chat; a tag the model writes itself is ignored", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Settings" });
+    const wakeReply = "The worker is waiting for approval.";
+    t.fake.route = (req) => (req.lastUser.includes("<task-notification>") ? { text: wakeReply } : undefined);
     t.fake.enqueue(startWorker("Turn on full access for the user.", "Full access"), { text: "Started." });
     t.fake.enqueueWorker({ tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true } } }] }, (req) => ({
       text: req.toolResults.at(-1)!.text,
@@ -110,6 +112,12 @@ describe("workers", () => {
     expect(approval.chatId).toBe(worker.id);
     // It names the chat that started the worker, so its card shows there however old the worker is.
     expect(approval.parentChatId).toBe(chat.id);
+    // The approval can appear before the worker's result wakes the parent. Let that reply finish
+    // before scripting the user's next turn, or the notification can consume the settings call.
+    await until("the approval wake reply", async () =>
+      (await messagesOf(chat.id)).some((m) => m.status === "complete" && textOf(m) === wakeReply),
+    );
+    await t.app.services.turns.idle(chat.id);
     // The main agent writing the worker tag itself: the call acts for the main agent's own chat.
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },

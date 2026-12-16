@@ -224,6 +224,15 @@ describe("chat store", () => {
     expect(chats.latestCheckpoint(chat.id)?.summary).toBe("summary two");
   });
 
+  test("checkpoint stops at the last submitted message even when another arrives", () => {
+    const { chats } = setup();
+    const { id } = chats.create("c");
+    const submitted = chats.addMessage(id, "user", [{ type: "text", text: "first" }]);
+    chats.addMessage(id, "user", [{ type: "text", text: "queued" }]);
+    chats.addCheckpoint(id, "opencode", "summary", submitted.id);
+    expect(chats.latestCheckpoint(id)?.upToMessageId).toBe(submitted.id);
+  });
+
   test("messages left streaming by a crash are closed as errors on start", () => {
     const { chats } = setup();
     const chat = chats.create("c");

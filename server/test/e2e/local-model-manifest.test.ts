@@ -164,3 +164,53 @@ test("another channel's list or an older one is refused; a changed file under th
   expect(await t.app.services.localModel.ready().catch((e: Error) => e.message)).toContain("was withdrawn");
   expect((await info()).error).toContain("was withdrawn");
 }, 60_000);
+
+test("Advanced and Recommended use the inference Mac's OS even with an oMLX binary present", async () => {
+  const mlx = { ...entry("mlx"), engine: "omlx", file: "mlx.tar" };
+  publishList({
+    models: [entry("legacy"), entry("fallback"), entry("sequoia"), mlx],
+    tiers: [
+      { minMemoryGB: 32, model: "legacy" },
+      { minMemoryGB: 64, model: mlx.id },
+    ],
+    recommended: [
+      { minMemoryGB: 64, model: "fallback", context: 65536 },
+      { minMemoryGB: 64, minMacOS: "26.2", model: mlx.id, context: 65536 },
+      { minMemoryGB: 64, minMacOS: "15.0", model: "sequoia", context: 65536 },
+    ],
+  });
+  const start = downloads.length;
+  for (const [macOS, supported, pick] of [
+    ["14.7.8", false, "fallback"],
+    ["15.0", true, "sequoia"],
+    ["26.1", false, "sequoia"],
+    ["26.2", true, mlx.id],
+    ["27.2", true, mlx.id],
+    [undefined, false, "fallback"],
+  ] as const) {
+    const server = await startTestServer({
+      configureModel: false,
+      localModel: {
+        hardware: { appleSilicon: true, macOS, memoryGB: 64, gpuLimitBytes: 48 * 2 ** 30 },
+        binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+        omlxBinary: join(import.meta.dir, "../support/fake-omlx.py"),
+        manifestKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64"),
+      },
+    });
+    try {
+      await server.app.services.localModel.refreshList();
+      const local = (await server.host.call("server.info", {})).localModel!;
+      expect(local.models.some((m) => m.id === mlx.id)).toBe(supported);
+      expect(local.recommended).toBe(pick);
+      if (macOS === "14.7.8") {
+        await expect(server.host.call("settings.setModel", { provider: "mac-local", model: mlx.id })).rejects.toThrow("no model named");
+        await server.host.call("settings.setModel", { provider: "mac-local" });
+        await server.app.services.localModel.ready();
+        expect(server.app.services.localModel.current()?.id).toBe("fallback");
+      }
+    } finally {
+      await server.stop();
+    }
+  }
+  expect(downloads.slice(start)).toEqual(["fallback"]);
+}, 60000);

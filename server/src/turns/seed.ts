@@ -14,13 +14,13 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   if (sessionId) {
     const seen = chats.engineSeenUpTo(chatId, engine);
     if (!seen) return undefined; // a session from before seen tracking: assume it's current
-    const missed = chats.messagesBetween(chatId, seen, beforeMessageId);
+    const missed = chats.messagesBetween(chatId, seen, beforeMessageId).filter(sent);
     if (!missed.length) return undefined;
     return `While you were away from this chat, it continued (another engine handled these turns):\n\n${transcript(missed)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
-  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId);
+  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId).filter(sent);
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;
   const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));
@@ -30,6 +30,12 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
     parts.push(`(${omitted} earlier message${omitted === 1 ? "" : "s"} not shown; use search_chats or read_chat if you need them.)`);
   if (kept.length) parts.push(`Messages${checkpoint?.summary ? " since the summary" : ""}:\n\n${transcript(kept)}`);
   return parts.join("\n\n");
+}
+
+// Rejected inputs stay visible in history, but were never submitted to an engine.
+function sent(message: Message) {
+  if (message.author !== "agent") return message.status !== "error";
+  return !message.error || message.parts.length > 0;
 }
 
 function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {

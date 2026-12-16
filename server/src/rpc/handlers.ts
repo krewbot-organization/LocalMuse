@@ -117,13 +117,21 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("chats.create", ({ title }) => ({ chat: s.chats.create(title) }));
   r.on("chats.rename", ({ chatId, title }) => ({ chat: s.chats.rename(chatId, title) }));
   r.on("chats.archive", ({ chatId, archived }) => ({ chat: s.chats.setArchived(chatId, archived) }));
-  r.on("chats.delete", ({ chatId }) => {
-    // Its workers stop with its process, and their chats go with it; so does its cache on this Mac's model.
-    const session = s.chats.engineSession(chatId, "opencode");
-    if (session) s.localModel.gate.drop(session);
-    s.turns.forget(chatId);
-    // Its cards and its workers' go too, as a stopped worker's do: no reminders, nothing left to approve.
-    for (const id of s.chats.delete(chatId)) s.approvals.expire("its chat was deleted", () => true, id);
+  r.on("chats.delete", async ({ chatId }) => {
+    const deleted = await s.chats.deleteAfter(chatId, async () => {
+      const session = s.chats.engineSession(chatId, "opencode");
+      const workers = s.chats.workerIds(chatId);
+      const ids = [chatId, ...workers];
+      for (const id of ids) s.turns.forget(id);
+      await Promise.all(ids.map((id) => s.turns.idle(id)));
+      for (const id of workers) {
+        const child = s.chats.engineSession(id, "opencode") ?? s.chats.taskOf(id);
+        if (child) s.localModel.gate.drop(child);
+      }
+      await s.localModel.dropChat(session);
+    });
+    s.turns.fillSlots();
+    for (const id of deleted) s.approvals.expire("its chat was deleted", () => true, id);
     s.schedules.chatDeleted(chatId);
     return { ok: true as const };
   });
@@ -131,7 +139,7 @@ export function buildRouter(s: Services): RpcRouter {
     await s.turns.startFresh(s.chats.mainChatId());
     return { ok: true as const };
   });
-  r.on("chats.markRead", ({ chatId }) => ({ chat: s.chats.markRead(chatId) }));
+  r.on("chats.markRead", ({ chatId, through }) => ({ chat: s.chats.markRead(chatId, through) }));
   r.on("workers.list", () => ({ workers: s.chats.workers() }));
   r.on("workers.stop", async ({ id }) => {
     await s.turns.stopWorker(id);
@@ -146,7 +154,7 @@ export function buildRouter(s: Services): RpcRouter {
 
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
-    s.chats.get(chatId); // 404 before anything else
+    s.chats.assertOpen(chatId); // Reject before dismissing cards or checking for a retry.
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");

@@ -7,10 +7,15 @@ type Worker = { fetch(request: Request, env: unknown): Promise<Response> };
 const worker = ((await import(join(import.meta.dir, "../../../updates/worker.js"))) as { default: Worker }).default;
 const DS4 = "ds4/68112aaa8-0123abcde/ds4-server-macos-arm64.tar.gz";
 const LAMQ = "lamq/c7052976b-0123abcde/lamq-runtime-macos-arm64.tar.gz";
+const omlx = (target: string) => `omlx/0.8.5-macos${target}-0123abcde-12345-1/omlx-runtime-macos-arm64.tar.gz`;
 const bucket = new Map<string, string>([
   ["models/llm/dev/manifest.json", "{}"],
   ["models/llm/qwen4-lamq.tar", "tar"],
   ["models/llm/qwen4-lamq.tgz", "tar"],
+  [omlx("15"), "tgz"],
+  [omlx("26"), "tgz"],
+  [omlx("14"), "tgz"],
+  ["omlx/latest/omlx-runtime-macos-arm64.tar.gz", "tgz"],
   [LAMQ, "tgz"],
   ["lamq/latest/lamq-runtime-macos-arm64.tar.gz", "tgz"],
   [DS4, "tgz"],
@@ -62,4 +67,15 @@ test("a lamq runtime build is served as a fixed gzip, a lamq model's tar as weig
   expect([tar.status, tar.headers.get("content-type")]).toEqual([200, "application/octet-stream"]);
   expect((await get("/lamq/latest/lamq-runtime-macos-arm64.tar.gz")).status).toBe(404);
   expect((await get("/models/llm/qwen4-lamq.tgz")).status).toBe(404);
+});
+
+test("only versioned oMLX runtime builds for supported targets are served", async () => {
+  for (const target of ["15", "26"]) {
+    const res = await get(`/${omlx(target)}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/gzip");
+    expect(res.headers.get("cache-control")).toContain("immutable");
+  }
+  expect((await get(`/${omlx("14")}`)).status).toBe(404);
+  expect((await get("/omlx/latest/omlx-runtime-macos-arm64.tar.gz")).status).toBe(404);
 });

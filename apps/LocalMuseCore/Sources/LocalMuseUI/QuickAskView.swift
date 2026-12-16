@@ -67,6 +67,11 @@ public struct QuickAskView: View {
         .museIdentity(palette: MusePalette.named(session.avatarColor), offline: session.offlineShown != nil, pointer: pointer)
         .preferredColorScheme(session.info?.appearance?.theme == .dark ? .dark : session.info?.appearance?.theme == .light ? .light : nil)
         .onChange(of: dictation.transcript) { _, t in if !t.isEmpty { text = t } }
+        .task(id: "\(session.isConnected)-\(session.transcriptRevision)") {
+            guard session.isConnected, let chatId else { return }
+            do { try await session.loadMessages(chatId) }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
         .onExitCommand { onContinue(nil) }
     }
 

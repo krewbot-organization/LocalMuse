@@ -33,6 +33,7 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
     port: 0,
     idleTimeout: 60,
     async fetch(req) {
+      if (new URL(req.url).pathname === "/v1/tokenize") return Response.json({ count: 100 });
       if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
       const body = (await req.json()) as { tag: string; total: number; stream?: boolean; writeMs?: number };
       if (o.single && busy) {
@@ -125,8 +126,8 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
   return { server, seen, refused: () => refused, url: `http://127.0.0.1:${server.port}` };
 }
 
-function gateOn(url: string, slots: number) {
-  const target = { url, key: "k", slots };
+function gateOn(url: string, slots: number, mlx = false) {
+  const target = { url, key: "k", slots, ...(mlx ? { omlx: { id: "q", publicId: "m", context: 65536 } } : {}) };
   const waits: Array<[string | undefined, boolean]> = [];
   const gate = new LocalGate({
     ready: async () => target,
@@ -365,6 +366,25 @@ test("an engine that serves one request at a time (lamq): the person waits out i
     // The engine was still ending the worker's batch when the person's call came: waited out, not passed on.
     expect(e.refused()).toBeGreaterThanOrEqual(1);
     expect(gate.busy).toBe(false);
+  } finally {
+    e.server.stop(true);
+  }
+});
+
+test("two oMLX slots leave room for a person when two workers want to write", async () => {
+  const e = engine();
+  const { gate, call } = gateOn(e.url, 2, true);
+  try {
+    const a = answer(call("worker1", "a", 100, { writeMs: 150 }));
+    await Bun.sleep(255);
+    const b = answer(call("worker2", "b", 100));
+    await Bun.sleep(25);
+    expect(gate.state()).toMatchObject({ queued: 1, slotsBusy: 1 });
+    const person = await answer(call("person", "p", 100));
+    expect(person.ended).toBe(true);
+    expect(e.seen.map((s) => s.tag)).toEqual(["a", "p"]);
+    expect((await Promise.all([a, b])).every((r) => r.ended)).toBe(true);
+    expect(e.seen.map((s) => s.tag)).toEqual(["a", "p", "b"]);
   } finally {
     e.server.stop(true);
   }

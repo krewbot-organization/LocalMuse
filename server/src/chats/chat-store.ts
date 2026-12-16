@@ -128,6 +128,7 @@ export class ChatStore {
     title: string,
     opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string } = {},
   ): Worker {
+    this.assertOpen(parentChatId);
     const now = Date.now();
     const id = newId();
     this.db
@@ -307,12 +308,46 @@ export class ChatStore {
     return this.publishChat(chatId);
   }
 
-  /** Deletes the chat with its workers' chats; the ids of all of them. */
-  delete(chatId: string): string[] {
+  private readonly closing = new Set<string>();
+
+  isClosing(chatId: string): boolean {
+    return this.closing.has(chatId);
+  }
+
+  workerIds(chatId: string): string[] {
+    return (this.db.query("SELECT id FROM chats WHERE parent_chat_id = ?").all(chatId) as Array<{ id: string }>).map((r) => r.id);
+  }
+
+  assertOpen(chatId: string): void {
+    const row = this.row(chatId);
+    if (this.closing.has(chatId) || (row.parent_chat_id && this.closing.has(row.parent_chat_id)))
+      throw RpcError.conflict("This chat is being deleted.");
+  }
+
+  private deletable(chatId: string): ChatRow {
     const row = this.row(chatId);
     if (row.kind === "main") throw RpcError.forbidden("The main chat can't be deleted");
+    return row;
+  }
+
+  /** Reserve the chat before stopping turns or waiting for the shared engine to drain. */
+  async deleteAfter(chatId: string, stop: () => Promise<void>): Promise<string[]> {
+    this.assertOpen(chatId);
+    this.deletable(chatId);
+    this.closing.add(chatId);
+    try {
+      await stop();
+      return this.delete(chatId);
+    } finally {
+      this.closing.delete(chatId);
+    }
+  }
+
+  /** Deletes the chat with its workers' chats; the ids of all of them. */
+  delete(chatId: string): string[] {
+    const row = this.deletable(chatId);
     // Its workers' chats go with it (the rows by ON DELETE CASCADE).
-    const workers = (this.db.query("SELECT id FROM chats WHERE parent_chat_id = ?").all(chatId) as Array<{ id: string }>).map((r) => r.id);
+    const workers = this.workerIds(chatId);
     this.db.transaction(() => {
       for (const id of [chatId, ...workers]) this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
       this.db.query("DELETE FROM chats WHERE id = ?").run(chatId);
@@ -324,18 +359,36 @@ export class ChatStore {
     return [chatId, ...workers];
   }
 
-  markRead(chatId: string): Chat {
-    this.row(chatId);
-    const last = this.db.query("SELECT id FROM messages WHERE chat_id = ? AND hidden = 0 ORDER BY id DESC LIMIT 1").get(chatId) as {
-      id: string;
-    } | null;
-    this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(last?.id ?? null, chatId);
+  markRead(chatId: string, through?: string): Chat {
+    const row = this.row(chatId);
+    // Older clients omit the boundary. Never advance past a reply still streaming.
+    const last = this.db
+      .query(
+        `SELECT id FROM messages WHERE chat_id = ? AND hidden = 0 AND status != 'streaming'
+      AND (? IS NULL OR id = ?) AND NOT EXISTS (SELECT 1 FROM messages pending WHERE pending.chat_id = messages.chat_id
+      AND pending.hidden = 0 AND pending.status = 'streaming' AND pending.id < messages.id)
+      ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, through ?? null, through ?? null) as { id: string } | null;
+    if (!last || (row.read_up_to && row.read_up_to >= last.id)) return this.toChat(row);
+    this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(last.id, chatId);
     return this.publishChat(chatId);
+  }
+
+  private modelWait = new Map<string, NonNullable<Chat["modelWait"]>>();
+  setModelWait(chatId: string, stage: Chat["modelWait"]): void {
+    if (!this.busy.has(chatId) || this.modelWait.get(chatId) === stage || !this.exists(chatId)) return;
+    if (stage) this.modelWait.set(chatId, stage);
+    else this.modelWait.delete(chatId);
+    this.publishChat(chatId);
   }
 
   setBusy(chatId: string, busy: boolean): void {
     if (busy) this.busy.add(chatId);
-    else this.busy.delete(chatId);
+    else {
+      this.busy.delete(chatId);
+      this.modelWait.delete(chatId);
+    }
     if (this.exists(chatId)) this.publishChat(chatId); // a turn ends after its chat was deleted
   }
 
@@ -459,6 +512,15 @@ export class ChatStore {
     this.db.query("UPDATE messages SET status = 'taken' WHERE id = ? AND hidden = 1").run(id);
   }
 
+  /** Reject an unsent row without making a private note searchable or broadcasting it. */
+  rejectQueued(message: Message): void {
+    const error = "Not sent because the sender could not be verified.";
+    const row = this.db.query("UPDATE messages SET status = 'error', error = ? WHERE id = ? RETURNING hidden").get(error, message.id) as {
+      hidden: number;
+    } | null;
+    if (row && !row.hidden) this.events.publish({ type: "message.upserted", message: { ...message, status: "error", error } });
+  }
+
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
   updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
     this.db
@@ -561,7 +623,8 @@ export class ChatStore {
    * Interactive workers close on restart. Only ordinary chats recover queued messages.
    */
   unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> {
-    const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
+    // Stop reading at the first reply or divider, even in a long chat. Sender checks cover the whole pending tail.
+    const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC").iterate(chatId) as Iterable<
       MessageRow & { hidden: number; sender: string | null; idea_brief: string | null }
     >;
     // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
@@ -575,15 +638,16 @@ export class ChatStore {
         continue;
       }
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
+      if (m.status === "error") continue;
       if (m.author === "user" || (row.hidden && row.status !== "taken"))
-        left.unshift({
+        left.push({
           message: m,
           ...(row.idea_brief ? { ideaBrief: row.idea_brief } : {}),
           ...(row.sender !== null ? { sender: row.sender } : {}),
           ...(askedAgain && m.author === "user" ? { askedAgain: true as const } : {}),
         });
     }
-    return left;
+    return left.reverse();
   }
 
   /** The chats (not workers'), the one with the latest message first. */
@@ -619,7 +683,13 @@ export class ChatStore {
     return !!this.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND created_at >= ? LIMIT 1").get(chatId, since);
   }
 
-  lastMessageId(chatId: string): string | undefined {
+  lastMessageId(chatId: string, before?: string): string | undefined {
+    if (before)
+      return (
+        this.db.query("SELECT id FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT 1").get(chatId, before) as {
+          id: string;
+        } | null
+      )?.id;
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }
 
@@ -631,13 +701,12 @@ export class ChatStore {
     return rows.map(toMessage);
   }
 
-  addCheckpoint(chatId: string, engine: string, summary: string): void {
-    const last = this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as {
-      id: string;
-    } | null;
+  // A queued message can arrive while a summary is being generated. Only advance
+  // through the input of that turn, never to the latest row at completion time.
+  addCheckpoint(chatId: string, engine: string, summary: string, through: string | null = this.lastMessageId(chatId) ?? null): void {
     this.db
       .query("INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(newId(), chatId, engine, summary, last?.id ?? null, Date.now());
+      .run(newId(), chatId, engine, summary, through, Date.now());
   }
 
   /**
@@ -748,6 +817,7 @@ export class ChatStore {
       archived: row.archived === 1,
       unreadCount: unread.n,
       busy: this.busy.has(row.id),
+      ...(this.modelWait.has(row.id) ? { modelWait: this.modelWait.get(row.id) } : {}),
       ...this.preview(row.id),
     };
   }

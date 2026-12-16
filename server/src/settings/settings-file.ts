@@ -100,7 +100,7 @@ export const SettingsSchema = Type.Object(
           stableContext: Type.Optional(
             Type.Boolean({
               description:
-                "Stable model context (being tested; default false): new chats keep the same start for every chat and day, so prompt caches keep hitting (a model the person runs answers sooner, cloud costs less). Run on this Mac reads that start once when the model is set up (the model shows as loading until it's done) and every new chat starts from it. Each chat keeps its own memory snapshot (changes come as notes), a fixed tool list with find_tools/run_tool for the rest, and is compacted in the background when idle. Chats started before keep the old layout",
+                "Stable model context (on by default for oMLX only): new chats keep the same start for every chat and day, so prompt caches keep hitting (a model the person runs answers sooner, cloud costs less). With Keep Loaded, oMLX reads the shared start and current memory ahead when idle. Each chat keeps its own memory snapshot (changes come as notes), a fixed tool list with find_tools/run_tool for the rest, and is compacted in the background when idle. Chats started before keep the old layout",
             }),
           ),
           contextTools: Type.Optional(
@@ -139,7 +139,7 @@ export const SettingsSchema = Type.Object(
             }),
           ),
           context: Type.Optional(
-            Type.Union([Type.Literal(32_768), Type.Literal(65_536), Type.Literal(131_072)], {
+            Type.Union([Type.Literal(32_768), Type.Literal(49_152), Type.Literal(65_536), Type.Literal(131_072)], {
               description:
                 "Run on this Mac or your model server: tokens of a chat the model keeps before summarizing it (default 65536; 32768 for a Mac with little memory, where KrewBot lists fewer of its tools at once and finds the rest when needed). Longer uses more memory on this Mac and slows each reply. Run on this Mac in Recommended (model.model empty) sets it itself: name a model to choose it",
             }),

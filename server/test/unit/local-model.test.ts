@@ -769,6 +769,7 @@ test("an 8 GB Mac runs a small model at 32K, not 64K, with a note that its memor
   expect([i.available, i.reason, i.recommended, i.memoryNote]).toEqual([true, undefined, small.id, LIMITED_MEMORY_NOTE]);
   expect(i.contexts).toEqual([
     { tokens: 32_768, fits: true },
+    { tokens: 49_152, fits: false },
     { tokens: 65_536, fits: false },
     { tokens: 131_072, fits: false },
   ]);
@@ -1559,9 +1560,9 @@ describe("the shared start", () => {
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
   const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;
   // Gemma 4 26B at 2×64k measured 18.1 GB: on a 32 GB Mac (21.3 GB for the GPU) 128k fits; on a smaller limit not.
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true, true]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true, true, true]);
   const tight = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 19 * GB };
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, true, false]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, true, true, false]);
   let context = 65_536;
   const lm = new LocalModel({
     builtIn: BUILT_IN,
@@ -1579,6 +1580,7 @@ test("the context setting: offered where the model in use fits it, refused where
   });
   expect(lm.info().contexts).toEqual([
     { tokens: 32_768, fits: true },
+    { tokens: 49_152, fits: true },
     { tokens: 65_536, fits: true },
     { tokens: 131_072, fits: false },
   ]);

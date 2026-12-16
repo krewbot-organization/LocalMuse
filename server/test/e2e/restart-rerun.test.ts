@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildSeed } from "../../src/turns/seed.ts";
 import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
 import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
@@ -351,8 +352,19 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     }
     expect(sent("A note for anyone's turn.")).toBe(true);
     expect(sent("the removed guest asks")).toBe(false);
+    expect(buildSeed(t.app.services.chats, chatId, "opencode", "zzzz") ?? "").not.toContain("the removed guest asks");
     // The wake runs as no one's, not stopped as the guest's.
     expect(wakes).toEqual([false]);
+    const { chats } = t.app.services;
+    chats.addHiddenMessage(chatId, "system", [{ type: "text", text: "hiddenmarker123" }], "guest-account");
+    for (let n = 0; n < 51; n++)
+      chats.addMessage(chatId, "user", [{ type: "text", text: "removedmarker" + n }], "complete", undefined, "guest-account");
+    await turns.resumeQueued();
+    await turns.resumeQueued();
+    expect(chats.unansweredMessages(chatId)).toHaveLength(0);
+    expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("removedmarker");
+    expect(chats.search("hiddenmarker123")).toEqual([]);
+    expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("hiddenmarker123");
   } finally {
     await t.stop();
   }

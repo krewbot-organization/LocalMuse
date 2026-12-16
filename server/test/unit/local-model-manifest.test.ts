@@ -19,7 +19,7 @@ import {
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
 import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
-import { BYTES_PER_TOKEN, fits, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import { BYTES_PER_TOKEN, fits, slotsFor, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -84,6 +84,22 @@ describe("reading a manifest", () => {
     ]);
   });
 
+  test("macOS recommendations distinguish versions and reject malformed or duplicate minimums", () => {
+    const base = { minMemoryGB: 32, model: "a", context: 65536 };
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [model("a")],
+        tiers: [base],
+        recommended: [base, ...["15.0", "15.0.0", "26.2", "unknown", 15].map((minMacOS) => ({ ...base, minMacOS }))],
+      },
+      "1.2.0",
+    );
+    expect(list?.recommended?.map((e) => e.minMacOS)).toEqual([undefined, "15.0", "26.2"]);
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toContain("listed twice");
+  });
+
   test("the recommended section: memory tier, optional chip class, a listed model and a context; older apps ignore it", () => {
     const { list, problems } = parseManifest(
       {
@@ -108,7 +124,7 @@ describe("reading a manifest", () => {
     ]);
     expect(problems).toEqual([
       "recommended[2]: chip is base, pro, max or ultra",
-      "recommended[3]: context is 32768, 65536 or 131072",
+      "recommended[3]: context is 32768, 49152, 65536 or 131072",
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
@@ -162,7 +178,7 @@ describe("reading a manifest", () => {
     ]);
   });
 
-  test("a model's engine: llama (the default), ds4 or lamq, with ds4's MTP setting; another engine leaves the model out", () => {
+  test("a model's engine: llama (the default), ds4, lamq or oMLX, with ds4's MTP setting; another engine leaves the model out", () => {
     const { list, problems } = parseManifest(
       {
         schema: 1,
@@ -180,7 +196,7 @@ describe("reading a manifest", () => {
       ["a", "ds4", { mtp: true, temperature: 1 }],
       ["b", undefined, undefined],
     ]);
-    expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4" or "lamq"', "models[3] (d): settings.mtp: true or false"]);
+    expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4", "lamq" or "omlx"', "models[3] (d): settings.mtp: true or false"]);
   });
 
   test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU; one slot; no draft or placements", () => {
@@ -216,7 +232,7 @@ describe("reading a manifest", () => {
     expect(problems).toEqual([
       "models[2] (s): file: one plain .tar file name",
       "models[3] (t): file: one plain .gguf file name",
-      'models[4] (u): engine: "llama", "ds4" or "lamq"',
+      'models[4] (u): engine: "llama", "ds4", "lamq" or "omlx"',
       "models[5] (v): parts[0].file: another plain .tar file name",
       "models[6] (w): parts[0].file: another plain .tar file name",
       "models[7] (x): parts[1].file: another plain .tar file name",
@@ -576,7 +592,10 @@ describe("the list on a Mac", () => {
     served = { text: "", sig: "" };
   });
 
-  const v1 = { schema: 1, models: [model("old")], tiers: [{ minMemoryGB: 32, model: "old" }] };
+  // prepare() can verify the installed file before the next manifest arrives.
+  const weights = Buffer.alloc(1000, "w");
+  const old = model("old", { sizeBytes: weights.length, sha256: createHash("sha256").update(weights).digest("hex") });
+  const v1 = { schema: 1, models: [old], tiers: [{ minMemoryGB: 32, model: "old" }] };
   const v2 = {
     schema: 1,
     models: [model("new"), model("later", { minApp: "99.0.0" })],
@@ -614,7 +633,7 @@ describe("the list on a Mac", () => {
   }
   const download = (dataDir: string, id: string) => {
     mkdirSync(join(dataDir, "models"), { recursive: true });
-    writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
+    writeFileSync(join(dataDir, "models", `${id}.gguf`), weights);
   };
 
   test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
@@ -668,8 +687,8 @@ describe("the list on a Mac", () => {
     // First run: no model named, so Recommended, KrewBot's pick.
     settings.model = lm.choose(undefined);
     lm.choosing();
-    lm.prepare();
     download(dataDir, "old");
+    lm.prepare();
     expect([settings.model, lm.current()?.id]).toEqual(["", "old"]);
 
     publish(v2);
@@ -692,8 +711,8 @@ describe("the list on a Mac", () => {
     await lm.refreshList();
     settings.model = lm.choose("old");
     lm.choosing();
-    lm.prepare();
     download(dataDir, "old");
+    lm.prepare();
     publish(v2);
     await lm.refreshList();
     expect([lm.info().mode, lm.info().recommended, lm.info().newRecommended, lm.info().upgrade, lm.current()?.id]).toEqual([
@@ -1058,4 +1077,31 @@ describe("a published list can't be replayed, swapped or used to download unaske
     }
     expect(waits).toEqual([RETRY_MS, 2 * RETRY_MS, 4 * RETRY_MS, 8 * RETRY_MS, RETRY_MAX_MS, RETRY_MAX_MS, REFRESH_MS]);
   });
+});
+
+test("signed oMLX tiers select exact slot counts and reject a context that doesn't fit", () => {
+  const q = model("q", { engine: "omlx", file: "q.tar", slots: 1, bytesPerToken: 1000 });
+  const tiers = [
+    { minMemoryGB: 96, slots: 3 },
+    { minMemoryGB: 64, slots: 2 },
+  ];
+  const parse = (slotsByMemory: unknown) => parseManifest({ schema: 1, models: [{ ...q, slotsByMemory }], tiers: [] }, "1.2.30");
+  const m = parse(tiers).list!.models[0]!;
+  const hw = { appleSilicon: true, macOS: "15.4", memoryGB: 64, gpuLimitBytes: 1000 + 65536 * 1000 };
+  expect(slotsFor(m, { memoryGB: 48 })).toBe(1);
+  expect(slotsFor(m, hw)).toBe(2);
+  expect(slotsFor(m, { memoryGB: 128 })).toBe(3);
+  expect(slotsFor(q, hw)).toBe(1);
+  expect(fits(m, hw, 32768)).toBe(true);
+  expect(fits(m, hw, 65536)).toBe(false);
+  expect(fits(m, { ...hw, memoryGB: 48 }, 65536)).toBe(true);
+  expect(fits(m, { ...hw, macOS: "14.7" }, 32768)).toBe(false);
+  for (const bad of [
+    [],
+    [tiers[0], tiers[0]],
+    [{ minMemoryGB: 32, slots: 2 }],
+    [{ minMemoryGB: 64, slots: 0 }],
+    [{ minMemoryGB: 64, slots: 9 }],
+  ])
+    expect(parse(bad).problems).toHaveLength(1);
 });
