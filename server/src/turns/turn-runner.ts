@@ -241,7 +241,9 @@ export interface HiddenTurnResult {
   code?: TurnFailureCode;
 }
 
+type ReplyWatch = { started(): void; finish(reply?: Message): void };
 type UserMessageOptions = {
+  watch?: (message: Message) => ReplyWatch;
   attachmentIds?: string[];
   timeZone?: string;
   clientMsgId?: string;
@@ -257,7 +259,7 @@ type SystemOptions = { hidden?: boolean; note?: string; asker?: string };
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem = (
-  | { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
+  | { kind: "user"; watch?: ReplyWatch; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
   | {
       kind: "system";
       message: Message;
@@ -390,7 +392,7 @@ export class TurnRunner {
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
     this.idleCompactions.get(chatId)?.abort();
-    this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
+    this.enqueue(chatId, { kind: "user", watch: options.watch?.(message), message, timeZone, asker, via, notes });
     return message;
   }
 
@@ -430,7 +432,9 @@ export class TurnRunner {
   }
 
   private discardQueue(chatId: string) {
-    for (const i of this.queues.get(chatId) ?? []) if (i.kind === "system") i.onReply?.();
+    for (const i of this.queues.get(chatId) ?? [])
+      if (i.kind === "system") i.onReply?.();
+      else if (i.kind === "user") i.watch?.finish();
     this.queues.delete(chatId);
     this.notifyIdle(chatId);
   }
@@ -1001,6 +1005,7 @@ export class TurnRunner {
         for (const i of batch) {
           if (i.kind !== "wake") this.chats.rejectQueued(i.message);
           if (i.kind === "system") i.onReply?.();
+          else if (i.kind === "user") i.watch?.finish();
         }
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
@@ -1016,6 +1021,7 @@ export class TurnRunner {
       this.chats.setBusy(chatId, true);
       let reply: Message | undefined;
       try {
+        for (const i of items) if (i.kind === "user") i.watch?.started();
         if (items.length) reply = await this.runTurn(chatId, items, ctl.signal);
         else
           await this.runWake(
@@ -1028,7 +1034,9 @@ export class TurnRunner {
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
-        for (const i of items) if (i.kind === "system") i.onReply?.(reply);
+        for (const i of items)
+          if (i.kind === "system") i.onReply?.(reply);
+          else i.watch?.finish(ctl.signal.aborted && reply?.status !== "error" ? undefined : reply);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);

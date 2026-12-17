@@ -17,6 +17,22 @@ final class PhoneAsDeviceUITests: XCTestCase {
     }
 
     /// Run on both Duo displays. The regular layout can open with its sidebar covering the chat.
+    func testBackgroundReply() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("background-reply-test")
+        app.buttons["Send"].tap()
+        sleep(3)
+        attachSettled(app, "streaming", timeout: 1)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        sleep(15)
+        app.activate()
+        app.waitFor("The report is ready. I checked every entry and found three matching items.", timeout: 15)
+        attachSettled(app, "caught-up")
+    }
+
     func testChatHeaderOpensAssistantPanel() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
         let hide = app.buttons["Hide Sidebar"].firstMatch

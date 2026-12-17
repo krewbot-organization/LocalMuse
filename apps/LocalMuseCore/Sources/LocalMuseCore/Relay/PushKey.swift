@@ -71,8 +71,8 @@ public enum PushGrant {
     public static let publishedTopic = "com.krewbot.ios"
 
     public static func make(identity: DeviceIdentity, aid: String, apnsToken: String, environment: PushTokenParams.Environment,
-                            pushKey: PushKey, expires: Double, now: Date = Date()) throws -> String {
-        try Signed.sign(.pushGrant, [
+                            pushKey: PushKey, expires: Double, now: Date = Date(), activity: Bool = false) throws -> String {
+        var claims: Claims = [
             "did": .string(identity.did),
             "aid": .string(aid),
             "apnsToken": .string(apnsToken),
@@ -81,6 +81,8 @@ public enum PushGrant {
             "iat": .number(now.timeIntervalSince1970.rounded(.down)),
             // The relay refuses a grant without exp, or past it: the pass's own expiry.
             "exp": .number(expires.rounded(.down)),
-        ], with: identity.signer)
+        ]
+        if activity { claims["activity"] = .bool(true) }
+        return try Signed.sign(.pushGrant, claims, with: identity.signer)
     }
 }

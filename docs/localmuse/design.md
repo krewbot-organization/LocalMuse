@@ -3226,3 +3226,15 @@ ingestor. The cloud and relay parts are in their own design records.
   1 KB") instead of their file names (built). When names can't be looked for (low memory), Send says to try again.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default
   `unknown_service:<argv0>` (which can carry a path) never leaves the machine.
+
+### iPhone chat progress (section 16)
+
+An accepted non-call iPhone message owns its reply until the queue settles it. A retry
+uses the original message. A batched reply alerts each sending device at most once,
+only if disconnected at settlement. Cancellation ends any activity without a success
+alert. A different chat, a guest or another device cannot register for that message.
+A chat-wide completion would incorrectly end a queued follow-up. Activity tokens
+are transient, separate from alert addresses, and never written to disk by the server.
+On restart a missing registration is inactive. The phone reconciles on reconnect.
+Only generic phases leave the server for the Lock Screen. Check
+`verification/models/phone_activity.py` and `server/test/e2e/phone-activity.test.ts`.

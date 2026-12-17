@@ -39,7 +39,7 @@ export class ApnsSender {
     return key;
   }
 
-  async send(key: ApnsKey, to: PushAddress, payload: object): Promise<ApnsResult> {
+  async send(key: ApnsKey, to: PushAddress, payload: object, live = false): Promise<ApnsResult> {
     const body = JSON.stringify(payload);
     const client = connect(this.hosts[to.environment]);
     try {
@@ -49,8 +49,8 @@ export class ApnsSender {
           ":method": "POST",
           ":path": `/3/device/${to.token}`,
           authorization: `bearer ${this.token(key)}`,
-          "apns-topic": to.topic,
-          "apns-push-type": "alert",
+          "apns-topic": live ? to.topic + ".push-type.liveactivity" : to.topic,
+          "apns-push-type": live ? "liveactivity" : "alert",
           "apns-priority": "10",
           "content-type": "application/json",
         });
@@ -111,19 +111,30 @@ export class ApnsNotifier implements Notifier {
   async deliverWith(key: ApnsKey | undefined, to: PushAddress[], n: Notice): Promise<Delivery[]> {
     if (!to.length) return [];
     if (!key) return to.map(() => ({ ok: false, gone: false, reason: "Push isn't set up" }));
-    const payload = {
-      aps: { alert: { title: n.title, body: n.body }, sound: "default" },
-      ...(n.chatId ? { chatId: n.chatId } : {}),
-      ...(n.browserId ? { browserId: n.browserId } : {}),
-      ...(n.friendId ? { friendId: n.friendId } : {}),
-    };
-    return Promise.all(to.map((a) => this.deliverOne(key, a, payload)));
+    const timestamp = Math.floor(Date.now() / 1000);
+    const end = ["done", "failed", "stopped"].includes(n.activity ?? "");
+    const payload = n.activity
+      ? {
+          aps: {
+            timestamp,
+            event: end ? "end" : "update",
+            "content-state": { phase: n.activity },
+            ...(end ? { "dismissal-date": timestamp - 1 } : { "stale-date": timestamp + 120 }),
+          },
+        }
+      : {
+          aps: { alert: { title: n.title, body: n.body }, sound: "default" },
+          ...(n.chatId ? { chatId: n.chatId } : {}),
+          ...(n.browserId ? { browserId: n.browserId } : {}),
+          ...(n.friendId ? { friendId: n.friendId } : {}),
+        };
+    return Promise.all(to.map((a) => this.deliverOne(key, a, payload, !!n.activity)));
   }
 
-  private async deliverOne(key: ApnsKey, to: PushAddress, payload: object): Promise<Delivery> {
+  private async deliverOne(key: ApnsKey, to: PushAddress, payload: object, live: boolean): Promise<Delivery> {
     let r: ApnsResult;
     try {
-      r = await this.sender.send(key, to, payload);
+      r = await this.sender.send(key, to, payload, live);
     } catch (err) {
       return { ok: false, gone: false, reason: String(err) };
     }

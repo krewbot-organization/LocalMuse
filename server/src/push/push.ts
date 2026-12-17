@@ -6,13 +6,92 @@ import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
 import type { DeviceRegistry, PushAddress } from "../devices/device-registry.ts";
 import type { EventEnvelope } from "../protocol/events.ts";
-import type { Delivery, Notice, Notifier } from "./notifier.ts";
+import type { Message } from "../protocol/models.ts";
+import type { ActivityPhase, Delivery, Notice, Notifier } from "./notifier.ts";
 
 export type { Notice } from "./notifier.ts";
 
 const log = logger("push");
 
+type Progress = { deviceId: string; phase: "working" | "tools" | "writing"; address?: PushAddress; lastSent?: number };
 export class Push {
+  // Unlike an alert token, an activity address belongs to exactly one accepted message.
+  private progress = new Map<string, Progress>();
+  private alerted = new WeakMap<Message, Set<string>>();
+
+  activity(deviceId: string, id: string, address?: PushAddress) {
+    const p = this.progress.get(id);
+    if (!p || p.deviceId !== deviceId) return "inactive" as const;
+    if (address && p.address?.token !== address.token) {
+      p.address = address;
+      this.updateActivity(p, p.phase);
+    }
+    return p.phase;
+  }
+
+  private track(task: Promise<unknown>) {
+    const p = task.then(
+      () => {},
+      () => log.warn("reply push failed"),
+    );
+    this.sending.add(p);
+    void p.finally(() => this.sending.delete(p));
+  }
+
+  private updateActivity(p: Progress, activity: ActivityPhase) {
+    if (!p.address) return;
+    const now = Date.now();
+    // Bound progress traffic. Terminal events always go through.
+    if ((activity === "tools" || activity === "writing") && p.lastSent && now - p.lastSent < 5000) return;
+    p.lastSent = now;
+    this.track(this.d.notifier.deliver([p.address], { title: "", body: "", activity }));
+  }
+
+  watchReply(deviceId: string, message: Message) {
+    const p: Progress = { deviceId, phase: "working" };
+    this.progress.set(message.id, p);
+    let off: (() => void) | undefined;
+    return {
+      started: () => {
+        off = this.d.events.subscribe((e) => {
+          if (
+            e.type !== "message.upserted" ||
+            e.message.chatId !== message.chatId ||
+            e.message.author !== "agent" ||
+            e.message.status !== "streaming"
+          )
+            return;
+          const part = e.message.parts.at(-1);
+          const phase = part?.type === "tool" ? "tools" : part?.type === "text" ? "writing" : "working";
+          if (phase === p.phase) return;
+          p.phase = phase;
+          this.updateActivity(p, phase);
+        });
+      },
+      finish: (reply?: Message) => {
+        off?.();
+        if (!this.progress.delete(message.id)) return;
+        const phase = !reply ? "stopped" : reply.status === "error" ? "failed" : reply.error ? "stopped" : "done";
+        this.updateActivity(p, phase);
+        if (!reply || phase === "stopped") return;
+        const seen = this.alerted.get(reply) ?? new Set<string>();
+        if (seen.has(deviceId)) return;
+        seen.add(deviceId);
+        this.alerted.set(reply, seen);
+        const target = this.d.devices.pushTargets().find((t) => t.deviceId === deviceId && !t.connected);
+        if (target)
+          this.track(
+            this.send([target], {
+              title: this.d.assistantName?.() ?? "KrewBot",
+              body: phase === "failed" ? "I couldn’t finish your request. Open the chat to see why." : "Your reply is ready.",
+              chatId: message.chatId,
+              collapseId: reply.id,
+            }),
+          );
+      },
+    };
+  }
+
   /** Approvals already announced, so later updates of the same pending approval don't push again. */
   private announced = new Set<number>();
   /** Pushes on their way, for `settled`. */

@@ -192,6 +192,8 @@ public final class Session {
     /// Fired for approval reminders so the app can post a local notification.
     public var onReminder: ((Approval, ReminderReason) -> Void)?
     /// Fired for alerts (e.g. a scheduled task finished) so the app can post a local notification.
+    public var onChatSent: ((Message) -> Void)?
+    public var reconcileActivities: ((String?) -> Void)?
     public var onAlert: ((Alert) -> Void)?
     /// The Mac that ran the server, after a move (design §17): its own device on the new server, for Connect mode.
     public var onHandoff: ((ServerCredentials) -> Void)?
@@ -220,10 +222,20 @@ public final class Session {
         Task { try? await connection.setPushToken(params) }
     }
 
+    /// Only the sending iPhone can follow an accepted message. A missing reply means the connection
+    /// changed or this server predates activities. Never queue this request or wake a sleeping server.
+    public func replyPhase(_ id: String, address: PushTokenParams? = nil) async -> String? {
+        guard state == .connected, let c = connection else { return nil }
+        let params = ActivityParams(messageId: id, address: address.flatMap { pushParams(activity: $0) })
+        let result = try? await c.call("messages.activity", params, as: ActivityResult.self)
+        guard connection === c else { return nil }
+        return result?.phase
+    }
+
     /// The push address as sent: with a fresh lm-pushgrant when there's a push key and a relay route (the grant
     /// is signed with this device's relay key, for the route's assistant). Without either, the plain address.
-    func pushParams() -> PushTokenParams? {
-        guard let a = pushAddress else { return nil }
+    func pushParams(activity: PushTokenParams? = nil) -> PushTokenParams? {
+        guard let a = activity ?? pushAddress else { return nil }
         guard a.grant == nil, let token = a.token, let relayPush, let relay = credentials.relay,
               let identity = relayClient?.identity ?? (try? DeviceIdentity.load()),
               // The extension checks alerts against the assistant's key and this device's did.
@@ -233,7 +245,7 @@ public final class Session {
               let pushKey = try? relayPush.pushKey(for: relay.aid),
               let expires = relay.passExpiry, expires > clock().timeIntervalSince1970,
               let grant = try? PushGrant.make(identity: identity, aid: relay.aid, apnsToken: token, environment: a.environment,
-                                              pushKey: pushKey, expires: expires, now: clock())
+                                              pushKey: pushKey, expires: expires, now: clock(), activity: activity != nil)
         else { return a }
         return PushTokenParams(token: token, environment: a.environment, topic: a.topic, grant: grant)
     }
@@ -1122,6 +1134,7 @@ public final class Session {
                 if let params = pushParams() { try? await c.setPushToken(params) }
                 guard current() else { c.close(); return }
                 state = .connected
+                reconcileActivities?(nil)
                 noTurnAttempts = 0
                 wakingSince = nil
                 settleWakeWaiters(.success(c))
@@ -1572,9 +1585,11 @@ public final class Session {
         }
         switch env.event {
         case .chatUpserted(let chat):
+            if !chat.busy { reconcileActivities?(chat.id) }
             if let i = chats.firstIndex(where: { $0.id == chat.id }) { chats[i] = chat } else { chats.append(chat) }
             chats = sortChats(chats)
         case .chatDeleted(let id):
+            reconcileActivities?(id)
             chats.removeAll { $0.id == id }
             forgetMessages(id)
         case .workerUpserted(let w):

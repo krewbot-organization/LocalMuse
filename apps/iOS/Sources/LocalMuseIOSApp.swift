@@ -242,6 +242,9 @@ final class PhoneModel {
         let s = Session(credentials: creds, cacheDirectory: cache ?? Self.cacheDirectory, draftStore: drafts)
         // A UI test of Settings → Plan: the test server stands in for a hosted assistant.
         if UITestServer.isPlan { s.hostedForTests = true }
+        let activities = ReplyActivities(session: s)
+        s.onChatSent = { activities.start($0) }
+        s.reconcileActivities = { activities.reconcile(chat: $0) }
         s.onReminder = { [weak self, weak s] a, reason in
             guard let self, let s else { return }
             LocalNotifications.approval(a, reminder: reason, from: self.assistants.source(for: s))

@@ -250,6 +250,22 @@ export const Methods = {
     }),
     result: one("message", Message),
   },
+  "messages.activity": {
+    params: Type.Object({
+      messageId: Id,
+      address: Type.Optional(
+        Type.Object({
+          token: Type.String({ pattern: "^[0-9a-f]{32,400}$" }),
+          topic: Type.String({ minLength: 1, maxLength: 200 }),
+          environment: Type.Union([Type.Literal("sandbox"), Type.Literal("production")]),
+          grant: Type.Optional(Type.String({ maxLength: 8192 })),
+        }),
+      ),
+    }),
+    result: Type.Object({
+      phase: Type.Union([Type.Literal("working"), Type.Literal("tools"), Type.Literal("writing"), Type.Literal("inactive")]),
+    }),
+  },
   "turn.cancel": { params: Type.Object({ chatId: Id }), result: Type.Object({ cancelled: Type.Boolean() }) },
 
   "search.query": { params: Type.Object({ q: Type.String({ minLength: 1, maxLength: 500 }) }), result: list("hits", SearchHit) },

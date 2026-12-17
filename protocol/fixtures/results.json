@@ -265,6 +265,7 @@
       ]
     }
   },
+  "messages.activity": {"phase":"working"},
   "turn.cancel": {
     "cancelled": true
   },

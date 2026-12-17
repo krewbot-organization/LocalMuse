@@ -169,11 +169,32 @@ export function buildRouter(s: Services): RpcRouter {
       clientMsgId,
       platform: device.platform,
       via: call,
+      watch: device.platform === "iphone" && !call ? (m) => s.push.watchReply(device.id, m) : undefined,
       asker: s.account.macAccount(device),
     });
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
+  });
+  r.on("messages.activity", async ({ messageId, address }, { device }) => {
+    if (!address) return { phase: s.push.activity(device.id, messageId) };
+    const { token, topic, environment, grant } = address;
+    const did = s.devices.didOf(device.id);
+    const relay = grant
+      ? {
+          grant,
+          did: did!,
+          ...(await checkGrant(grant, {
+            aid: s.relayGate.aid,
+            did,
+            token,
+            environment,
+            activity: true,
+            nowSeconds: Math.floor(Date.now() / 1000),
+          })),
+        }
+      : undefined;
+    return { phase: s.push.activity(device.id, messageId, { token, topic, environment, relay }) };
   });
   r.on("turn.cancel", ({ chatId }) => ({ cancelled: s.turns.cancel(chatId) }));
 

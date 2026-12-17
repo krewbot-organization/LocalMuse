@@ -53,7 +53,8 @@ describe("Notifier", () => {
       configured: () => configured,
       passFor: async (did: string) => `pass:${did}`,
       identity: assistant,
-      push: async (m: { grant: string; sealed: string }) => {
+      push: async (m: { grant: string; sealed?: string }) => {
+        if (!m.sealed) throw new Error("expected sealed alert");
         if (m.grant.startsWith("dead")) return { code: "gone" };
         // The sealed text is an lm-alert the assistant signed, checked as the extension does.
         const { claims } = await verify("lm-alert", await openPushText(device.privateKey, m.sealed), {

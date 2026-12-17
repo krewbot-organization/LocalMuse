@@ -288,6 +288,8 @@ t.fake.fallback = (req) => {
     return {
       text: "Here's the message to send.\n\nIt's short, as you asked.\n\n> Hi Ahmed, thanks for the offer.\n>\n> **Scope:** 10 posts and 10 comments.\n> See [the job](https://upwork.com/j/1).\n\nI haven't sent it.",
     };
+  if (lastText.includes("background-reply-test"))
+    return { text: "The report is ready. I checked every entry and found three matching items.", chunkDelayMs: 950 };
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
   const sleep = lastText.match(/sleepmac:(.+)$/m);
