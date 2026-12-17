@@ -811,7 +811,7 @@ export class LocalModel {
     if (
       this.loaded &&
       this.loaded.spec.id === m?.id &&
-      this.loaded.target.slots === slotsFor(m, this.hw) &&
+      this.loaded.target.slots === slotsFor(m, this.hw, this.d.context()) &&
       !this.revoked(this.loaded.spec) &&
       this.loaded.context === this.d.context() &&
       this.loaded.stable === stable &&
@@ -819,7 +819,7 @@ export class LocalModel {
     )
       return Promise.resolve(this.loaded.target);
     // Another model or context than the one being got ready: that one's download or load stops first.
-    const key = `${m?.id}@${m && slotsFor(m, this.hw)}@${this.d.context()}@${stable}`;
+    const key = `${m?.id}@${m && slotsFor(m, this.hw, this.d.context())}@${this.d.context()}@${stable}`;
     if (this.pending?.key !== key || this.pending.abort.signal.aborted) {
       const before = this.pending;
       before?.abort.abort();
@@ -888,7 +888,7 @@ export class LocalModel {
     if (
       old &&
       (old.spec.id !== m.id ||
-        old.target.slots !== slotsFor(m, this.hw) ||
+        old.target.slots !== slotsFor(m, this.hw, context) ||
         this.revoked(old.spec) ||
         old.context !== context ||
         old.stable !== (this.d.stableStart?.() ?? false))
@@ -963,7 +963,7 @@ export class LocalModel {
       const file = tree.value ?? (omlx || lamq ? await unpackModel(this.dir, m, signal) : this.file(m));
       signal.throwIfAborted();
       if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
-      const slots = slotsFor(m, this.hw);
+      const slots = slotsFor(m, this.hw, context);
       const launch = slots === m.slots ? m : { ...m, slots };
       const llama = await startLlama({
         signal,

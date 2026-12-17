@@ -267,6 +267,22 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
   if (!int(o.slots, 1, 8)) return { problem: "slots: 1 to 8" };
+  const slotsByContext: LocalModelSpec["slotsByContext"] = [];
+  if (o.slotsByContext !== undefined) {
+    if (!omlx || !Array.isArray(o.slotsByContext) || !o.slotsByContext.length || o.slotsByContext.length > CONTEXTS.length)
+      return { problem: "slotsByContext: expected supported oMLX windows" };
+    for (const entry of o.slotsByContext as Array<Record<string, unknown>>) {
+      if (
+        !entry ||
+        !CONTEXTS.includes(entry.context) ||
+        (entry.context as number) > ((o.maxContext as number | undefined) ?? 65536) ||
+        !int(entry.slots, 1, 8)
+      )
+        return { problem: "slotsByContext: expected a supported context and 1 to 8 slots" };
+      if (slotsByContext.some((c) => c.context === entry.context)) return { problem: "slotsByContext: duplicate window" };
+      slotsByContext.push({ context: entry.context as number, slots: entry.slots as number });
+    }
+  }
   const slotsByMemory: LocalModelSpec["slotsByMemory"] = [];
   if (o.slotsByMemory !== undefined) {
     if (!omlx || !Array.isArray(o.slotsByMemory) || !o.slotsByMemory.length || o.slotsByMemory.length > 8)
@@ -319,6 +335,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       sizeBytes: o.sizeBytes as number,
       minMemoryGB: o.minMemoryGB as number,
       slots: o.slots as number,
+      ...(slotsByContext.length ? { slotsByContext } : {}),
       ...(slotsByMemory.length ? { slotsByMemory } : {}),
       ...(o.bytesPerToken !== undefined ? { bytesPerToken: o.bytesPerToken as number } : {}),
       ...(o.note ? { note: o.note } : {}),

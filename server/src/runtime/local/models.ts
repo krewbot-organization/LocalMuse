@@ -22,6 +22,8 @@ export interface LocalModelSpec {
   slots: number;
   /** Signed oMLX overrides. Each tier specifies an exact count for this artifact. */
   slotsByMemory?: { minMemoryGB: number; slots: number }[];
+  /** An exact oMLX window takes precedence over RAM tiers. */
+  slotsByContext?: { context: number; slots: number }[];
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
   note?: string;
@@ -413,7 +415,9 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
 }
 
 /** Resolve the signed count without changing the model record checked at launch. */
-export function slotsFor(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">) {
+export function slotsFor(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">, context?: number) {
+  const match = m.slotsByContext?.find((entry) => entry.context === context);
+  if (match) return match.slots;
   let selected: NonNullable<LocalModelSpec["slotsByMemory"]>[number] | undefined;
   for (const tier of m.slotsByMemory ?? []) {
     if (tier.minMemoryGB <= hw.memoryGB && (!selected || tier.minMemoryGB > selected.minMemoryGB)) selected = tier;
@@ -431,9 +435,9 @@ export function deepSeekOffload(m: LocalModelSpec) {
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  (!deepSeekOffload(m) || ((hw.memoryGB === 96 || hw.memoryGB === 128) && slotsFor(m, hw) === 1 && context <= 65536)) &&
+  (!deepSeekOffload(m) || ((hw.memoryGB === 96 || hw.memoryGB === 128) && slotsFor(m, hw, context) === 1 && context <= 65536)) &&
   (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB && context <= (m.maxContext ?? 65536))) &&
-  gpuBytes(m) + context * slotsFor(m, hw) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
+  gpuBytes(m) + context * slotsFor(m, hw, context) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
 /** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
 const draftBytesPerToken = (m: LocalModelSpec) =>
   m.draft ? Math.ceil(m.draft.bytesPerToken * CACHE_TYPES[m.settings?.draftCacheType ?? "f16"]) : 0;

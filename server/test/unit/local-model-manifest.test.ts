@@ -1105,3 +1105,33 @@ test("signed oMLX tiers select exact slot counts and reject a context that doesn
   ])
     expect(parse(bad).problems).toHaveLength(1);
 });
+
+test("signed oMLX context slots override memory tiers for both launch and fit", () => {
+  const q = model("q", { engine: "omlx", file: "q.tar", slots: 1, bytesPerToken: 1000, slotsByMemory: [{ minMemoryGB: 33, slots: 2 }] });
+  const parse = (slotsByContext: unknown, base = q) =>
+    parseManifest({ schema: 1, models: [{ ...base, slotsByContext }], tiers: [] }, "1.7.3");
+  const short = { context: 49152, slots: 2 };
+  const m = parse([short, { context: 65536, slots: 1 }]).list!.models[0]!;
+  for (const memoryGB of [32, 33, 36, 47]) {
+    const hw = { appleSilicon: true, macOS: "15.0", memoryGB, gpuLimitBytes: 1000 + 49152 * 2000 };
+    expect(slotsFor(m, hw, 32768)).toBe(memoryGB === 32 ? 1 : 2);
+    expect(slotsFor(m, hw, 49152)).toBe(2);
+    expect(slotsFor(m, hw, 65536)).toBe(1);
+    expect(fits(m, hw, 49152)).toBe(true);
+    hw.gpuLimitBytes--;
+    expect(fits(m, hw, 49152)).toBe(false);
+    expect(fits(m, hw, 65536)).toBe(true);
+  }
+  for (const bad of [
+    false,
+    [],
+    [null],
+    [short, short],
+    [{ context: 32769, slots: 1 }],
+    [{ context: 131072, slots: 1 }],
+    [{ ...short, slots: 0 }],
+    [{ ...short, slots: 9 }],
+  ])
+    expect(parse(bad).problems.join()).toContain("slotsByContext");
+  expect(parse([short], model("other")).problems.join()).toContain("slotsByContext");
+});
