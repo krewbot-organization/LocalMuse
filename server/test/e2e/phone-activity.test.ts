@@ -73,6 +73,35 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
         await t.app.services.push.settled();
         expect(alerts()).toHaveLength(1);
         expect(apns.received.at(-1)?.body).toMatchObject({ aps: { event: "end", "content-state": { phase: "stopped" } } });
+        t.fake.reset();
+        const failing = await t.connect(t.baseUrl, paired.token);
+        t.fake.route = () => ({
+          refuse: { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "private failure" } } },
+        });
+        await failing.call("messages.send", { chatId, text: "fails" });
+        failing.close();
+        await until("offline", () => !t.app.services.devices.pushTargets()[0]?.connected);
+        await t.app.services.turns.idle(chatId);
+        await t.app.services.push.settled();
+        expect(alerts().map((r) => r.body.aps.alert.body)).toEqual([
+          "Your reply is ready.",
+          "I couldn’t finish your request. Open the chat to see why.",
+        ]);
+        expect(JSON.stringify(apns.received)).not.toContain("private failure");
+        t.fake.reset();
+        const removed = await t.connect(t.baseUrl, paired.token);
+        t.fake.enqueue({ text, chunkDelayMs: 150 });
+        const last = await removed.call("messages.send", { chatId, text: "remove device" });
+        await removed.waitFor((e) => e.type === "part.delta");
+        await removed.call("messages.activity", { messageId: last.message.id, address });
+        await t.app.services.push.settled();
+        const count = apns.received.length;
+        expect(apns.received.at(-1)?.pushType).toBe("liveactivity");
+        removed.close();
+        await t.host.call("devices.remove", { deviceId: paired.device.id });
+        await t.app.services.turns.idle(chatId);
+        await t.app.services.push.settled();
+        expect(apns.received).toHaveLength(count);
       } finally {
         await t.stop();
         apns.stop();

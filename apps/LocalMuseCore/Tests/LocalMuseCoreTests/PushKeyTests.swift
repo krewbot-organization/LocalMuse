@@ -77,6 +77,15 @@ final class PushKeyTests: XCTestCase {
         XCTAssertEqual(try key.openData((sender.encapsulatedKey + ct).base64URL), Data("an lm-alert".utf8))
     }
 
+    func testLiveActivityGrantHasSeparatePurpose() throws {
+        let device = try DeviceIdentity.ephemeral()
+        let jws = try PushGrant.make(identity: device, aid: "a", apnsToken: String(repeating: "cd", count: 32),
+                                     environment: .sandbox, pushKey: PushKey(), expires: 2000,
+                                     now: Date(timeIntervalSince1970: 1000), activity: true)
+        let verified = try Signed.verify(.pushGrant, jws, now: 1000, id: device.did)
+        XCTAssertEqual(verified.claims["activity"], .bool(true))
+    }
+
     func testGrantIsSignedByTheDeviceKeyAndCarriesThePushKey() throws {
         let device = try DeviceIdentity.ephemeral()
         let key = PushKey()

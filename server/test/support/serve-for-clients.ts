@@ -100,6 +100,7 @@ if (macModel) {
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const macMemory = Number(process.argv.find((a) => a.startsWith("--mac-memory="))?.split("=")[1]) || undefined;
 const t = await startTestServer({
+  provider: process.argv.includes("--opencode") ? "anthropic" : "claude-subscription",
   // The stand-in llama-server is a bun script, which macOS's sandbox for llama-server won't start.
   ...(macModel ? { sandbox: false } : {}),
   onMac: !process.argv.includes("--container"),

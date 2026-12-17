@@ -13,7 +13,13 @@ export type { Notice } from "./notifier.ts";
 
 const log = logger("push");
 
-type Progress = { deviceId: string; phase: "working" | "tools" | "writing"; address?: PushAddress; lastSent?: number };
+type Progress = {
+  deviceId: string;
+  phase: "working" | "tools" | "writing";
+  address?: PushAddress;
+  lastSent?: number;
+  deferred?: ReturnType<typeof setTimeout>;
+};
 export class Push {
   // Unlike an alert token, an activity address belongs to exactly one accepted message.
   private progress = new Map<string, Progress>();
@@ -22,9 +28,13 @@ export class Push {
   activity(deviceId: string, id: string, address?: PushAddress) {
     const p = this.progress.get(id);
     if (!p || p.deviceId !== deviceId) return "inactive" as const;
-    if (address && p.address?.token !== address.token) {
+    if (address) {
+      const rotated = p.address?.token !== address.token;
       p.address = address;
-      this.updateActivity(p, p.phase);
+      if (rotated) {
+        p.lastSent = undefined;
+        this.updateActivity(p, p.phase);
+      }
     }
     return p.phase;
   }
@@ -32,18 +42,24 @@ export class Push {
   private track(task: Promise<unknown>) {
     const p = task.then(
       () => {},
-      () => log.warn("reply push failed"),
+      () => log.warn("push failed"),
     );
     this.sending.add(p);
     void p.finally(() => this.sending.delete(p));
   }
 
   private updateActivity(p: Progress, activity: ActivityPhase) {
+    clearTimeout(p.deferred);
     if (!p.address) return;
-    const now = Date.now();
-    // Bound progress traffic. Terminal events always go through.
-    if ((activity === "tools" || activity === "writing") && p.lastSent && now - p.lastSent < 5000) return;
-    p.lastSent = now;
+    // Coalesce rapid transitions, keeping the latest stage. Never delay settlement.
+    const wait = (p.lastSent ?? 0) + 5000 - Date.now();
+    if (activity === p.phase && wait > 0) {
+      p.deferred = setTimeout(() => this.updateActivity(p, p.phase), wait);
+      return;
+    }
+    const owner = this.d.devices.pushTargets().find((t) => t.deviceId === p.deviceId);
+    if (!owner || owner.address.topic !== p.address.topic || owner.address.environment !== p.address.environment) return;
+    p.lastSent = Date.now();
     this.track(this.d.notifier.deliver([p.address], { title: "", body: "", activity }));
   }
 
@@ -110,11 +126,17 @@ export class Push {
 
   start(): () => void {
     return this.d.events.subscribe((e) => {
+      if (e.type === "device.removed") {
+        for (const [id, p] of this.progress)
+          if (p.deviceId === e.deviceId) {
+            clearTimeout(p.deferred);
+            p.address = undefined;
+            this.progress.delete(id);
+          }
+      }
       const n = noticeOf(e, this.announced);
       if (!n) return;
-      const p = this.notify(n).catch((err) => log.warn("push failed", { error: String(err) }));
-      this.sending.add(p);
-      void p.finally(() => this.sending.delete(p));
+      this.track(this.notify(n));
     });
   }
 

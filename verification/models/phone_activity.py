@@ -1,33 +1,48 @@
-"""One chat, two devices, two accepted messages. Atomic send/close/finish.
-Enumerate delayed token registration, duplicate finish, reconnect and cancellation.
-A restart drops ephemeral registrations. APNs delivery itself is outside the model.
+"""One chat, two sending phones, one accepted message each. Each action is atomic.
+Enumerate token, disconnect, reconnect, removal, duplicate settlement and stop.
+A restart drops all pending activity state. Already submitted APNs requests are outside scope.
 """
 from itertools import permutations
 
-def check(broken=False):
-    for events in permutations("ab-+txxy"):
-        pending, sent = set(), []
-        online = True
-        for e in events:
-            if e in 'ab':
-                pending.add(e)
-            elif e in '-+':
-                online = e == '+'
-            elif e == 't':
-                # Token registration may observe but never create work.
-                assert ('a' in pending) == bool(pending & {'a'})
-            else:
-                key = 'a' if e == 'x' else 'b'
-                before = pending.copy()
-                if key in pending:
-                    if broken: pending.clear()
-                    else: pending.remove(key)
-                    if not online and e != 'y': sent.append(key)
-                assert pending == before - {key}
-                assert len(sent) <= 1 and 'b' not in sent
 
-if __name__ == '__main__':
+def check(broken=None):
+    for events in permutations("tdcrxxs"):
+        owner = {"first": "phone", "second": "other"}
+        tokens, alerts, ends = set(), [], []
+        online = paired = True
+        for event in events:
+            if event == "t":
+                if paired and "first" in owner:
+                    tokens.add("first")
+            elif event == "r":
+                paired = False
+                if broken != "retain token":
+                    tokens.discard("first")
+            elif event in "dc":
+                online = event == "c"
+            else:
+                key = "first" if event == "x" else "second"
+                before = owner.copy()
+                if owner.pop(key, None):
+                    if broken == "chat-wide":
+                        owner.clear()
+                    if key in tokens:
+                        assert paired, "push after removal"
+                        ends.append(key)
+                        tokens.remove(key)
+                    if key == "first" and paired and not online:
+                        alerts.append(key)
+                assert owner == {k: v for k, v in before.items() if k != key}
+                assert len(alerts) <= 1 and len(ends) <= 1
+                assert tokens <= owner.keys()
+
+
+if __name__ == "__main__":
     check()
-    try: check(True)
-    except AssertionError: print("Rejected chat-wide settlement")
-    else: raise AssertionError("Missing counterexample")
+    for fault in ("retain token", "chat-wide"):
+        try:
+            check(fault)
+        except AssertionError:
+            print("Rejected", fault)
+        else:
+            raise AssertionError("Missing counterexample")

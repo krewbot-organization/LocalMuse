@@ -352,6 +352,10 @@ list` shows the id). _Ask_ the person what to share; don't guess.
      should say `Sent to 1 device.` and the phone shows "Push notifications work."
   4. Tell them to keep the .p8 somewhere safe (or delete it; a new key can be made any time).
      `krewbot push off` turns push off and deletes the stored key.
+     For Live Activities, sign the embedded ReplyWidget extension with the same team and the
+     app's bundle ID followed by `.ReplyWidget`. Allow Live Activities on the iPhone. Progress
+     uses a separate activity token with the same APNs key. The server sends only a generic stage.
+     Published builds need a relay that supports activity grants for remote progress updates.
 
 ## 6. Verify
 

@@ -177,7 +177,6 @@ targets:
           # the App Store Connect app's bundle ID and team live here, not on a command line.
           PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios
           DEVELOPMENT_TEAM: 6AQ67LPTC4
-  # Opens the relay's sealed alerts for the published app (design §16); see iOS/NotificationService.
   ReplyWidget:
     type: app-extension
     platform: iOS
@@ -200,6 +199,7 @@ targets:
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios.ReplyWidget
           DEVELOPMENT_TEAM: 6AQ67LPTC4
+  # Opens the relay's sealed alerts for the published app (design §16); see iOS/NotificationService.
   LocalMuseNotificationService:
     type: app-extension
     platform: iOS

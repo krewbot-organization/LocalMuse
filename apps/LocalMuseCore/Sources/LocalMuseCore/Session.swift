@@ -1598,10 +1598,15 @@ public final class Session {
             forgetMessages(id)
             workers.removeAll { $0.id == id }
         case .messageUpserted(let m):
+            if m.author == .agent, m.status == .streaming, let last = m.parts.last,
+               case .tool = last, messages[m.chatId]?.last?.parts.count != m.parts.count {
+                reconcileActivities?(m.chatId)
+            }
             outboxSaw(m)
             usageResponse(m)
             upsert(m)
         case .partDelta(let chatId, let messageId, let partIndex, let offset, let text):
+            if offset == 0 { reconcileActivities?(chatId) }
             guard var list = messages[chatId], let i = list.firstIndex(where: { $0.id == messageId }),
                   list[i].status == .streaming else { return }
             var parts = list[i].parts

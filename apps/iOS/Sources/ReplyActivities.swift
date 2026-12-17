@@ -31,7 +31,11 @@ final class ReplyActivities {
 
     func reconcile(chat: String?) {
         guard let session else { return }
-        for live in Live.activities where live.attributes.serverId == session.credentials.serverId &&
+        let current = Live.activities
+        for id in Array(listeners.keys) where !current.contains(where: { $0.id == id }) {
+            listeners.removeValue(forKey: id)?.cancel()
+        }
+        for live in current where live.attributes.serverId == session.credentials.serverId &&
             (chat == nil || live.attributes.chatId == chat) {
             follow(live)
         }
