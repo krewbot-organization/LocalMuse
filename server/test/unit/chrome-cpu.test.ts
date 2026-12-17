@@ -72,3 +72,8 @@ test("where it's off (a Mac, the user's own Chrome) pages keep their motion", as
   expect(b.sent.some((m) => m.method === "Page.addScriptToEvaluateOnNewDocument")).toBe(false);
   b.end();
 });
+
+test("only hosted browsers use a smaller HTTP cache budget", () => {
+  expect(chromeArgs("/p", { ...o, hosted: true }, true, "linux")).toContain("--disk-cache-size=33554432");
+  expect(chromeArgs("/p", o, true, "linux").join(" ")).not.toContain("--disk-cache-size");
+});

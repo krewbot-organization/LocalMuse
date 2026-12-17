@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
-import { existsSync, mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
@@ -16,6 +17,7 @@ import { CHROME_DATA } from "./profile-import.ts";
 export type BrowserEngine = "chrome" | "chromium" | "your-chrome";
 
 const log = logger("browser");
+export class BrowserInUse extends Error {}
 export const MAX_BROWSERS = 5;
 /** A hosted assistant's machine has 2 GB: Chrome with 5 pages filled it (2026-12-04). */
 export const HOSTED_MAX_BROWSERS = 2;
@@ -209,12 +211,27 @@ export class Browsers {
     await engine?.close().catch(() => {});
   }
 
+  /** Only Chromium's rebuildable caches. Service Worker/CacheStorage can contain offline user data. */
+  async clearCache(): Promise<void> {
+    if (!this.o.hosted?.() || this.engine === "your-chrome") throw new Error("Only the hosted assistant's own browser can be cleaned.");
+    await this.withEngineStopped(async () => {
+      const profile = join(this.o.profileDir, "Default");
+      const caches = ["Cache", "Code Cache", "GPUCache"].map((name) => join(profile, name));
+      // Never traverse a link in the profile or accept a path from the model.
+      for (const dir of [this.o.profileDir, profile, ...caches]) {
+        const stat = lstatSync(dir, { throwIfNoEntry: false });
+        if (stat && !stat.isDirectory()) throw new Error("Unexpected browser cache layout.");
+      }
+      for (const dir of caches) await rm(dir, { recursive: true, force: true });
+    });
+  }
+
   /**
    * Runs `change` with Chromium stopped, e.g. to replace its profile. Refused while a browser is open; a
    * browser opened meanwhile waits for it.
    */
   async withEngineStopped<T>(change: () => T | Promise<T>): Promise<T> {
-    if (this.open.size || this.opening) throw new Error("Close the open browsers first");
+    if (this.open.size || this.opening) throw new BrowserInUse("Close the open browsers first");
     const ctx = this.context;
     this.context = undefined;
     const before = this.stopping;

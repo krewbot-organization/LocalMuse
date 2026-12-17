@@ -175,6 +175,8 @@ export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, 
   return [
     `--user-data-dir=${profileDir}`,
     ...(pipe ? ["--remote-debugging-pipe"] : [`--remote-debugging-port=${o.port ?? 0}`, "--remote-debugging-address=127.0.0.1"]),
+    // Keep cached responses on the encrypted volume, with a smaller budget on hosted assistants.
+    ...(o.hosted ? ["--disk-cache-size=33554432"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-features=Translate",
