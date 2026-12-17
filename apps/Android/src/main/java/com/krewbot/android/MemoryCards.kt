@@ -1,0 +1,111 @@
+package com.krewbot.android
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.*
+import java.text.DateFormat
+import java.util.Date
+import org.json.JSONObject
+
+// LocalMuseUI/MemoryCards.swift. Keep each sheet tied to the revision the user opened.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MemoryCards(connection: Connection) {
+    val pages = remember(connection) { mutableStateMapOf<String, JSONObject>() }
+    val keys = listOf("soul", "memory")
+    var selected by remember(connection) { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf("") }
+    var loading by remember { mutableIntStateOf(0) }
+    LaunchedEffect(connection, loading) {
+        failure = ""
+        for (key in keys) {
+            connection.call("memory.get", obj("page" to key), failure = { failure = it }) {
+                pages[key] = it
+            }
+        }
+    }
+    fun title(key: String) = key.uppercase() + ".md"
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (key in keys) {
+            val info = pages[key]
+            val detail = when {
+                info == null -> "Loading…"
+                !info.has("changedAt") -> "Not changed yet"
+                else -> "Changed " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.optLong("changedAt")))
+            }
+            Column(Modifier.weight(1f).raised().clickable(enabled = info != null) { selected = key }.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(40.dp).background(scheme.primary.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
+                    if (key == "soul") Text("♥", color = scheme.primary, fontSize = 23.sp)
+                    else Glyph("Chat", scheme.primary)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title(key), style = MaterialTheme.typography.titleMedium)
+                    Text("ACCESS WITH CARE", color = scheme.tertiary, fontSize = 11.sp, letterSpacing = .8.sp)
+                }
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
+    }
+    if (failure.isNotBlank()) {
+        Text(failure, color = scheme.error)
+        TextButton(onClick = { loading++ }) { Text("Retry") }
+    }
+    val key = selected ?: return
+    val info = pages[key] ?: return
+    val text = info.getString("text")
+    var editing by remember(key) { mutableStateOf(false) }
+    var draft by remember(key) { mutableStateOf("") }
+    var saving by remember(key) { mutableStateOf(false) }
+    var problem by remember(key) { mutableStateOf("") }
+    fun update(method: String, data: JSONObject, snapshot: JSONObject) {
+        if (saving) return
+        saving = true
+        problem = ""
+        data.put("page", key)
+        if (snapshot.has("revision")) data.put("revision", snapshot.getString("revision"))
+        connection.call(method, data, failure = { problem = it; saving = false }) {
+            pages[key] = it
+            saving = false
+            editing = false
+        }
+    }
+    ModalBottomSheet(onDismissRequest = { if (!saving) selected = null },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !saving }),
+        containerColor = scheme.surface) {
+        Column(Modifier.fillMaxHeight(.95f).padding(horizontal = 16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title(key), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (editing) {
+                    TextButton(enabled = !saving, onClick = { editing = false; problem = "" }) { Text("Cancel") }
+                    Button(enabled = !saving && text != draft, onClick = { update("memory.set", obj("text" to draft), info) }) { Text("Save") }
+                } else {
+                    FilledTonalButton(onClick = { draft = text; editing = true }, enabled = !saving) { Text("Edit") }
+                    TextButton(enabled = !saving, onClick = { selected = null }) { Text("Done") }
+                }
+            }
+            Text(if (key == "soul") "Who your assistant is. It can grow into it, and tells you when it changes it."
+                else "What else your assistant knows about you, and what you want in your Feed.", color = scheme.onSurfaceVariant)
+            if (problem.isNotEmpty()) Text(problem, color = scheme.error)
+            if (editing) {
+                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxSize(), enabled = !saving,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+            } else {
+                info.optJSONObject("lastAgentChange")?.let { change ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Your assistant: " + change.optString("summary"), Modifier.weight(1f))
+                        TextButton(enabled = !saving, onClick = { update("memory.undo", obj(), change) }) { Text("Undo") }
+                    }
+                }
+                SelectionContainer { Text(text, Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) }
+            }
+        }
+    }
+}

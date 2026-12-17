@@ -71,11 +71,11 @@ production relay and push, release signing and compatibility with published buil
 ## Comparing the phone interfaces
 
 Use the same server sample data as the iPhone suite. The final showcase test captures
-Chat, Feed, To-do, Library and Space in both appearances. Save them before clearing
+Chat, Feed, To-do, Memory, Library and Space in both appearances. Save them before clearing
 the dedicated emulator. Example for the debug build on a single emulator
 
 ```sh
-for screen in Chat Feed To-do Library Space; do
+for screen in Chat Feed To-do Memory Library Space; do
   for theme in Light Dark; do
     file="$screen-$theme.png"
     adb exec-out run-as com.krewbot.android cat "cache/$file" > "$file"
@@ -84,7 +84,7 @@ done
 ```
 
 Compare against docs/screenshots/iphone-* and the current LocalMuseUI SwiftUI files.
-The checked-in images predate Ideas and omit Library. Review spacing, colors, type,
+The checked-in images predate Ideas and omit Library and Memory. Review spacing, colors, type,
 tool states, iconography, keyboard, navigation, transitions and content at matched
 widths. Android typography, glyphs and system bars differ. Assistant controls,
 settings, onboarding and account sheets still need visual comparison and refinement.

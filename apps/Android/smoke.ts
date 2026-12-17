@@ -528,8 +528,8 @@ try {
   if (approvals.get(workerRequest).status !== "rejected")
     throw Error("Worker decision lost");
   if (
-    (await t.host.call("memory.get", { page: "soul" })).text.trim() !==
-    "Android test soul"
+    !(await t.host.call("memory.get", { page: "soul" })).text.trim().endsWith("- Use metric units.") ||
+    !(await t.host.call("memory.get", { page: "memory" })).text.includes("What I know about you")
   )
     throw Error("Soul edit lost");
   const space = await t.host.call("spaces.get", { name: "example" });

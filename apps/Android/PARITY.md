@@ -22,7 +22,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Partial | localModels | Injected model state shows loaded model, automatic download, context controls and return to Recommended. No actual model runtime |
 | `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Toggle local message count and server sharing independently, restore sharing off. Android has no usage uploader |
 | `PhoneUITests.testUsagePrivacy` | Partial | settingsAndSharing | Toggle the local counter and verify clearing. No iPhone-style usage upload pipeline |
-| `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | showcase | Capture Chat, Feed, To-do, Library and Space in light and dark on the emulator. Typography and some controls differ |
+| `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | showcase | Capture Chat, Feed, To-do, Memory, Library and Space in light and dark on the emulator. Typography and some controls differ |
 | `PhoneUITests.testReadmeScreenshots` | Covered | showcase | Use the iPhone README seed for the restaurant, calendar, trip, documents and tracking items |
 | `PhoneUITests.testChatSendsAndStreamsTheReply` | Covered | sleepAndStream | Assert a partial response before the final words appear |
 | `PhoneUITests.testTaskConsentResumesInChat` | Covered | taskConsent | Decline browser checks and see the paused worker resume in chat |
@@ -36,7 +36,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testLibraryFilesMediaAndPreview` | Covered | pairedJourney | Check Files, Spaces, Media and Markdown preview, transfer and compare attachment bytes |
 | `PhoneUITests.testSpaceShowsAndKeepsItsState` | Covered | pairedJourney | Interact with a WebView, refresh and check persisted state on the server |
 | `PhoneUITests.testSideMenuSearchSchedulesAndSettings` | Covered | pairedJourney | Search, open a hit, pause and resume a schedule, rename the assistant |
-| `PhoneUITests.testSoulAndMemoryCards` | Partial | pairedJourney | Edit and reopen Soul, verify stored text. Broader memory card behavior needs comparison |
+| `PhoneUITests.testSoulAndMemoryCards` | Covered | pairedJourney | Show only SOUL.md and MEMORY.md cards, append to Soul, reopen, cancel a Memory edit and verify both server pages |
 | `PhoneUITests.testConnectorPageAndBack` | Covered | approvalAndFeed | Open Example Notes, inspect actions and return to the connector list |
 | `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Choose the catalog model and restore the default |
 | `PhoneUITests.testConnectionsListAndDetail` | Covered | settingsAndSharing | Mail account, Send emails permission, Notion search and Composio key form. External connections untested |

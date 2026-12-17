@@ -186,13 +186,8 @@ val capsule = RoundedCornerShape(50)
                 Box { if(value.isEmpty()) Text("Message",color=scheme.onSurface.copy(alpha=.32f)); field() }
             })
         if (listening) IconAction("Stop") { dictate() }
-        if (value.isNotBlank() || attached) IconAction("Send") {
-            if(enabled) {
-                if(listening) dictate()
-                send()
-            }
-        }
-        else if (!listening) IconAction("Dictate") { if(enabled) dictate() }
+        else if (value.isNotBlank() || attached) IconAction("Send") { if(enabled) send() }
+        else IconAction("Dictate") { if(enabled) dictate() }
     }
 }
 

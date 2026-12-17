@@ -451,6 +451,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         val ticket = ++revision
+        if (page == Page.Memory) { loading = false; return }
         val params = when (page) {
             Page.Thread -> obj("chatId" to chat)
             Page.Chats -> obj("includeArchived" to archived)
@@ -525,9 +526,6 @@ class MainActivity : ComponentActivity() {
                         }
                         mergeMessages(history, recent)
                     }
-                    Page.Memory -> listOf("soul", "memory", "user", "now").map { key ->
-                        obj("page" to key, "title" to key.replaceFirstChar { c -> c.uppercase() })
-                    } + it.rows(page.key)
                     else -> it.rows(page.key)
                 }
                 loading = false
@@ -924,7 +922,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            if (page!=Page.Library && rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
+                            if (page==Page.Memory) item { connection?.let { MemoryCards(it) } }
+                            else if (page!=Page.Library && rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
                             if (page == Page.Library && section=="Files") items(librarySpaces.sortedByDescending { it.optBoolean("pinned") }) { entry ->
                                 val pinned=entry.optBoolean("pinned")
                                 val params=obj("name" to entry.getString("name"))
@@ -1134,7 +1133,8 @@ class MainActivity : ComponentActivity() {
                         for (part in parts) {
                             if (part.optString("type")=="tool") {
                                 if (tools.size>1 && part===tools.first()) {
-                                    val status=tools.firstOrNull { it.optString("status")!="done" }?.optString("status") ?: "done"
+                                    val status=listOf("awaiting_approval","running","error","denied","done")
+                                        .firstOrNull { state -> tools.any { it.optString("status")==state } }.orEmpty()
                                     ToolChip("Used ${tools.size} tools  "+if(expandedTools)"⌄" else "›",status) { expandedTools=!expandedTools }
                                 }
                                 if (expandedTools || part.has("approvalId")) {
@@ -1550,16 +1550,6 @@ class MainActivity : ComponentActivity() {
                 Text(row.optString("email"))
                 Text(row.optString("status"))
                 Command("Remove account", "accounts.remove", params, true)
-            }
-            Page.Memory -> {
-                val key = row.getString("page")
-                TextButton(onClick = { connection?.call("memory.get", obj("page" to key)) { result ->
-                    prompt("Edit " + title, result.getString("text")) { text ->
-                        val changes = obj("page" to key, "text" to text)
-                        if (result.has("revision")) changes.put("revision", result.getString("revision"))
-                        act("memory.set", changes)
-                    }
-                } }) { Text("Read or edit") }
             }
             Page.Friends -> {
                 Text(row.optString("status"))
