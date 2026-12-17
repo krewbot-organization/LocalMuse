@@ -52,6 +52,7 @@ class PhoneTest {
         find("Pin").performClick()
         find("Unpin")
         find("Test space").performClick()
+        find("Refresh").performClick()
         find("‹ All spaces").performClick()
         ui.activityRule.scenario.recreate()
         find("Passcode")

@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private val scan = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { link = it }
     }
+    private var draftId = java.util.UUID.randomUUID().toString()
     private var draft by mutableStateOf("")
     private var loading by mutableStateOf(false)
 
@@ -103,6 +104,9 @@ class MainActivity : ComponentActivity() {
                 status = "Passcode changed"
             } else if (status == "Ready") {
                 if (type == "alert") alert()
+                if (type == "space.deleted" && space?.getJSONObject("space")?.getString("name") == event.optString("name")) {
+                    space = null
+                } else if (type == "space.upserted") refreshPreview()
                 if (type.substringBefore('.') in listOf("message", "chat", "approval", "tracking", "feed", "space")) refresh()
             }
         }, error = {
@@ -125,11 +129,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun show(target: Page) {
+        if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
         page = target
         status = "Ready"
         warning = ""
         rows = emptyList()
         refresh()
+    }
+
+    private fun refreshPreview() {
+        val current = space ?: return
+        val name = current.getJSONObject("space").getString("name")
+        connection?.call("spaces.get", obj("name" to name)) {
+            if (space === current) space = it
+        }
     }
 
     private fun refresh() {
@@ -193,7 +206,7 @@ class MainActivity : ComponentActivity() {
                 "Ready" -> {
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                     Row {
-                        TextButton(onClick = { refresh() }) { Text("Refresh") }
+                        TextButton(onClick = { refreshPreview(); refresh() }) { Text("Refresh") }
                         if (android.os.Build.VERSION.SDK_INT >= 33)
                             TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) {
                                 Text("Enable alerts")
@@ -204,7 +217,7 @@ class MainActivity : ComponentActivity() {
                         BackHandler { space = null }
                         TextButton(onClick = { space = null }) { Text("‹ All spaces") }
                         Text("Read-only preview · Interactive controls are available on Mac")
-                        SpacePreview(preview.getString("html"))
+                        key(preview) { SpacePreview(preview.getString("html")) }
                         return@Column
                     }
                     if (page == Page.Thread) {
@@ -218,6 +231,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (page == Page.Thread) {
+                        val through = rows.takeWhile { it.optString("status") != "streaming" }.lastOrNull()?.getString("id")
+                        LaunchedEffect(chat, through) {
+                            if (through != null) connection?.call("chats.markRead", obj("chatId" to chat, "through" to through))
+                        }
+                    }
                     key(page, chat) {
                         LazyColumn(Modifier.weight(1f), reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -227,10 +246,10 @@ class MainActivity : ComponentActivity() {
                     }
                     if (page == Page.Thread) {
                         Row {
-                            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), enabled = !busy,
+                            OutlinedTextField(draft, { draft = it; draftId = java.util.UUID.randomUUID().toString() }, Modifier.weight(1f), enabled = !busy,
                                 label = { Text("Message") }, maxLines = 4)
                             Button(enabled = draft.isNotBlank() && !busy, onClick = {
-                                act("messages.send", obj("chatId" to chat, "text" to draft,
+                                act("messages.send", obj("chatId" to chat, "text" to draft, "clientMsgId" to draftId,
                                     "timeZone" to TimeZone.getDefault().id)) { draft = "" }
                             }) { Text("Send") }
                         }

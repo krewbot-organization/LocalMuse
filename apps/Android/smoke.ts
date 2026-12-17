@@ -57,6 +57,14 @@ try {
   console.log(output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
   if ((await test.exited) || !output.includes("OK (2 tests)"))
     throw Error("Phone tests failed");
+  await t.app.services.turns.idle(chat.id);
+  const history = await t.host.call("messages.list", { chatId: chat.id });
+  const sent = history.messages.filter((m) => m.author === "user");
+  if (sent.length !== 1 || !sent[0]?.clientMsgId)
+    throw Error("Missing send identity");
+  if (!t.host.events.some((e) => e.type === "feed.seen"))
+    throw Error("Feed still unseen");
+  console.log("Server confirmed the send identity and Feed read state.");
 } finally {
   await adb("reverse", "--remove", port).exited;
   await t.stop();
