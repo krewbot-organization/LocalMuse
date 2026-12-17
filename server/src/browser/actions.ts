@@ -342,13 +342,13 @@ function describeElement(el: Element): ElementInfo {
   const link =
     control instanceof HTMLAnchorElement &&
     control.origin === location.origin &&
-    /^\/(?:convenience\/)?checkout(?:\/|$)/i.test(control.pathname) &&
+    /^\/(?:(?:convenience|consumer)\/)?checkout(?:\/|$)/i.test(control.pathname) &&
     !control.hasAttribute("onclick");
-  // DoorDash can route a store cart through an accessible link with no
+  // DoorDash can route its cart drawer through an accessible link with no
   // checkout href. Keep this exception on the merchant's exact store origin.
   const storeLink =
     /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) &&
-    /^\/(?:convenience\/)?store\//i.test(location.pathname) &&
+    /^\/(?:(?:convenience\/)?store\/|home\/?$|search(?:\/|$)|tabs(?:\/|$))/i.test(location.pathname) &&
     ((role === "link" && ctag !== "button" && ctag !== "input") || ctag === "a") &&
     !control.hasAttribute("onclick") &&
     !submits &&
@@ -357,8 +357,7 @@ function describeElement(el: Element): ElementInfo {
         control.origin === location.origin &&
         !/\/(?:pay|confirm|submit|place-order)(?:\/|$)/i.test(control.pathname)));
   const opensCheckout =
-    (storeLink || link) &&
-    /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname) &&
+    (storeLink || (link && /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
     (!form || storeLink) &&
     window === window.top &&
     !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&

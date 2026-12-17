@@ -12,7 +12,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
         let orders = 0;
         const prefix = provider === "anthropic" ? "/convenience" : "";
         const store = prefix + "/store/shop";
-        const checkout = prefix + "/checkout?cart=123456789";
+        const checkout = (prefix ? "/consumer" : "") + "/checkout?cart=123456789";
         const site = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
@@ -24,7 +24,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
                 ? scenario === "final review"
                   ? `<p>Your cart. Final review. Your Visa ending in 4242 will be charged immediately.</p><button onclick="fetch('/buy',{method:'POST'})">Checkout $12.30</button>`
                   : `<h1>Your cart</h1><a href="${checkout}"><span>Checkout</span><span>$12.30</span></a>`
-                : path === prefix + "/checkout"
+                : path === checkout.split("?")[0]
                   ? '<p>Order total $13.40 Payment method</p><form method="post" action="/buy"><button>Place Order $13.40</button></form>'
                   : "Thank you";
             return new Response(html, { headers: { "Content-Type": "text/html" } });
@@ -55,10 +55,10 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
           }
           // A client-side cart link can have a link role without an anchor.
           // Only the classifier receives this synthetic location.
-          const cartLink = (origin: string, context: string) =>
-            page.evaluate<{ origin: string; context: string }, ElementInfo>(
-              `({origin,context})=>{
-                const location=new URL("${store}",origin);
+          const cartLink = (origin: string, context: string, path = store) =>
+            page.evaluate<{ origin: string; context: string; path: string }, ElementInfo>(
+              `({origin,context,path})=>{
+                const location=new URL(path,origin);
                 const row=document.createElement("section");
                 row.textContent=context;
                 const link=document.createElement("span");
@@ -68,10 +68,12 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
                 document.body.append(row);
                 try{return (${describeElementSource()})(link)}finally{row.remove()}
               }`,
-              { origin, context },
+              { origin, context, path },
             );
           const host = "https://www.doordash.com";
           expect(!!clickNeedsApproval(await cartLink(host, "Your cart"))).toBe(scenario === "final review");
+          expect(!!clickNeedsApproval(await cartLink(host, "Your cart", "/home"))).toBe(scenario === "final review");
+          expect(clickNeedsApproval(await cartLink(host, "Your cart", "/consumer/checkout/"))).toBeDefined();
           expect(clickNeedsApproval(await cartLink(host, "Confirm purchase"))).toBeDefined();
           expect(clickNeedsApproval(await cartLink(host + ".example.org", "Your cart"))).toBeDefined();
           browsers.keepOpen(id, w.id, "Review cart");
