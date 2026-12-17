@@ -13,21 +13,24 @@ final class ReplyActivities {
     deinit { for task in listeners.values { task.cancel() } }
 
     func start(_ message: Message) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled, let owner = session else { return }
-        let name = owner.info?.assistantName ?? owner.credentials.name
-        let color = owner.avatarColor
-        Task { [weak self] in
-            guard let self, let session,
-                  let phase = await session.replyPhase(message.id), phase != "inactive",
-                  UIApplication.shared.applicationState == .active,
-                  !Live.activities.contains(where: { $0.attributes.messageId == message.id && $0.attributes.serverId == session.credentials.serverId })
-            else { return }
-            let attributes = ReplyAttributes(serverId: session.credentials.serverId, chatId: message.chatId,
-                                             messageId: message.id, started: Date(), assistantName: name, avatarColor: color)
-            let content = ActivityContent(state: ReplyAttributes.ContentState(phase: phase), staleDate: Date().addingTimeInterval(120))
-            // A development build can run without the push entitlement.
-            let live = try? Live.request(attributes: attributes, content: content, pushType: session.pushAddress == nil ? nil : .token)
-            if let live { follow(live) }
+        // A lock during the first status lookup would prevent ActivityKit from starting.
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, let session,
+              UIApplication.shared.applicationState == .active,
+              !Live.activities.contains(where: { $0.attributes.messageId == message.id && $0.attributes.serverId == session.credentials.serverId })
+        else { return }
+        let attributes = ReplyAttributes(serverId: session.credentials.serverId, chatId: message.chatId,
+                                         messageId: message.id, started: Date(),
+                                         assistantName: session.info?.assistantName ?? session.credentials.name,
+                                         avatarColor: session.avatarColor)
+        let content = ActivityContent(state: ReplyAttributes.ContentState(phase: "working"), staleDate: Date().addingTimeInterval(120))
+        do {
+            let live = try Live.request(attributes: attributes, content: content, pushType: session.pushAddress == nil ? nil : .token)
+            follow(live)
+        } catch {
+            // Local progress still works when ActivityKit refuses a push token.
+            if session.pushAddress != nil, let local = try? Live.request(attributes: attributes, content: content, pushType: nil) {
+                follow(local)
+            }
         }
     }
 
@@ -62,7 +65,7 @@ final class ReplyActivities {
             return PushTokenParams(token: data.map { String(format: "%02x", $0) }.joined(),
                                    environment: a.environment, topic: a.topic)
         }
-        let phase = await session.replyPhase(live.attributes.messageId, address: address)
+        let phase = await session.replyPhase(live.attributes.messageId, chatId: live.attributes.chatId, address: address)
         guard !Task.isCancelled else { return }
         if phase == "inactive" {
             listeners.removeValue(forKey: live.id)?.cancel()

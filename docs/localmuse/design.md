@@ -3244,3 +3244,11 @@ The phone snapshots the sending session's assistant name and resolved avatar col
 WidgetKit renders the same face drawing as chat. A foreground switch or later color
 change cannot reassign an existing activity. Neither field travels in the push payload.
 Older activities without these fields use KrewBot and coral until dismissed.
+
+The sending iPhone starts local progress at foreground acceptance. Waiting for
+a second round trip loses the chance to start if the phone locks, and older
+servers reject the lookup. ReplyActivities reconciles against the message on
+current servers. Only a method-not-found response lets Session use that
+chat’s busy state until it goes idle or disappears. Older servers cannot
+deliver per-message remote updates. A connection loss leaves the activity
+to go stale until reconnection.

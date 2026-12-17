@@ -223,13 +223,20 @@ public final class Session {
     }
 
     /// Only the sending iPhone can follow an accepted message. A missing reply means the connection
-    /// changed or this server predates activities. Never queue this request or wake a sleeping server.
-    public func replyPhase(_ id: String, address: PushTokenParams? = nil) async -> String? {
+    /// changed or the lookup failed. Never queue this request or wake a sleeping server.
+    public func replyPhase(_ id: String, chatId: String, address: PushTokenParams? = nil) async -> String? {
         guard state == .connected, let c = connection else { return nil }
         let params = ActivityParams(messageId: id, address: address.flatMap { pushParams(activity: $0) })
-        let result = try? await c.call("messages.activity", params, as: ActivityResult.self)
-        guard connection === c else { return nil }
-        return result?.phase
+        do {
+            let result = try await c.call("messages.activity", params, as: ActivityResult.self)
+            return connection === c ? result.phase : nil
+        } catch ConnectionError.rpc(-32601, _) {
+            // Older servers only expose progress through the chat's busy flag.
+            guard connection === c, state == .connected else { return nil }
+            return chats.contains { $0.id == chatId && $0.busy } ? "working" : "inactive"
+        } catch {
+            return nil
+        }
     }
 
     /// The push address as sent: with a fresh lm-pushgrant when there's a push key and a relay route (the grant

@@ -61,3 +61,23 @@ if __name__ == "__main__":
             else:
                 assert activity == ("Ada", "ocean")
         assert faces[front] != activity  # Reading the current face would fail.
+
+    # Acceptance while foregrounded must create the local activity before either
+    # a screen lock or the first phase response. The old gate loses both races.
+    for response in ("working", "unsupported", "inactive", "offline"):
+        for order in permutations(("lock", "response")):
+            visible, foreground, old = True, True, False
+            for event in order:
+                if event == "lock":
+                    foreground = False
+                else:
+                    old = foreground and response == "working"
+                    if response == "inactive":
+                        visible = False
+            assert visible == (response != "inactive")
+            if response == "unsupported" or (response == "working" and order[0] == "lock"):
+                assert visible and not old
+            if response == "unsupported":
+                for busy in (True, False):
+                    visible = visible and busy
+                    assert visible == busy
