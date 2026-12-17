@@ -86,6 +86,9 @@ class MainActivity : ComponentActivity() {
     private var search by mutableStateOf("")
     private var archived by mutableStateOf(false)
     private var older by mutableStateOf(false)
+    private var activeWork by mutableStateOf(emptyList<JSONObject>())
+    private val questions = mutableStateMapOf<String, JSONObject>()
+    private var requests by mutableStateOf(emptyList<JSONObject>())
     private var history = emptyList<JSONObject>()
     private var info by mutableStateOf(obj())
     private var popup by mutableStateOf<(@Composable () -> Unit)?>(null)
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
         persistDrafts()
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
+        confirmForget = false
         super.onStop()
     }
 
@@ -143,8 +147,10 @@ class MainActivity : ComponentActivity() {
         connection = null
         frame = null
         watched = ""
-        confirmForget = false
         popup = null
+        activeWork = emptyList()
+        questions.clear()
+        requests = emptyList()
         history = emptyList()
         info = obj()
         space = null
@@ -236,6 +242,9 @@ class MainActivity : ComponentActivity() {
         val target = android.content.Intent(this, MainActivity::class.java)
             .setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("activityChat", event.optString("chatId"))
+            .putExtra("activityBrowser", event.optString("browserId"))
+            .putExtra("activityTask", event.optString("trackingItemId"))
+            .putExtra("activityFriend", event.optString("friendId"))
             .putExtra("activityServer", info.optString("serverId"))
         val intent = android.app.PendingIntent.getActivity(this, 1, target,
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
@@ -261,11 +270,21 @@ class MainActivity : ComponentActivity() {
         }
         val id = intent.getStringExtra("activityChat") ?: return
         intent.removeExtra("activityChat")
-        if (id.isNotBlank() && info.optString("serverId") == intent.getStringExtra("activityServer")) openChat(id)
+        if (info.optString("serverId") != intent.getStringExtra("activityServer")) return
+        // The launcher is exported. An intent can navigate but never take control or send.
+        when {
+            !intent.getStringExtra("activityBrowser").isNullOrBlank() -> show(Page.Browsers)
+            !intent.getStringExtra("activityTask").isNullOrBlank() -> show(Page.Tasks)
+            !intent.getStringExtra("activityFriend").isNullOrBlank() && feature("friends") -> show(Page.Friends)
+            id.isNotBlank() -> openChat(id)
+        }
     }
 
     private fun show(target: Page) {
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
+        activeWork = emptyList()
+        questions.clear()
+        requests = emptyList()
         history = emptyList()
         older = false
         if (page == Page.Browsers && watched.isNotEmpty()) {
@@ -308,6 +327,31 @@ class MainActivity : ComponentActivity() {
             else -> obj()
         }
         loading = true
+        if (page == Page.Thread && !worker) {
+            connection?.call("workers.list", obj()) { result ->
+                if (ticket != revision) return@call
+                activeWork = result.rows("workers").filter {
+                    it.optString("chatId") == chat && it.optString("state") in listOf("running", "waiting")
+                }
+                val pending = activeWork.mapNotNull { it.optJSONObject("question")?.optString("id") }.toSet()
+                for (id in questions.keys.toList()) if (id !in pending) questions.remove(id)
+                for (work in activeWork) {
+                    val question = work.optJSONObject("question") ?: continue
+                    val id = question.getString("id")
+                    if (question.optString("kind") != "card" || id in questions) continue
+                    connection?.call("messages.list", obj("chatId" to work.getString("id"))) { log ->
+                        if (ticket == revision) log.rows("messages").find { it.optString("id") == id }
+                            ?.rows("parts")?.find { it.optString("type") == "card" && !it.optBoolean("done") }
+                            ?.let { questions[id] = it }
+                    }
+                }
+            }
+            connection?.call("approvals.list", obj("status" to "pending")) { result ->
+                if (ticket == revision) requests = result.rows("approvals").filter {
+                    it.optString("chatId") == chat || it.optString("parentChatId") == chat
+                }
+            }
+        }
         connection?.call(page.method, params) {
             if (revision == ticket) {
                 rows = when (page) {
@@ -444,11 +488,12 @@ class MainActivity : ComponentActivity() {
                 }
                 "Ready" -> {
                     popup?.invoke()
+                    val focus = androidx.compose.ui.platform.LocalFocusManager.current
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                     Row {
                         var menu by remember { mutableStateOf(false) }
                         Box {
-                            TextButton(onClick = { menu = true }) { Text("Menu") }
+                            TextButton(onClick = { focus.clearFocus(); menu = true }) { Text("Menu") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 Page.entries.dropLast(1).filter { p ->
                                     p != Page.Friends || (info.has("alpha") && info.rows("alpha").any {
@@ -527,6 +572,7 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = { archived = !archived; refresh() }) { Text(if (archived) "Hide archived" else "Show archived") }
                     }
                     if (page == Page.Devices) {
+                        Text(info.optString("assistantName") + if (info.optBoolean("hosted")) " · Hosted" else " · Self-hosted")
                         TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
                     }
                     if (page == Page.Search) Row {
@@ -559,7 +605,21 @@ class MainActivity : ComponentActivity() {
                     key(page, chat) {
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (rows.isEmpty() && !loading) item { Text("Nothing here yet") }
+                            if (page == Page.Thread) items(requests, key = { "request-" + it.getInt("id") }) {
+                                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) { RequestActions(it) } }
+                            }
+                            if (page == Page.Thread) items(activeWork, key = { "work-" + it.getString("id") }) { work ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(work.getString("title"), style = MaterialTheme.typography.titleMedium)
+                                        Text(work.optString("doing", work.getString("state")))
+                                        val q = work.optJSONObject("question")?.optString("id")
+                                        if (q != null) questions[q]?.let { Detail(q, it) }
+                                        TextButton(onClick = { openChat(work.getString("id"), true) }) { Text("View work log") }
+                                    }
+                                }
+                            }
+                            if (rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
                             items(if (page == Page.Thread) rows.asReversed() else rows) { row ->
                                 key(row.optString("id", row.optString("name"))) { RowCard(row) }
                             }
@@ -587,6 +647,7 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> {
                     Text(status)
+                    if (assistants.isNotEmpty()) TextButton(onClick = { switch(null) }) { Text("Switch assistant") }
                     if (status != "Connecting") Button(onClick = {
                         resumePairing()
                     }) { Text("Try again") }
@@ -642,25 +703,14 @@ class MainActivity : ComponentActivity() {
                             FileActions(JSONObject(part.toString()).put("id", "att:" + part.getString("attachmentId")))
                         }
                     }
-                    Page.Requests -> {
-                        Text(row.optString("kindLabel", row.getString("tool")))
-                        Text(row.getString("action"))
-                        var edit by remember(row.optInt("id")) { mutableStateOf(row.optString("draft")) }
-                        if (row.has("draft")) OutlinedTextField(edit, { edit = it }, label = { Text("Draft") })
-                        Row {
-                            for (choice in listOf("reject", "approve")) {
-                                TextButton(enabled = !busy, onClick = {
-                                    val answer = obj("id" to row.getInt("id"), "decision" to choice)
-                                    if (choice == "approve" && row.has("draft")) answer.put("text", edit)
-                                    act("approvals.decide", answer)
-                                }) { Text(if (choice == "reject") "Decline" else "Approve once") }
-                            }
-                        }
-                    }
+                    Page.Requests -> RequestActions(row)
                     Page.Tasks -> {
                         Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
                         Text(row.optString("status"))
                         Source(row)
+                        if (row.optLong("snoozedUntil") > System.currentTimeMillis())
+                            Text("Snoozed until " + java.util.Date(row.getLong("snoozedUntil")))
+                        if (row.has("chatId")) TextButton(onClick = { openChat(row.getString("chatId")) }) { Text("Open related chat") }
                         if (row.has("dueDate")) Text(row.getString("dueDate"))
                         Row {
                             Command("Snooze 1 day", "tracking.snooze", obj("id" to id, "until" to System.currentTimeMillis() + 86400000L))
@@ -696,6 +746,33 @@ class MainActivity : ComponentActivity() {
                     else -> More(row)
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun RequestActions(row: JSONObject) {
+        Text(row.optString("kindLabel", row.getString("tool")))
+        Text(row.getString("action"))
+        var edit by remember(row.optInt("id")) { mutableStateOf(row.optString("draft")) }
+        if (row.has("draft")) OutlinedTextField(edit, { edit = it }, label = { Text("Draft") })
+        Row {
+            for (choice in listOf("reject", "approve")) {
+                TextButton(enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
+                    val answer = obj("id" to row.getInt("id"), "decision" to choice)
+                    if (choice == "approve" && row.has("draft")) answer.put("text", edit)
+                    act("approvals.decide", answer)
+                }) { Text(if (choice == "reject") "Decline" else "Approve once") }
+            }
+        }
+        if (row.optBoolean("offersAlways") && !row.has("draft")) {
+            val label = row.optString("alwaysLabel", "Always allow")
+            val scope = row.optString("kindLabel", row.getString("action"))
+            val warning = row.optString("alwaysWarning")
+            TextButton(enabled = !busy, onClick = {
+                prompt("$label? $scope. $warning") {
+                    act("approvals.decide", obj("id" to row.getInt("id"), "decision" to "approve", "always" to true))
+                }
+            }) { Text(label) }
         }
     }
 
@@ -757,7 +834,7 @@ class MainActivity : ComponentActivity() {
                         else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
                     prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
                 }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
-                Text("Model · " + row.optJSONObject("model")?.optString("model").orEmpty())
+                ModelChoices(row.getJSONObject("model"))
                 for (provider in listOf("anthropic", "openai", "google", "openrouter")) TextButton(onClick = {
                     form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
                 }) { Text("Use $provider") }
@@ -892,6 +969,58 @@ class MainActivity : ComponentActivity() {
                 Text("This month · " + row.optLong("input") + " input and " + row.optLong("output") + " output tokens")
             }
             else -> Unit
+        }
+    }
+
+    @Composable
+    private fun ModelChoices(model: JSONObject) {
+        val provider = model.optString("provider")
+        if (provider.isBlank()) return
+        Text(if (provider == "claude-subscription") "Claude subscription" else provider)
+        val roles = mutableMapOf("model" to "Chats")
+        if (provider != "mac-local") {
+            roles["fastModel"] = "Check-ins, Feed and titles"
+            if (feature("voiceCalls")) roles["voiceModel"] = "Voice calls"
+        }
+        for ((key, role) in roles) {
+            val current = model.optString(key).ifBlank { "Default" }
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                val ticket = revision
+                connection?.call("settings.listModels", obj("provider" to provider)) { result ->
+                    busy = false
+                    if (ticket != revision || page != Page.Settings) return@call
+                    val choices = result.rows("models")
+                    popup = {
+                        fun select(value: String) {
+                            popup = null
+                            val params = obj("provider" to provider)
+                            for (field in listOf("model", "fastModel", "voiceModel")) {
+                                val id = if (key == field) value else model.optString(field)
+                                if (id.isNotBlank()) params.put(field, id)
+                            }
+                            act("settings.setModel", params)
+                        }
+                        AlertDialog(onDismissRequest = { popup = null }, title = { Text(role) },
+                            text = {
+                                LazyColumn {
+                                    item { TextButton(onClick = { select("") }) { Text("Default") } }
+                                    items(choices) { choice ->
+                                        TextButton(onClick = { select(choice.getString("id")) }) {
+                                            Column {
+                                                Text(choice.getString("name"))
+                                                choice.optJSONObject("privacy")?.let {
+                                                    if (it.optBoolean("keepsData")) Text("Provider retains data")
+                                                    if (it.has("note")) Text(it.getString("note"))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Cancel") } })
+                    }
+                }
+            }) { Text("$role · $current") }
         }
     }
 
@@ -1046,15 +1175,50 @@ class MainActivity : ComponentActivity() {
                 Text(schedule.getString("timeZone"))
                 Command("Delete schedule", "schedules.delete", obj("id" to schedule.getString("id")), true)
             }
+            "mac_access" -> part.optJSONObject("access")?.let { access ->
+                Text("Permission needed on Mac · " + access.getString("kind"))
+                Text(access.getString("reason"))
+                Command("Remind me on my Mac", "mac.access", obj("messageId" to messageId, "action" to "remind"))
+                Command("Check again", "mac.access", obj("messageId" to messageId, "action" to "check"))
+                Command("Decline", "cards.decline", params)
+            }
+            "site_login" -> part.optJSONObject("siteLogin")?.let { login ->
+                val site = login.getString("site")
+                when {
+                    login.optBoolean("borrow") -> Text("Review ongoing browser cookie access on your Mac.")
+                    !login.has("profiles") -> {
+                        Text("Check where you're signed in?")
+                        Text("KrewBot can check your browser profiles for $site and other sites. It remembers your choice and asks before using a profile.")
+                        Command("Allow", "browser.answerSiteLogin", params)
+                    }
+                    else -> {
+                        Text("Use an existing login for $site?")
+                        for (profile in login.rows("profiles")) {
+                            val label = listOf("browser", "name", "email").map { profile.optString(it) }.filter { it.isNotBlank() }.joinToString(" · ")
+                            Command("Use $label for $site", "browser.answerSiteLogin", obj("messageId" to messageId,
+                                "browser" to profile.getString("browser"), "profile" to profile.getString("dir")), true)
+                        }
+                    }
+                }
+                Command(if (login.has("profiles")) "Not now" else "Don’t check", "cards.decline", params)
+            }
             "browser_login" -> part.optJSONObject("login")?.let { login ->
                 val site = login.getString("site")
-                Text("Sign in to $site")
+                Text(if (login.optBoolean("newPassword")) "New password for $site" else "Sign in to $site")
                 if (!login.optBoolean("newPassword")) {
                     TextButton(onClick = { form("Sign in to $site", "browser.login", params,
                         "username" to "Username", "password" to "Password") }) { Text("Sign in") }
                     if (login.has("saved")) Command("Use saved login", "browser.login",
                         obj("messageId" to messageId, "useSaved" to true), true)
-                } else Text("Set a new password on Mac")
+                } else {
+                    if (login.has("rejected")) Text(login.getString("rejected"))
+                    Text("The new password will be saved in the vault once accepted. Update it separately in any other password manager.")
+                    TextButton(onClick = {
+                        val fields = mutableListOf("newPassword" to "New password", "confirmPassword" to "Repeat password")
+                        if (login.optBoolean("current")) fields.add(0, "password" to "Current password")
+                        form("Set password for $site", "browser.login", params, *fields.toTypedArray())
+                    }) { Text("Set new password") }
+                }
                 Command("Not now", "cards.decline", params)
             }
             "secret_request" -> part.optJSONObject("secret")?.let { secret ->

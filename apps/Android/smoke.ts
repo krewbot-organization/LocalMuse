@@ -8,10 +8,30 @@ import {
   encodePairingLink,
 } from "../../server/src/protocol/http.ts";
 
+import { ModelCatalog } from "../../server/src/runtime/model-catalog.ts";
+
 const serial = process.env.ANDROID_SERIAL;
 if (!serial?.match(/^emulator-\d+$/))
   throw Error("Set ANDROID_SERIAL to the dedicated test emulator");
 const t = await startTestServer({
+  // Use only the scripted model and a fresh test home. Nested sandbox-exec is unavailable on some runners.
+  ...(process.env.KREWBOT_SCRIPTED_TEST === "1" ? { sandbox: false } : {}),
+  provider:
+    process.env.ANDROID_ENGINE === "opencode"
+      ? "anthropic"
+      : "claude-subscription",
+  modelCatalog: new ModelCatalog((async () =>
+    Response.json({
+      anthropic: {
+        models: {
+          "claude-opus-5-5": {
+            name: "Claude Opus 5.5",
+            release_date: "2026-09-22",
+            tool_call: true,
+          },
+        },
+      },
+    })) as unknown as typeof fetch),
   browserLaunch: async () => standInBrowser(),
 });
 const port = "tcp:" + t.app.ports.lan;
@@ -69,14 +89,76 @@ try {
   payload.addresses = ["wss://127.0.0.1:" + t.app.ports.lan];
   if (await adb("reverse", port, port).exited)
     throw Error("ADB reverse failed");
-  let approved = 0;
+  let approved = 0,
+    workerRequest = 0;
   for (const method of [
     "invalidLink",
+    "offlineForget",
     "manageChat",
     "pairedJourney",
     "settingsAndSharing",
     "approvalAndFeed",
+    "alertsAndFeed",
+    "workerApproval",
+    "taskConsent",
+    "passwordCard",
   ]) {
+    if (method === "passwordCard") {
+      const room = (
+        await t.host.call("chats.create", { title: "Password cards" })
+      ).chat;
+      chats.addMessage(room.id, "system", [
+        {
+          type: "card",
+          card: "browser_login",
+          login: {
+            browserId: "b9",
+            site: "shop.example.com",
+            newPassword: true,
+            current: true,
+            rejected: "Use at least 12 characters",
+          },
+        },
+      ]);
+    }
+    if (method === "taskConsent") {
+      const parent = (
+        await t.host.call("chats.create", { title: "Price comparison" })
+      ).chat;
+      const w = chats.createWorker(parent.id, "Compare ingredients", {
+        waiting: true,
+      });
+      chats.addMessage(w.id, "system", [
+        { type: "text", text: "Check ingredient prices." },
+      ]);
+      t.fake.fallback = () => ({ text: "Continuing with public prices." });
+      t.fake.enqueueWorker(
+        () => {
+          chats.addMessage(w.id, "system", [
+            {
+              type: "card",
+              card: "site_login",
+              siteLogin: { site: "example.test" },
+            },
+          ]);
+          return { text: "Waiting for a decision." };
+        },
+        { text: "Continuing with public prices." },
+      );
+      t.app.services.turns.fillSlots();
+    }
+    if (method === "workerApproval") {
+      const w = chats.createWorker(chat.id, "Synthetic worker");
+      chats.addMessage(w.id, "agent", [
+        { type: "text", text: "Work log example" },
+      ]);
+      workerRequest = approvals.queue(
+        w.id,
+        "Bash",
+        "synthetic-worker",
+        "Worker needs permission",
+      ).id;
+    }
     if (method === "approvalAndFeed") {
       approved = approvals.queue(
         t.mainChatId,
@@ -89,6 +171,34 @@ try {
       const fresh = await t.host.call("pairing.create", {});
       payload.code = decodePairingLink(fresh.link).code;
     }
+    if (method === "alertsAndFeed") {
+      feed.post(
+        { title: "Weather report", body: "Sunny" },
+        { sourceType: "gmail", sourceRef: "gmail:weather" },
+        "extra",
+      );
+      if (
+        await adb(
+          "shell",
+          "pm",
+          "grant",
+          "com.krewbot.android",
+          "android.permission.POST_NOTIFICATIONS",
+        ).exited
+      )
+        throw Error("Notification permission");
+    }
+    const alerts =
+      method === "alertsAndFeed"
+        ? setInterval(() => {
+            t.app.services.events.publish({
+              type: "alert",
+              chatId: chat.id,
+              title: "Sensitive title",
+              body: "Private test",
+            });
+          }, 750)
+        : undefined;
     const test = adb(
       "shell",
       "am",
@@ -106,6 +216,7 @@ try {
       "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
     );
     const output = await new Response(test.stdout).text();
+    clearInterval(alerts);
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
@@ -121,6 +232,16 @@ try {
   const tasks = await t.host.call("tracking.list", {});
   if (!tasks.items.some((item) => item.title === "Train timetable"))
     throw Error("Feed item missing from To-do");
+  if (
+    !tasks.items.some(
+      (i) =>
+        i.title === "Check tickets" && i.state === "open" && i.snoozedUntil,
+    )
+  )
+    throw Error("Snooze failed");
+  if (feed.list().length) throw Error("Post still visible");
+  if (approvals.get(workerRequest).status !== "rejected")
+    throw Error("Worker decision lost");
   if (typed !== "Hello browser") throw Error("Browser did not receive text");
   const space = await t.host.call("spaces.get", { name: "example" });
   if (space.state !== '{"done":true}') throw Error("Space did not persist");

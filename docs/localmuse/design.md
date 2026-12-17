@@ -93,7 +93,12 @@ The [Android preview](../../apps/Android/README.md) uses direct pairing. The pho
 certificate or uses system trust for a tailnet DNS name. It stores the returned token encrypted
 with Android Keystore and discards the pairing code. Stopping the activity closes its socket and
 invalidates pending replies before any new session starts. Every foreground connection checks the
-server ID and passcode state before showing data. This conservative policy locks on every stop.
+server ID and passcode state before showing data. A warm resume may reuse an unlock only
+for the same assistant and passcode version within the server's background timeout, measured on
+the monotonic clock. Recreating the activity or switching assistants requires a new unlock.
+Drafts are encrypted with the credentials and scoped by server and chat. Forget removes that
+assistant locally. Device revocation is a separate server action. A notification navigates only
+after unlock and a server match. Browser control always takes an explicit tap.
 A failed send requires checking history before retrying. See `verification/android_session.py`,
 the Android instrumentation tests and `server/test/e2e/android.test.ts`.
 

@@ -39,9 +39,33 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - run: python3 verification/android_session.py
+      - run: python3 apps/Android/check_parity.py
       - name: Check Android protocol fixtures and build both APKs
         working-directory: apps/Android
         run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+        working-directory: server
+      - name: Run Android phone journeys against a disposable server
+        working-directory: apps/Android
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager "emulator" "$image"
+          echo no | avdmanager create avd -n Krew -k "$image" -d pixel_6
+          "$ANDROID_HOME/emulator/emulator" @Krew -port 5554 -no-snapshot -no-window -no-audio -no-metrics -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell input keyevent 82
+          adb install -r build/outputs/apk/debug/KrewBot-debug.apk
+          adb install -r build/outputs/apk/androidTest/debug/KrewBot-debug-androidTest.apk
+          bun smoke.ts
+          ANDROID_ENGINE=opencode bun smoke.ts
 
   verification:
     runs-on: ubuntu-latest
