@@ -237,6 +237,7 @@ export class LocalGate {
     let target!: GateTarget;
     let slot = -1;
     let released = true;
+    let preparing = false;
     const release = () => {
       if (released) return;
       released = true;
@@ -263,14 +264,14 @@ export class LocalGate {
         !stopped &&
         !(target.omlx && pending.trim()) &&
         (stoppedAt === undefined || progress > progressAtStop || Date.now() - stoppedAt >= RESTOP_AFTER_MS),
-      // Its slot goes at once (the person may be waiting for it), its request is dropped: the engine stops within a
-      // batch, keeping what it read in the slot's cache (saved, if the person's conversation takes the slot).
+      // Drop the engine request immediately. A snapshot already in progress must finish before the next
+      // owner can save or restore the same physical slot. In that case again() or end() releases it.
       stop: () => {
         stopped = true;
         progressAtStop = progress;
         stoppedAt = Date.now();
         upstream.abort();
-        release();
+        if (!preparing) release();
       },
     };
     if (!first) this.background.add(run);
@@ -309,7 +310,12 @@ export class LocalGate {
       this.d.activity(session, false);
       if (target.omlx && path !== "/v1/chat/completions") return new Response(null, { status: 404 });
       if (session && Array.isArray(body.messages) && (target.omlx || this.d.stable?.())) this.remember(session, body);
-      await this.prepare(target, slot, session);
+      preparing = true;
+      try {
+        await this.prepare(target, slot, session);
+      } finally {
+        preparing = false;
+      }
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
       const read = target.vision ? body : withoutImages(body);
       const sent = target.omlx

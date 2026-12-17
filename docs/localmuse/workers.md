@@ -105,3 +105,9 @@ from starting a run until accepting or discarding its result. A future
 schedule or an open page alone does not count. See ongoing-work and
 phone-activity in server/test/e2e. A new activity needs a foreground
 opportunity. A registered activity can end through push while disconnected.
+
+### Local inference during a worker handoff
+
+When a foreground chat interrupts a background prompt, the worker yields its generation slot. During a llama.cpp cache save or restore, the worker keeps the slot until preparation settles. Releasing it earlier can send two saves to the same slot and block every waiting chat. The person goes first once the slot is available. If the worker was cancelled it leaves the queue. Otherwise it can resume after the foreground work.
+
+See `LocalGate.handle` in `server/src/runtime/local/gate.ts`, the snapshot test in `server/test/unit/local-gate-give-way.test.ts` and `verification/models/local_slot.py`.
