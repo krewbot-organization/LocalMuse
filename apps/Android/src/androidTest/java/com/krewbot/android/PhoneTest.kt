@@ -12,13 +12,20 @@ class PhoneTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun find(label: String): SemanticsNodeInteraction {
-        ui.waitUntil(15000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
-        return ui.onNodeWithText(label)
+        val matcher = hasText(label) or hasContentDescription(label)
+        ui.waitUntil(15000) { ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onNode(matcher)
+    }
+
+    private fun enterCode(code: String) {
+        find("Passcode")
+        for (digit in code) find(digit.toString()).performClick()
     }
 
     private fun menu(label: String) {
         find("Menu").performClick()
-        ui.onAllNodesWithText(label).onLast().performScrollTo().performClick()
+        if(label=="Settings") ui.onNodeWithContentDescription("Settings").performClick()
+        else ui.onAllNodes(hasText(label) and hasAnyAncestor(isDialog())).onLast().performScrollTo().performClick()
     }
 
     private fun webButton(expected: String, click: Boolean = false) {
@@ -33,7 +40,7 @@ class PhoneTest {
         ui.waitUntil(10000) {
             ui.runOnUiThread {
                 browser(ui.activity.window.decorView)?.evaluateJavascript(
-                    "document.getElementById('mark')?.textContent"
+                    if(expected=="Sintra day trip") "document.querySelectorAll('.t')[2]?.textContent" else "document.getElementById('mark')?.textContent"
                 ) { result.set(it) }
             }
             result.get() == "\"$expected\""
@@ -128,8 +135,8 @@ class PhoneTest {
         check(store.purchases.isEmpty())
         find("Continue with Base").performClick()
         find("Creating your private server")
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Main chat").performClick()
         find("Message")
         ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
@@ -146,7 +153,7 @@ class PhoneTest {
         ui.runOnUiThread { ui.activity.previewBuild = true }
         if (ui.activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {
             ui.onNodeWithText("Reset this device").assertDoesNotExist()
-            find("Forget device").performClick()
+            menu("Forget device")
             find("Forget").performClick()
             find("Get a private, secure server")
             ui.onNodeWithText("Reset this device").assertDoesNotExist()
@@ -168,8 +175,8 @@ class PhoneTest {
         Renderer(ui.activity, args.getString("renderer")!!.toInt()).use {
             find("Pairing link").performTextInput(link!!)
             find("Pair").performClick()
-            find("Passcode").performTextInput("2468")
-            find("Unlock").performClick()
+            enterCode("2468")
+            menu("Chats")
             find("Browser conversation").performClick()
             fun live(): SemanticsNodeInteraction {
                 ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("Live browser").fetchSemanticsNodes().isNotEmpty() }
@@ -206,8 +213,7 @@ class PhoneTest {
             find("Passcode")
             pending.send()
             ui.onNodeWithText("Hand back").assertDoesNotExist()
-            find("Passcode").performTextInput("2468")
-            find("Unlock").performClick()
+            enterCode("2468")
             find("Hand back")
             live().assertIsDisplayed()
             find("Return to chat").performScrollTo().performClick()
@@ -215,7 +221,7 @@ class PhoneTest {
             find("Send").performClick()
             find("Back in control.")
             ui.onNodeWithText("Hand back").assertDoesNotExist()
-            find("Forget device").performClick()
+            menu("Forget device")
             find("Forget").performClick()
             find("Pairing link")
         }
@@ -226,8 +232,8 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Sleep test").performClick()
         find("Message").performTextInput("Send a long reply")
         find("Send").performClick()
@@ -247,7 +253,7 @@ class PhoneTest {
         find("Continuing after wake.")
         find("You said: Are you back?")
         ui.onNodeWithText("Your Mac is asleep").assertDoesNotExist()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -293,8 +299,7 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         menu("Settings")
         find("Rename assistant")
         ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
@@ -308,8 +313,7 @@ class PhoneTest {
         }
         find("Passcode")
         ui.onNodeWithText("Locked share").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Rename assistant")
         find("Locked share")
         find("‹ Chats  /  Settings").performClick()
@@ -317,7 +321,63 @@ class PhoneTest {
         find("Test conversation").performClick()
         find("Insert in draft").performClick()
         find("Locked share")
-        find("Forget device").performClick()
+        menu("Forget device")
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
+    @Test fun showcase() {
+        val link = InstrumentationRegistry.getArguments().getString("signInLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        enterCode("2468")
+        val backgrounds = mutableSetOf<Int>()
+        for (theme in listOf("Light", "Dark")) {
+            fun capture(screen: String) {
+                ui.waitForIdle()
+                // Capture only the disposable README fixture, including the WebView layer.
+                val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                ui.runOnUiThread { ui.activity.window.clearFlags(flag) }
+                val bitmap = try {
+                    android.os.SystemClock.sleep(450)
+                    checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                } finally { ui.runOnUiThread { ui.activity.window.addFlags(flag) } }
+                if (screen == "Chat") backgrounds.add(bitmap.getPixel(8, bitmap.height / 2))
+                ui.activity.cacheDir.resolve("$screen-$theme.png").outputStream().use {
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+                bitmap.recycle()
+            }
+            menu("Settings")
+            find(theme).performScrollTo().performClick()
+            ui.waitForIdle()
+            find("‹ Chats  /  Settings").performClick()
+            find("Main chat").performClick()
+            find("Allow once").assertIsDisplayed()
+            find("Message").assertIsDisplayed()
+            capture("Chat")
+            menu("Chats")
+            ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Lisbon in December"))
+            find("Lisbon in December")
+            find("Feed").performClick()
+            find("Team offsite moved to the 19th").assertIsDisplayed()
+            capture("Feed")
+            find("To-do").performClick()
+            find("Sign the Acme PO").assertIsDisplayed()
+            capture("To-do")
+            menu("Library")
+            find("Lisbon trip").assertIsDisplayed()
+            capture("Library")
+            find("Lisbon trip").performClick()
+            webButton("Sintra day trip")
+            capture("Space")
+            find("‹ All spaces").performClick()
+        }
+        check(backgrounds.size == 2)
+        menu("Settings")
+        find("System").performScrollTo().performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -327,8 +387,7 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         val backgrounds = mutableSetOf<Int>()
         for (theme in listOf("Light", "Dark")) {
             fun capture(screen: String) {
@@ -352,7 +411,7 @@ class PhoneTest {
             find("Review synthetic change").assertIsDisplayed()
             find("Message").assertIsDisplayed()
             capture("Chat")
-            find("‹ All chats").performClick()
+            menu("Chats")
             find("Test conversation")
             find("Feed").performClick()
             find("Train timetable").assertIsDisplayed()
@@ -371,7 +430,7 @@ class PhoneTest {
         check(backgrounds.size == 2)
         menu("Settings")
         find("System").performScrollTo().performClick()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -381,15 +440,14 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         menu("Settings")
         find("Enable Voice calls").performScrollTo().performClick()
         find("Confirm").performClick()
         find("Disable Voice calls")
         ui.activityRule.scenario.recreate()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Voice test").performClick()
         var hear: ((String) -> Unit)? = null
         var done: (() -> Unit)? = null
@@ -415,7 +473,7 @@ class PhoneTest {
         find("End voice").performClick()
         find("Message")
         check(hear == null)
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -425,8 +483,8 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Sleep privacy").performClick()
         find("Message").performTextInput("Start sleep timer")
         find("Send").performClick()
@@ -438,10 +496,9 @@ class PhoneTest {
         find("Your Mac is asleep")
         ui.onNodeWithText("Private draft").assertDoesNotExist()
         ui.onNodeWithText("Send when awake").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Private draft")
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -457,8 +514,8 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation").performClick()
         ui.activityRule.scenario.onActivity { activity ->
             activity.startActivity(android.content.Intent(activity, MainActivity::class.java)
@@ -467,7 +524,7 @@ class PhoneTest {
         }
         find("Insert in draft").performClick()
         find("Synthetic share")
-        find("‹ All chats").performClick()
+        menu("Chats")
         menu("Vault")
         find("New secret").performClick()
         find("Entry name").performTextInput("android-example")
@@ -515,7 +572,7 @@ class PhoneTest {
         find("Dark").performScrollTo().performClick()
         find("Light").performClick()
         find("System").performClick()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -525,18 +582,17 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
-        find("Requests").performClick()
+        enterCode("2468")
+        menu("Requests")
         find("Approve synthetic action")
-        find("Approve once").performClick()
+        find("Allow once").performClick()
         find("Nothing here yet")
-        find("Feed").performClick()
+        menu("Feed")
         find("Train timetable").performTouchInput { longClick() }
         find("Found by searching “train times”")
         find("Open in chat")
         find("Less like this")
-        find("Add to To-do").performClick()
+        ui.onNode(hasText("Add to To-do") and hasAnyAncestor(isDialog())).performClick()
         find("Nothing here yet")
         find("To-do").performClick()
         find("Train timetable")
@@ -545,7 +601,7 @@ class PhoneTest {
         menu("Usage")
         find("‹ Chats  /  Usage")
         menu("Ideas")
-        find("‹ Chats  /  Ideas")
+        find("Ideas").assertIsSelected()
         menu("Work")
         find("‹ Chats  /  Work")
         menu("Connectors")
@@ -556,7 +612,7 @@ class PhoneTest {
         find("Example Notes")
         menu("Skills")
         find("‹ Chats  /  Skills")
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -566,8 +622,7 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Feed").performClick()
         find("Gmail · Lee Dental")
         find("Gmail · mail.google.com")
@@ -589,10 +644,9 @@ class PhoneTest {
         notice.contentIntent.send()
         ui.waitForIdle()
         ui.onNodeWithText("Test history").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Received")
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
         ui.waitUntil(5000) { manager.activeNotifications.none { it.id == 1 } }
@@ -603,12 +657,12 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation").performClick()
         find("Worker needs permission")
-        find("Decline").performClick()
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Decline").fetchSemanticsNodes().isEmpty() }
+        find("Don't allow").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Don't allow").fetchSemanticsNodes().isEmpty() }
         find("Stop work in this chat").performClick()
         find("Confirm").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("Stop work in this chat").fetchSemanticsNodes().isEmpty() }
@@ -617,8 +671,8 @@ class PhoneTest {
         find("Open work").performClick()
         find("Read-only work log")
         find("Work log example")
-        ui.onNodeWithText("Send").assertDoesNotExist()
-        find("Forget device").performClick()
+        ui.onNode(hasText("Send") or hasContentDescription("Send")).assertDoesNotExist()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -628,15 +682,15 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Price comparison").performClick()
         find("Check where you're signed in?")
         find("Allow")
         find("Don’t check").performClick()
         find("Continuing with public prices.")
         ui.onNodeWithText("Allow").assertDoesNotExist()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -662,8 +716,8 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Password cards").performClick()
         find("New password for shop.example.com")
         find("Use at least 12 characters")
@@ -682,7 +736,7 @@ class PhoneTest {
         find("Username").performTouchInput { click() }
         find("Username").assertIsFocused()
         find("Cancel").performClick()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -692,8 +746,8 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Mac requests").performClick()
         find("Copy quote").performClick()
         find("Copied")
@@ -705,7 +759,7 @@ class PhoneTest {
         find("Import browser cookies on your Mac in KrewBot.")
         find("Remind me on my Mac").performScrollTo()
         find("Turn on Messages?")
-        find("‹ All chats").performClick()
+        menu("Chats")
         find("Main chat").performClick()
         fun ask(question: String, reply: String) {
             find("Message").performTextInput(question)
@@ -714,13 +768,13 @@ class PhoneTest {
         }
         ask("Remember juniper824", "Saved.")
         ask("recall:juniper824", "I remember.")
-        find("‹ All chats").performClick()
+        menu("Chats")
         find("Start fresh").performClick()
         find("Confirm").performClick()
         find("Main chat").performClick()
         find("Started fresh")
         ask("recall:juniper824", "Forgotten.")
-        find("‹ All chats").performClick()
+        menu("Chats")
         find("Mac requests").performClick()
         find("Remind me on my Mac")
         fun ime(expected: Boolean) {
@@ -733,7 +787,7 @@ class PhoneTest {
         find("Menu").performClick()
         ime(false)
         find("Message").assertIsNotFocused()
-        ui.onAllNodesWithText("Settings").onLast().performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Settings").performClick()
         repeat(2) { round ->
             find("Rename assistant")
             find("‹ Chats  /  Settings").performClick()
@@ -742,7 +796,7 @@ class PhoneTest {
         }
         menu("Devices")
         ui.onNodeWithText("Your assistant runs on", substring = true).assertExists()
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -753,8 +807,7 @@ class PhoneTest {
         ui.runOnUiThread { ui.activity.hosting = TestStore(link!!) }
         find("Get a private, secure server").performClick()
         find("Continue with Base").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Name your assistant")
         fun name() = find("Assistant name").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         val initial = name()
@@ -804,15 +857,14 @@ class PhoneTest {
         ui.activityRule.scenario.recreate()
         find("Passcode")
         ui.onNodeWithText("Sign-in code").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
         find("Sign-in code").performTextInput("abc#123")
         find("Submit code").performClick()
         find("Subscription connected")
         find("Done").performClick()
         find("Claude subscription")
         ui.runOnUiThread { ui.activity.hosting = null }
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -822,12 +874,11 @@ class PhoneTest {
         assumeNotNull(link)
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("9999")
-        find("Unlock").performClick()
+        enterCode("9999")
         ui.waitUntil(5000) { ui.onAllNodesWithText("Wrong passcode", substring = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Test conversation").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation")
         find("Rename").performClick()
         find("Value").performTextReplacement("Updated title")
@@ -845,7 +896,7 @@ class PhoneTest {
         find("Value").performTextReplacement("Test conversation")
         find("Save").performClick()
         find("Test conversation")
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }
@@ -859,8 +910,8 @@ class PhoneTest {
         find("Try again").performClick()
         find("Pairing link").performTextInput(link!!)
         find("Pair").performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation").performClick()
         find("Test history").assertIsDisplayed()
         ui.onNodeWithTag("assistant").performClick()
@@ -874,15 +925,15 @@ class PhoneTest {
         find("‹ Chats  /  Browser").performClick()
         ui.onNodeWithTag("phone").performTouchInput { swipeRight(startX = 1f) }
         find("Settings")
-        ui.onAllNodesWithText("Chats").onLast().performClick()
+        ui.onAllNodesWithText("Chats").onLast().performScrollTo().performClick()
         find("Test conversation").performClick()
         transfer()
-        find("‹ All chats").performClick()
-        find("Requests").performClick()
+        menu("Chats")
+        menu("Requests")
         find("Review synthetic change").assertIsDisplayed()
-        find("Decline").performClick()
+        find("Don't allow").performClick()
         find("Nothing here yet")
-        find("Feed").performClick()
+        menu("Feed")
         find("Train timetable").assertIsDisplayed()
         find("To-do").performClick()
         find("Check tickets").performClick()
@@ -901,9 +952,9 @@ class PhoneTest {
         find("Next week").performClick()
         find("Snoozed (1)")
         ui.onNodeWithText("Check tickets").assertDoesNotExist()
-        find("Spaces").performClick()
-        find("To-do").performClick()
-        find("Spaces").performClick()
+        menu("Spaces")
+        menu("To-do")
+        menu("Spaces")
         find("Test space").assertIsDisplayed()
         find("Pin").performClick()
         find("Unpin")
@@ -928,11 +979,11 @@ class PhoneTest {
         find("Open chat").performClick()
         find("Test history")
         find("Message").performTextInput("Saved draft")
-        find("‹ All chats").performClick()
+        menu("Chats")
         find("New chat").performClick()
         find("Value").performTextInput("Second chat")
         find("Save").performClick()
-        find("‹ All chats").performClick()
+        menu("Chats")
         find("Test conversation").performClick()
         find("Saved draft")
         menu("Settings")
@@ -962,19 +1013,19 @@ class PhoneTest {
         ui.activityRule.scenario.recreate()
         find("Passcode")
         ui.onNodeWithText("Test conversation").assertDoesNotExist()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation").performClick()
         find("Saved draft")
         menu("Devices")
         find("Add or switch assistant").performClick()
         find("Pairing link")
         ui.onNode(hasText("Use ", substring = true) and hasClickAction()).performClick()
-        find("Passcode").performTextInput("2468")
-        find("Unlock").performClick()
+        enterCode("2468")
+        menu("Chats")
         find("Test conversation").performClick()
         find("Saved draft")
-        find("Forget device").performClick()
+        menu("Forget device")
         find("Forget").performClick()
         find("Pairing link")
     }

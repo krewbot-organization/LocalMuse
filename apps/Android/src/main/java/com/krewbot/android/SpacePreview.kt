@@ -5,14 +5,18 @@ import android.webkit.*
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.viewinterop.AndroidView
 
 // An opaque data origin, no storage, native object or navigation. The only bridge operation
 // accepts bounded JSON for this particular Space. Prefix policy and bridge before page scripts.
 @Composable
 fun SpacePreview(html: String, state: String, save: (String, (Boolean) -> Unit) -> Unit) {
-    AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
-        WebView(context).apply {
+    val dark = scheme.background.luminance()<.5f
+    AndroidView(modifier = Modifier.fillMaxSize().clipToBounds(), factory = { context ->
+        val theme=if(dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
+        WebView(android.view.ContextThemeWrapper(context,theme)).apply {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.blockNetworkLoads = true

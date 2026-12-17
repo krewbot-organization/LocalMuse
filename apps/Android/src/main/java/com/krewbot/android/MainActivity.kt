@@ -31,6 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
@@ -46,7 +52,17 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf(Page.Chats)
     private var rows by mutableStateOf(listOf<JSONObject>())
     private var chat = ""
+    private var initialChat = true
     private var worker = false
+    private val counts = mutableStateMapOf<Page, Int>()
+    private var waiting by mutableIntStateOf(0)
+    private fun badges() {
+        connection?.call("tracking.list") { result ->
+            counts[Page.Tasks] = result.rows("items").count { it.optString("state")=="open" && it.optLong("snoozedUntil")<=System.currentTimeMillis() }
+        }
+        connection?.call("chats.list") { result -> counts[Page.Thread] = result.rows("chats").sumOf { it.optInt("unreadCount") } }
+        connection?.call("approvals.list", obj("status" to "pending")) { waiting = it.rows("approvals").size }
+    }
     private var space by mutableStateOf<JSONObject?>(null)
     private var revision = 0
     private var busy by mutableStateOf(false)
@@ -111,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private var search by mutableStateOf("")
     private var archived by mutableStateOf(false)
     private var older by mutableStateOf(false)
-    private var media by mutableStateOf(false)
+    private var section by mutableStateOf("Files")
     private var librarySpaces by mutableStateOf(emptyList<JSONObject>())
     private var activeWork by mutableStateOf(emptyList<JSONObject>())
     private val questions = mutableStateMapOf<String, JSONObject>()
@@ -146,8 +162,13 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(primary = Color(0xff943f30),
-                secondaryContainer = Color(0xffffded5), background = Color(0xfffff9f5))) {
+            SideEffect {
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.insetsController?.setSystemBarsAppearance(if(dark) 0 else light,light)
+                }
+            }
+            MuseTheme(dark) {
                 Surface(color = MaterialTheme.colorScheme.background) { Screen() }
             }
         }
@@ -193,7 +214,7 @@ class MainActivity : ComponentActivity() {
         frame = null
         watched = ""
         popup = null
-        media = false
+        section = "Files"
         librarySpaces = emptyList()
         liveTab = null
         activeWork = emptyList()
@@ -251,6 +272,7 @@ class MainActivity : ComponentActivity() {
             } else if (status == "Ready") {
                 if (type == "browser.frame" && event.optString("browserId") == watched) frame = event
                 if (type == "alert") alert(event)
+                if (type.substringBefore('.') in listOf("tracking","approval","chat")) badges()
                 if (type == "server.updated") {
                     info = event.getJSONObject("info")
                     if (callChat.isNotEmpty() && !feature("voiceCalls")) endSpeech()
@@ -359,7 +381,7 @@ class MainActivity : ComponentActivity() {
 
     private fun show(target: Page) {
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
-        media = false
+        section = "Files"
         librarySpaces = emptyList()
         liveTab = null
         activeWork = emptyList()
@@ -396,6 +418,15 @@ class MainActivity : ComponentActivity() {
         } else page = target
         foregroundVerified = true
         status = "Ready"
+        badges()
+        if (initialChat) {
+            initialChat = false
+            if (page == Page.Chats && setupStep == 0 && incoming == null && intent.action != android.content.Intent.ACTION_SEND && !intent.hasExtra("activityChat")) {
+                connection?.call("chats.list") { list ->
+                    if (page == Page.Chats && chat.isBlank()) list.rows("chats").firstOrNull { it.optString("kind") == "main" }?.let { openChat(it.getString("id")) }
+                }
+            }
+        }
         if (waitingSend.isNotBlank()) {
             val queued = waitingSend
             waitingSend = ""
@@ -561,6 +592,9 @@ class MainActivity : ComponentActivity() {
         backgrounded = null
         getSystemService(NotificationManager::class.java).cancelAll()
         activeServer = ""
+        initialChat = true
+        counts.clear()
+        waiting = 0
         sleeping = false
         waitingSend = ""
         foregroundVerified = false
@@ -587,6 +621,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    @OptIn(ExperimentalLayoutApi::class)
     private fun Screen() {
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -598,24 +633,14 @@ class MainActivity : ComponentActivity() {
                     onDragEnd = { if (edge && drag > 64.dp.toPx()) { focus.clearFocus(); menu = true } }
                 ) { _, delta -> drag += delta }
             }
-        }.safeDrawingPadding().imePadding().padding(16.dp),
+        }.safeDrawingPadding().imePadding().padding(horizontal=if(space!=null) 0.dp else 16.dp,vertical=6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (status == "Ready" && page == Page.Thread) {
-                    var panel by remember { mutableStateOf(false) }
-                    Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { focus.clearFocus(); panel = true }, modifier = Modifier.testTag("assistant")) {
-                            Text(info.optString("assistantName") + " ▾", maxLines = 1, style = MaterialTheme.typography.titleLarge)
-                        }
-                        DropdownMenu(expanded = panel, onDismissRequest = { panel = false }) {
-                            for (choice in listOf(Page.Schedules, Page.Requests, Page.Browsers, Page.Devices, Page.Settings))
-                                DropdownMenuItem(text = { Text(choice.label) }, onClick = { panel = false; show(choice) })
-                        }
-                    }
-                } else Text("KrewBot", style = MaterialTheme.typography.headlineMedium)
-                if (status != "Pair") TextButton(onClick = {
-                    confirmForget = true
-                }) { Text("Forget device") }
+            if (status != "Ready" && status != "Locked" && status != "Pair") Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    MuseFace()
+                    Text("KrewBot",style=MaterialTheme.typography.titleLarge)
+                }
+                if (status != "Pair") TextButton(onClick={ confirmForget=true }) { Text("Forget device") }
             }
             if (confirmForget) AlertDialog(
                 onDismissRequest = { confirmForget = false },
@@ -623,22 +648,16 @@ class MainActivity : ComponentActivity() {
                 text = { Text("This removes its pairing and drafts from this phone. Revoke the phone separately in Devices.") },
                 confirmButton = { TextButton(onClick = { confirmForget = false; switch(null, true) }) { Text("Forget") } },
                 dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
-            if (warning.isNotEmpty()) Text(warning, color = MaterialTheme.colorScheme.error)
+            if (status!="Locked" && warning.isNotEmpty()) Text(warning, color = MaterialTheme.colorScheme.error)
             when (status) {
                 "Pair" -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { PairForm() }
-                "Locked" -> {
-                    var code by remember { mutableStateOf("") }
-                    OutlinedTextField(code, { code = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Passcode") }, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
-                    Button(enabled = code.length == 4 && !busy, onClick = {
-                        busy = true
-                        connection?.call("passcode.verify", obj("code" to code)) {
-                            if (it.getBoolean("ok")) { unlocked = true; show(page) } else warning = "Check your passcode"
-                            busy = false
-                        }
-                        code = ""
-                    }) { Text("Unlock") }
+                "Locked" -> PasscodePad(busy,warning,info.optBoolean("hosted")) { code ->
+                    busy=true
+                    warning=""
+                    connection?.call("passcode.verify", obj("code" to code)) {
+                        if (it.getBoolean("ok")) { unlocked=true;show(page) } else warning="Check your passcode"
+                        busy=false
+                    }
                 }
                 "Ready" -> {
                     popup?.invoke()
@@ -650,28 +669,105 @@ class MainActivity : ComponentActivity() {
                         return@Column
                     }
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                    Row {
-                        Box {
-                            TextButton(onClick = { focus.clearFocus(); menu = true }) { Text("Menu") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                Page.entries.dropLast(1).filter { p ->
-                                    p != Page.Browsers && (p != Page.Friends || (info.has("alpha") && info.rows("alpha").any {
-                                        it.optString("id") == "friends" && it.optBoolean("enabled")
-                                    }))
-                                }.forEach { p ->
-                                    DropdownMenuItem(text = { Text(p.label) }, onClick = {
-                                        menu = false
-                                        space = null
-                                        show(p)
-                                    })
+                    var panel by remember { mutableStateOf(false) }
+                    val name = info.optString("assistantName","KrewBot")
+                    val palette = info.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
+                    val primary = page in listOf(Page.Thread,Page.Chats,Page.Tasks,Page.Library,Page.Feed,Page.Ideas)
+                    val preview = space
+                    if (preview != null) {
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.padding(start=16.dp)) { IconAction("Back","‹ All spaces",true) { space=null } }
+                            Text(preview.getJSONObject("space").optString("title"),style=MaterialTheme.typography.titleMedium)
+                            Box(Modifier.padding(end=16.dp)) { IconAction("More","Refresh",true) { refreshPreview(); refresh() } }
+                        }
+                    } else if (primary) PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
+                        { focus.clearFocus(); menu=true },{ focus.clearFocus(); panel=true })
+                    else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        IconAction("Back","‹ Chats  /  "+page.label,true) { show(Page.Chats) }
+                        Text(page.label,style=MaterialTheme.typography.titleMedium)
+                        IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
+                    }
+                    if (panel) androidx.compose.ui.window.Dialog(onDismissRequest={panel=false},
+                        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+                        Column(Modifier.fillMaxSize().background(scheme.background).padding(20.dp).verticalScroll(rememberScrollState()),
+                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                            TextButton(onClick={panel=false},modifier=Modifier.align(Alignment.End)) { Text("Done") }
+                            MuseFace(palette,72)
+                            Text(name,style=MaterialTheme.typography.titleLarge)
+                            for(choice in listOf(Page.Schedules,Page.Requests,Page.Browsers,Page.Devices,Page.Settings))
+                                TextButton(modifier=Modifier.fillMaxWidth().raised(),onClick={panel=false;show(choice)}) { Text(choice.label) }
+                        }
+                    }
+                    if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
+                        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+                        var chats by remember { mutableStateOf(emptyList<JSONObject>()) }
+                        var spaces by remember { mutableStateOf(emptyList<JSONObject>()) }
+                        var query by remember { mutableStateOf("") }
+                        LaunchedEffect(Unit) {
+                            connection?.call("chats.list") { chats=it.rows("chats") }
+                            connection?.call("spaces.list") { spaces=it.rows("spaces") }
+                        }
+                        fun navigate(target:Page) { menu=false; show(target) }
+                        Box(Modifier.fillMaxSize()) {
+                            Box(Modifier.fillMaxSize().clickable { menu=false })
+                            Column(Modifier.fillMaxHeight().fillMaxWidth(.87f).background(scheme.surfaceContainerHighest,
+                                RoundedCornerShape(topEnd=22.dp,bottomEnd=22.dp)).padding(12.dp)) {
+                                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                    Text(name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(12.dp))
+                                    val main=chats.find { it.optString("kind")=="main" }
+                                    val tabs=listOf(Page.Thread,Page.Feed,Page.Ideas,Page.Tasks,Page.Library)
+                                    if(query.isBlank()) {
+                                        DrawerHeading("Tabs")
+                                        for(choice in tabs) DrawerRow(if(choice==Page.Thread)"Main chat" else choice.label,choice.label,
+                                            choice==page && (page!=Page.Thread || main?.optString("id")==chat)) {
+                                            if(choice==Page.Thread) main?.let { menu=false; openChat(it.getString("id")) } else navigate(choice)
+                                        }
+                                        DrawerHeading("Spaces")
+                                        for(entry in spaces.sortedByDescending { it.optBoolean("pinned") }) DrawerRow(entry.getString("title")) {
+                                            navigate(Page.Library)
+                                            connection?.call("spaces.get",obj("name" to entry.getString("name"))) { if(page==Page.Library) space=it }
+                                        }
+                                        DrawerRow("Create a space","Attach") {
+                                            main?.let {
+                                                menu=false
+                                                openChat(it.getString("id"))
+                                                if(draft.isBlank()) { draft="Create a space for ";draftId=java.util.UUID.randomUUID().toString() }
+                                            }
+                                        }
+                                    }
+                                    DrawerHeading("Side chats")
+                                    for(room in chats.filter { it.optString("kind")!="main" && (it.optString("title").contains(query,true) || it.optString("preview").contains(query,true)) }) {
+                                        val id=room.getString("id")
+                                        DrawerRow(room.optString("title").ifBlank { "Untitled chat" },active=chat==id && page==Page.Thread,detail=room.optString("preview")) {
+                                            menu=false;openChat(id)
+                                        }
+                                    }
+                                    if(query.isBlank()) {
+                                        for((id,title) in assistants) if(id!=activeServer) DrawerRow(title) {menu=false;switch(id)}
+                                        DrawerRow("Add an assistant","Attach") {menu=false;switch(null)}
+                                        DrawerHeading("More")
+                                        for(choice in Page.entries.filter { it !in tabs && it !in listOf(Page.Settings,Page.Browsers) && (it!=Page.Friends || feature("friends")) }) {
+                                            DrawerRow(choice.label,active=choice==page) { navigate(choice) }
+                                        }
+                                        DrawerRow("Refresh") { menu=false;refresh() }
+                                        if(android.os.Build.VERSION.SDK_INT>=33) DrawerRow("Enable alerts") { menu=false;permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                                        DrawerRow("Forget device") { menu=false;confirmForget=true }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    IconAction("Settings",round=true) { navigate(Page.Settings) }
+                                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f).raised(capsule).padding(horizontal=14.dp,vertical=12.dp),
+                                        singleLine=true,textStyle=MaterialTheme.typography.bodyMedium.copy(color=scheme.onSurface),
+                                        keyboardOptions=KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+                                        keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={search=query;navigate(Page.Search)}),
+                                        decorationBox={field -> Box { if(query.isEmpty()) Text("Search chats",color=scheme.onSurfaceVariant);field() } })
+                                    IconAction("New chat",round=true) {
+                                        menu=false
+                                        prompt("New chat","") { title -> act("chats.create",obj("title" to title)) {openChat(it.getJSONObject("chat").getString("id"))} }
+                                    }
                                 }
                             }
                         }
-                        TextButton(onClick = { refreshPreview(); refresh() }) { Text("Refresh") }
-                        if (android.os.Build.VERSION.SDK_INT >= 33)
-                            TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) {
-                                Text("Enable alerts")
-                            }
                     }
                     if (sharedText.isNotBlank()) {
                         Text(sharedText, maxLines = 2)
@@ -684,12 +780,10 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = { sharedText = "" }) { Text("Discard") }
                         }
                     }
-                    val preview = space
                     if (preview != null) {
                         BackHandler { space = null }
-                        TextButton(onClick = { space = null }) { Text("‹ All spaces") }
                         val name = preview.getJSONObject("space").getString("name")
-                        key(preview) {
+                        key(preview,scheme.background) {
                             SpacePreview(preview.getString("html"), preview.optString("state", "null")) { value, finish ->
                                 val current = connection
                                 if (space !== preview || current == null) finish(false)
@@ -702,12 +796,7 @@ class MainActivity : ComponentActivity() {
                     if (page == Page.Thread) {
                         BackHandler { show(Page.Chats) }
                         Row {
-                            TextButton(onClick = { show(Page.Chats) }) { Text("‹ All chats") }
                             if (worker) Text("Read-only work log")
-                            else if (callChat != chat) TextButton(enabled = !busy, onClick = {
-                                if (speech.listening) speech.close()
-                                else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-                            }) { Text(if (speech.listening) "Stop" else "Dictate") }
                             if (!worker && feature("voiceCalls"))
                                 TextButton(enabled = callChat == chat || (!busy && draft.isEmpty() && chat !in attachments && !speech.listening),
                                     onClick = {
@@ -722,16 +811,7 @@ class MainActivity : ComponentActivity() {
                                 }
                         }
                         if (callChat == chat) Text(callState)
-                    } else {
-                        if (page.ordinal > Page.Spaces.ordinal) {
-                            BackHandler { show(Page.Chats) }
-                            TextButton(onClick = { show(Page.Chats) }) { Text("‹ Chats  /  " + page.label) }
-                        } else PrimaryScrollableTabRow(selectedTabIndex = page.ordinal, edgePadding = 0.dp) {
-                            Page.entries.take(5).forEach { p ->
-                                Tab(page == p, { show(p) }, text = { Text(p.label) })
-                            }
-                        }
-                    }
+                    } else BackHandler { if (page == Page.Chats && chat.isNotEmpty()) openChat(chat,worker) else show(Page.Chats) }
                     if (page == Page.Browsers && !loading) Text(when (rows.size) {
                         0 -> "Nothing open"
                         1 -> "1 browser session"
@@ -750,9 +830,13 @@ class MainActivity : ComponentActivity() {
                         Text("Your assistant runs on $host")
                         TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
                     }
-                    if (page == Page.Library) Row {
-                        for (choice in listOf(false, true)) FilterChip(selected = media == choice, onClick = { media = choice },
-                            label = { Text(if (choice) "Media" else "Files") })
+                    if (page == Page.Library) Row(Modifier.fillMaxWidth().background(scheme.surfaceContainerHighest,capsule).padding(4.dp)) {
+                        for (choice in listOf("Files","Media","Links")) {
+                            Box(Modifier.weight(1f).background(if(section==choice) scheme.surface else Color.Transparent,capsule)
+                                .clickable { section=choice }.semantics { selected=section==choice }.padding(vertical=8.dp),contentAlignment=Alignment.Center) {
+                                Text(choice,style=MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                     if (page == Page.Connections) Row {
                         TextButton(onClick = { show(Page.Connectors) }) { Text("Apps") }
@@ -791,12 +875,17 @@ class MainActivity : ComponentActivity() {
                         val snoozed = if (page == Page.Tasks) rows.filter { it.optLong("snoozedUntil") > System.currentTimeMillis() } else emptyList()
                         var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
+                            if (page == Page.Feed && rows.isNotEmpty()) item {
+                                val time=rows.first().optLong("createdAt")
+                                Text(if(android.text.format.DateUtils.isToday(time)) "Today" else android.text.format.DateFormat.getMediumDateFormat(this@MainActivity).format(java.util.Date(time)),
+                                    color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=24.dp,bottom=3.dp))
+                            }
                             if (page == Page.Thread && liveTab != null) item {
                                 liveTab?.let { Column { BrowserControls(it) } }
                             }
-                            if (page == Page.Thread) items(requests, key = { "request-" + it.getInt("id") }) {
-                                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) { RequestActions(it) } }
+                            if (page == Page.Thread) items(requests.filterNot { req -> rows.any { row -> row.rows("parts").any { it.optInt("approvalId",-1)==req.optInt("id") } } }, key = { "request-" + it.getInt("id") }) {
+                                ApprovalCard(it)
                             }
                             if (page == Page.Thread) items(activeWork, key = { "work-" + it.getString("id") }) { work ->
                                 Card(Modifier.fillMaxWidth()) {
@@ -810,19 +899,48 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            if (rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
-                            if (page == Page.Library && !media) items(librarySpaces) { entry ->
-                                TextButton(onClick = { connection?.call("spaces.get", obj("name" to entry.getString("name"))) {
-                                    if (page == Page.Library) space = it
-                                } }) { Text(entry.getString("title")) }
+                            if (page!=Page.Library && rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
+                            if (page == Page.Library && section=="Files") items(librarySpaces.sortedByDescending { it.optBoolean("pinned") }) { entry ->
+                                val pinned=entry.optBoolean("pinned")
+                                val params=obj("name" to entry.getString("name"))
+                                LibraryRow(entry.getString("title"),"Space",pinned,true,{
+                                    connection?.call("spaces.get",params) { if(page==Page.Library) space=it }
+                                }) { close ->
+                                    DropdownMenuItem(text={Text(if(pinned)"Unpin" else "Pin")},onClick={
+                                        close()
+                                        act("spaces.setPinned",params.put("pinned",!pinned))
+                                    })
+                                    DropdownMenuItem(text={Text("Delete",color=scheme.error)},onClick={
+                                        close()
+                                        prompt("Delete this Space?") { act("spaces.delete",params) }
+                                    })
+                                }
+                            }
+                            if(page==Page.Library && !loading && rows.none { librarySection(it)==section } && (section!="Files" || librarySpaces.isEmpty())) item {
+                                Text(when(section) { "Files" -> "Your library is empty"; "Media" -> "No media yet"; else -> "No saved links yet" },style=MaterialTheme.typography.titleLarge)
                             }
                             if (snoozed.isNotEmpty()) item {
                                 TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
                             }
+                            if (page == Page.Tasks && rows.isNotEmpty()) {
+                                val visible=if(expanded) rows else rows.filterNot { it in snoozed }
+                                val open=visible.filter { it.optString("state")=="open" }
+                                val urgent=open.count { it.optBoolean("urgent") }
+                                item { Text("${open.size} open" + if(urgent>0) " · $urgent urgent" else "",color=scheme.onSurfaceVariant,modifier=Modifier.padding(top=10.dp)) }
+                                val groups=visible.groupBy(::groupForTask)
+                                for(group in listOf("Overdue","Today","This week","Later","No date","Closed today","Closed")) {
+                                    val entries=groups[group] ?: continue
+                                    item { Row(Modifier.padding(top=20.dp,bottom=2.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                        Glyph(if(group=="No date") group else "Calendar",dp=18)
+                                        Text(group,style=MaterialTheme.typography.titleMedium)
+                                    } }
+                                    items(entries,key={it.getString("id")}) { RowCard(it) }
+                                }
+                            }
                             items(when (page) {
-                                Page.Tasks -> if (expanded) rows else rows.filterNot { it in snoozed }
+                                Page.Tasks -> emptyList()
                                 Page.Thread -> rows.asReversed()
-                                Page.Library -> rows.filter { (it.optString("kind") == "image" || it.optString("mime").startsWith("video/")) == media }
+                                Page.Library -> rows.filter { librarySection(it)==section }
                                 else -> rows
                             }) { row ->
                                 key(row.optString("id", row.optString("name"))) { RowCard(row) }
@@ -833,20 +951,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (page == Page.Thread && !worker) {
-                        if (callChat != chat) Row {
-                            TextButton(enabled = !busy, onClick = {
-                                if (chat in attachments) {
-                                    attachments.remove(chat)
-                                    draftId = java.util.UUID.randomUUID().toString()
-                                } else {
-                                    pickerChat = chat
-                                    picker.launch(arrayOf("*/*"))
-                                }
-                            }) { Text(if (chat in attachments) "Remove file" else "Attach") }
-                            OutlinedTextField(draft, { draft = it; draftId = java.util.UUID.randomUUID().toString() }, Modifier.weight(1f), enabled = !busy,
-                                label = { Text("Message") }, maxLines = 4)
-                            Button(enabled = (draft.isNotBlank() || chat in attachments) && !busy, onClick = { send() }) { Text("Send") }
-                        }
+                        if (callChat != chat) Composer(draft,!busy,chat in attachments,speech.listening,
+                            {draft=it;draftId=java.util.UUID.randomUUID().toString()},
+                            { if(chat in attachments) { attachments.remove(chat);draftId=java.util.UUID.randomUUID().toString() }
+                              else { pickerChat=chat;picker.launch(arrayOf("*/*")) } },
+                            { if(speech.listening) speech.close() else microphone.launch(android.Manifest.permission.RECORD_AUDIO) },
+                            { send() })
+                    }
+                    if(primary && callChat.isBlank() && !WindowInsets.isImeVisible) PhoneTabs(page,counts) { target ->
+                        if(target==Page.Thread) {
+                            if(chat.isNotBlank() && !worker) openChat(chat)
+                            else connection?.call("chats.list") { result -> result.rows("chats").find { it.optString("kind")=="main" }?.let { openChat(it.getString("id")) } }
+                        } else show(target)
                     }
                 }
                 else -> {
@@ -885,7 +1001,8 @@ class MainActivity : ComponentActivity() {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
                 var name by remember(original) { mutableStateOf(original) }
-                Text("Name your assistant", style = MaterialTheme.typography.headlineSmall)
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) { MuseFace(sizeDp=72) }
+                Text("Name your assistant", style = MaterialTheme.typography.headlineMedium)
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Assistant name") })
                 TextButton(enabled = !busy, onClick = {
                     act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray().put(name).put(original))) {
@@ -936,13 +1053,18 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun DirectPair() {
         for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
-        Text("Connect your phone", style = MaterialTheme.typography.headlineSmall)
-        Text("On your Mac, open Devices → Add device. Use the same Wi-Fi or connect through Tailscale.")
-        Button(onClick = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)) }) {
-            Text("Scan QR code")
+        Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            MuseFace(sizeDp=72)
+            Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            Text("Scan a pairing code from KrewBot on a Mac (Devices → Add device), or the one your server printed.",
+                color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            Button(modifier=Modifier.fillMaxWidth().height(48.dp),onClick={
+                scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
+            }) { Text("Scan QR code") }
         }
-        OutlinedTextField(link, { link = it }, label = { Text("Pairing link") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation())
+        Text("Or paste the pairing link",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelLarge)
+        OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(),label = { Text("Pairing link") }, singleLine = true,
+            shape=RoundedCornerShape(16.dp),visualTransformation = PasswordVisualTransformation())
         val data = remember(link) { runCatching { pairing(link) }.getOrNull() }
         if (data != null) {
             Text("Connect to " + data.optString("name") + " at " + Server.read(data).addresses.first())
@@ -955,8 +1077,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun RowCard(row: JSONObject) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if(page==Page.Library) { More(row); return }
+        val thread = page == Page.Thread
+        Box(Modifier.fillMaxWidth().then(if(thread) Modifier.padding(horizontal=4.dp) else Modifier.raised())) {
+            Column(Modifier.padding(if(thread) 0.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val id = row.optString("id")
                 when (page) {
                     Page.Chats -> {
@@ -975,8 +1099,35 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Page.Thread -> {
-                        Text(row.getString("author"), color = MaterialTheme.colorScheme.primary)
-                        if (row.summary().isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(row.summary()) }
+                        val mine = row.optString("author")=="user"
+                        val parts = row.rows("parts")
+                        val tools = parts.filter { it.optString("type")=="tool" && !it.has("approvalId") }
+                        var expandedTools by remember(id) { mutableStateOf(true) }
+                        for (part in parts) {
+                            if (part.optString("type")=="tool") {
+                                if (tools.size>1 && part===tools.first()) Text("✓  Used ${tools.size} tools  ⌄",Modifier.background(scheme.primaryContainer.copy(alpha=.45f),capsule).clickable { expandedTools=!expandedTools }.padding(9.dp,5.dp), color=scheme.onSurfaceVariant)
+                                if (expandedTools || part.has("approvalId")) {
+                                    var detail by remember(part) { mutableStateOf(false) }
+                                    Text((if(part.has("approvalId")) "✋  " else "✓  ")+part.optString("name")+"  ›",
+                                        Modifier.padding(start=if(part.has("approvalId"))0.dp else 14.dp).background(scheme.primaryContainer.copy(alpha=.45f),capsule)
+                                        .clickable { detail=!detail }.padding(10.dp,5.dp),color=scheme.onSurfaceVariant)
+                                    if(detail) Text(part.optString("summary"))
+                                }
+                                requests.find { it.optInt("id")==part.optInt("approvalId",-1) }?.let { ApprovalCard(it) }
+                            }
+                            val text = when(part.optString("type")) {
+                                "text" -> part.optString("text")
+                                "card" -> part.optJSONObject("notice")?.optString("text").orEmpty()
+                                "attachment" -> part.optString("name")
+                                else -> ""
+                            }
+                            if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=340.dp)
+                                    .background(if(mine) scheme.primaryContainer else scheme.surfaceVariant,RoundedCornerShape(20.dp)).padding(16.dp,10.dp)) {
+                                    Text(text,style=MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
                         if (row.optString("author") == "agent" && row.optString("status") == "complete") {
                             for (quote in remember(row) { quotedDrafts(row.summary()) }) {
                                 var copied by remember(id, quote) { mutableStateOf(false) }
@@ -1000,9 +1151,9 @@ class MainActivity : ComponentActivity() {
                     Page.Tasks -> {
                         var details by remember(id) { mutableStateOf(false) }
                         var snooze by remember(id) { mutableStateOf(false) }
-                        if (row.optString("state") == "done" && android.text.format.DateUtils.isToday(row.optLong("closedAt"))) Text("Closed today")
-                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { details = true }, onLongClick = { snooze = true }))
+                        TaskRow(row,{details=true},{snooze=true}) { done ->
+                            act("tracking.setDone",obj("id" to id,"done" to done))
+                        }
                         if (snooze) AlertDialog(onDismissRequest = { snooze = false }, title = { Text("Snooze") },
                             text = { Column {
                                 for ((days, label) in listOf(1 to "Tomorrow", 7 to "Next week")) TextButton(onClick = {
@@ -1019,6 +1170,8 @@ class MainActivity : ComponentActivity() {
                                         Text(row.optString("status"))
                                         Text(row.optString("sourceLabel", "From the chat"))
                                         Source(row)
+                                        TextButton(onClick={details=false;snooze=true}) { Text("Snooze") }
+                                        Command("Dismiss", "tracking.dismiss", obj("id" to id), true)
                                         TextButton(onClick = { details = false; openChat(row.getString("chatId")) }) { Text("Open in chat") }
                                         TextButton(modifier = Modifier.testTag("detailDone"), enabled = !busy, onClick = {
                                             act("tracking.setDone", obj("id" to id, "done" to !closed))
@@ -1026,24 +1179,22 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }, confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } })
                         }
-                        Text(row.optString("status"))
-                        Source(row)
-                        if (row.optLong("snoozedUntil") > System.currentTimeMillis())
-                            Text("Snoozed until " + java.util.Date(row.getLong("snoozedUntil")))
-                        if (row.has("chatId")) TextButton(onClick = { openChat(row.getString("chatId")) }) { Text("Open related chat") }
-                        if (row.has("dueDate")) Text(row.getString("dueDate"))
-                        Row {
-                            Command("Snooze 1 day", "tracking.snooze", obj("id" to id, "until" to System.currentTimeMillis() + 86400000L))
-                            Command("Dismiss", "tracking.dismiss", obj("id" to id), true)
-                        }
-                        val done = row.getString("state") == "done"
-                        TextButton(enabled = !busy, onClick = { act("tracking.setDone", obj("id" to id, "done" to !done)) }) {
-                            Text(if (done) "Reopen" else "Mark done")
-                        }
                     }
                     Page.Feed -> {
                         var options by remember(id) { mutableStateOf(false) }
                         var swiped by remember(id) { mutableStateOf(false) }
+                        val source = when {
+                            row.optString("sourceType") == "gmail" || row.optString("sourceUrl").startsWith("https://mail.google.com/") -> "Gmail"
+                            else -> row.optString("sourceType").replaceFirstChar { it.uppercase() }
+                        }
+                        val label = row.optString("sourceLabel", android.net.Uri.parse(row.optString("sourceUrl")).host.orEmpty())
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                            val tint=when(source) { "Calendar" -> Color(0xff508b71); "Gmail" -> scheme.tertiary; else -> scheme.primary }
+                            Box(Modifier.size(24.dp).background(tint.copy(alpha=.14f),RoundedCornerShape(6.dp)),contentAlignment=Alignment.Center) { Glyph(source,tint,13) }
+                            Text(if (label.startsWith("$source · ")) label else if (source=="Web" && label.isNotBlank()) label else listOf(source,label).filter { it.isNotBlank() }.joinToString(" · "),
+                                style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=1,modifier=Modifier.weight(1f,fill=false))
+                            Text("· "+android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(row.optLong("createdAt"))),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                        }
                         Text(row.getString("title"), style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.fillMaxWidth().pointerInput(id) {
                                 detectTapGestures(onLongPress = { options = true })
@@ -1053,17 +1204,11 @@ class MainActivity : ComponentActivity() {
                                     onDragEnd = { if (dx < -48.dp.toPx()) swiped = true }
                                 ) { _, delta -> dx += delta }
                             })
-                        val source = when {
-                            row.optString("sourceType") == "gmail" || row.optString("sourceUrl").startsWith("https://mail.google.com/") -> "Gmail"
-                            else -> row.optString("sourceType").replaceFirstChar { it.uppercase() }
-                        }
-                        val label = row.optString("sourceLabel", android.net.Uri.parse(row.optString("sourceUrl")).host.orEmpty())
-                        Text(if (label.startsWith("$source · ")) label else listOf(source, label).filter { it.isNotBlank() }.joinToString(" · "))
-                        if (android.text.format.DateUtils.isToday(row.optLong("createdAt"))) Text("Today")
                         if (swiped) TextButton(onClick = { act("feed.hide", obj("id" to id)) }) { Text("Hide") }
                         if (options) AlertDialog(onDismissRequest = { options = false },
                             title = { Text(row.getString("title")) },
                             text = { Column {
+                                Source(row)
                                 if (row.has("searchQuery")) Text("Found by searching “" + row.getString("searchQuery") + "”")
                                 TextButton(onClick = {
                                     options = false
@@ -1074,9 +1219,16 @@ class MainActivity : ComponentActivity() {
                                 Command("Less like this", "feed.lessLikeThis", obj("id" to id))
                                 Command("Add to To-do", "feed.track", obj("id" to id))
                             } }, confirmButton = { TextButton(onClick = { options = false }) { Text("Close") } })
-                        Text(row.optString("body"))
-                        Source(row)
-                        TextButton(onClick = { options = true }) { Text("Post actions") }
+                        Text(row.optString("body"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyLarge)
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            ChipAction("Add to To-do","To-do") { act("feed.track",obj("id" to id)) }
+                            ChipAction("Ask about this","Chat") {
+                                sharedText=listOf(row.getString("title"),row.getString("body"),row.optString("sourceUrl")).joinToString("\n").trim()
+                                show(Page.Chats)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconAction("More","Post actions") { options=true }
+                        }
                     }
                     Page.Spaces -> {
                         TextButton(onClick = {
@@ -1097,18 +1249,27 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun ApprovalCard(row: JSONObject) {
+        Column(Modifier.fillMaxWidth().padding(horizontal=4.dp).raised().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
+    }
+
+    @Composable
     private fun RequestActions(row: JSONObject) {
-        Text(row.optString("kindLabel", row.getString("tool")))
-        Text(row.getString("action"))
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text("✋",Modifier.background(scheme.tertiary.copy(alpha=.14f),RoundedCornerShape(10.dp)).padding(7.dp))
+            Text("Okay to go ahead?",style=MaterialTheme.typography.titleMedium)
+        }
+        Text(row.getString("action"),Modifier.fillMaxWidth().background(scheme.background,RoundedCornerShape(10.dp)).padding(10.dp))
         var edit by remember(row.optInt("id")) { mutableStateOf(row.optString("draft")) }
         if (row.has("draft")) OutlinedTextField(edit, { edit = it }, label = { Text("Draft") })
-        Row {
-            for (choice in listOf("reject", "approve")) {
-                TextButton(enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            for (choice in listOf("approve", "reject")) {
+                Button(colors=if(choice=="approve") ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(containerColor=scheme.primaryContainer,contentColor=scheme.primary),
+                    contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
                     val answer = obj("id" to row.getInt("id"), "decision" to choice)
                     if (choice == "approve" && row.has("draft")) answer.put("text", edit)
                     act("approvals.decide", answer)
-                }) { Text(if (choice == "reject") "Decline" else "Approve once") }
+                }) { Text(if (choice == "reject") "Don't allow" else "Allow once") }
             }
         }
         if (row.optBoolean("offersAlways") && !row.has("draft")) {
@@ -1246,17 +1407,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Page.Library -> {
-                if (row.optString("mime").startsWith("text/") || name.endsWith(".md") || name.endsWith(".txt"))
-                    TextButton(onClick = { connection?.preview(id) { value ->
-                        if (page == Page.Library) popup = {
-                            AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
-                                text = { Text(value, Modifier.verticalScroll(rememberScrollState())) },
-                                confirmButton = { TextButton(onClick = { popup = null }) { Text("Close") } })
+                val detail=listOf(name.substringAfterLast('.', "").uppercase(),android.text.format.Formatter.formatShortFileSize(this,row.optLong("size"))).filter { it.isNotBlank() }.joinToString(" · ")
+                fun save() {
+                    downloadId=id
+                    saveFile.launch(name.substringAfterLast('/'))
+                }
+                LibraryRow(name,detail,false,false,{
+                    if (row.optString("mime").startsWith("text/") || name.endsWith(".md") || name.endsWith(".txt"))
+                        connection?.preview(id) { value ->
+                            if (page == Page.Library) popup = {
+                                AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                                    text = { Text(value, Modifier.verticalScroll(rememberScrollState())) },
+                                    confirmButton = { TextButton(onClick = { popup = null }) { Text("Close") } })
+                            }
                         }
-                    } }) { Text(name) }
-                else Text(name)
-                FileActions(row)
-                Command("Delete file", "library.delete", params, true)
+                    else save()
+                }) { close ->
+                    DropdownMenuItem(text={Text("Save file")},onClick={close();save()})
+                    DropdownMenuItem(text={Text("Delete file",color=scheme.error)},onClick={
+                        close()
+                        prompt("Delete $name?") { act("library.delete",params) }
+                    })
+                }
             }
             Page.Schedules -> {
                 val paused = row.optBoolean("paused")

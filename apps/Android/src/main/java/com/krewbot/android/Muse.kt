@@ -1,0 +1,311 @@
+package com.krewbot.android
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.delay
+
+// MuseTheme in LocalMuseUI/Theme.swift. Keep both appearances together.
+@Composable fun MuseTheme(dark: Boolean, content: @Composable () -> Unit) {
+    fun tint(light: Int, night: Int) = Color((if (dark) night else light) or 0xff000000.toInt())
+    val ink = tint(0x2A1F27,0xF4ECF0)
+    val canvas = tint(0xFBF8F3,0x1C181E)
+    val surface = tint(0xFFFFFF,0x2A242D)
+    val accent = tint(0x7A3E62,0xE7A6C8)
+    val wash = tint(0xF3E6EC,0x3B2C37)
+    val colors = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary=accent, onPrimary=tint(0xFFFFFF,0x2A1622), primaryContainer=wash, onPrimaryContainer=accent,
+        secondary=accent, secondaryContainer=wash, onSecondaryContainer=ink, tertiary=tint(0xE9775F,0xF29A83),
+        surface=surface, onSurface=ink, background=canvas, onBackground=ink, surfaceContainerLow=surface,
+        surfaceContainer=surface, surfaceContainerHigh=surface, surfaceContainerHighest=tint(0xF4EEE7,0x231E25),
+        surfaceVariant=tint(0xF1EEEA,0x2E2830), onSurfaceVariant=ink.copy(alpha=.58f),
+        outlineVariant=tint(0xEADFE3,0x3A3239), error=tint(0xC2410C,0xFB923C))
+    fun face(size:Int, height:Int, weight:FontWeight = FontWeight.Normal) =
+        TextStyle(fontSize=size.sp,lineHeight=height.sp,fontWeight=weight,letterSpacing=(-.2).sp)
+    MaterialTheme(colorScheme=colors, typography=Typography(
+        bodyLarge=face(17,22),bodyMedium=face(16,21),bodySmall=face(12,16),
+        titleLarge=face(22,28,FontWeight.Bold),titleMedium=face(17,22,FontWeight.SemiBold),
+        headlineMedium=face(28,34,FontWeight.Bold),labelLarge=face(15,20,FontWeight.SemiBold),
+        labelMedium=face(13,17,FontWeight.SemiBold),labelSmall=face(11,14,FontWeight.SemiBold)),content=content)
+}
+
+val scheme: ColorScheme @Composable get() = MaterialTheme.colorScheme
+val capsule = RoundedCornerShape(50)
+@Composable fun Modifier.raised(shape:Shape=RoundedCornerShape(16.dp),fill:Color=scheme.surface) =
+    shadow(9.dp,shape,clip=false,ambientColor=scheme.primary.copy(alpha=.15f),spotColor=scheme.primary.copy(alpha=.12f))
+        .background(fill,shape).border(1.dp,scheme.outlineVariant,shape)
+
+@Composable fun MuseFace(palette:String="", sizeDp:Int=30, thinking:Boolean=false) {
+    val stops = when(palette) {
+        "ocean" -> listOf(0x3BA7C9,0x8FD3E8,0x2E4A9E)
+        "forest" -> listOf(0x5FA36B,0xC9DE7A,0x245C46)
+        "sunset" -> listOf(0xF27D52,0xF9C74F,0xB5398C)
+        "lilac" -> listOf(0xB08AE0,0xF1B5D8,0x6B4FA8)
+        "mono" -> listOf(0x9A9AA1,0xE4E4E7,0x4A4A52)
+        else -> listOf(0xE9775F,0xF5B562,0x7A3E62)
+    }.map { Color(it or 0xff000000.toInt()) }
+    var blink by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { while(true) { delay(4100); blink=true; delay(130); blink=false } }
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val d=size.width
+        rotate(30f) { drawCircle(Brush.sweepGradient(stops+stops.first())) }
+        drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha=.45f),Color.Transparent),Offset(.3f*d,.25f*d),d*.55f))
+        for (i in listOf(-1,1)) {
+            drawOval(Color(0x47FF7A8A), Offset((.42f+i*.26f)*d,.575f*d),Size(.16f*d,.09f*d))
+            val h=if(blink) .024f else .20f
+            drawRoundRect(Color(0xff291f29),Offset((.445f+i*.17f)*d,((if(thinking).39f else .46f)-h/2)*d),
+                Size(d*.11f,d*h),CornerRadius(d*.06f))
+        }
+    }
+}
+
+@Composable fun Glyph(icon:String, color:Color=scheme.onSurface, dp:Int=21, bold:Boolean=false) {
+    Canvas(Modifier.size(dp.dp)) {
+        val w=if(bold) 2f else 1.65f
+        val stroke=Stroke(w,cap=StrokeCap.Round,join=StrokeJoin.Round)
+        fun line(x:Int,y:Int,a:Int,b:Int)=drawLine(color,Offset(x.toFloat(),y.toFloat()),Offset(a.toFloat(),b.toFloat()),w,StrokeCap.Round)
+        fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
+        scale(size.width/24f,Offset.Zero) {
+            when(icon) {
+                "Menu" -> for(y in listOf(7,12,17)) line(2,y,22,y)
+                "Chat" -> drawPath(Path().apply {
+                    moveTo(6f,4f);lineTo(18f,4f);quadraticTo(22f,4f,22f,8f);lineTo(22f,15f);quadraticTo(22f,18f,18f,18f)
+                    lineTo(11f,18f);lineTo(6f,22f);lineTo(6f,18f);quadraticTo(2f,18f,2f,15f);lineTo(2f,8f);quadraticTo(2f,4f,6f,4f)
+                },color,style=stroke)
+                "Feed" -> { rect(3,8,18,14);line(5,5,19,5);line(8,2,16,2);line(12,12,12,18);line(9,15,15,15) }
+                "To-do" -> for(y in listOf(5,12,19)){drawCircle(color,2.1f,Offset(4f,y.toFloat()),style=stroke);line(10,y,22,y)}
+                "Library" -> {rect(2,4,4,17,1f);rect(8,2,4,19,1f);line(2,9,6,9);rotate(-13f,Offset(18f,12f)){rect(16,4,4,17,1f)}}
+                "Ideas" -> {drawCircle(color,7f,Offset(12f,9f),style=stroke);line(9,19,15,19);line(10,22,14,22)}
+                "Settings" -> {
+                    drawCircle(color,7.5f,Offset(12f,12f),style=stroke)
+                    drawCircle(color,3f,Offset(12f,12f),style=stroke)
+                    repeat(8) { rotate(it*45f,Offset(12f,12f)) { line(12,2,12,4) } }
+                }
+                "New chat" -> {rect(3,5,16,16,4f);line(10,14,21,3);line(9,15,12,14)}
+                "Attach" -> {line(2,12,22,12);line(12,2,12,22)}
+                "Send" -> {line(12,21,12,3);line(4,11,12,3);line(12,3,20,11)}
+                "Dictate" -> {rect(8,1,8,14,4f);drawArc(color,0f,180f,false,Offset(4f,5f),Size(16f,14f),style=stroke);line(12,19,12,23);line(9,23,15,23)}
+                "Back" -> {line(15,4,7,12);line(7,12,15,20)}
+                "Done" -> {line(4,13,10,19);line(10,19,21,5)}
+                "Calendar" -> {rect(2,4,20,17);line(2,9,22,9);line(7,2,7,6);line(17,2,17,6)}
+                "Gmail" -> {rect(2,5,20,14);line(2,5,12,13);line(12,13,22,5)}
+                "Web" -> {drawCircle(color,10f,Offset(12f,12f),style=stroke);line(2,12,22,12);drawOval(color,Offset(8f,2f),Size(8f,20f),style=stroke)}
+                "No date" -> {rect(2,8,20,12);line(3,13,8,13);line(16,13,21,13)}
+                "Stop" -> drawRoundRect(color,Offset(5f,5f),Size(14f,14f),CornerRadius(3f))
+                else -> for(x in listOf(5,12,19)) drawCircle(color,1.9f,Offset(x.toFloat(),12f))
+            }
+        }
+    }
+}
+
+@Composable fun IconAction(icon:String, label:String=icon, round:Boolean=false, action:()->Unit) {
+    Box(Modifier.size(44.dp).then(if(round) Modifier.shadow(8.dp,CircleShape).background(scheme.surface,CircleShape) else Modifier)
+        .clip(CircleShape).clickable(onClick=action).semantics { contentDescription=label },contentAlignment=Alignment.Center) {
+        Glyph(icon,if(round) scheme.primary else scheme.onSurface)
+    }
+}
+
+@Composable fun BadgeNumber(count:Int,modifier:Modifier=Modifier) {
+    if(count>0) Text(count.toString(),modifier.background(scheme.tertiary,capsule).padding(horizontal=5.dp,vertical=1.dp),
+        color=Color.White,fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.Bold)
+}
+
+@Composable fun PhoneHeader(name:String,palette:String,waiting:Int,thinking:Boolean,menu:()->Unit,panel:()->Unit) {
+    Box(Modifier.fillMaxWidth().height(56.dp),contentAlignment=Alignment.Center) {
+        Box(Modifier.align(Alignment.CenterStart)) { IconAction("Menu",round=true,action=menu) }
+        Column(Modifier.testTag("assistant").clickable(onClick=panel),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.spacedBy((-6).dp)) {
+            Box {
+                Box(Modifier.shadow(4.dp,CircleShape).background(scheme.surface,CircleShape).padding(2.dp)) { MuseFace(palette,thinking=thinking) }
+                BadgeNumber(waiting,Modifier.align(Alignment.TopEnd).offset(7.dp,(-2).dp))
+            }
+            Text(name,Modifier.widthIn(max=190.dp).shadow(3.dp,capsule).background(scheme.surface,capsule).padding(horizontal=8.dp,vertical=2.dp),
+                style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable fun PhoneTabs(page:Page,counts:Map<Page,Int>,select:(Page)->Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom=4.dp).raised(capsule,scheme.surfaceContainerHighest.copy(alpha=.8f)).padding(6.dp),
+        horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        for(target in listOf(Page.Thread, Page.Feed, Page.Ideas, Page.Tasks, Page.Library)) {
+            val label=if(target==Page.Thread) "Chat" else target.label
+            val active=target==page || (target==Page.Thread && page==Page.Chats)
+            Box(Modifier.weight(1f).height(46.dp).clip(capsule).background(if(active) scheme.primaryContainer else Color.Transparent)
+                .clickable { select(target) }.semantics { contentDescription=label; selected=active },contentAlignment=Alignment.Center) {
+                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,bold=active)
+                BadgeNumber(counts[target]?:0,Modifier.align(Alignment.TopEnd).offset((-5).dp,1.dp))
+            }
+        }
+    }
+}
+
+@Composable fun Composer(value:String, enabled:Boolean, attached:Boolean, listening:Boolean, change:(String)->Unit,
+                         attach:()->Unit, dictate:()->Unit, send:()->Unit) {
+    Row(Modifier.fillMaxWidth().raised(RoundedCornerShape(22.dp)),verticalAlignment=Alignment.CenterVertically) {
+        IconAction(if(attached)"Done" else "Attach",if(attached)"Remove file" else "Attach") { if(enabled) attach() }
+        BasicTextField(value, change, Modifier.weight(1f).padding(vertical=9.dp).semantics { contentDescription="Message" },
+            enabled=enabled,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),maxLines=4,
+            cursorBrush=SolidColor(scheme.primary),decorationBox={ field ->
+                Box { if(value.isEmpty()) Text("Message",color=scheme.onSurface.copy(alpha=.32f)); field() }
+            })
+        if (value.isNotBlank() || attached) IconAction("Send") { if(enabled) send() }
+        else IconAction(if(listening)"Stop" else "Dictate") { if(enabled) dictate() }
+    }
+}
+
+@Composable fun ChipAction(label:String, icon:String, action:()->Unit) {
+    Row(Modifier.clip(capsule).background(scheme.primaryContainer).clickable(onClick=action).padding(10.dp,6.dp),
+        horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+        Glyph(icon,scheme.primary,14)
+        Text(label,style=MaterialTheme.typography.labelMedium,color=scheme.primary)
+    }
+}
+
+fun groupForTask(item:org.json.JSONObject):String {
+    if(item.optString("state")=="done") return if(android.text.format.DateUtils.isToday(item.optLong("closedAt"))) "Closed today" else "Closed"
+    val date=runCatching { java.time.LocalDate.parse(item.optString("dueDate")) }.getOrNull() ?: return "No date"
+    val today=java.time.LocalDate.now()
+    return when {
+        date<today -> "Overdue"
+        date==today -> "Today"
+        date<=today.plusDays(7) -> "This week"
+        else -> "Later"
+    }
+}
+
+@Composable fun TaskRow(row:org.json.JSONObject, details:()->Unit, snooze:()->Unit, tick:(Boolean)->Unit) {
+    val done=row.optString("state")=="done"
+    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.padding(top=2.dp).size(22.dp).border(1.5.dp,scheme.primary.copy(alpha=.52f),CircleShape)
+            .clickable { tick(!done) }.semantics { contentDescription=if(done)"Reopen" else "Mark done" },contentAlignment=Alignment.Center) {
+            if(done) Glyph("Done",scheme.primary,16)
+        }
+        Column(Modifier.fillMaxWidth().combinedClickable(onClick=details,onLongClick=snooze),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(row.getString("title"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f,fill=false))
+                if(row.optBoolean("urgent")) Text("Urgent",Modifier.background(scheme.tertiary.copy(alpha=.13f),capsule).padding(9.dp,3.dp),
+                    color=scheme.tertiary,style=MaterialTheme.typography.labelMedium)
+            }
+            Text(row.optString("status"),color=scheme.onSurfaceVariant)
+            if(row.has("dueDate")) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Glyph("Calendar",scheme.onSurfaceVariant,13)
+                val date=runCatching { java.time.LocalDate.parse(row.getString("dueDate")) }.getOrNull()
+                Text(if(date==java.time.LocalDate.now()) "Today" else date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d")).orEmpty(),
+                    style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            }
+            if(row.optLong("snoozedUntil")>System.currentTimeMillis()) Text("Snoozed until "+java.util.Date(row.getLong("snoozedUntil")))
+        }
+    }
+}
+
+fun librarySection(item:org.json.JSONObject):String {
+    val mime=item.optString("mime")
+    val ext=item.optString("name").substringAfterLast('.', "").lowercase()
+    return when {
+        mime.startsWith("video/") || mime.startsWith("image/") || item.optString("kind")=="image" -> "Media"
+        mime=="text/uri-list" || ext in listOf("webloc","url","website") -> "Links"
+        else -> "Files"
+    }
+}
+
+@Composable fun LibraryRow(title:String, detail:String, pinned:Boolean, space:Boolean, open:()->Unit,
+                           menu:@Composable (()->Unit)->Unit) {
+    var expanded by remember(title) { mutableStateOf(false) }
+    val colors=listOf(scheme.tertiary, Color(0xff4F8A6B), Color(0xffF5B562), scheme.primary,Color(0xff5C8CCC),Color(0xff8C73BF))
+    val fill=if(space) colors[title.codePoints().sum().mod(colors.size)] else scheme.primaryContainer.copy(alpha=.6f)
+    Row(Modifier.fillMaxWidth().clickable(onClick=open).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(36.dp).background(fill,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
+            if(space) Text(title.take(1).uppercase(),fontWeight=FontWeight.SemiBold,color=Color.White)
+            else Text(title.substringAfterLast('.', "").uppercase().take(4),fontWeight=FontWeight.Bold,color=scheme.onSurfaceVariant,fontSize=10.sp)
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(title,style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(detail,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+        }
+        if(pinned) Text("⌖",Modifier.semantics { contentDescription="Pinned" },color=scheme.onSurfaceVariant)
+        Box {
+            Box(Modifier.rotate(90f)) { IconAction("More","Options for $title") { expanded=true } }
+            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { menu { expanded=false } }
+        }
+    }
+    HorizontalDivider(color=scheme.outlineVariant)
+}
+
+@Composable fun PasscodePad(busy:Boolean,problem:String,hosted:Boolean,verify:(String)->Unit) {
+    var code by remember { mutableStateOf("") }
+    var forgot by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(18.dp,Alignment.CenterVertically)) {
+        Box {
+            MuseFace(sizeDp=56,thinking=problem.isNotEmpty())
+            Box(Modifier.align(Alignment.BottomEnd).offset(4.dp,4.dp).size(22.dp).background(scheme.primary,CircleShape)
+                .border(2.dp,scheme.background,CircleShape),contentAlignment=Alignment.Center) {
+                val ink=scheme.onPrimary
+                Canvas(Modifier.size(10.dp)) {
+                    drawRoundRect(ink,Offset(size.width*.1f,size.height*.4f),Size(size.width*.8f,size.height*.6f),CornerRadius(3f))
+                    drawArc(ink,180f,180f,false,Offset(size.width*.25f,0f),Size(size.width*.5f,size.height*.85f),style=Stroke(1.3.dp.toPx()))
+                }
+            }
+        }
+        Text("Enter your KrewBot passcode",style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { contentDescription="Passcode" })
+        Row(Modifier.padding(vertical=6.dp).alpha(if(busy).4f else 1f).semantics { contentDescription="${code.length} of 4 digits" },
+            horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+            repeat(4) { i ->
+                val entered=i<code.length
+                val fill=if(entered) Brush.linearGradient(listOf(scheme.tertiary,scheme.primary)) else SolidColor(scheme.outlineVariant)
+                Box(Modifier.size(14.dp).scale(if(entered)1.15f else 1f).background(fill,CircleShape))
+            }
+        }
+        if(problem.isNotEmpty()) Text(problem,color=scheme.error)
+        Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            for(line in listOf("123","456","789"," 0⌫")) Row(horizontalArrangement=Arrangement.spacedBy(22.dp)) {
+                for(key in line) if(key==' ') Spacer(Modifier.size(70.dp)) else Box(
+                    Modifier.size(70.dp).clip(CircleShape).background(scheme.surface).border(1.dp,scheme.outlineVariant,CircleShape)
+                        .clickable(enabled=!busy) {
+                            if(key=='⌫') code=code.dropLast(1) else {
+                                val next=code+key
+                                if(next.length==4) { code="";verify(next) } else code=next
+                            }
+                        },contentAlignment=Alignment.Center) {
+                    Text(key.toString(),fontSize=22.sp,fontWeight=FontWeight.Medium)
+                }
+            }
+        }
+        TextButton(onClick={forgot=true}) { Text("Forgot passcode?") }
+    }
+    if(forgot) AlertDialog(onDismissRequest={forgot=false},title={Text("Forgot your passcode?")},
+        text={ Text(if(hosted) "Contact KrewBot support for help with your hosted assistant." else "On the computer running KrewBot, run krewbot passcode reset, then set a new passcode.") },
+        confirmButton={ TextButton(onClick={forgot=false}) { Text("OK") } })
+}
+
+@Composable fun DrawerHeading(label:String) {
+    Text(label,Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+}
+
+@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",action:()->Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if(active) scheme.primaryContainer else Color.Transparent)
+        .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        if(icon!=null) Glyph(icon,scheme.primary,19)
+        Column {
+            Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+}

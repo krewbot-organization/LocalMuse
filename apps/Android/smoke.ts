@@ -8,6 +8,8 @@ import {
   encodePairingLink,
 } from "../../server/src/protocol/http.ts";
 
+import { seedShowcase } from "../../server/test/support/seed-showcase.ts";
+import { seedForUi } from "../../server/test/support/seed-ui.ts";
 import { ModelCatalog } from "../../server/src/runtime/model-catalog.ts";
 
 import { fakeClaude } from "../../server/test/support/scripted-sign-in.ts";
@@ -132,15 +134,21 @@ try {
     "voiceCall",
     "lockAndShare",
     "asleepWhileLocked",
+    "showcase",
   ]) {
-    if (method === "subscriptionReturn") {
+    if (method === "subscriptionReturn" || method === "showcase") {
       const fixture = fakeClaude();
       const signIn = await startTestServer({
         claudeExecutable: fixture,
-        configureModel: false,
+        configureModel: method === "showcase",
       });
       const signInPort = "tcp:" + signIn.app.ports.lan;
       try {
+        if (method === "showcase") {
+          await seedForUi(signIn);
+          await seedShowcase(signIn);
+          await signIn.host.call("settings.setAssistantName", { name: "Gali" });
+        }
         await signIn.host.call("passcode.set", { code: "2468" });
         const pairing = decodePairingLink(
           (await signIn.host.call("pairing.create", {})).link,
@@ -168,11 +176,13 @@ try {
         );
         const configured = await signIn.host.call("server.info", {});
         if (
-          configured.assistantName !== "Android setup" ||
+          (method === "subscriptionReturn" &&
+            configured.assistantName !== "Android setup") ||
           configured.shareConversations ||
           (await run.exited) ||
           !result.includes("OK (1 test)") ||
-          configured.model.provider !== "claude-subscription"
+          (method === "subscriptionReturn" &&
+            configured.model.provider !== "claude-subscription")
         )
           throw Error("Sign-in test failed");
       } finally {
