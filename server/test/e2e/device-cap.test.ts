@@ -37,6 +37,8 @@ beforeAll(async () => {
   t = await startTestServer();
   const file = join(t.dirs.dataDir, "settings.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), relay: { url: relay.url } }, null, 2));
+  // This suite tests the cap. Load the stand-in URL even on runners without filesystem watch events.
+  t.app.services.settings.file.reload();
   await until("the relay url", async () => !!(await t.host.call("relay.status", {})).url);
   await t.host.call("relay.registerDevice", { deviceCheck: "dc-token" });
   await linked();

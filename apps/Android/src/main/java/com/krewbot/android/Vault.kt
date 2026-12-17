@@ -52,10 +52,21 @@ class Vault(context: Context) {
         return data.getJSONObject("servers").optJSONObject(data.optString("active"))
     }
 
+    fun accepts(data: JSONObject): Boolean {
+        val existing = all().getJSONObject("servers").optJSONObject(data.getString("serverId")) ?: return true
+        return existing.getString("fingerprint").equals(data.getString("fingerprint"), ignoreCase = true)
+    }
+
     fun save(credentials: JSONObject) {
         val data = all()
         val id = credentials.getString("serverId")
-        data.getJSONObject("servers").optJSONObject(id)?.optJSONObject("drafts")?.let { credentials.put("drafts", it) }
+        val previous = data.getJSONObject("servers").optJSONObject(id)
+        if (previous != null) {
+            require(previous.getString("fingerprint") == credentials.getString("fingerprint")) {
+                "Forget the previous pairing before replacing its certificate."
+            }
+            previous.optJSONObject("drafts")?.let { credentials.put("drafts", it) }
+        }
         data.getJSONObject("servers").put(id, credentials)
         write(data.put("active", id))
     }

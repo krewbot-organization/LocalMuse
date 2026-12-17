@@ -250,8 +250,9 @@ class PhoneTest {
         find("Pairing link")
         val vault = Vault(ui.activity)
         check(vault.names().isEmpty())
-        vault.save(obj("serverId" to "offline-test", "token" to "unused",
+        vault.save(obj("v" to 1, "serverId" to "offline-test", "token" to "unused",
             "addresses" to org.json.JSONArray().put("wss://127.0.0.1:9"), "fingerprint" to "0".repeat(64)))
+        check(!vault.accepts(obj("serverId" to "offline-test", "fingerprint" to "1".repeat(64))))
         ui.activityRule.scenario.recreate()
         find("Can't reach KrewBot. Check Wi-Fi or Tailscale.")
         find("Forget device").performClick()

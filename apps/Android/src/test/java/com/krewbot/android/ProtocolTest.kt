@@ -9,6 +9,21 @@ class ProtocolTest {
         checkNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() }
     )
 
+    @Test fun defaultsRequireProviderSupport() {
+        for (provider in listOf("openai", "openrouter", "google", "chatgpt-subscription", "model-server"))
+            assertFalse(hasModelDefault(provider))
+        assertTrue(hasModelDefault("anthropic"))
+        assertTrue(hasModelDefault("claude-subscription"))
+    }
+
+    @Test fun secretSubmissionCannotAlterDecline() {
+        val card = obj("messageId" to "m1")
+        val submit = formParams(card, obj("password" to "synthetic", "newPassword" to "example"))
+        assertEquals("synthetic", submit.getString("password"))
+        assertEquals(setOf("messageId"), card.keySet())
+        assertFalse(formParams(card, obj()).has("newPassword"))
+    }
+
     @Test fun directAndDualRoute() {
         val sample = fixture("pairing")
         for (link in listOf(sample, sample.getJSONObject("bothRoutes"))) {

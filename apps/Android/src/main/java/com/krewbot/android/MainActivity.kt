@@ -276,7 +276,17 @@ class MainActivity : ComponentActivity() {
             !intent.getStringExtra("activityBrowser").isNullOrBlank() -> show(Page.Browsers)
             !intent.getStringExtra("activityTask").isNullOrBlank() -> show(Page.Tasks)
             !intent.getStringExtra("activityFriend").isNullOrBlank() && feature("friends") -> show(Page.Friends)
-            id.isNotBlank() -> openChat(id)
+            id.isNotBlank() -> {
+                val origin = page
+                connection?.call("workers.list") { result ->
+                    if (page != origin) return@call
+                    val parent = result.rows("workers").find { it.getString("id") == id }?.getString("chatId")
+                    connection?.call("chats.list", obj("includeArchived" to true)) { list ->
+                        if (page == origin && list.rows("chats").any { it.getString("id") == (parent ?: id) })
+                            openChat(parent ?: id)
+                    }
+                }
+            }
         }
     }
 
@@ -338,7 +348,7 @@ class MainActivity : ComponentActivity() {
                 for (work in activeWork) {
                     val question = work.optJSONObject("question") ?: continue
                     val id = question.getString("id")
-                    if (question.optString("kind") != "card" || id in questions) continue
+                    if (question.optString("kind") != "card") continue
                     connection?.call("messages.list", obj("chatId" to work.getString("id"))) { log ->
                         if (ticket == revision) log.rows("messages").find { it.optString("id") == id }
                             ?.rows("parts")?.find { it.optString("type") == "card" && !it.optBoolean("done") }
@@ -669,7 +679,10 @@ class MainActivity : ComponentActivity() {
         val data = remember(link) { runCatching { pairing(link) }.getOrNull() }
         if (data != null) {
             Text("Connect to " + data.optString("name") + " at " + Server.read(data).addresses.first())
-            Button(onClick = { link = ""; connect(data) }) { Text("Pair") }
+            Button(onClick = {
+                if (!vault.accepts(data)) warning = "The certificate changed. Verify the new link and forget the old pairing first."
+                else { link = ""; connect(data) }
+            }) { Text("Pair") }
         } else if (link.isNotEmpty()) Text("Use a direct KrewBot pairing link. Relay-only links aren't supported.")
     }
 
@@ -1004,7 +1017,9 @@ class MainActivity : ComponentActivity() {
                         AlertDialog(onDismissRequest = { popup = null }, title = { Text(role) },
                             text = {
                                 LazyColumn {
-                                    item { TextButton(onClick = { select("") }) { Text("Default") } }
+                                    if (key != "model" || hasModelDefault(provider)) {
+                                        item { TextButton(onClick = { select("") }) { Text("Default") } }
+                                    }
                                     items(choices) { choice ->
                                         TextButton(onClick = { select(choice.getString("id")) }) {
                                             Column {
@@ -1139,8 +1154,7 @@ class MainActivity : ComponentActivity() {
         popup = {
             InputDialog(title, fields.toList(), { popup = null }) { input ->
                 popup = null
-                for (key in input.keys()) params.put(key, input.getString(key))
-                act(method, params)
+                act(method, formParams(params, input))
             }
         }
     }
@@ -1200,7 +1214,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Command(if (login.has("profiles")) "Not now" else "Don’t check", "cards.decline", params)
+                if (login.optBoolean("borrow"))
+                    Command("Disable cookie borrowing for all sites", "cards.decline", params, true)
+                else Command(if (login.has("profiles")) "Not now" else "Don’t check", "cards.decline", params)
             }
             "browser_login" -> part.optJSONObject("login")?.let { login ->
                 val site = login.getString("site")

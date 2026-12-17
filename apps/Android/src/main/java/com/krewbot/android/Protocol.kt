@@ -82,3 +82,11 @@ fun request(id: Int, method: String, params: JSONObject) =
 // LinkedHashMap replaces overlapping snapshots without moving their transcript positions.
 fun mergeMessages(history: List<JSONObject>, recent: List<JSONObject>): List<JSONObject> =
     (history + recent).associateBy { it.getString("id") }.values.toList()
+
+// A card can submit a secret and later be declined. Never add form fields to its shared parameters.
+fun formParams(base: JSONObject, input: JSONObject): JSONObject = JSONObject(base.toString()).apply {
+    for (key in input.keys()) put(key, input.getString(key))
+}
+
+// Mirrors the keyless defaults and Claude engine branch in server/src/runtime/providers.ts.
+fun hasModelDefault(provider: String) = provider in setOf("claude-subscription", "anthropic", "opencode-free", "mac-local")
