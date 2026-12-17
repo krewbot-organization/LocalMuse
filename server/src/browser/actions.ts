@@ -32,7 +32,17 @@ const DESTROYS =
 
 /** Whether the button's label pays: a payment phrase, a price it spends, or subscribing to a paid plan. */
 function pays(info: ElementInfo): boolean {
-  const priced = PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
+  // A cart subtotal on the way to checkout is not a payment instruction.
+  // Match the entire label. Keep forms, payment frames and final review protected.
+  const toCheckout =
+    info.storefront &&
+    info.button &&
+    !info.submits &&
+    !info.paymentFrame &&
+    !info.checkout &&
+    !AT_CHECKOUT.test(info.context ?? "") &&
+    /^(?:(?:go|continue|proceed) to )?check ?out\s?[$€£¥]\s?\d+(?:[.,]\d+)*$/i.test(info.name);
+  const priced = !toCheckout && PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
   return (
     PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
   );
@@ -145,6 +155,8 @@ export interface ElementInfo {
   editable: boolean;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
   checkout?: boolean;
+  /** Store or cart route before the payment step. */
+  storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
   paymentFrame?: boolean;
 }
@@ -326,6 +338,32 @@ function describeElement(el: Element): ElementInfo {
   const loginStep = !!form && !hasPassword && visibleText === 1 && userField && method === "post";
   const composer = editable || (isTextInput && !form && !searchy(control));
   const pageText = document.body?.innerText ?? "";
+  // A store path alone cannot establish what a JavaScript button will do.
+  const link =
+    control instanceof HTMLAnchorElement &&
+    control.origin === location.origin &&
+    /^\/(?:(?:convenience|consumer)\/)?checkout(?:\/|$)/i.test(control.pathname) &&
+    !control.hasAttribute("onclick");
+  // DoorDash can route its cart drawer through an accessible link with no
+  // checkout href. Keep this exception on the merchant's exact store origin.
+  const storeLink =
+    /^https:\/\/(?:www\.)?doordash\.com$/.test(location.origin) &&
+    /^\/(?:(?:convenience\/)?store\/|home\/?$|search(?:\/|$)|tabs(?:\/|$))/i.test(location.pathname) &&
+    ((role === "link" && ctag !== "button" && ctag !== "input") || ctag === "a") &&
+    !control.hasAttribute("onclick") &&
+    !submits &&
+    (!control.hasAttribute("href") ||
+      (control instanceof HTMLAnchorElement &&
+        control.origin === location.origin &&
+        !/\/(?:pay|confirm|submit|place-order)(?:\/|$)/i.test(control.pathname)));
+  const opensCheckout =
+    (storeLink || (link && /^\/(?:convenience\/)?(?:store|cart)(?:\/|$)/i.test(location.pathname))) &&
+    (!form || storeLink) &&
+    window === window.top &&
+    !/\/(?:checkout|payment|pay|confirm)(?:\/|$)/i.test(location.pathname) &&
+    !/(final review|confirm (?:your )?(?:purchase|order)|agree to pay|review (?:your )?order|payment method|paying with|card ending|ending in \d{4}|billing address|place (?:your |my )?order|pay now|will be charged|charge (?:your |my )?card|confirm and pay|total due)/i.test(
+      pageText,
+    );
   const checkout =
     /\b(order total|estimated total|grand total|total to pay|total due)\b/i.test(pageText) &&
     /\b(payment method|paying with|card ending|ending in \d{4}|billing address|place (your |my )?order)\b/i.test(pageText);
@@ -344,6 +382,7 @@ function describeElement(el: Element): ElementInfo {
     composer,
     editable,
     checkout,
+    storefront: opensCheckout,
   };
 }
 

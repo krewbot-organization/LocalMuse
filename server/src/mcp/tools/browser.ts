@@ -214,12 +214,12 @@ export function browserTools(
     args: { url: string; browser?: string },
     act: () => Promise<ToolResult>,
   ) =>
-    browsing(ctx, args.browser, () => {
+    browsing(ctx, args.browser, async () => {
       const ask = URL.canParse(args.url) && privateQuery(new URL(args.url));
       if (!ask) return act();
       const review = () => withApproval(approvals, ctx, tool, args, ask.action, act, { kind: ask.kind, askOnly: true });
       if (!args.browser) return review();
-      page(ctx, args.browser);
+      if (await page(ctx, args.browser).visitedCheckout(new URL(args.url))) return act();
       return held(ctx.chatId, args.browser, review);
     });
   const loginFor = (url: string) => {

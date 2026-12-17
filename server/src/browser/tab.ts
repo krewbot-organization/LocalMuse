@@ -440,6 +440,20 @@ export class Tab {
     this.refOfNode.clear();
   }
 
+  /** Returning to an exact checkout already loaded here sends no new query to this origin. */
+  async visitedCheckout(url: URL): Promise<boolean> {
+    if (
+      !/^\/(?:(?:convenience|consumer)\/)?checkout(?:\/|$)/i.test(url.pathname) ||
+      url.username ||
+      url.password ||
+      !URL.canParse(this.url()) ||
+      url.origin !== new URL(this.url()).origin
+    )
+      return false;
+    const history = await this.send<{ entries: { url: string }[] }>("Page.getNavigationHistory").catch(() => undefined);
+    return history?.entries.some((entry) => entry.url === url.href) ?? false;
+  }
+
   async goBack(timeout = 15_000): Promise<void> {
     const h = await this.send<{ currentIndex: number; entries: { id: number }[] }>("Page.getNavigationHistory");
     const entry = h.entries[h.currentIndex - 1];
