@@ -822,7 +822,7 @@ public struct AlwaysChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String { "\(kind) \(scope)" }
 }
 
-public enum Platform: String, Codable, Sendable, OpenEnum { case mac, iphone, cli, unknown }
+public enum Platform: String, Codable, Sendable, OpenEnum { case mac, iphone, android, cli, unknown }
 
 public struct Device: Codable, Identifiable, Hashable, Sendable {
     public var id: String

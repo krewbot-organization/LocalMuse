@@ -47,6 +47,7 @@ describe("protocol fixtures", () => {
     ["approval.json", Approval],
     ["approval-expired.json", Approval],
     ["device.json", Device],
+    ["device-android.json", Device],
     ["server-info.json", ServerInfo],
     ["account.json", Account],
     ["tracking-item.json", TrackingItem],

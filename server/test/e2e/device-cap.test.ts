@@ -54,7 +54,7 @@ async function pair(c: string, name: string, platform: Platform, key?: Identity)
   return pairDevice(t.baseUrl, c, name, platform, key ? { deviceKey: key.publicJwk as PublicJwk, proof } : {});
 }
 
-const FULL = "You can have 1 Mac and 1 iPhone or iPad on this assistant. Remove one on your Mac or your other iPhone first.";
+const FULL = "You can have 1 Mac and 1 mobile device on this assistant. Remove one from another paired device first.";
 
 describe("the relay's device cap", () => {
   const phone = { key: undefined as unknown as Identity, id: "" };
@@ -69,6 +69,7 @@ describe("the relay's device cap", () => {
     phone.id = (await pair(await code(), "Lee's iPhone", "iphone", phone.key)).device.id;
     const c = await code();
     await expect(pair(c, "Lee's iPad", "iphone", await generateIdentity())).rejects.toThrow(FULL);
+    await expect(pair(c, "Pixel", "android", await generateIdentity())).rejects.toThrow(FULL);
     // The code wasn't spent: a Mac pairs with it (the host Mac doesn't take the Mac's place).
     mac.key = await generateIdentity();
     mac.id = (await pair(c, "Work Mac", "mac", mac.key)).device.id;

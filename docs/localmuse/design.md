@@ -89,6 +89,14 @@ for ownership and consent terms. For changes, follow the [verification process](
 
 ## 4. Connectivity and pairing
 
+The [Android preview](../../apps/Android/README.md) uses direct pairing. The phone pins the LAN
+certificate or uses system trust for a tailnet DNS name. It stores the returned token encrypted
+with Android Keystore and discards the pairing code. Stopping the activity closes its socket and
+invalidates pending replies before any new session starts. Every foreground connection checks the
+server ID and passcode state before showing data. This conservative policy locks on every stop.
+A failed send requires checking history before retrying. See `verification/android_session.py`,
+the Android instrumentation tests and `server/test/e2e/android.test.ts`.
+
 **Connections:**
 
 - **Same Wi-Fi:** a direct connection using a pinned self-signed certificate (its fingerprint is in the QR)

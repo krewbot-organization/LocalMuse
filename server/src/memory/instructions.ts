@@ -150,7 +150,7 @@ export function buildStableInstructions(opts: {
     hosted: "in the KrewBot cloud, on a private machine KrewBot hosts for the user (never at home or on their Mac)",
     server: "on the user's own server",
   }[opts.runsOn];
-  const apps = (["mac", "iphone"] as const).filter((p) => (opts.paired ?? []).includes(p)).map((p) => NAMES[p]);
+  const apps = (["mac", "iphone", "android"] as const).filter((p) => (opts.paired ?? []).includes(p)).map((p) => NAMES[p]);
   return [
     soul(wiki),
     `${TOOL_BASICS}
@@ -451,7 +451,7 @@ interface SetupFacts {
   writingFrom?: Platform;
 }
 
-const NAMES: Record<Platform, string> = { mac: "Mac", iphone: "iPhone", cli: "terminal" };
+const NAMES: Record<Platform, string> = { mac: "Mac", iphone: "iPhone", android: "Android", cli: "terminal" };
 
 /** The device the user is on now: the one they last wrote from, else the only kind of app they have. */
 function current(f: SetupFacts): Platform | undefined {
@@ -462,7 +462,7 @@ function current(f: SetupFacts): Platform | undefined {
 
 /** Where the user talks from (a hosted assistant talking to an iPhone once told the user they were on a Mac). */
 function devicesLine(f: SetupFacts): string {
-  const apps = (["mac", "iphone"] as const).filter((p) => f.paired.includes(p)).map((p) => NAMES[p]);
+  const apps = (["mac", "iphone", "android"] as const).filter((p) => f.paired.includes(p)).map((p) => NAMES[p]);
   const from = apps.length ? `their ${apps.join(" and ")}` : "the KrewBot app";
   const now = current(f);
   return `they talk to you from ${from}${now ? ` (right now from their ${NAMES[now]})` : ""}.`;

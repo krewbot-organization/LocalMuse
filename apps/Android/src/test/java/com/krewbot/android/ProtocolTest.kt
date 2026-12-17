@@ -1,0 +1,41 @@
+package com.krewbot.android
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ProtocolTest {
+    private fun fixture(name: String) = JSONObject(
+        checkNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() }
+    )
+
+    @Test fun directAndDualRoute() {
+        val sample = fixture("pairing")
+        for (link in listOf(sample, sample.getJSONObject("bothRoutes"))) {
+            val data = pairing(link.getString("link"))
+            assertEquals(Server.read(sample.getJSONObject("payload")), Server.read(data))
+            assertEquals("https://192.168.1.20:47111", Server.read(data).addresses.single())
+        }
+        assertEquals("android", fixture("device-android").getString("platform"))
+    }
+
+    @Test fun rejectUntrustedRoutes() {
+        for (url in listOf("ws://host", "wss://user@host", "wss://host/bad", "wss://host?key=value")) {
+            val data = fixture("pairing").getJSONObject("payload")
+            data.getJSONArray("addresses").put(0, url)
+            assertThrows(IllegalArgumentException::class.java) { Server.read(data) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Server.read(fixture("pairing").getJSONObject("payload").put("fingerprint", "abc"))
+        }
+    }
+
+    @Test fun listsAndRpc() {
+        val results = fixture("results")
+        for (page in Page.entries) assertTrue(results.getJSONObject(page.method).rows(page.key).isNotEmpty())
+        val message = results.getJSONObject(Page.Thread.method).rows("messages").first()
+        assertTrue(message.summary().contains("I checked your calendar."))
+        val wire = fixture("rpc").getJSONObject("request")
+        assertEquals(wire.toString(), request(7, "messages.send", fixture("params").getJSONObject("messages.send")).toString())
+    }
+}

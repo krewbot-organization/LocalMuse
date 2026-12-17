@@ -30,6 +30,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - run: python3 verification/android_session.py
+      - name: Check Android protocol fixtures and build both APKs
+        working-directory: apps/Android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
+
   verification:
     runs-on: ubuntu-latest
     timeout-minutes: 10

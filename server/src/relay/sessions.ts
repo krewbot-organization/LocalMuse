@@ -36,7 +36,7 @@ const log = logger("relay");
 
 /** Largest RPC frame on the channel (iOS WebRTC's SCTP limit). */
 export const MAX_MESSAGE_BYTES = 256 * 1024;
-const PLATFORMS = new Set<Platform>(["iphone", "mac", "cli"]);
+const PLATFORMS = new Set<Platform>(["iphone", "android", "mac", "cli"]);
 /** Live sessions at once, overall and for one device key: each holds a native PeerConnection. */
 export const MAX_SESSIONS = 32;
 /** Of those, at most this many from keys that aren't the owner's devices (friends' assistants, new pairings). */

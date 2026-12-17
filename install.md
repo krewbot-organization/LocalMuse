@@ -12,6 +12,10 @@ ask me only at the choices marked _Ask_.
 `krewbot status` shows `ok` on every line except the relay line on a server that isn't the KrewBot Mac app
 (those are reached at home or over Tailscale).
 
+For Android development builds, use the [Android instructions](apps/Android/README.md) with a server
+from the same revision. Pair directly over Wi-Fi or a reachable tailnet. The Android preview has no
+published download, hosted relay or background push yet.
+
 ## TODO
 
 - [ ] Choose where it runs (step 1)

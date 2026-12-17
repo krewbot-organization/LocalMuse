@@ -778,7 +778,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   devices.onNew((d) => {
     // Approvals are one tap from any paired device (decisions of 2026-11-15): a phone without a passcode
     // is offered one, firmly, even during first-run setup.
-    if (d.platform === "iphone" && !passcode.isSet)
+    if ((d.platform === "iphone" || d.platform === "android") && !passcode.isSet)
       notify(
         "Set a passcode? Without one, anyone holding your unlocked phone can approve things. Settings → Privacy & Security → Passcode.",
         "warning",
@@ -1684,7 +1684,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const LAST_PLATFORM = "user.lastPlatform";
   const lastPlatform = (): Platform | undefined => {
     const p = kvGet(db, LAST_PLATFORM);
-    return p === "mac" || p === "iphone" || p === "cli" ? p : undefined;
+    return p === "mac" || p === "iphone" || p === "android" || p === "cli" ? p : undefined;
   };
   const runsOn = (): "mac" | "hosted" | "server" => (onMac ? "mac" : settingsFile.value.gateway?.url ? "hosted" : "server");
   /** A Mac for what only the Mac app does (the mac_* tools, a cookie import): this one, or a paired one. */
@@ -1826,7 +1826,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   /** The platform the person writing now last wrote from (each person's own: a guest's never changes the owner's). */
   const platformOf = (asker = ""): Platform | undefined => {
     const p = kvGet(db, `${LAST_PLATFORM}.${asker || "owner"}`);
-    return p === "mac" || p === "iphone" || p === "cli" ? p : undefined;
+    return p === "mac" || p === "iphone" || p === "android" || p === "cli" ? p : undefined;
   };
   // Our tools such a chat lists: a model the person runs gets the core, a cloud model all (settings.json model.contextTools).
   mcp.useStable({

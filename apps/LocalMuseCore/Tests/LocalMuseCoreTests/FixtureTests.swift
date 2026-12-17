@@ -114,6 +114,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(expired.expiredReason, "the page was closed")
         XCTAssertEqual(expired.offersRetry, true, "its page closed: the card offers Try again")
         // A hosted assistant's guest device: its role and Apple email, for the owner's Devices list.
+        XCTAssertEqual(try JSONDecoder().decode(Device.self, from: load("device-android.json")).platform, .android)
         var guest = try JSONDecoder().decode(Device.self, from: load("device.json"))
         XCTAssertEqual(guest.platform, .iphone)
         XCTAssertEqual(guest.role, "guest")

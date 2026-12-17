@@ -35,7 +35,7 @@ export interface DeviceAccount {
 }
 
 /** A platform as the user knows it, in "New device added: … (iPhone)". */
-export const PLATFORM_NAMES: Record<Platform, string> = { iphone: "iPhone", mac: "Mac", cli: "CLI" };
+export const PLATFORM_NAMES: Record<Platform, string> = { iphone: "iPhone", android: "Android", mac: "Mac", cli: "CLI" };
 
 export const PAIRING_CODE_TTL_MS = 5 * 60_000;
 /** The longest a `krewbot pair --valid` code (and its relay ticket) lasts: 30 days (2026-11-22, for App Review). */
@@ -60,12 +60,12 @@ export const HOSTED_INVITE_APPLE = "Sign in with Apple on this device first, the
 export const HOSTED_NO_RELAY = "Your assistant can't be reached through KrewBot right now. Try again in a minute.";
 
 /** The relay's kind of each platform (the relay's device cap): an iPad pairs as an iPhone. The CLI has none. */
-const KINDS: Partial<Record<Platform, keyof MaxDevices>> = { mac: "mac", iphone: "mobile" };
+const KINDS: Partial<Record<Platform, keyof MaxDevices>> = { mac: "mac", iphone: "mobile", android: "mobile" };
 
 /** A kind of device that's full, said to a device that isn't paired: it can't reach Devices itself. */
 export function tooManyDevices(cap: MaxDevices): string {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
-  return `You can have ${n(cap.mac, "Mac", "Macs")} and ${n(cap.mobile, "iPhone or iPad", "iPhones or iPads")} on this assistant. Remove one on your Mac or your other iPhone first.`;
+  return `You can have ${n(cap.mac, "Mac", "Macs")} and ${n(cap.mobile, "mobile device", "mobile devices")} on this assistant. Remove one from another paired device first.`;
 }
 
 /** A spent or expired code, said with what to do next; the apps word it for where they pair from. */

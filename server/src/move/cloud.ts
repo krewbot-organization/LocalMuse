@@ -217,12 +217,12 @@ function otherChecks(o: {
   capEnforced?: boolean;
 }): Check[] {
   const macs = o.devices.filter((d) => d.platform === "mac");
-  const mobiles = o.devices.filter((d) => d.platform === "iphone");
+  const mobiles = o.devices.filter((d) => d.platform === "iphone" || d.platform === "android");
   const over: string[] = [];
   const capped = o.capEnforced ?? true;
   if (capped && macs.length > o.maxDevices.mac) over.push(`${macs.length} Macs (your plan allows ${o.maxDevices.mac}, your Mac included)`);
   if (capped && mobiles.length > o.maxDevices.mobile)
-    over.push(`${mobiles.length} iPhones or iPads (your plan allows ${o.maxDevices.mobile})`);
+    over.push(`${mobiles.length} mobile devices (your plan allows ${o.maxDevices.mobile})`);
   const direct = o.devices.filter((d) => !d.isHost && !d.relay);
   const tasks = o.schedules.filter((s) => s.kind === "task" && !s.paused && MAC_TOOLS.test(`${s.title} ${s.prompt ?? ""}`));
   const skills = o.skills.filter((s) => s.enabled && MAC_TOOLS.test(`${s.name} ${s.description}`));

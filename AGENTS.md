@@ -10,7 +10,7 @@ read [install.md](install.md) instead.
 | `server/` | The server: Bun + TypeScript. Entry `src/main.ts` (also the `krewbot` CLI); wiring in `src/app.ts`. |
 | `server/src/protocol/` | RPC methods, events and models (TypeBox schemas): the contract with the apps. |
 | `server/src/manual/` | The assistant's own manual, served by its `manual_read` tool. |
-| `protocol/fixtures/` | JSON examples the server and the Swift tests both validate. |
+| `protocol/fixtures/` | JSON examples the server, Swift and Android tests use. |
 | `apps/` | Mac and iPhone apps (XcodeGen `project.yml`), shared code in the `LocalMuseCore` package. |
 | `tailscale-helper/` | Go: the embedded Tailscale node (tsnet) the server and the Mac app use. |
 | `container/` | The Docker image (the headless server). |
@@ -41,9 +41,13 @@ bun run lint && bun run format:check && bun run typecheck
   background job, storage place). Prefer the simplest design that fits what's there.
 - **Test end to end**, through `test/support/harness.ts`: start the server, enqueue the model's replies
   on the fake, call RPCs as a device. Mock only external services.
-- **Protocol changes touch four places:** the schemas in `server/src/protocol`, the fixtures in
+- **Protocol changes cover all clients.** Update the schemas in `server/src/protocol`, the fixtures in
   `protocol/fixtures` (one line per method in `params.json`), the Swift types in
-  `apps/LocalMuseCore/Sources/LocalMuseCore`, and the Swift fixture tests.
+  `apps/LocalMuseCore/Sources/LocalMuseCore`, the Swift fixture tests, and the Android mirror and tests under `apps/Android`.
+- **Phone parity.** Trace every user-facing change on Android, iPhone and Mac, including permissions,
+  errors, reconnect and cross-device effects. Implement and test the same phone outcomes. Record gaps
+  and intentional exceptions in [Android status](apps/Android/README.md). Run the emulator journey there
+  and report device/API, revision, checks run and outstanding gaps.
 - **Settings go in settings.json** (`server/src/settings/settings-file.ts`), never the database's kv or
   UI-only state; every setup step gets a CLI path and an install.md entry.
 - **Keep install.md current.** A feature or fix that changes how KrewBot is installed or set up (a new

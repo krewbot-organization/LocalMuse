@@ -1158,7 +1158,7 @@ export const Connection = Type.Object({
 });
 export type Connection = Static<typeof Connection>;
 
-export const Platform = Type.Union([Type.Literal("mac"), Type.Literal("iphone"), Type.Literal("cli")]);
+export const Platform = Type.Union([Type.Literal("mac"), Type.Literal("iphone"), Type.Literal("android"), Type.Literal("cli")]);
 export type Platform = Static<typeof Platform>;
 
 export const Device = Type.Object({

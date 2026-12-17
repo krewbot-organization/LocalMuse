@@ -295,7 +295,7 @@ struct DevicesView: View {
 
     private func row(_ d: Device) -> some View {
             HStack(spacing: 14) {
-                Image(systemName: d.platform == .iphone ? "iphone" : d.platform == .mac ? "laptopcomputer" : "server.rack")
+                Image(systemName: d.platform == .android ? "smartphone" : d.platform == .iphone ? "iphone" : d.platform == .mac ? "laptopcomputer" : "server.rack")
                     .font(.system(size: 20))
                     .foregroundStyle(MuseTheme.accent)
                     .frame(width: 46, height: 46)
