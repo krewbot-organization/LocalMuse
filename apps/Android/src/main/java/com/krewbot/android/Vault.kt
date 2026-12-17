@@ -3,6 +3,7 @@ package com.krewbot.android
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.AtomicFile
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -10,32 +11,84 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
+/** One atomic encrypted record. Previous single-assistant installs migrate on the first write. */
 class Vault(context: Context) {
-    private val file = context.noBackupFilesDir.resolve("connection")
+    private val file = AtomicFile(context.noBackupFilesDir.resolve("connection"))
     private val alias = "krewbot-connection"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun save(data: JSONObject) {
-        val key = KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+    private fun write(data: JSONObject) {
+        val key = store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
             generateKey()
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        file.writeBytes(cipher.iv + cipher.doFinal(data.toString().toByteArray()))
+        val bytes = cipher.iv + cipher.doFinal(data.toString().toByteArray())
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (error: Exception) {
+            file.failWrite(output)
+            throw error
+        }
+    }
+
+    private fun all(): JSONObject {
+        if (!file.baseFile.exists()) return obj("servers" to obj())
+        val bytes = file.readFully()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, bytes, 0, 12))
+        val data = JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        if (data.has("servers")) return data
+        val id = data.getString("serverId")
+        return obj("active" to id, "servers" to obj(id to data))
     }
 
     fun read(): JSONObject? {
-        if (!file.exists()) return null
-        val bytes = file.readBytes()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, bytes, 0, 12))
-        return JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        val data = all()
+        return data.getJSONObject("servers").optJSONObject(data.optString("active"))
+    }
+
+    fun save(credentials: JSONObject) {
+        val data = all()
+        val id = credentials.getString("serverId")
+        data.getJSONObject("servers").optJSONObject(id)?.optJSONObject("drafts")?.let { credentials.put("drafts", it) }
+        data.getJSONObject("servers").put(id, credentials)
+        write(data.put("active", id))
+    }
+
+    fun drafts(id: String, drafts: Map<String, Pair<String, String>>) {
+        val data = all()
+        val current = data.getJSONObject("servers").optJSONObject(id) ?: return
+        val saved = obj()
+        for ((chat, draft) in drafts) if (chat.isNotBlank() && draft.first.isNotBlank())
+            saved.put(chat, obj("text" to draft.first, "id" to draft.second))
+        current.put("drafts", saved)
+        write(data)
+    }
+
+    fun names(): Map<String, String> {
+        val servers = all().getJSONObject("servers")
+        return servers.keys().asSequence().associateWith { servers.getJSONObject(it).optString("name", "KrewBot") }
+    }
+
+    fun select(id: String?) {
+        val data = all()
+        require(id == null || data.getJSONObject("servers").has(id))
+        write(data.put("active", id ?: ""))
     }
 
     fun forget() {
-        file.delete()
-        store.deleteEntry(alias)
+        val data = runCatching { all() }.getOrNull()
+        val servers = data?.getJSONObject("servers")
+        servers?.remove(data?.optString("active").orEmpty())
+        if (data != null && servers != null && servers.length() > 0) write(data.put("active", ""))
+        else {
+            file.delete()
+            store.deleteEntry(alias)
+        }
     }
 }

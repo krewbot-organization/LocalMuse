@@ -1,5 +1,7 @@
 package com.krewbot.android
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.app.Notification
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -78,6 +80,8 @@ class MainActivity : ComponentActivity() {
     }
     private var draftId = java.util.UUID.randomUUID().toString()
     private var draft by mutableStateOf("")
+    private var activeServer = ""
+    private var assistants by mutableStateOf<Map<String,String>>(emptyMap())
     private val drafts = mutableMapOf<String, Pair<String,String>>()
     private var search by mutableStateOf("")
     private var archived by mutableStateOf(false)
@@ -115,10 +119,18 @@ class MainActivity : ComponentActivity() {
             status = "Couldn't read saved pairing"
             return
         }
+        assistants = vault.names()
         if (data == null) status = "Pair" else connect(data)
     }
 
+    private fun persistDrafts() {
+        if (activeServer.isBlank()) return
+        drafts[chat] = draft to draftId
+        runCatching { vault.drafts(activeServer, drafts) }.onFailure { warning = "Couldn't save drafts" }
+    }
+
     override fun onStop() {
+        persistDrafts()
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
         super.onStop()
@@ -131,6 +143,7 @@ class MainActivity : ComponentActivity() {
         connection = null
         frame = null
         watched = ""
+        confirmForget = false
         popup = null
         history = emptyList()
         info = obj()
@@ -145,10 +158,21 @@ class MainActivity : ComponentActivity() {
     private fun connect(data: JSONObject) {
         disconnect()
         connection = Connection(data, paired = {
+            it.put("name", data.optString("name", "KrewBot"))
             vault.save(it)
+            assistants = vault.names()
             connect(it)
         }, ready = {
             info = it
+            if (activeServer.isBlank()) {
+                activeServer = it.getString("serverId")
+                data.optJSONObject("drafts")?.let { saved ->
+                    for (id in saved.keys()) {
+                        val item = saved.getJSONObject(id)
+                        drafts[id] = item.getString("text") to item.getString("id")
+                    }
+                }
+            }
             val lock = it.getJSONObject("passcode")
             retrySeconds = 1
             val version = lock.getInt("version")
@@ -359,6 +383,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var confirmForget by mutableStateOf(false)
+
+    private fun switch(id: String?, forget: Boolean = false) {
+        if (!forget) persistDrafts()
+        disconnect()
+        unlocked = false
+        backgrounded = null
+        getSystemService(NotificationManager::class.java).cancelAll()
+        activeServer = ""
+        worker = false
+        archived = false
+        link = ""
+        if (forget) vault.forget() else vault.select(id)
+        sharedText = ""
+        drafts.clear()
+        attachments.clear()
+        pickerChat = ""
+        destination = null
+        downloadId = ""
+        search = ""
+        chat = ""
+        page = Page.Chats
+        draft = ""
+        resumePairing()
+    }
+
     @Composable
     private fun Screen() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp),
@@ -366,27 +416,18 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("KrewBot", style = MaterialTheme.typography.headlineMedium)
                 if (status != "Pair") TextButton(onClick = {
-                    disconnect()
-                    unlocked = false
-                    backgrounded = null
-                    getSystemService(NotificationManager::class.java).cancelAll()
-                    vault.forget()
-                    sharedText = ""
-                    drafts.clear()
-                    attachments.clear()
-                    pickerChat = ""
-                    destination = null
-                    downloadId = ""
-                    search = ""
-                    chat = ""
-                    page = Page.Chats
-                    draft = ""
-                    status = "Pair"
+                    confirmForget = true
                 }) { Text("Forget device") }
             }
+            if (confirmForget) AlertDialog(
+                onDismissRequest = { confirmForget = false },
+                title = { Text("Forget this assistant?") },
+                text = { Text("This removes its pairing and drafts from this phone. Revoke the phone separately in Devices.") },
+                confirmButton = { TextButton(onClick = { confirmForget = false; switch(null, true) }) { Text("Forget") } },
+                dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
             if (warning.isNotEmpty()) Text(warning, color = MaterialTheme.colorScheme.error)
             when (status) {
-                "Pair" -> PairForm()
+                "Pair" -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { PairForm() }
                 "Locked" -> {
                     var code by remember { mutableStateOf("") }
                     OutlinedTextField(code, { code = it.filter(Char::isDigit).take(4) },
@@ -485,6 +526,9 @@ class MainActivity : ComponentActivity() {
                         } }) { Text("New chat") }
                         TextButton(onClick = { archived = !archived; refresh() }) { Text(if (archived) "Hide archived" else "Show archived") }
                     }
+                    if (page == Page.Devices) {
+                        TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
+                    }
                     if (page == Page.Search) Row {
                         OutlinedTextField(search, { search = it }, Modifier.weight(1f), label = { Text("Search chats and files") })
                         Button(onClick = { refresh() }) { Text("Find") }
@@ -553,6 +597,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PairForm() {
+        for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
         Text("Connect your phone", style = MaterialTheme.typography.headlineSmall)
         Text("On your Mac, open Devices → Add device. Use the same Wi-Fi or connect through Tailscale.")
         Button(onClick = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)) }) {
@@ -933,6 +978,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun send() {
+        persistDrafts()
         val id = chat
         val params = obj("chatId" to id, "text" to draft, "clientMsgId" to draftId,
             "timeZone" to TimeZone.getDefault().id)
@@ -947,6 +993,7 @@ class MainActivity : ComponentActivity() {
                     draft = ""
                     draftId = java.util.UUID.randomUUID().toString()
                 }
+                persistDrafts()
             }
         }
         val uri = attachments[id]

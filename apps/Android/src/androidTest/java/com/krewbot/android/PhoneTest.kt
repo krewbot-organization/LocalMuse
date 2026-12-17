@@ -123,6 +123,7 @@ class PhoneTest {
         find("Apple Calendar")
         menu("Settings")
         find("Change passcode").performClick()
+        find("Current passcode").performTextInput("2468")
         find("New passcode").performTextInput("4321")
         find("Repeat passcode").performTextInput("4322")
         find("Confirm").assertIsNotEnabled()
@@ -131,6 +132,7 @@ class PhoneTest {
         find("Light").performClick()
         find("System").performClick()
         find("Forget device").performClick()
+        find("Forget").performClick()
         find("Pairing link")
     }
 
@@ -163,6 +165,40 @@ class PhoneTest {
         menu("Skills")
         find("‹ Chats  /  Skills")
         find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
+    @Test fun manageChat() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("9999")
+        find("Unlock").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Wrong passcode", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Test conversation").assertDoesNotExist()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Test conversation")
+        find("Rename").performClick()
+        find("Value").performTextReplacement("Updated title")
+        find("Save").performClick()
+        find("Updated title")
+        find("Archive").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Updated title").fetchSemanticsNodes().isEmpty() }
+        find("Show archived").performClick()
+        find("Restore").performClick()
+        find("Archive")
+        find("Delete").performClick()
+        find("Cancel").performClick()
+        find("Updated title")
+        find("Rename").performClick()
+        find("Value").performTextReplacement("Test conversation")
+        find("Save").performClick()
+        find("Test conversation")
+        find("Forget device").performClick()
+        find("Forget").performClick()
         find("Pairing link")
     }
 
@@ -245,8 +281,18 @@ class PhoneTest {
         ui.onNodeWithText("Test conversation").assertDoesNotExist()
         find("Passcode").performTextInput("2468")
         find("Unlock").performClick()
-        find("Test conversation")
+        find("Test conversation").performClick()
+        find("Saved draft")
+        menu("Devices")
+        find("Add or switch assistant").performClick()
+        find("Pairing link")
+        ui.onNode(hasText("Use ", substring = true) and hasClickAction()).performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Test conversation").performClick()
+        find("Saved draft")
         find("Forget device").performClick()
+        find("Forget").performClick()
         find("Pairing link")
     }
 }

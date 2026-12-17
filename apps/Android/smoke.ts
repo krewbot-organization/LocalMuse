@@ -70,11 +70,22 @@ try {
   if (await adb("reverse", port, port).exited)
     throw Error("ADB reverse failed");
   let approved = 0;
-  for (const method of ["invalidLink", "pairedJourney", "settingsAndSharing", "approvalAndFeed"]) {
+  for (const method of [
+    "invalidLink",
+    "manageChat",
+    "pairedJourney",
+    "settingsAndSharing",
+    "approvalAndFeed",
+  ]) {
     if (method === "approvalAndFeed") {
-      approved = approvals.queue(t.mainChatId, "Bash", "synthetic-only", "Approve synthetic action").id;
+      approved = approvals.queue(
+        t.mainChatId,
+        "Bash",
+        "synthetic-only",
+        "Approve synthetic action",
+      ).id;
     }
-    if (method === "settingsAndSharing" || method === "approvalAndFeed") {
+    if (method !== "invalidLink") {
       const fresh = await t.host.call("pairing.create", {});
       payload.code = decodePairingLink(fresh.link).code;
     }
@@ -108,7 +119,8 @@ try {
     throw Error("Feed still unseen");
   if (approvals.get(approved).status !== "approved") throw Error("No approval");
   const tasks = await t.host.call("tracking.list", {});
-  if (!tasks.items.some(item => item.title === "Train timetable")) throw Error("Feed item missing from To-do");
+  if (!tasks.items.some((item) => item.title === "Train timetable"))
+    throw Error("Feed item missing from To-do");
   if (typed !== "Hello browser") throw Error("Browser did not receive text");
   const space = await t.host.call("spaces.get", { name: "example" });
   if (space.state !== '{"done":true}') throw Error("Space did not persist");
