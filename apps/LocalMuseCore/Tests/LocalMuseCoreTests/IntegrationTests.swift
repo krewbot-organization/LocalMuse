@@ -281,6 +281,22 @@ final class IntegrationTests: XCTestCase {
         session.stop()
     }
 
+    func testInterruptedFirstSyncStillLoadsMainChat() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        defer { session.stop() }
+        session.start()
+        let deadline = Date().addingTimeInterval(10)
+        while session.info == nil && Date() < deadline { await Task.yield() }
+        XCTAssertNotNil(session.info)
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 2_000_000)
+            session.pause()
+            session.resume()
+        }
+        try await eventually(15, "connected after interruptions") { session.isConnected }
+        XCTAssertTrue(session.chats.contains { $0.id == server.info.mainChatId })
+    }
+
     func testEachResumeRefreshesTheTranscriptAndActivity() async throws {
         let session = Session(credentials: server.hostCredentials)
         defer { session.stop() }

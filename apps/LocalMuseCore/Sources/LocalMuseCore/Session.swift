@@ -1271,16 +1271,20 @@ public final class Session {
         if let open = try? await conn.browsers() { adoptBrowsers(open) }
         if let watchedWorker { try? await conn.watchWorker(watchedWorker) }
 
+        // Only a complete snapshot can serve as the base for a later replay.
+        let snapshotSeq: Int
         if lastSeq > 0 {
             let r = try await conn.sync(since: lastSeq)
+            try Task.checkCancellation()
             if !r.resync {
                 replay(r)
                 await loadIdeas(conn)
                 return
             }
-            lastSeq = r.seq
+            snapshotSeq = r.seq
+            lastSeq = 0
         } else {
-            lastSeq = try await conn.sync(since: Int.max / 2).seq // just learn the current seq
+            snapshotSeq = try await conn.sync(since: Int.max / 2).seq // just learn the current seq
         }
         async let chats = conn.chats(includeArchived: true)
         async let approvals = conn.approvals()
@@ -1312,6 +1316,9 @@ public final class Session {
         self.allFeedPosts = f.posts
         self.feedLastSeenAt = f.lastSeenAt
         await loadIdeas(conn)
+        try Task.checkCancellation()
+        guard connection === conn else { throw ConnectionError.closed }
+        lastSeq = snapshotSeq
         libraryRevision += 1
         // Visible transcripts reload on connection. Leave inactive ones until opened.
         let live = Set(self.chats.map(\.id)).union(self.workers.map(\.id))

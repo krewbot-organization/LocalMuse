@@ -116,3 +116,14 @@ if __name__ == "__main__":
             assert not closed
         else:
             assert closed  # Without a deadline no event releases the waiting call.
+
+    # A cursor denotes a complete snapshot. Publishing it before chats arrive
+    # would make an interrupted first load replay only later changes forever.
+    for interrupted in (True, False):
+        chats, cursor = [], 0
+        if not interrupted:
+            chats, cursor = ["main"], 6
+        if not cursor:
+            chats, cursor = ["main"], 8
+        assert chats == ["main"]
+        assert not interrupted or cursor == 8

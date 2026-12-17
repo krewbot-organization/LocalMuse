@@ -3259,3 +3259,6 @@ and the activity together. A server confirmation renews freshness even if the
 stage is unchanged. SwiftUI can miss a brief disconnected state, and streamed
 text deltas are absent from replay. Bound a stalled iPhone resume so the normal
 retry loop can take over. Check IntegrationTests.testEachResumeRefreshesTheTranscriptAndActivity.
+
+Publish a sync cursor only once the full snapshot loads. If backgrounding
+interrupts the first snapshot, retry it before replaying later changes.
