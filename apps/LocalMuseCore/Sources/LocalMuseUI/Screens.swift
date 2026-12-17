@@ -197,6 +197,12 @@ struct ApprovalsView: View {
 
 // MARK: - Devices (design §4)
 
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry public var phonePairing: (@MainActor (@escaping () -> Void) -> AnyView)?
+}
+#endif
+
 struct DevicesView: View {
     let session: Session
     let canAddDevices: Bool
@@ -217,8 +223,8 @@ struct DevicesView: View {
     static let signInThere = "On your iPhone, open KrewBot and sign in with Apple"
     static let bringIt = "Bring KrewBot to your iPhone"
     #else
-    static let signInThere = "On your other device, open KrewBot and sign in with Apple"
-    static let bringIt = "Add a device, or share with someone"
+    @Environment(\.phonePairing) private var phonePairing
+    @State private var showScanner = false
     #endif
 
     var body: some View {
@@ -239,8 +245,15 @@ struct DevicesView: View {
             } else {
                 ForEach(session.devices) { d in row(d) }
             }
-            // Self-hosted, every paired device adds devices; hosted, the owner's devices make invites, a guest's
-            // don't.
+            #if os(iOS)
+            if let phonePairing {
+                Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .sheet(isPresented: $showScanner) {
+                        phonePairing { showScanner = false }
+                    }
+            }
+            #else
             if canAddDevices, !thisIsGuest {
                 VStack(spacing: 12) {
                     PairingFlow(session: session, pairing: $pairing, error: $error) { begin in
@@ -263,6 +276,7 @@ struct DevicesView: View {
                 .background(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous)
                     .strokeBorder(MuseTheme.accent.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
             }
+            #endif
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         }
         .animation(.snappy, value: pairing?.link)
