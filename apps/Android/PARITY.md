@@ -11,8 +11,8 @@ and test registration. Review the assertions separately.
 | `CloudSetupUITests.testGetAPrivateServer` | Gap | none | Hosted provisioning and sign-in |
 | `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Gap | none | Hosted naming and setup |
 | `CloudSetupUITests.testYourMacPairsWithACode` | Partial | pairedJourney | Direct link and rejected pin covered, no manual short code |
-| `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Gap | none | Rename exists, first-run flow missing |
-| `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Gap | none | No subscription sign-in wizard |
+| `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |
+| `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Partial | subscriptionReturn | Simulated Claude sign-in across backgrounding. Live provider and setup completion untested |
 | `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | alertsAndFeed | Alert waits behind lock, open sheets and handed-over requests need testing |
 | `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Gap | none | Settings via menu only |
 | `PhoneAsDeviceUITests.testAnUnreachableAssistantCanAlwaysBeForgotten` | Covered | offlineForget | Forget a stored assistant while unreachable |
@@ -22,7 +22,7 @@ and test registration. Review the assertions separately.
 | `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Gap | none | Reconnection exists, sleep-specific status and continuation untested |
 | `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Gap | none | No hardware filter |
 | `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Gap | none | No advanced runtime controls |
-| `PhoneUITests.testUsagePrivacyOnboarding` | Gap | none | No privacy onboarding |
+| `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Review conversation sharing off. No Android usage collection or toggle |
 | `PhoneUITests.testUsagePrivacy` | Partial | none | Consent dialog exists, sharing not exercised |
 | `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | settingsAndSharing | Theme changes only, visual review pending |
 | `PhoneUITests.testReadmeScreenshots` | Gap | none | No screenshot suite |

@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
     }
     private var draftId = java.util.UUID.randomUUID().toString()
     private var draft by mutableStateOf("")
+    private var setupStep by mutableStateOf(0)
+    private var subscription by mutableStateOf<Subscription?>(null)
     private var activeServer = ""
     private var assistants by mutableStateOf<Map<String,String>>(emptyMap())
     private val drafts = mutableMapOf<String, Pair<String,String>>()
@@ -172,6 +174,8 @@ class MainActivity : ComponentActivity() {
             info = it
             if (activeServer.isBlank()) {
                 activeServer = it.getString("serverId")
+                setupStep = if (!it.optBoolean("setupDone") && !it.optBoolean("hosted") &&
+                    it.getJSONObject("model").optString("status") == "not_configured") 1 else 0
                 data.optJSONObject("drafts")?.let { saved ->
                     for (id in saved.keys()) {
                         val item = saved.getJSONObject(id)
@@ -440,6 +444,8 @@ class MainActivity : ComponentActivity() {
     private var confirmForget by mutableStateOf(false)
 
     private fun switch(id: String?, forget: Boolean = false) {
+        subscription?.let { connection?.call("settings.signIn.cancel", obj("id" to it.id)) }
+        subscription = null
         if (!forget) persistDrafts()
         disconnect()
         unlocked = false
@@ -498,6 +504,13 @@ class MainActivity : ComponentActivity() {
                 }
                 "Ready" -> {
                     popup?.invoke()
+                    subscription?.let { session ->
+                        connection?.let { SignInDialog(session, it) { subscription = null; refresh() } }
+                    }
+                    if (setupStep != 0 && !info.optBoolean("setupDone")) {
+                        Setup()
+                        return@Column
+                    }
                     val focus = androidx.compose.ui.platform.LocalFocusManager.current
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                     Row {
@@ -666,6 +679,44 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Try again") }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun Setup() {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (setupStep == 1) {
+                val original = info.getString("assistantName")
+                var name by remember(original) { mutableStateOf(original) }
+                Text("Name your assistant", style = MaterialTheme.typography.headlineSmall)
+                OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Assistant name") })
+                TextButton(enabled = !busy, onClick = {
+                    act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray().put(name).put(original))) {
+                        name = it.getString("name")
+                    }
+                }) { Text("Another name") }
+                Button(enabled = name.isNotBlank() && !busy, onClick = {
+                    act("settings.setAssistantName", obj("name" to name.trim())) {
+                        info = it.getJSONObject("info")
+                        setupStep = 2
+                    }
+                }) { Text("Next") }
+                TextButton(enabled = !busy, onClick = { setupStep = 2 }) { Text("Keep original name") }
+            } else {
+                Text("Privacy", style = MaterialTheme.typography.headlineSmall)
+                Text("This Android build does not send app usage analytics. Your assistant sends requests to the model you choose.")
+                val shared = info.optBoolean("shareConversations")
+                Text(if (shared) "Conversation sharing is on." else "Conversation sharing is off.")
+                TextButton(onClick = {
+                    prompt(if (shared) "Stop sharing conversations with the KrewBot team?"
+                        else "Let the KrewBot team review conversations to improve the product? Redaction can miss sensitive details.") {
+                        act("settings.setShareConversations", obj("enabled" to !shared)) { info = it.getJSONObject("info") }
+                    }
+                }) { Text(if (shared) "Stop sharing" else "Share conversations") }
+                Button(enabled = !busy, onClick = { setupStep = 0; show(Page.Settings) }) { Text("Choose a model") }
+                TextButton(onClick = { setupStep = 1 }) { Text("Back") }
+            }
+            TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
         }
     }
 
@@ -863,7 +914,15 @@ class MainActivity : ComponentActivity() {
                         else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
                     prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
                 }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
-                ModelChoices(row.getJSONObject("model"))
+                val model = row.getJSONObject("model")
+                for ((id, name) in listOf("claude-subscription" to "Claude", "chatgpt-subscription" to "ChatGPT")) {
+                    if (model.optString("provider") != id) TextButton(enabled = !busy, onClick = {
+                        act("settings.signIn.start", obj("provider" to id, "here" to false)) { result ->
+                            subscription = Subscription(result.getString("id"), id, result.getJSONObject("state"))
+                        }
+                    }) { Text("Sign in with $name") }
+                }
+                ModelChoices(model)
                 for (provider in listOf("anthropic", "openai", "google", "openrouter")) TextButton(onClick = {
                     form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
                 }) { Text("Use $provider") }

@@ -36,7 +36,7 @@ instrumentation journey separately, then checks the server's state. Gradle conne
 alone skip flows requiring pairing arguments. The real engines use scripted model responses.
 Browser input goes to a stand-in. The file test supplies real MediaStore documents in place
 of user interaction with the system picker. The alert test invokes the system PendingIntent
-and checks for generic content. It does not exercise a push provider.
+and checks for generic content. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
 
 On a Mac runner where nested sandbox-exec fails with sandbox_apply, set
 `KREWBOT_SCRIPTED_TEST=1` for these smoke commands only, inside an already isolated runner.
@@ -51,14 +51,14 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 
 | Area | Available in this build | Outstanding |
 | --- | --- | --- |
-| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector | Hosted accounts, first-run wizard, relay, device attestation, physical QR and tailnet tests |
+| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector | Hosted accounts, relay, device attestation, physical QR and tailnet tests |
 | Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs and in-chat questions | Offline sending and recovery, rich media, all card types, full worker and sleep recovery |
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
 | Feed and To-do | Read, hide, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
 | Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
 | Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact browser, task and friend targets |
 | Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Live browser QA, media previews, full account sign-in, friends and connectors |
-| Settings | Assistant name, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Full provider onboarding, local runtimes, client usage controls and purchasing |
+| Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, client usage controls and purchasing |
 | Voice | Android dictation and optional speech playback | Full voice calls and audio testing |
 
 Before distribution, verify accessibility, rotation, offline recovery, physical devices,

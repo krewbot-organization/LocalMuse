@@ -327,6 +327,42 @@ class PhoneTest {
         find("Pairing link")
     }
 
+    @Test fun subscriptionReturn() {
+        val link = InstrumentationRegistry.getArguments().getString("signInLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Name your assistant")
+        fun name() = find("Assistant name").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        val initial = name()
+        check(initial.isNotEmpty())
+        find("Another name").performClick()
+        ui.waitUntil(5000) { name() != initial }
+        find("Assistant name").performTextReplacement("Android setup")
+        find("Next").performClick()
+        find("Conversation sharing is off.")
+        find("Back").performClick()
+        check(name() == "Android setup")
+        find("Keep original name").performClick()
+        find("Choose a model").performClick()
+        find("Sign in with Claude").performScrollTo().performClick()
+        find("Open sign-in page")
+        check(signInPage("claude-subscription", "https://claude.com.example.test/login") == null)
+        check(signInPage("chatgpt-subscription", "https://chatgpt.com@not.example/login") == null)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        find("Sign-in code").performTextInput("abc#123")
+        find("Submit code").performClick()
+        find("Subscription connected")
+        find("Done").performClick()
+        find("Claude subscription")
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
     @Test fun manageChat() {
         val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
         assumeNotNull(link)

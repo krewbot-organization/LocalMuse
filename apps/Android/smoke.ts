@@ -10,6 +10,10 @@ import {
 
 import { ModelCatalog } from "../../server/src/runtime/model-catalog.ts";
 
+import { fakeClaude } from "../../server/test/support/scripted-sign-in.ts";
+import { rmSync } from "node:fs";
+import { dirname } from "node:path";
+
 const serial = process.env.ANDROID_SERIAL;
 if (!serial?.match(/^emulator-\d+$/))
   throw Error("Set ANDROID_SERIAL to the dedicated test emulator");
@@ -94,6 +98,7 @@ try {
   for (const method of [
     "invalidLink",
     "offlineForget",
+    "subscriptionReturn",
     "manageChat",
     "pairedJourney",
     "settingsAndSharing",
@@ -104,6 +109,55 @@ try {
     "passwordCard",
     "navigationAndQuotes",
   ]) {
+    if (method === "subscriptionReturn") {
+      const fixture = fakeClaude();
+      const signIn = await startTestServer({
+        claudeExecutable: fixture,
+        configureModel: false,
+      });
+      const signInPort = "tcp:" + signIn.app.ports.lan;
+      try {
+        await signIn.host.call("passcode.set", { code: "2468" });
+        const pairing = decodePairingLink(
+          (await signIn.host.call("pairing.create", {})).link,
+        );
+        pairing.addresses = ["wss://127.0.0.1:" + signIn.app.ports.lan];
+        if (await adb("reverse", signInPort, signInPort).exited)
+          throw Error("Sign-in port");
+        const run = adb(
+          "shell",
+          "am",
+          "instrument",
+          "-w",
+          "-e",
+          "class",
+          "com.krewbot.android.PhoneTest#" + method,
+          "-e",
+          "signInLink",
+          encodePairingLink(pairing),
+          "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
+        );
+        const result = await new Response(run.stdout).text();
+        console.log(
+          method,
+          result.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"),
+        );
+        const configured = await signIn.host.call("server.info", {});
+        if (
+          configured.assistantName !== "Android setup" ||
+          configured.shareConversations ||
+          (await run.exited) ||
+          !result.includes("OK (1 test)") ||
+          configured.model.provider !== "claude-subscription"
+        )
+          throw Error("Sign-in test failed");
+      } finally {
+        await adb("reverse", "--remove", signInPort).exited;
+        await signIn.stop();
+        rmSync(dirname(fixture), { recursive: true, force: true });
+      }
+      continue;
+    }
     if (method === "navigationAndQuotes") {
       const room = (
         await t.host.call("chats.create", { title: "Mac requests" })
