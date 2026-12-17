@@ -27,7 +27,7 @@ targets:
   LocalMuseMac:
     type: application
     platform: macOS
-    sources: [Mac/Sources, Shared/Assets.xcassets]
+    sources: [Mac/Sources, Shared/Assets.xcassets, Shared/Localizable.xcstrings]
     dependencies:
       - package: LocalMuseCore
         product: LocalMuseCore
@@ -116,7 +116,7 @@ targets:
   LocalMuseiOS:
     type: application
     platform: iOS
-    sources: [iOS/Sources, Shared/Assets.xcassets]
+    sources: [iOS/Sources, Shared/Assets.xcassets, Shared/Localizable.xcstrings]
     dependencies:
       - package: LocalMuseCore
         product: LocalMuseCore
