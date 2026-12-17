@@ -532,7 +532,9 @@ for (const via of ["request", "reader"])
       await reader.read();
       const drain = (async () => {
         try {
-          while (!(await reader.read()).done) {}
+          while (!(await reader.read()).done) {
+            // Consume progress until cancellation.
+          }
         } catch {
           /* cancelled */
         }
