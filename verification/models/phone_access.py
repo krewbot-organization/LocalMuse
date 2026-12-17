@@ -70,19 +70,29 @@ def check(fault=""):
     while queue:
         s = queue.popleft()
         options = dict(steps(s, fault))
+        assert options["network"] == replace(s, online=not s.online)
         if s.online:
+            if s.joining:
+                assert options["cancel"] == replace(s, joining="", stale=False)
+                assert "reply" in options
             if not s.mac:
-                assert options["pair Mac"].mac
+                assert options["pair Mac"].mac and options["pair Mac"].active == "M"
             if s.pending:
                 assert not options["ack"].pending
             if s.account:
                 assert not options["sign out"].account
                 if not s.cloud and not s.joining:
-                    assert ("join" in options if s.refreshed else options["refresh"].refreshed)
+                    if s.refreshed:
+                        assert options["join"].joining == s.account
+                    else:
+                        assert options["refresh"].refreshed
             else:
                 assert all(options["sign in " + u].account == u for u in "AB")
         if s.mac:
+            assert options["open Mac"].active == "M"
             assert options["forget Mac"].pending and not options["forget Mac"].mac
+        if s.cloud:
+            assert options["open cloud"].active == s.cloud
         for action, t in options.items():
             count += 1
             path = paths[s] + (action,)
@@ -98,11 +108,23 @@ def check(fault=""):
                 return path, "wrong pass"
             if s.pending and action != "ack" and not t.pending:
                 return path, "lost revocation"
+            if action == "ack":
+                assert t == replace(s, pending=False)
+            if action not in ("reply", "sign out"):
+                assert s.cloud == t.cloud
+            if action != "sign out" and not action.startswith("sign in"):
+                assert s.account == t.account
+            if action not in ("pair Mac", "forget Mac", "sign out", "open Mac", "open cloud", "reply"):
+                assert s.active == t.active
+            if action == "restart":
+                assert t == replace(s, refreshed=False, joining="", stale=False)
             sessions = ({"M"} if t.mac else set()) | ({t.cloud} if t.cloud else set())
             assert t.active in sessions if sessions else not t.active
             if t not in paths:
                 paths[t] = path
                 queue.append(t)
+    for user in "AB":
+        assert any(s.account == s.cloud == user and s.mac and s.pending for s in paths)
     return len(paths), count
 
 
