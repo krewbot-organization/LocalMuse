@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.3...v1.7.4) (2026-12-17)
+
+
+### Features
+
+* **local:** resolve oMLX slots by selected context ([#229](https://github.com/krewbot-organization/LocalMuse/issues/229)) ([9e8091e](https://github.com/krewbot-organization/LocalMuse/commit/9e8091e9e8f25ee5a976b6c1f49e9154591ce924))
+* make Ideas available to every assistant ([#227](https://github.com/krewbot-organization/LocalMuse/issues/227)) ([0becb12](https://github.com/krewbot-organization/LocalMuse/commit/0becb1211dfabaf16b13f71b322b1ee053ccaf49))
+
+
+### Bug Fixes
+
+* ask at purchase instead of priced cart navigation ([#220](https://github.com/krewbot-organization/LocalMuse/issues/220)) ([2aef97c](https://github.com/krewbot-organization/LocalMuse/commit/2aef97c87eed23fba43d2d6b47d32c13e7a1db90))
+* **ios:** open the pairing scanner from Devices on iPhone ([#230](https://github.com/krewbot-organization/LocalMuse/issues/230)) ([e09bd2f](https://github.com/krewbot-organization/LocalMuse/commit/e09bd2f0a3aa0b4f1fad1e9227d45be56023652a))
+* **voice:** reduce echo carryover and let callers interrupt streamed replies ([#221](https://github.com/krewbot-organization/LocalMuse/issues/221)) ([631a605](https://github.com/krewbot-organization/LocalMuse/commit/631a60557fa09ccb3a9a1af6793d29d52d13830d))
+
 ## [1.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.2...v1.7.3) (2026-12-16)
 
 
