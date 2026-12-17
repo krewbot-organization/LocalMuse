@@ -19,6 +19,17 @@ public final class AssistantList {
     public let keepsAllConnected: Bool
     /// Set by the app: opens its pairing screen, to add another assistant.
     public var onAdd: (() -> Void)?
+    public var onPairByCode: (() -> Void)?
+    var reopenSettings = false
+    public var pendingRemovalNames: [String] = []
+
+    /// Remove sessions through their original identity, never through the selection.
+    public func forgetAccountSessions(_ aids: Set<String>) {
+        for s in sessions where s.credentials.requiresAccount || s.onHostedAssistant || s.isGuestHere
+            || s.credentials.relay.map({ aids.contains($0.aid) }) == true {
+            forget(s.credentials.serverId)
+        }
+    }
     /// Set by the app: when an assistant is forgotten, after its session stopped and forgot what this device kept for it
     /// (the Keychain items, push keys and reminders are the app's to remove).
     public var onForget: ((Session) -> Void)?
@@ -268,8 +279,8 @@ public final class AssistantList {
         let actions = AppActions.shared
         guard let id = actions.pendingAssistant, !sessions.isEmpty else { return }
         guard let s = session(for: id) else {
-            // Not one of these (forgotten since): whichever is in front takes the action.
-            actions.pendingAssistant = nil
+            // A stale notification must never open a chat on another assistant.
+            actions.finish()
             return
         }
         activate(s.credentials.serverId)

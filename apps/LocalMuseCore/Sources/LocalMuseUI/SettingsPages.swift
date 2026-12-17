@@ -110,6 +110,10 @@ struct SettingsView: View {
     /// The page asked for from elsewhere (a Friends link while Friends is off opens Alpha features), else KrewBot.
     @State private var page: SettingsPage? = SettingsPage(rawValue: AppActions.shared.settingsPage ?? "") ?? .muse
     #if os(iOS)
+    @Environment(\.museAssistants) private var assistants
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking = false
+    @State private var forget = false
     @State private var openAlpha = AppActions.shared.settingsPage == SettingsPage.alpha.rawValue
     #endif
     @State private var query = ""
@@ -121,7 +125,7 @@ struct SettingsView: View {
         SettingsPage.allCases.filter {
             ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(AlphaFeatures.configurable(in: session.info)).isEmpty)
                 // A hosted assistant's plan.
-                && ($0 != .plan || session.isHosted)
+                && ($0 != .plan || (session.isHosted && !session.isGuestHere))
                 && ($0 != .voice || VoiceCalls.isOn(in: session.info)) && $0.matches(query)
         }
     }
@@ -129,9 +133,9 @@ struct SettingsView: View {
     #if os(iOS)
     /// The iPhone list's cards, in order.
     static let groups: [[SettingsPage]] = [
-        [.muse, .model, .voice, .usage],
-        [.connections, .privacy, .devices, .thisMac],
-        [.account, .plan, .advanced, .alpha],
+        [.account],
+        [.muse, .model, .voice, .usage, .connections, .privacy, .devices, .thisMac, .plan],
+        [.advanced, .alpha],
     ]
     #endif
 
@@ -198,21 +202,52 @@ struct SettingsView: View {
                 }
             }
             if notificationsOff { NotificationsOffRow() }
-            // Muse's: a few cards of plain rows (an icon and the name; search still reads the summaries) (owner,
-            // 2026-12-03). The assistant, then what it reaches and where it runs, then the account and the rest.
+            if let assistants { PendingRemovals(list: assistants) }
             ForEach(Self.groups, id: \.self) { group in
                 let rows = pages.filter(group.contains)
                 if !rows.isEmpty {
                     Section {
+                        if group.contains(.muse), query.isEmpty {
+                            let summary = AssistantSummary(session: session)
+                            Button { picking = true } label: {
+                                HStack(spacing: 12) {
+                                    AssistantFace(session: session, size: 40)
+                                    VStack(alignment: .leading) {
+                                        Text(summary.name).font(.headline)
+                                        Text(summary.place).foregroundStyle(.secondary).font(.caption)
+                                    }
+                                    Spacer()
+                                    if assistants?.showsSwitcher == true { Image(systemName: "arrow.triangle.2.circlepath") }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(assistants?.showsSwitcher != true)
+                            .accessibilityIdentifier("settings.assistant")
+                        }
                         ForEach(rows) { p in
                             NavigationLink(value: p) {
                                 Label { Text(p.title) } icon: { SettingsIcon(symbol: p.symbol).foregroundStyle(MuseTheme.ink) }
                             }
                             .accessibilityIdentifier("settings.\(p.rawValue)")
                         }
+                        if group.contains(.muse), query.isEmpty, !session.onHostedAssistant,
+                           !session.credentials.requiresAccount, !session.isGuestHere, let onUnpair {
+                            Button("Forget this assistant", role: .destructive) { forget = true }
+                                .accessibilityIdentifier("settings.forget")
+                                .confirmationDialog("Forget \(AssistantSummary(session: session).name)?", isPresented: $forget, titleVisibility: .visible) {
+                                    Button("Forget this assistant", role: .destructive, action: onUnpair)
+                                } message: {
+                                    Text("This iPhone will unpair when the server is reachable. To reconnect, pair again. Other devices and chats stay on the server.")
+                                }
+                        }
+                    } header: {
+                        Text(group.contains(.account) ? "Account" : group.contains(.muse) ? "Assistant" : "App")
                     }
                 }
             }
+        }
+        .sheet(isPresented: $picking) {
+            if let assistants { AssistantPicker(list: assistants, fromSettings: true, closeSettings: { dismiss() }) }
         }
         .scrollContentBackground(.hidden)
         .background(MuseTheme.canvas)
@@ -700,7 +735,7 @@ struct SettingsPageView: View {
             } header: {
                 Text("Developer options")
             } footer: {
-                Text("Dev and beta (TestFlight) builds only. Deletes your KrewBot account and starts this iPhone again as a new install.")
+                Text("Removes local access on this iPhone. Your account, assistants and subscription stay intact.")
             }
         }
         if session.isGuestHere {

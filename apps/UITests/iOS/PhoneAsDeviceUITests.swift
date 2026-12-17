@@ -36,13 +36,16 @@ final class PhoneAsDeviceUITests: XCTestCase {
         add(a)
     }
 
-    func testDevicesScansInsteadOfInviting() {
-        openDevices()
-        let scan = app.buttons["Scan QR code"]
-        XCTAssertTrue(scan.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Add device"].exists)
-        attachSettled(app, "Devices on iPhone")
-        scan.tap()
+    func testAddUsesPairingAndCancelKeepsExistingAssistant() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawer()
+        attachSettled(app, "Drawer with one assistant")
+        app.buttons["drawer.addAssistant"].tap()
+        let own = app.buttons["addAssistant.connect"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        attachSettled(app, "Add an assistant")
+        own.tap()
+        XCTAssertTrue(app.buttons["Scan QR code"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
         attachSettled(app, "Pairing without a camera")
         let field = app.descendants(matching: .any)
@@ -57,8 +60,7 @@ final class PhoneAsDeviceUITests: XCTestCase {
         XCTAssertTrue(error.isHittable)
         shot("Invalid pairing link")
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(scan.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Forget and pair again"].exists)
+        XCTAssertTrue(app.buttons["drawer.addAssistant"].waitForExistence(timeout: 5))
     }
 
     private func openDevices() {
@@ -67,6 +69,7 @@ final class PhoneAsDeviceUITests: XCTestCase {
         app.phoneSettings()
         let devices = app.descendants(matching: .any)["settings.devices"]
         XCTAssertTrue(devices.waitForExistence(timeout: 10), "no Devices in Settings")
+        attachSettled(app, "Assistant settings")
         devices.tap()
     }
 
@@ -86,16 +89,21 @@ final class PhoneAsDeviceUITests: XCTestCase {
         shot("Loading, pair again asks first")
     }
 
-    func testDevicesSaysWhereTheAssistantRunsWithAWayOut() {
+    func testDevicesRecapsClientsAndOffersInvitation() {
         openDevices()
-        app.waitFor("Your assistant runs on")
-        app.waitFor("Connected")
-        app.waitFor("Assistant")
-        XCTAssertTrue(app.buttons["Forget and pair again"].waitForExistence(timeout: 5))
+        let copy = app.buttons["devices.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Scan QR code"].exists)
+        XCTAssertFalse(app.buttons["Forget and pair again"].exists)
+        XCTAssertFalse(app.buttons["Remove UI test iPhone"].exists)
+        XCTAssertFalse(app.staticTexts["This Mac"].exists)
         attachSettled(app, "Devices, connected")
-        app.buttons["Forget and pair again"].tap()
-        XCTAssertTrue(app.buttons["Forget and pair again"].firstMatch.waitForExistence(timeout: 5))
-        attachSettled(app, "Devices, pair again asks first")
+        copy.tap()
+        XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 5))
+        attachSettled(app, "Confirm invite")
+        app.buttons["Copy link"].tap()
+        XCTAssertTrue(app.buttons["Link copied"].waitForExistence(timeout: 8))
+        shot("Copied single-use invitation")
     }
 
     /// A message to paste, in a quote, has its own Copy button on the iPhone, always shown; it says Copied.

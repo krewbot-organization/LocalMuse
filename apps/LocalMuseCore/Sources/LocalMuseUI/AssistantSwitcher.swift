@@ -289,31 +289,30 @@ struct AssistantSwitcherButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button { showing = true } label: {
-            if let s = list.active {
-                AssistantFace(session: s, size: 30, showsStatus: false)
-                    .overlay(alignment: .topTrailing) {
-                        if list.newElsewhere > 0 {
-                            Circle().fill(MuseTheme.coral).frame(width: 10, height: 10)
-                                .overlay(Circle().strokeBorder(MuseTheme.sidebar, lineWidth: 2))
-                                .offset(x: 3, y: -3)
-                        }
-                    }
-            }
+        Button {
+            if list.showsSwitcher { showing = true } else { list.onAdd?() }
+        } label: {
+            Image(systemName: list.showsSwitcher ? "arrow.triangle.2.circlepath" : "plus")
+                .font(.title3.weight(.medium)).frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if list.newElsewhere > 0 { Circle().fill(MuseTheme.coral).frame(width: 9, height: 9) }
+                }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(list.sessions.count > 1 ? "Switch assistant" : "Assistants")
+        .accessibilityIdentifier(list.showsSwitcher ? "drawer.switchAssistant" : "drawer.addAssistant")
+        .accessibilityLabel(list.showsSwitcher ? "Switch assistant" : "Add an assistant")
         .accessibilityValue(list.active.map { AssistantSummary(session: $0).name } ?? "")
         .accessibilityHint(list.newElsewhere > 0 ? "Another assistant has something new" : "")
         .sheet(isPresented: $showing) { AssistantPicker(list: list) }
     }
 }
 
-/// Every assistant on this device: tap one to bring it to the front; add, reorder or forget.
+/// Every assistant on this device: tap one to bring it to the front; add or reorder.
 struct AssistantPicker: View {
     let list: AssistantList
     @Environment(\.dismiss) private var dismiss
-    @State private var forgetting: Session?
+    var fromSettings = false
+    var closeSettings: (() -> Void)?
 
     var body: some View {
         NavigationStack {
@@ -321,14 +320,10 @@ struct AssistantPicker: View {
                 Section {
                     ForEach(list.sessions, id: \.credentials.serverId) { session in
                         Button {
+                            if fromSettings && list.active !== session { list.reopenSettings = true }
                             list.activate(session.credentials.serverId)
                             dismiss()
                         } label: { AssistantPickerRow(session: session, active: session === list.active, live: list.isLive(session)) }
-                        .swipeActions {
-                            if !session.thisDeviceIsHost {
-                                Button("Forget", systemImage: "trash", role: .destructive) { forgetting = session }
-                            }
-                        }
                     }
                     .onMove { list.move(fromOffsets: $0, toOffset: $1) }
                 } footer: {
@@ -343,6 +338,7 @@ struct AssistantPicker: View {
                 Section {
                     Button {
                         dismiss()
+                        closeSettings?()
                         // After the sheet goes: the pairing screen is a sheet of its own.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { list.onAdd?() }
                     } label: {
@@ -358,17 +354,6 @@ struct AssistantPicker: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             #endif
-            .confirmationDialog("Forget \(forgetting.map { AssistantSummary(session: $0).name } ?? "")?",
-                                isPresented: .init(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
-                Button("Forget", role: .destructive) {
-                    if let s = forgetting { list.forget(s.credentials.serverId) }
-                    forgetting = nil
-                    if list.isEmpty { dismiss() }
-                }
-                Button("Cancel", role: .cancel) { forgetting = nil }
-            } message: {
-                ForgetAssistantMessage(name: forgetting.map { AssistantSummary(session: $0).name } ?? "")
-            }
         }
         .presentationDetents([.medium, .large])
     }

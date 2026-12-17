@@ -2103,6 +2103,24 @@ public final class Session {
             if let listed = try? await conn().devices(), listed.contains(where: { $0.id == id }) { throw error }
         }
     }
+    /// Only a confirmed owner (or a peer on a self-hosted server) may invite.
+    public var canInviteHere: Bool {
+        isConnected && devices.contains { isThisDevice($0) && !$0.isGuest }
+    }
+
+    /// A one-shot connection for a retired pairing. No syncing, pass renewal,
+    /// push registration, or writes to the replacement assistant's credentials.
+    public static func retire(_ old: ServerCredentials) async throws {
+        guard let id = old.deviceId, !old.requiresAccount, !old.isThisMac else { return }
+        let session = Session(credentials: old)
+        let connection = try await session.connectToBestEndpoint(automatic: true)
+        defer { connection.close() }
+        let info = try await connection.serverInfo()
+        guard info.serverId == old.serverId else { throw ConnectionError.serverIdentityChanged }
+        guard try await connection.devices().contains(where: { $0.id == id && !$0.isHost }) else { return }
+        try await connection.removeDevice(id, passcode: nil)
+    }
+
     public func createPairingCode() async throws -> PairingCode {
         try await conn().createPairingCode(passcode: nil)
     }

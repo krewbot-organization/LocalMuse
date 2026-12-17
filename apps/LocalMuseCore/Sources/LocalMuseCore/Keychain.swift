@@ -34,10 +34,30 @@ public enum CredentialStore {
         RelayKeychain.delete(account: prefix + serverId, service: service)
     }
 
+    // A retired pairing must never reappear as an active one. Address retries by
+    // the old device record, so pairing again cannot redirect a pending request.
+    private static let retiring = "retiring:"
+    private static func retirementKey(_ c: ServerCredentials) -> String {
+        retiring + c.serverId + ":" + (c.deviceId ?? "")
+    }
+
+    public static func queueRemoval(_ c: ServerCredentials) throws {
+        guard c.deviceId != nil, !c.requiresAccount, !c.isThisMac else { return }
+        try RelayKeychain.write(try JSONEncoder().encode(c), account: retirementKey(c), service: service)
+    }
+
+    public static func pendingRemovals() -> [ServerCredentials] {
+        RelayKeychain.accounts(service: service).filter { $0.hasPrefix(retiring) }.compactMap { read(account: $0) }
+    }
+
+    public static func finishRemoval(_ c: ServerCredentials) {
+        RelayKeychain.delete(account: retirementKey(c), service: service)
+    }
+
     /// Forgets every assistant.
     public static func deleteAll() {
         RelayKeychain.delete(account: legacyAccount, service: service)
-        for account in RelayKeychain.accounts(service: service) where account.hasPrefix(prefix) {
+        for account in RelayKeychain.accounts(service: service) where account.hasPrefix(prefix) || account.hasPrefix(retiring) {
             RelayKeychain.delete(account: account, service: service)
         }
     }

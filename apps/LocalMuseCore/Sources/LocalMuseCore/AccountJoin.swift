@@ -163,12 +163,15 @@ public final class AccountJoin {
     public func joinAll() async { await joinAll(asking: false) }
 
     /// `asking`: a row's tap, which may ask for approval again after a refusal (nothing asks again by itself after a deny).
+    private var generation = 0
+
     private func joinAll(asking: Bool) async {
+        let started = generation
         // Right after a sign-in the account's status may not be read yet: read it, rather than join nothing (seen
         // 2026-12-05: signed in on the Mac, Settings listed the hosted assistant, the switcher never showed it).
         if account.status == nil, account.signedIn { try? await account.refresh() }
         // Not while a row's tap is under way (Apple's sheet): its own join comes next, and this one would stop it.
-        guard let status = account.status, let oh = account.accountHash, !connecting, asking || !adding else { return }
+        guard started == generation, let status = account.status, let oh = account.accountHash, !connecting, asking || !adding else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
         var tokens: [String: String] = [:]
         for a in todo { tokens[a.aid] = account.freshJoinToken(aid: a.aid) }
@@ -185,10 +188,12 @@ public final class AccountJoin {
         connecting = true
         defer { connecting = false }
         await run(ready, oh: oh, tokens: tokens)
+        guard started == generation else { return }
         let waiting = ready.filter { states[$0.aid] == .approval }
         if !waiting.isEmpty, !account.approved, asking || !account.denied {
             do {
                 try await account.askForApproval()
+                guard started == generation else { return }
                 await run(waiting, oh: oh, tokens: tokens)
             } catch {
                 // Denied, an hour unanswered, …: said under the rows (askRefusal), and a tap asks again.
@@ -197,7 +202,7 @@ public final class AccountJoin {
         } else if !waiting.isEmpty, !account.approved {
             for a in waiting { states[a.aid] = .needsApple }
         }
-        openMostRecent(status.assistants)
+        if started == generation { openMostRecent(status.assistants) }
     }
 
     /// A row's tap: one Face ID if the sign-in is stale, then that assistant (and any other waiting). Nothing while a join
@@ -231,11 +236,13 @@ public final class AccountJoin {
 
     /// Signed out: nothing waits any more.
     public func reset() {
+        generation &+= 1
         states = [:]
         retry = []
     }
 
     private func run(_ todo: [AccountStatus.Assistant], oh: String, tokens: [String: String]) async {
+        let started = generation
         let chain = account.chain
         for a in todo { states[a.aid] = .joining }
         let join = self.join
@@ -248,8 +255,13 @@ public final class AccountJoin {
                 }
             }
             for await (aid, result) in group {
+                guard started == generation, account.accountHash == oh else {
+                    group.cancelAll()
+                    return
+                }
                 switch result {
-                case .success(let creds):
+                case .success(var creds):
+                    creds.joinedAccount = oh
                     states[aid] = nil
                     retry.remove(aid)
                     onJoined?(creds)

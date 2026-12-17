@@ -308,9 +308,9 @@ t.fake.fallback = (req) => {
 };
 const info = await t.host.call("server.info", {});
 const devices = t.app.services.devices as unknown as {
-  addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
+  addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;
 };
-const phoneToken = process.argv.includes("--phone") ? (await devices.addDevice("UI test iPhone", "iphone", false)).token : undefined;
+const phone = process.argv.includes("--phone") ? await devices.addDevice("UI test iPhone", "iphone", false) : undefined;
 console.log(
   JSON.stringify({
     baseUrl: t.baseUrl,
@@ -321,7 +321,8 @@ console.log(
     serverId: info.serverId,
     mainChatId: t.mainChatId,
     browser: seedBrowser,
-    phoneToken,
+    phoneToken: phone?.token,
+    phoneId: phone?.device.id,
     // The assistant's name, for apps listing several test assistants (a real one is named at pairing).
     assistantName: info.assistantName,
   }),

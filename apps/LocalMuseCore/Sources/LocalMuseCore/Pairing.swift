@@ -213,6 +213,11 @@ public struct ServerCredentials: Codable, Equatable, Sendable {
     /// The server moved (design §17) and this device had no relay route to follow it: it says so until it's
     /// paired again.
     public var moved: Bool?
+    /// Account joins carry their owner across launches, even before status refresh.
+    /// Older hosted credentials can also be identified by their gateway.
+    public var joinedAccount: String?
+    public var requiresAccount: Bool { joinedAccount != nil || relay?.gatewayURL != nil }
+
     /// The assistant was deleted with its KrewBot account: it says so until it's forgotten.
     public var deleted: Bool?
 

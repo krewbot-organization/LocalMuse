@@ -118,7 +118,6 @@ struct PhoneDrawer<ChatMenu: View>: View {
     let newChat: () -> Void
     /// Create a space (Muse's): the main chat, a request started in its box.
     let createSpace: () -> Void
-    let addAssistant: () -> Void
     let close: () -> Void
     @ViewBuilder let menu: (Chat) -> ChatMenu
     @Environment(\.museAssistants) private var assistants
@@ -134,9 +133,15 @@ struct PhoneDrawer<ChatMenu: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.info?.assistantName ?? session.credentials.name)
-                        .font(MuseTheme.title)
-                        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
+                    HStack {
+                        if let assistants { AssistantSwitcherButton(list: assistants) }
+                        Spacer()
+                        Text(session.info?.assistantName ?? session.credentials.name).font(MuseTheme.title)
+                        Spacer()
+                        Button(action: close) { Image(systemName: "sidebar.left").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Close sidebar")
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 8)
                     if query.isEmpty {
                         header("Tabs")
                         ForEach(PhoneTab.allCases, id: \.self) { t in
@@ -190,37 +195,6 @@ struct PhoneDrawer<ChatMenu: View>: View {
                         }
                         .font(.callout).foregroundStyle(.secondary)
                         .padding(.horizontal, 12).padding(.top, 6)
-                    }
-                    // The other assistants, after the side chats (owner, 2026-12-02).
-                    if query.isEmpty {
-                        divider
-                        if let assistants, assistants.sessions.count > 1 || !AccountJoin.shared.rows.isEmpty {
-                            header("Assistants")
-                            ForEach(assistants.sessions.filter { $0 !== assistants.active }, id: \.credentials.serverId) { s in
-                                let summary = AssistantSummary(session: s)
-                                Button { close(); assistants.activate(s.credentials.serverId) } label: {
-                                    HStack(spacing: 12) {
-                                        AssistantFace(session: s, size: 28)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(summary.name).font(.body.weight(.medium)).foregroundStyle(MuseTheme.ink)
-                                            Text(summary.place).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Spacer(minLength: 0)
-                                        if summary.newCount > 0 { CountBadge(count: summary.newCount) }
-                                    }
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            ForEach(AccountJoin.shared.rows, id: \.assistant.aid) { r in
-                                row(AccountJoin.text(r.state, name: r.assistant.displayName) ?? r.assistant.displayName,
-                                    symbol: r.state == .needsApple ? "person.crop.circle.badge.plus" : "clock") {
-                                    Task { try? await AccountJoin.shared.add(r.assistant.aid) }
-                                }
-                            }
-                        }
-                        row("Add an assistant", symbol: "plus", id: "drawer.addAssistant", action: addAssistant)
                     }
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
@@ -326,24 +300,30 @@ struct PhoneSegments<Value: Hashable>: View {
 
 /// Add an assistant on the iPhone: get a private server (the App Store purchase, CloudSetupFlow) or connect one you
 /// run (pairing).
-struct PhoneAddAssistant: View {
+public struct PhoneAddAssistant: View {
     let close: () -> Void
+    public init(close: @escaping () -> Void) { self.close = close }
     @Environment(\.museAssistants) private var assistants
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
                 Text("Another assistant, with its own chats, memory and devices.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                way("lock.shield", "Get a private server", "We run it for you, 24/7. No Mac needed.",
-                    note: CloudSetupFlow.shared.store.priceText, id: "addAssistant.buy") {
-                    close()
-                    CloudSetupFlow.shared.choose()
+                if KrewBotAccount.shared.status?.hostedAssistants.isEmpty == false ||
+                    assistants?.sessions.contains(where: { $0.onHostedAssistant && !$0.isGuestHere }) == true {
+                    NavigationLink("Manage cloud plan") { PhoneCloudPlan() }
+                } else {
+                    way("lock.shield", "Get a private server", "We run it for you, 24/7. No Mac needed.",
+                        note: CloudSetupFlow.shared.store.priceText, id: "addAssistant.buy") {
+                        close()
+                        CloudSetupFlow.shared.choose()
+                    }
                 }
                 way("link", "Connect your own", "A Mac or server you run yourself: scan its code or paste its link.",
                     note: nil, id: "addAssistant.connect") {
                     close()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { assistants?.onAdd?() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { assistants?.onPairByCode?() }
                 }
                 Spacer()
             }

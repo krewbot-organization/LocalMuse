@@ -32,6 +32,9 @@ final class PhoneModel {
     @ObservationIgnored private(set) var assistants: AssistantList!
     /// The pairing screen over the app, adding another assistant.
     var adding = false
+    var choosing = false
+    private var retryTask: Task<Void, Never>?
+
     /// An opened or pasted pairing link while paired, waiting for the person to say to add it.
     var addingLink: (text: String, link: PairingLink)?
     /// An opened pairing link that doesn't parse, while paired: why, until the person dismisses it.
@@ -52,7 +55,8 @@ final class PhoneModel {
         // A fresh install starts unpaired: iOS kept the Keychain items of an install deleted before (FreshInstall).
         if UITestServer.credentials() == nil, !UITestServer.isOnboarding,
            FreshInstall.isFirstLaunch(defaults: .standard, cacheDirectory: Self.cacheDirectory) {
-            FreshInstall.clearKeychain()
+            CredentialStore.deleteAll()
+        FreshInstall.clearKeychain()
         }
         // Only push keys and assistants' keys belong in the group the extension shares; anything older moves out.
         SharedKeychainCleanup.run(sharedGroup: PushKey.sharedAccessGroup())
@@ -62,7 +66,8 @@ final class PhoneModel {
         assistants = AssistantList(keepsAllConnected: false, defaults: testing ? nil : .standard) { [unowned self] creds in
             self.makeSession(creds, cache: testing ? UITestServer.cacheDirectory : nil)
         }
-        assistants.onAdd = { [weak self] in self?.adding = true }
+        assistants.onAdd = { [weak self] in self?.choosing = true }
+        assistants.onPairByCode = { [weak self] in self?.adding = true }
         assistants.onForget = { [weak self] s in self?.forgot(s) }
         // One APNs token for the iPhone; each assistant gets its own grant with it (design §16).
         PhoneAppDelegate.onToken = { [weak self] token in
@@ -77,7 +82,13 @@ final class PhoneModel {
             return
         }
         if UITestServer.isOnboarding { return }
-        assistants.restore(CredentialStore.loadAll())
+        let retired = CredentialStore.pendingRemovals()
+        assistants.restore(CredentialStore.loadAll().filter { c in
+            !retired.contains { $0.serverId == c.serverId && $0.deviceId == c.deviceId }
+                && (!c.requiresAccount || (KrewBotAccount.shared.signedIn &&
+                    (c.joinedAccount == nil || c.joinedAccount == KrewBotAccount.shared.accountHash)))
+        })
+        retryRemovals()
         watchAccount()
         watchCloudSubscription()
     }
@@ -107,18 +118,13 @@ final class PhoneModel {
             try? CredentialStore.save(creds)
             self?.assistants.add(creds, activate: false)
         }
-        join.onOpen = { [weak self] aid in
-            guard let self, let s = assistants.session(for: aid) else { return }
-            assistants.activate(s.credentials.serverId)
-        }
+        // add(activate: false) selects the first session only when nothing is open.
+        // A background account refresh must never override a later explicit choice.
         account.onLeft = { [weak self] aids in
             guard let self else { return }
             join.reset()
             pairingByCode = false
-            // A guest's hosted assistants go too (the assistant unpairs this device when it reads the sign-out).
-            for s in assistants.sessions where s.credentials.relay.map({ aids.contains($0.aid) }) == true || s.isGuestHere {
-                assistants.forget(s.credentials.serverId)
-            }
+            assistants.forgetAccountSessions(aids)
         }
         account.watchRevocation()
         Task {
@@ -135,10 +141,45 @@ final class PhoneModel {
         assistants.add(creds)
     }
 
-    /// Forget the assistant in front (this iPhone was removed, its server was erased, or the person said so).
-    func unpair() {
-        guard let session else { return }
-        assistants.forget(session.credentials.serverId)
+    func unpair(_ target: Session) {
+        guard assistants.sessions.contains(where: { $0 === target }) else { return }
+        let c = target.credentials
+        if !target.isGuestHere && !target.onHostedAssistant && !c.requiresAccount && c.deleted != true,
+           c.deviceId != nil, UITestServer.credentials() == nil {
+            do { try CredentialStore.queueRemoval(c) }
+            catch { linkError = error.localizedDescription; return }
+        }
+        assistants.forget(c.serverId)
+        retryRemovals()
+    }
+
+    func retryRemovals() {
+        guard retryTask == nil, UITestServer.credentials() == nil, !UITestServer.isOnboarding else { return }
+        assistants.pendingRemovalNames = CredentialStore.pendingRemovals().map(\.name)
+        guard !assistants.pendingRemovalNames.isEmpty else { return }
+        retryTask = Task { [weak self] in
+            defer { self?.retryTask = nil }
+            while !Task.isCancelled {
+                let pending = CredentialStore.pendingRemovals()
+                self?.assistants.pendingRemovalNames = pending.map(\.name)
+                guard !pending.isEmpty else { return }
+                for old in pending {
+                    guard !Task.isCancelled else { return }
+                    // Never send an old removal through a newly paired session.
+                    if let fresh = CredentialStore.load(serverId: old.serverId), fresh.deviceId == old.deviceId {
+                        if fresh.sameDevice(as: old) { CredentialStore.delete(serverId: old.serverId) }
+                        else { CredentialStore.finishRemoval(old); continue }
+                    }
+                    do { try await Session.retire(old) }
+                    catch ConnectionError.deviceRemoved {}
+                    catch { continue }
+                    CredentialStore.finishRemoval(old)
+                }
+                self?.assistants.pendingRemovalNames = CredentialStore.pendingRemovals().map(\.name)
+                guard self?.assistants.pendingRemovalNames.isEmpty == false else { return }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
     }
 
     /// Reset KrewBot's wipe (TestFlight, 2026-12-01), after its account deletion (ResetThisDeviceButton): back to the
@@ -147,6 +188,8 @@ final class PhoneModel {
     /// notifications. The device key stays (2026-12-02: a new one is a new relay identity, once a month), so the next
     /// sign-in is the same device signing in afresh; and the voice models, a large download.
     func resetThisDevice() async {
+        retryTask?.cancel()
+        assistants.pendingRemovalNames = []
         ClientUsage.shared.resetDevice()
         await KrewBotAccount.shared.signOutHere()
         for s in assistants.sessions { assistants.forget(s.credentials.serverId) }
@@ -253,6 +296,7 @@ final class PhoneModel {
         // Erase everything from this iPhone (design §17): the server is wiped, so this device forgets that assistant.
         s.onErased = { [weak self, weak s] in
             guard let self, let s else { return }
+            guard self.assistants.sessions.contains(where: { $0 === s }) else { return }
             self.assistants.forget(s.credentials.serverId)
         }
         if let token = PhoneAppDelegate.token { s.pushAddress = Self.pushAddress(token) }
@@ -278,12 +322,12 @@ struct LocalMuseIOSApp: App {
             Group {
                 if let session = model.session, session.info == nil {
                     // Nothing known about the server yet: not the main screen, which the first run may replace (UX 17).
-                    SessionLoadingView(session: session, onUnpair: { model.unpair() })
+                    SessionLoadingView(session: session, onUnpair: { model.unpair(session) })
                 } else if let session = model.session, session.info?.setupDone == false {
                     // A container nobody has set up yet: the first device to pair does it.
                     FirstRunView(session: session)
                 } else if let session = model.session {
-                    RootView(session: session, features: PlatformFeatures(canAddDevices: true, onUnpair: { model.unpair() }))
+                    RootView(session: session, features: PlatformFeatures(canAddDevices: true, onUnpair: { model.unpair(session) }))
                 } else if PublishedBuild.isPublished || UITestServer.isOnboarding, !model.pairingByCode, model.linkToPair == nil,
                           UITestServer.credentials() == nil {
                     // The first run: your Mac's assistant (Sign in with Apple), a private server (KrewBot
@@ -299,12 +343,10 @@ struct LocalMuseIOSApp: App {
             .id(model.session?.credentials.serverId)
             .clientUsage(model.session)
             .environment(\.museAssistants, model.assistants)
-            .environment(\.phonePairing, { close in
-                AnyView(PairingView(startWith: nil, scanImmediately: true, onCancel: close) { creds in
-                    close()
-                    model.paired(creds)
-                })
-            })
+            .sheet(isPresented: $model.choosing) {
+                PhoneAddAssistant { model.choosing = false }
+                    .environment(\.museAssistants, model.assistants)
+            }
             .environment(\.museResetThisDevice, model.testFlight ? { await model.resetThisDevice() } : nil)
             // Adding another assistant: the pairing screen over the one in front, which stays paired.
             .sheet(isPresented: $model.adding, onDismiss: { model.linkToPair = nil }) {
@@ -362,6 +404,7 @@ struct LocalMuseIOSApp: App {
                 // Back: the one in front connects again (or, if it stayed connected, checks the connection answers).
                 case .active:
                     model.assistants.resume()
+                    model.retryRemovals()
                     // An approval may be waiting (its push), or an assistant added; a subscription
                     // changed in Settings or on another device shows (StoreKit and the cloud read again).
                     SubscriptionLive.shared.foreground()
