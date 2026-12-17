@@ -32,6 +32,10 @@ On subsequent loads KrewBot checks each shard's device, inode, size, modificatio
 
 In parallel KrewBot hashes the installed runtime, including paths, executable bits and internal link targets. A mismatch triggers replacement from the checked runtime archive. The replacement must match the pinned tree before execution. Authorization, withdrawal and memory checks still apply.
 
+On a 32 GB Mac the Qwen4 35B oQ2.5e MTP profile selects the runtime’s safe memory guard. It leaves more memory for other apps and starts throttling earlier. The model still uses its catalogue context and slot count. This setting applies on each engine launch.
+
+Local compaction with stable context asks for exact user-designated facts and a concise description of repetitive input. The instruction goes at the end of the summary request to preserve the shared prefix. A generated summary can still omit information.
+
 New oMLX chats use stable context by default. Explicit `model.stableContext: false` keeps the previous layout, as do conversations that already have a session without a snapshot. With Keep Loaded and enough power, an idle engine reads the shared instructions, tools and current memory. When the engine reports at least 512 uncached tokens, a second one-token request with a different ending lets it cache the common prefix between block boundaries. The same approach applies after a summary when at least 576 tokens are uncached, allowing space for the checkpoint footer. Both reads yield to foreground work. Neither creates a visible chat message.
 
 ### Large messages

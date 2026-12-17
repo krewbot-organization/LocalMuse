@@ -56,7 +56,7 @@ async function fixture(oneWindow = false, context = 65536) {
     expect(Bun.spawnSync(["/usr/bin/tar", "-cf", join(dir, file), "-C", dest, "tokenizer.py", "model.safetensors"]).exitCode).toBe(0);
     const bytes = readFileSync(join(dir, file));
     const model = {
-      id: "app-model",
+      id: memoryGB === 32 ? "qwen4-35b-a3b-oq2-5e-mtp" : "app-model",
       name: "App model",
       engine: "omlx",
       file,
@@ -94,6 +94,7 @@ async function fixture(oneWindow = false, context = 65536) {
     expect(target.omlx?.context).toBe(context);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "window"), "utf8")).toBe(String(context));
     expect(target.omlx?.id).toBe("weights");
+    expect(readFileSync(join(dir, "slots", "omlx", "cache", "guard"), "utf8")).toBe(memoryGB === 32 ? "safe" : "default");
     expect(existsSync(join(dir, file))).toBe(false);
     expect(local.info().models.find((m) => m.id === model.id)?.downloaded).toBe(true);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));

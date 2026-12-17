@@ -28,6 +28,7 @@ cache = Path(arg("--paged-ssd-cache-dir"))
 cache.mkdir(exist_ok=True)
 (cache / "window").write_text(str(settings["max_context_window"]))
 (cache / "concurrency").write_text(arg("--max-concurrent-requests"))
+(cache / "guard").write_text(arg("--memory-guard") if "--memory-guard" in sys.argv else "default")
 
 
 class Service(BaseHTTPRequestHandler):
