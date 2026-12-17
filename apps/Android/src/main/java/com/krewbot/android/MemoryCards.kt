@@ -22,10 +22,12 @@ fun MemoryCards(connection: Connection) {
     val keys = listOf("soul", "memory")
     var selected by remember(connection) { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf("") }
+    var opening by remember(connection) { mutableStateOf(false) }
     var loading by remember { mutableIntStateOf(0) }
     LaunchedEffect(connection, loading) {
         failure = ""
         for (key in keys) {
+            if (key in pages) continue
             connection.call("memory.get", obj("page" to key), failure = { failure = it }) {
                 pages[key] = it
             }
@@ -40,7 +42,15 @@ fun MemoryCards(connection: Connection) {
                 !info.has("changedAt") -> "Not changed yet"
                 else -> "Changed " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.optLong("changedAt")))
             }
-            Column(Modifier.weight(1f).raised().clickable(enabled = info != null) { selected = key }.padding(14.dp),
+            Column(Modifier.weight(1f).raised().clickable(enabled = info != null && !opening) {
+                opening = true
+                failure = ""
+                connection.call("memory.get", obj("page" to key), failure = { failure = it; opening = false }) {
+                    pages[key] = it
+                    opening = false
+                    selected = key
+                }
+            }.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(40.dp).background(scheme.primary.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
                     if (key == "soul") Text("♥", color = scheme.primary, fontSize = 23.sp)
@@ -77,8 +87,8 @@ fun MemoryCards(connection: Connection) {
             editing = false
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!saving) selected = null },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !saving }),
+    ModalBottomSheet(onDismissRequest = { if (!editing && !saving) selected = null },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || (!editing && !saving) }),
         containerColor = scheme.surface) {
         Column(Modifier.fillMaxHeight(.95f).padding(horizontal = 16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

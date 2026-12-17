@@ -1037,6 +1037,8 @@ class PhoneTest {
         memoryText("What I know about you")
         find("Edit").performClick()
         editor.performTextReplacement("discard changes")
+        ui.onNode(hasText("MEMORY.md") and hasAnyAncestor(isDialog())).performTouchInput { swipeDown(endY = 1700f) }
+        find("discard changes")
         find("Cancel").performClick()
         memoryText("What I know about you")
         find("Done").performClick()
