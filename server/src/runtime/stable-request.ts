@@ -42,6 +42,11 @@ export const SUMMARY_NOTE =
   "Keep what the user told you in this chat as they wrote it, codes, numbers and names included: it's theirs, and the " +
   "summary stays in this chat.";
 
+export const LOCAL_SUMMARY_NOTE =
+  "[KrewBot] For this summary, omit the first message (KrewBot's memory is supplied separately). " +
+  "In the requested format, prioritize facts the user asked you to remember. Copy their names, identifiers and values exactly, including those in the previous summary. " +
+  "Preserve decisions, constraints, progress and unfinished requests. Keep it concise. Describe bulk data and repeated text briefly instead of reproducing them.";
+
 /** Whether the request is Claude Code's compaction: its last message asks for the summary. */
 export async function isClaudeSummary(req: Request): Promise<boolean> {
   try {
@@ -70,7 +75,7 @@ type Json = Record<string, unknown>;
  */
 export function stableBody(body: Json, memory: string, local = false, summary = false): Json {
   const out = withMemory(body, memory, local);
-  return summary ? withNote(out, SUMMARY_NOTE) : out;
+  return summary ? withNote(out, local ? LOCAL_SUMMARY_NOTE : SUMMARY_NOTE) : out;
 }
 
 /** The note added to the request's last user message (a text part, or the text after it). */

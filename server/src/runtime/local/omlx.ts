@@ -61,7 +61,7 @@ function privateMetalCache(): string | undefined {
 }
 
 export function omlxLaunch(
-  o: { file: string; slotsDir: string; context: number; model: LocalModelSpec },
+  o: { file: string; slotsDir: string; context: number; model: LocalModelSpec; memoryGB?: number },
   port: number,
   key: string,
   disk: number,
@@ -82,6 +82,7 @@ export function omlxLaunch(
   mkdirSync(config, { mode: 0o700 });
   const { think, ...fields } = ds4Fields(o.model);
   const offload = deepSeekOffload(o.model);
+  const constrained = o.memoryGB === 32 && o.model.id === "qwen4-35b-a3b-oq2-5e-mtp";
   const settings = {
     ...fields,
     ...(offload
@@ -113,6 +114,7 @@ export function omlxLaunch(
       "--port",
       String(port),
       "--headless",
+      ...(constrained ? ["--memory-guard", "safe"] : []),
       "--no-hf-cache",
       "--max-concurrent-requests",
       String(o.model.slots),
