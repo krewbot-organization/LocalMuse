@@ -134,6 +134,11 @@ export interface ModelSettings {
 export const CACHE_TYPES = { f16: 1, q8_0: 34 / 64, q4_0: 18 / 64 } as const;
 export type CacheType = keyof typeof CACHE_TYPES;
 
+// Only this signed Inkling tree has been tested with the runtime's Inkling expert loader.
+export function inklingOffload(m: LocalModelSpec, memoryGB?: number) {
+  return memoryGB === 24 && m.engine === "omlx" && m.treeSha256 === "83d356268788348945b2e9d9b4956394f5874573e747cc7a3492695440509d2d";
+}
+
 /** The model as this Mac runs it: its `byMemory` placement for this Mac's memory, if any, in place of the default one. */
 export function placed(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">): LocalModelSpec {
   const p = (m.byMemory ?? []).filter((e) => e.minMemoryGB <= hw.memoryGB).sort((a, b) => b.minMemoryGB - a.minMemoryGB)[0];

@@ -126,8 +126,8 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
   return { server, seen, refused: () => refused, url: `http://127.0.0.1:${server.port}` };
 }
 
-function gateOn(url: string, slots: number, mlx = false) {
-  const target = { url, key: "k", slots, ...(mlx ? { omlx: { id: "q", publicId: "m", context: 65536 } } : {}) };
+function gateOn(url: string, slots: number, mlx = false, deferJobs = false) {
+  const target = { url, key: "k", slots, ...(mlx ? { omlx: { id: "q", publicId: "m", context: 65536, deferJobs } } : {}) };
   const waits: Array<[string | undefined, boolean]> = [];
   const gate = new LocalGate({
     ready: async () => target,
@@ -387,5 +387,20 @@ test("two oMLX slots leave room for a person when two workers want to write", as
     expect(e.seen.map((s) => s.tag)).toEqual(["a", "p", "b"]);
   } finally {
     e.server.stop(true);
+  }
+});
+
+test("an SSD tool result gets the single slot first and background work still resumes", async () => {
+  const { server, seen, url } = engine();
+  try {
+    const { call } = gateOn(url, 1, true, true);
+    await answer(call("person", "read-file", 1));
+    const background = answer(call("job", "check-in", 1));
+    await Bun.sleep(50);
+    await answer(call("person", "result", 1));
+    await background;
+    expect(seen.map((e) => e.tag)).toEqual(["read-file", "result", "check-in"]);
+  } finally {
+    server.stop(true);
   }
 });

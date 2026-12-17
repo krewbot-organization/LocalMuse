@@ -23,6 +23,7 @@ import {
   LIMITED_MEMORY_NOTE,
   DEFAULT_CONTEXT,
   deepSeekOffload,
+  inklingOffload,
   ds4Fields,
   fits,
   hardware,
@@ -705,7 +706,7 @@ export class LocalModel {
       ...(auto ? this.upgrade() : {}),
       models: this.models().map((m) => ({
         id: m.id,
-        name: m.name,
+        name: inklingOffload(m, this.hw.memoryGB) ? m.name.replace(/ · MTP$/, "") + " · SSD" : m.name,
         sizeBytes: totalBytes(m),
         minMemoryGB: m.minMemoryGB,
         downloaded: staged(m) ? existsSync(omlxFolder(this.dir, m)) : this.here(m),
@@ -990,7 +991,9 @@ export class LocalModel {
         slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
         ...(shared ? { start: startName(launch, context, template) } : {}),
-        ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
+        ...(omlx
+          ? { omlx: { id: basename(file), publicId: m.id, context, ...(inklingOffload(m, this.hw.memoryGB) ? { deferJobs: true } : {}) } }
+          : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
       };

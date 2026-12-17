@@ -50,7 +50,7 @@ export interface GateTarget {
   start?: string;
   /** lamq: it keeps its prompt snapshots itself, so no slot fields are sent and no slot files saved or restored. */
   lamq?: true;
-  omlx?: { id: string; publicId: string; context: number };
+  omlx?: { id: string; publicId: string; context: number; deferJobs?: boolean };
   /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
   vision?: boolean;
 }
@@ -90,6 +90,8 @@ export interface GateDeps {
   used(): void;
 }
 
+class MemoryRefusal extends Error {}
+const MEMORY_REFUSAL = "There isn't enough free memory for this request. Close other apps or choose a smaller model in Settings → Model.";
 const STOPPED_AGAIN = "The model on this Mac stopped again. Try a shorter conversation or close other apps.";
 
 interface Waiter {
@@ -124,6 +126,7 @@ export class LocalGate {
   private background = new Set<Running>();
   /** People's calls holding or waiting for a slot: no background call starts reading meanwhile (D87). */
   private people = 0;
+  private jobDelay?: ReturnType<typeof setTimeout>;
   /** The llama-server these slots belong to: a new one starts empty. */
   private target?: GateTarget;
   /** Calls waiting for the download or the load. */
@@ -221,6 +224,15 @@ export class LocalGate {
       if (!person) return;
       person = false;
       this.people--;
+      // SSD expert prefill can occupy the only slot for tens of seconds. Give a
+      // tool result or a follow-up a brief chance to arrive before resuming jobs.
+      if (this.target?.omlx?.deferJobs) {
+        clearTimeout(this.jobDelay);
+        this.jobDelay = setTimeout(() => {
+          this.jobDelay = undefined;
+          this.next();
+        }, 750);
+      }
       this.next();
     };
     let target!: GateTarget;
@@ -328,7 +340,7 @@ export class LocalGate {
                 )))
           ) {
             await res.body?.cancel();
-            throw new Error("oMLX memory guard");
+            throw new MemoryRefusal(MEMORY_REFUSAL);
           }
           // An engine that serves one request at a time (lamq) may still be ending one a person's turn just stopped
           // (it stops within a chunk): busy for a moment, so the call waits and is sent again (D87).
@@ -345,6 +357,9 @@ export class LocalGate {
           this.d.activity(session, true);
           release();
           if (retried) {
+            // The guard refused this request. Marking a healthy engine broken would also
+            // fail the next turn unconditionally, even after the user freed memory.
+            if (err instanceof MemoryRefusal) throw err;
             this.d.broken?.(target);
             throw new Error(STOPPED_AGAIN, { cause: err });
           }
@@ -459,7 +474,7 @@ export class LocalGate {
             }
             if (memoryRefusal(data)) {
               if (run.reading && !retried) throw new Error("oMLX memory guard during prefill");
-              this.d.broken?.(target);
+              if (turn) turn.terminalError = MEMORY_REFUSAL;
             }
           }
         }
@@ -487,7 +502,7 @@ export class LocalGate {
     // A provider can retry outside this gate. Keep a truncated reply from being joined
     // to the output of a second attempt, even if another slot restarted the engine.
     const interrupted = () => {
-      if (!omlxStream || !turn || finished || ended || req.signal.aborted) return;
+      if (!omlxStream || !turn || turn.terminalError || finished || ended || req.signal.aborted) return;
       if (!run.reading || pending.trim()) turn.terminalError = "The local model stopped partway through this reply. Please retry.";
       else if (retried) turn.terminalError = STOPPED_AGAIN;
     };
@@ -571,6 +586,8 @@ export class LocalGate {
 
   private use(target: GateTarget) {
     if (this.target === target) return;
+    clearTimeout(this.jobDelay);
+    this.jobDelay = undefined;
     this.target = target;
     this.sharedOmlx = undefined;
     this.reuse.clear();
@@ -635,7 +652,9 @@ export class LocalGate {
 
   private deferBackground() {
     // Two hidden generations cannot yield once writing. Keep one slot available for a person.
-    return this.people > 0 || (!!this.target?.omlx && this.slots.length > 1 && this.slots.filter((s) => !s.busy).length <= 1);
+    return (
+      !!this.jobDelay || this.people > 0 || (!!this.target?.omlx && this.slots.length > 1 && this.slots.filter((s) => !s.busy).length <= 1)
+    );
   }
 
   private next() {

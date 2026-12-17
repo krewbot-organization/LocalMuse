@@ -681,3 +681,13 @@ exercise("a final paste refusal does not poison the next turn", async (t, side) 
   expect(buildSeed(t.app.services.chats, side, "opencode", "zzzz")).toBeUndefined();
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
 });
+
+for (const mode of ["persistent-http-refusal", "persistent-refusal"])
+  exercise(mode + " explains how to free memory and ends the turn", async (t, side, marker) => {
+    writeFileSync(marker(mode), "");
+    const reply = await t.ask(side, "too little room");
+    expect(reply.status).toBe("error");
+    expect(reply.error).toContain("choose a smaller model");
+    rmSync(marker(mode));
+    expect(textOf(await t.ask(side, "after freeing memory"))).toBe("Recovered.");
+  });
