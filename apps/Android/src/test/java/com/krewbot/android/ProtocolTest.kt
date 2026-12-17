@@ -32,7 +32,11 @@ class ProtocolTest {
 
     @Test fun listsAndRpc() {
         val results = fixture("results")
-        for (page in Page.entries) assertTrue(results.getJSONObject(page.method).rows(page.key).isNotEmpty())
+        for (page in Page.entries) {
+            val result = results.getJSONObject(page.method)
+            if (page == Page.Settings) assertTrue(result.has("assistantName"))
+            else assertTrue(page.label, result.rows(page.key).isNotEmpty())
+        }
         val message = results.getJSONObject(Page.Thread.method).rows("messages").first()
         assertTrue(message.summary().contains("I checked your calendar."))
         val wire = fixture("rpc").getJSONObject("request")

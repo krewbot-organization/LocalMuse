@@ -15,10 +15,123 @@ class PhoneTest {
         return ui.onNodeWithText(label)
     }
 
+    private fun menu(label: String) {
+        find("Menu").performClick()
+        ui.onAllNodesWithText(label).onLast().performScrollTo().performClick()
+    }
+
+    private fun webButton(expected: String, click: Boolean = false) {
+        val result = java.util.concurrent.atomic.AtomicReference<String>()
+        fun browser(view: android.view.View): android.webkit.WebView? {
+            if (view is android.webkit.WebView) return view
+            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+                browser(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        ui.waitUntil(10000) {
+            ui.runOnUiThread {
+                browser(ui.activity.window.decorView)?.evaluateJavascript(
+                    "document.getElementById('mark')?.textContent"
+                ) { result.set(it) }
+            }
+            result.get() == "\"$expected\""
+        }
+        if (click) ui.runOnUiThread {
+            browser(ui.activity.window.decorView)!!.evaluateJavascript("document.getElementById('mark').click()", null)
+        }
+    }
+
+    // Use real content URIs and transfers. Replace just the system picker, which varies by device.
+    private fun document(action: String, uri: android.net.Uri, label: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val filter = android.content.IntentFilter(action).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            addDataType("*/*")
+        }
+        val answer = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,
+            android.content.Intent().setData(uri))
+        val monitor = instrumentation.addMonitor(filter, answer, true)
+        try {
+            find(label).performClick()
+            ui.waitUntil(5000) { monitor.hits > 0 }
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    private fun transfer() {
+        val resolver = ui.activity.contentResolver
+        fun file(name: String) = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            }))
+        val source = file("sample.txt")
+        val target = file("copy.txt")
+        val bytes = "Synthetic attachment 📎".toByteArray()
+        try {
+            resolver.openOutputStream(source)!!.use { it.write(bytes) }
+            resolver.openOutputStream(target)!!.close()
+            document(android.content.Intent.ACTION_OPEN_DOCUMENT, source, "Attach")
+            find("Remove file")
+            find("Message").performTextInput("From Android")
+            find("Send").performClick()
+            find("Save file")
+            document(android.content.Intent.ACTION_CREATE_DOCUMENT, target, "Save file")
+            ui.waitUntil(10000) { resolver.openInputStream(target)!!.use { it.readBytes().contentEquals(bytes) } }
+        } finally {
+            resolver.delete(source, null, null)
+            resolver.delete(target, null, null)
+        }
+    }
+
     @Test fun invalidLink() {
         find("Pairing link").performTextInput("https://example.org")
         find("Use a direct KrewBot pairing link. Relay-only links aren't supported.").assertIsDisplayed()
         ui.onNodeWithText("Pair").assertDoesNotExist()
+    }
+
+    @Test fun settingsAndSharing() {
+        val link = InstrumentationRegistry.getArguments().getString("settingsLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Test conversation").performClick()
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(android.content.Intent(activity, MainActivity::class.java)
+                .setAction(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, "Synthetic share"))
+        }
+        find("Insert in draft").performClick()
+        find("Synthetic share")
+        find("‹ All chats").performClick()
+        menu("Vault")
+        find("New secret").performClick()
+        find("Entry name").performTextInput("android-example")
+        find("Secret").performTextInput("synthetic-value")
+        find("Confirm").performClick()
+        find("android-example")
+        find("Remove entry").performClick()
+        find("Confirm").performClick()
+        find("Nothing here yet")
+        menu("Accounts")
+        find("Connect icloud").performClick()
+        find("App password")
+        find("Cancel").performClick()
+        menu("Connections")
+        find("Apple Calendar")
+        menu("Settings")
+        find("Change passcode").performClick()
+        find("New passcode").performTextInput("4321")
+        find("Repeat passcode").performTextInput("4322")
+        find("Confirm").assertIsNotEnabled()
+        find("Cancel").performClick()
+        find("Dark").performClick()
+        find("Light").performClick()
+        find("System").performClick()
+        find("Forget device").performClick()
+        find("Pairing link")
     }
 
     @Test fun pairedJourney() {
@@ -34,9 +147,7 @@ class PhoneTest {
         find("Unlock").performClick()
         find("Test conversation").performClick()
         find("Test history").assertIsDisplayed()
-        find("Message").performTextInput("From Android")
-        find("Send").performClick()
-        find("From Android").assertIsDisplayed()
+        transfer()
         find("‹ All chats").performClick()
         find("Requests").performClick()
         find("Review synthetic change").assertIsDisplayed()
@@ -52,8 +163,51 @@ class PhoneTest {
         find("Pin").performClick()
         find("Unpin")
         find("Test space").performClick()
+        webButton("Mark read", true)
+        webButton("Finished")
         find("Refresh").performClick()
+        webButton("Finished")
         find("‹ All spaces").performClick()
+        menu("Library")
+        find("sample.txt")
+        menu("Search")
+        find("Search chats and files").performTextInput("history")
+        find("Find").performClick()
+        find("Open chat").performClick()
+        find("Test history")
+        find("Message").performTextInput("Saved draft")
+        find("‹ All chats").performClick()
+        find("New chat").performClick()
+        find("Value").performTextInput("Second chat")
+        find("Save").performClick()
+        find("‹ All chats").performClick()
+        find("Test conversation").performClick()
+        find("Saved draft")
+        menu("Browser")
+        find("Take over").performClick()
+        find("Browser input").performTextInput("Hello browser")
+        find("Type").performClick()
+        find("Hand back").performClick()
+        menu("Settings")
+        find("Rename assistant").performClick()
+        find("Value").performTextReplacement("Android test")
+        find("Save").performClick()
+        find("Android test")
+        menu("Schedules")
+        find("Weekly report")
+        find("Pause").performClick()
+        find("Resume").performClick()
+        find("Pause")
+        menu("Memory")
+        find("Soul")
+        ui.onAllNodesWithText("Read or edit").onFirst().performClick()
+        find("Edit Soul")
+        find("Cancel").performClick()
+        menu("Devices")
+        find("‹ Chats  /  Devices")
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        find("‹ Chats  /  Devices")
         ui.activityRule.scenario.recreate()
         find("Passcode")
         ui.onNodeWithText("Test conversation").assertDoesNotExist()

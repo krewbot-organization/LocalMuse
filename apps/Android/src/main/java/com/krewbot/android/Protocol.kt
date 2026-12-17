@@ -46,6 +46,23 @@ enum class Page(val label: String, val method: String, val key: String) {
     Feed("Feed", "feed.list", "posts"),
     Tasks("To-do", "tracking.list", "items"),
     Spaces("Spaces", "spaces.list", "spaces"),
+    Search("Search", "search.query", "hits"),
+    Library("Library", "library.list", "items"),
+    Schedules("Schedules", "schedules.list", "schedules"),
+    Ideas("Ideas", "ideas.list", "ideas"),
+    Workers("Work", "workers.list", "workers"),
+    Browsers("Browser", "browsers.list", "browsers"),
+    Settings("Settings", "server.info", "-"),
+    Devices("Devices", "devices.list", "devices"),
+    Permissions("Permissions", "always.list", "always"),
+    Skills("Skills", "skills.list", "skills"),
+    Connections("Connections", "connections.list", "connections"),
+    Connectors("Connectors", "connectors.list", "connectors"),
+    Accounts("Accounts", "accounts.list", "accounts"),
+    Memory("Memory", "memory.list", "pages"),
+    Friends("Friends", "friends.list", "friends"),
+    VaultItems("Vault", "vault.list", "entries"),
+    Usage("Usage", "usage.get", "month"),
     Thread("Chat", "messages.list", "messages")
 }
 
@@ -53,8 +70,9 @@ fun JSONObject.summary(): String = rows("parts").joinToString("\n") { part ->
     when (part.getString("type")) {
         "text" -> part.getString("text")
         "attachment" -> part.getString("name")
-        "card" -> part.optJSONObject("notice")?.optString("text") ?: "Card · Open on Mac"
-        else -> "Open on Mac"
+        "card" -> part.optJSONObject("notice")?.optString("text") ?: ""
+        "tool" -> part.optString("name") + " · " + part.optString("summary")
+        else -> ""
     }
 }
 

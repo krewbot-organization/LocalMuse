@@ -82,6 +82,8 @@ class Connection(
                 private var started = false
                 override fun onOpen(webSocket: WebSocket, response: Response) = dispatch {
                     started = true
+                    transport = http
+                    address = base
                     call("server.info") {
                         if (it.getString("serverId") == server.id) ready(it) else fail("Wrong server")
                     }
@@ -132,5 +134,49 @@ class Connection(
         pending[id] = receive
         if (socket?.send(request(id, method, params).toString()) != true) return fail("Connection lost.")
         main.postDelayed({ if (pending.containsKey(id)) fail("No response. Check recent actions before retrying.") }, 30000)
+    }
+
+    private lateinit var transport: OkHttpClient
+    private lateinit var address: String
+    private fun transfer(block: () -> Unit) {
+        transport.dispatcher.executorService.execute {
+            runCatching(block).onFailure { dispatch { error("File transfer failed. Check access and file size.") } }
+        }
+    }
+
+    private fun authenticated(url: String) = Request.Builder().url(url)
+        .header("Authorization", "Bearer " + data.getString("token"))
+
+    fun download(id: String, resolver: android.content.ContentResolver, uri: android.net.Uri) = transfer {
+        val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
+        transport.newCall(request).execute().use { result ->
+            check(result.isSuccessful)
+            checkNotNull(resolver.openOutputStream(uri)).use { output ->
+                checkNotNull(result.body).byteStream().copyTo(output)
+            }
+        }
+    }
+
+    fun upload(resolver: android.content.ContentResolver, uri: android.net.Uri, done: (String) -> Unit) = transfer {
+        val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "attachment"
+        val bytes = java.io.ByteArrayOutputStream()
+        checkNotNull(resolver.openInputStream(uri)).use { input ->
+            val buffer = ByteArray(16384)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(bytes.size() + count <= 25 * 1024 * 1024)
+                bytes.write(buffer, 0, count)
+            }
+        }
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val request = authenticated("$address/attachments").header("x-filename", android.net.Uri.encode(name))
+            .post(bytes.toByteArray().toRequestBody(mime.toMediaType())).build()
+        transport.newCall(request).execute().use { result ->
+            check(result.isSuccessful)
+            val id = JSONObject(checkNotNull(result.body).string()).getJSONObject("attachment").getString("id")
+            dispatch { done(id) }
+        }
     }
 }
