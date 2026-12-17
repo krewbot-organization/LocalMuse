@@ -104,6 +104,7 @@ struct PairingView: View {
             }
             .musePage(width: 560)
             .museAppearance()
+            .interactiveDismissDisabled(working)
             .navigationTitle(onCancel == nil ? "KrewBot" : "Add an assistant")
             .toolbar {
                 if let onCancel {
@@ -177,6 +178,7 @@ struct PairingView: View {
                 }
                 try Task.checkCancellation()
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                try Task.checkCancellation()
                 onPaired(creds)
             } catch is CancellationError {
             } catch RelayError.refused("sign_in_needed") {

@@ -108,9 +108,9 @@ public enum AttestError: Error, Equatable, Sendable, LocalizedError {
     }
 
     /// How a device is added to (or paired again with) a hosted assistant: it signs in with Apple, or
-    /// another of the owner's devices, Mac or iPhone, shows a code.
+    /// a paired Mac shows a code.
     public static var hostedAddDevice: String {
-        "To add a device, open KrewBot on it and sign in with Apple, or use Devices → Add device on another of your devices."
+        "To add a device, open KrewBot on it and sign in with Apple, or use Devices → Add device on a paired Mac."
     }
 
     /// What a banned device says besides "home only": send its ID to support to have it reviewed.

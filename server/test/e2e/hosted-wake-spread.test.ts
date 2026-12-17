@@ -213,7 +213,7 @@ test("hosted, `krewbot pair` says devices are added from a paired Mac, and statu
   const pair = await cli(hosted, ["pair"]);
   expect(pair.code).toBe(1);
   expect(pair.err.trim()).toBe(
-    "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on your iPhone or Mac.",
+    "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.",
   );
   const status = await cli(hosted, ["status"]);
   expect(status.code).toBe(0);

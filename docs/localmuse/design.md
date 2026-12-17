@@ -90,7 +90,8 @@ for ownership and consent terms. For changes, follow the [verification process](
 ## 4. Connectivity and pairing
 
 On iPhone, Devices → Scan QR code opens the camera to join an assistant. The Mac or server supplies the code.
-If scanning is unavailable, paste the pairing link. Cancel keeps the current assistant paired. Present
+If scanning is unavailable, paste the pairing link. Cancel keeps the current assistant paired, including
+when a permission request finishes late (see `verification/models/phone_pairing.py`). Present
 `PairingView` from `DevicesView` because Settings already occupies a sheet. The regression test is
 `PhoneAsDeviceUITests.testDevicesScansInsteadOfInviting`.
 
