@@ -1,0 +1,71 @@
+package com.krewbot.android
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import org.json.JSONObject
+
+@Composable
+fun LocalModels(local: JSONObject, model: JSONObject, choose: (String, JSONObject) -> Unit) {
+    if (!local.optBoolean("available")) {
+        local.optString("reason").takeIf { it.isNotBlank() }?.let { Text(it) }
+        return
+    }
+    val active = model.optString("provider") == "mac-local"
+    val mode = local.optString("mode")
+    var expanded by remember(active) { mutableStateOf(active) }
+    var advanced by remember(mode, active) { mutableStateOf(!active || mode == "advanced") }
+    val models = local.rows("models")
+    fun name(id: String) = models.find { it.optString("id") == id }?.optString("name") ?: id
+    val current = model.optString("model").ifBlank { local.optString("recommended") }
+    TextButton(onClick = { expanded = !expanded }) { Text("Run on this Mac") }
+    if (!expanded) return
+    Text("Mac memory · " + local.optInt("memoryGB") + " GB")
+    if (active) {
+        Text("Using " + name(current) + " · " + (local.optInt("context") / 1024) + "K context")
+        Text(if (local.optString("state") == "ready") "Loaded" else local.optString("state"))
+        if (local.has("error")) Text(local.optString("error"))
+    }
+    Row {
+        for ((value, label) in listOf(false to "Recommended", true to "Advanced"))
+            TextButton(onClick = { advanced = value }, modifier = Modifier.semantics { selected = advanced == value }) { Text(label) }
+    }
+    if (!advanced) {
+        Text("KrewBot keeps the model up to date. It may download a new one.")
+        local.optJSONObject("upgrade")?.let {
+            Text("Updating to " + name(it.getString("modelId")) + if (it.optBoolean("downloading")) " · downloading" else " · waiting")
+            if (it.has("problem")) Text(it.optString("problem"))
+        }
+        if (!active || mode == "advanced") TextButton(onClick = {
+            choose("settings.setModel", obj("provider" to "mac-local"))
+        }) { Text("Use recommended") }
+        return
+    }
+    for (entry in models) {
+        if (!entry.optBoolean("fitsShortest", entry.optBoolean("fits"))) continue
+        val id = entry.getString("id")
+        TextButton(enabled = entry.optBoolean("fits"), modifier = Modifier.semantics { selected = active && id == current },
+            onClick = { choose("settings.setModel", obj("provider" to "mac-local", "model" to id)) }) {
+            Text(entry.getString("name"))
+        }
+        if (!entry.optBoolean("fits")) Text("Requires a shorter context")
+        if (entry.has("note")) Text(entry.optString("note"))
+    }
+    if (active) {
+        Text("Context length")
+        if (mode == "advanced") {
+            for (context in local.rows("contexts")) {
+                val tokens = context.getInt("tokens")
+                TextButton(enabled = context.getBoolean("fits") && tokens != local.optInt("context"),
+                    onClick = { choose("localModel.setContext", obj("tokens" to tokens)) }) { Text("${tokens / 1024}K") }
+            }
+        } else Text("Select a model to set its context.")
+        val keep = local.optBoolean("keepLoaded")
+        TextButton(onClick = { choose("localModel.setKeepLoaded", obj("on" to !keep)) }) {
+            Text(if (keep) "Unload after 10 minutes" else "Keep loaded")
+        }
+    }
+}

@@ -91,7 +91,8 @@ class Connection(
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) = dispatch {
                     val message = JSONObject(text)
-                    if (message.optString("method") == "event") event(message.getJSONObject("params"))
+                    if (message.optString("t") == "sleeping") fail("Your Mac is asleep")
+                    else if (message.optString("method") == "event") event(message.getJSONObject("params"))
                     else pending.remove(message.getInt("id"))?.let { receive ->
                         if (message.has("error")) receive.failure(message.getJSONObject("error").getString("message"))
                         else receive.success(message.getJSONObject("result"))
@@ -147,6 +148,17 @@ class Connection(
 
     private fun authenticated(url: String) = Request.Builder().url(url)
         .header("Authorization", "Bearer " + data.getString("token"))
+
+    fun preview(id: String, done: (String) -> Unit) = transfer {
+        val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
+        transport.newCall(request).execute().use { result ->
+            check(result.isSuccessful)
+            val source = checkNotNull(result.body).source()
+            check(!source.request(512 * 1024L + 1))
+            val text = source.readUtf8()
+            dispatch { done(text) }
+        }
+    }
 
     fun download(id: String, resolver: android.content.ContentResolver, uri: android.net.Uri) = transfer {
         val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()

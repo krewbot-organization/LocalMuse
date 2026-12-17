@@ -1,6 +1,7 @@
 package com.krewbot.android
 
 import androidx.compose.ui.test.*
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
@@ -85,6 +86,315 @@ class PhoneTest {
         }
     }
 
+    private class TestStore(val link: String) : Hosting {
+        override val offers = listOf(Offer("base", "Base", "$9.99/month", "10 GB storage"),
+            Offer("plus", "Plus", "$19.99/month", "100 GB storage"), Offer("pro", "Pro", "$39.99/month", "250 GB storage"))
+        override val currentPlan = "base"
+        val purchases = mutableListOf<String>()
+        override suspend fun purchase(plan: String): String? {
+            purchases.add(plan)
+            kotlinx.coroutines.delay(600)
+            return if (plan == "base") link else null
+        }
+        override suspend fun signIn() = link
+        override suspend fun restore() = link
+        override fun legal(privacy: Boolean) = Unit
+    }
+
+    @Test fun cloudAndPlan() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        val store = TestStore(link!!)
+        ui.runOnUiThread { ui.activity.hosting = store; ui.activity.previewBuild = false }
+        find("Use it with your Mac")
+        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Reset this device").assertDoesNotExist()
+        find("Use it with your Mac").performClick()
+        find("Scan QR code")
+        find("Back").performClick()
+        find("Already have an account?").performClick()
+        find("Sign in with Apple")
+        find("Pair with a code instead")
+        find("Back").performClick()
+        find("$9.99/month")
+        find("Restore purchases")
+        find("Terms")
+        find("Privacy")
+        find("Get a private, secure server").performClick()
+        find("Select Base").assertIsSelected()
+        find("Select Plus").performClick()
+        find("100 GB storage")
+        find("Select Base").performClick()
+        check(store.purchases.isEmpty())
+        find("Continue with Base").performClick()
+        find("Creating your private server")
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Main chat").performClick()
+        find("Message")
+        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        menu("Settings")
+        find("Sign in with Apple")
+        ui.onNodeWithText("Reset this device").assertDoesNotExist()
+        find("Plan").performClick()
+        find("Upgrade to Pro")
+        find("100 GB storage").performTouchInput { click() }
+        check(store.purchases == listOf("base"))
+        find("Upgrade to Plus").performClick()
+        find("Plan")
+        check(store.purchases == listOf("base", "plus"))
+        ui.runOnUiThread { ui.activity.previewBuild = true }
+        find("Reset this device").performClick()
+        find("Reset").assertIsNotEnabled()
+        find("Type RESET").performTextInput("RESET")
+        find("Reset").assertIsEnabled().performClick()
+        find("Get a private, secure server")
+        find("Reset this device")
+        check(Vault(ui.activity).names().isEmpty())
+    }
+
+    @Test fun liveBrowser() {
+        val args = InstrumentationRegistry.getArguments()
+        val link = args.getString("syntheticLink")
+        assumeNotNull(link)
+        Renderer(ui.activity, args.getString("renderer")!!.toInt()).use {
+            find("Pairing link").performTextInput(link!!)
+            find("Pair").performClick()
+            find("Passcode").performTextInput("2468")
+            find("Unlock").performClick()
+            find("Browser conversation").performClick()
+            fun live(): SemanticsNodeInteraction {
+                ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("Live browser").fetchSemanticsNodes().isNotEmpty() }
+                return ui.onNodeWithContentDescription("Live browser").performScrollTo()
+            }
+            live().assertIsDisplayed()
+            find("Take over").performClick()
+            find("Hand back")
+            live().performTouchInput { click(center) }
+            find("Paste")
+            val board = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+            ui.runOnUiThread { board.setPrimaryClip(android.content.ClipData.newPlainText("test","pasted")) }
+            find("Paste").performScrollTo().performClick()
+            find("Browser input").performTextInput(" and typed")
+            find("Type").performScrollTo().performClick()
+            live().performTouchInput { longClick(androidx.compose.ui.geometry.Offset(width*.09f,height*.12f)) }
+            find("Copy").performScrollTo().performClick()
+            ui.waitUntil(5000) { board.primaryClip?.getItemAt(0)?.text?.toString()?.trim() == "Copyme" }
+            ui.runOnUiThread { board.clearPrimaryClip() }
+            find("Hand back").performScrollTo().performClick()
+            find("Take over")
+            menu("Browser")
+            find("pasted and typed")
+            val manager = ui.activity.getSystemService(android.app.NotificationManager::class.java)
+            ui.waitUntil(10000) { manager.activeNotifications.any { it.id == 1 } }
+            manager.activeNotifications.first { it.id == 1 }.notification.contentIntent.send()
+            find("Hand back")
+            live().assertIsDisplayed()
+            find("Return to chat").performScrollTo().performClick()
+            find("Message").performTextInput("Continue please")
+            find("Send").performClick()
+            find("Back in control.")
+            ui.onNodeWithText("Hand back").assertDoesNotExist()
+            find("Forget device").performClick()
+            find("Forget").performClick()
+            find("Pairing link")
+        }
+    }
+
+    @Test fun sleepAndStream() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Sleep test").performClick()
+        find("Message").performTextInput("Send a long reply")
+        find("Send").performClick()
+        ui.waitUntil(15000) { ui.onAllNodes(hasText("Streaming",substring=true) and
+            !hasText("last word",substring=true)).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("last word",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        find("Message").performTextInput("Pause this reply")
+        find("Send").performClick()
+        find("Your Mac is asleep")
+        find("Devices · Asleep")
+        find("Message").performTextInput("Are you back?")
+        find("Send when awake").performClick()
+        find("Waiting for your Mac")
+        find("Are you back?")
+        find("Continuing after wake.")
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
+    @Test fun localModels() {
+        val hardware = org.json.JSONObject("""{
+            "available":true,"memoryGB":64,"mode":"recommended","state":"ready","recommended":"old",
+            "context":65536,"keepLoaded":true,"upgrade":{"modelId":"new","downloading":true},
+            "models":[{"id":"old","name":"Gemma 4 26B","fits":true},
+                      {"id":"new","name":"Muse Glimmer 30B","fits":true},
+                      {"id":"small","name":"Qwen 9B","fits":true},
+                      {"id":"large","name":"Too large","fits":false,"fitsShortest":false}]
+        }""")
+        var picked = ""
+        ui.runOnUiThread {
+            ui.activity.setContent {
+                androidx.compose.foundation.layout.Column {
+                    LocalModels(hardware, obj("provider" to "mac-local")) { method, args ->
+                        check(method == "settings.setModel")
+                        picked = args.getString("model")
+                    }
+                }
+            }
+        }
+        find("Recommended").assertIsSelected()
+        find("Loaded")
+        find("Using Gemma 4 26B · 64K context")
+        find("Updating to Muse Glimmer 30B · downloading")
+        ui.onNodeWithText("Context length").assertDoesNotExist()
+        find("Advanced").performClick()
+        find("Gemma 4 26B").assertIsSelected()
+        find("Context length")
+        ui.onNodeWithText("Updating to Muse Glimmer 30B · downloading").assertDoesNotExist()
+        ui.onNodeWithText("Too large").assertDoesNotExist()
+        find("Qwen 9B").performClick()
+        check(picked == "small")
+        find("Recommended").performClick()
+        find("Updating to Muse Glimmer 30B · downloading")
+    }
+
+    @Test fun lockAndShare() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        menu("Settings")
+        find("Rename assistant")
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        find("Passcode")
+        ui.onNodeWithText("Rename assistant").assertDoesNotExist()
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(android.content.Intent(activity, MainActivity::class.java)
+                .setAction(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, "Locked share"))
+        }
+        find("Passcode")
+        ui.onNodeWithText("Locked share").assertDoesNotExist()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Rename assistant")
+        find("Locked share")
+        find("‹ Chats  /  Settings").performClick()
+        find("Test conversation").performClick()
+        find("Insert in draft").performClick()
+        find("Locked share")
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
+    @Test fun appearances() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        val backgrounds = mutableSetOf<Int>()
+        for (theme in listOf("Light", "Dark")) {
+            fun capture(screen: String) {
+                ui.waitForIdle()
+                val bitmap = ui.runOnUiThread {
+                    val root = ui.activity.window.decorView
+                    android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        .also { root.draw(android.graphics.Canvas(it)) }
+                }
+                if (screen == "Chat") backgrounds.add(bitmap.getPixel(8, bitmap.height / 2))
+                ui.activity.cacheDir.resolve("$screen-$theme.png").outputStream().use {
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+                bitmap.recycle()
+            }
+            menu("Settings")
+            find(theme).performScrollTo().performClick()
+            ui.waitForIdle()
+            find("‹ Chats  /  Settings").performClick()
+            find("Main chat").performClick()
+            find("Review synthetic change").assertIsDisplayed()
+            find("Message").assertIsDisplayed()
+            capture("Chat")
+            find("‹ All chats").performClick()
+            find("Test conversation")
+            find("Feed").performClick()
+            find("Train timetable").assertIsDisplayed()
+            capture("Feed")
+            find("To-do").performClick()
+            find("Check tickets").assertIsDisplayed()
+            capture("To-do")
+            menu("Library")
+            find("q3-summary.md").assertIsDisplayed()
+            capture("Library")
+            find("Test space").performClick()
+            webButton("Mark read")
+            capture("Space")
+            find("‹ All spaces").performClick()
+        }
+        check(backgrounds.size == 2)
+        menu("Settings")
+        find("System").performScrollTo().performClick()
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
+    @Test fun voiceCall() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        menu("Settings")
+        find("Enable Voice calls").performScrollTo().performClick()
+        find("Confirm").performClick()
+        find("Disable Voice calls")
+        ui.activityRule.scenario.recreate()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Voice test").performClick()
+        var hear: ((String) -> Unit)? = null
+        var done: (() -> Unit)? = null
+        var spoken = ""
+        ui.runOnUiThread {
+            ui.activity.speech = object : AudioSession {
+                override val listening get() = hear != null
+                override fun listen(onText: (String) -> Unit) { hear = onText }
+                override fun close() { hear = null; done = null }
+                override fun read(text: String, finished: () -> Unit) { spoken = text; done = finished }
+            }
+        }
+        find("Voice").performClick()
+        find("Confirm").performClick()
+        find("Listening")
+        ui.runOnUiThread { checkNotNull(hear)("Testing voice") }
+        find("Thinking…")
+        find("Speaking")
+        find("You said: Testing voice")
+        check(spoken.contains("You said: Testing voice"))
+        ui.runOnUiThread { checkNotNull(done)() }
+        find("Listening")
+        find("End voice").performClick()
+        find("Message")
+        check(hear == null)
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
     @Test fun invalidLink() {
         find("Pairing link").performTextInput("https://example.org")
         find("Use a direct KrewBot pairing link. Relay-only links aren't supported.").assertIsDisplayed()
@@ -122,8 +432,20 @@ class PhoneTest {
         find("Cancel").performClick()
         menu("Connections")
         find("Apple Calendar")
+        ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Mail details"))
+        find("Mail details").performClick()
+        find("team@example.com")
+        find("You can give read-only or read and write access")
+        find("Back").performClick()
+        find("All apps").performClick()
+        find("Your apps")
+        find("Most popular")
+        find("Back").performClick()
         menu("Settings")
-        find("Change passcode").performClick()
+        find("Local usage count on").performScrollTo().performClick()
+        find("Local usage count off").performClick()
+        find("Messages sent on this device: 0")
+        find("Change passcode").performScrollTo().performClick()
         find("Current passcode").performTextInput("2468")
         find("New passcode").performTextInput("4321")
         find("Repeat passcode").performTextInput("4322")
@@ -154,6 +476,10 @@ class PhoneTest {
         find("Approve once").performClick()
         find("Nothing here yet")
         find("Feed").performClick()
+        find("Train timetable").performTouchInput { longClick() }
+        find("Found by searching “train times”")
+        find("Open in chat")
+        find("Less like this")
         find("Add to To-do").performClick()
         find("Nothing here yet")
         find("To-do").performClick()
@@ -168,6 +494,10 @@ class PhoneTest {
         find("‹ Chats  /  Work")
         menu("Connectors")
         find("‹ Chats  /  Connectors")
+        find("Example Notes").performClick()
+        find("Remove app")
+        find("Back").performClick()
+        find("Example Notes")
         menu("Skills")
         find("‹ Chats  /  Skills")
         find("Forget device").performClick()
@@ -184,6 +514,7 @@ class PhoneTest {
         find("Unlock").performClick()
         find("Feed").performClick()
         find("Weather report")
+        find("Weather report").performTouchInput { swipeLeft() }
         find("Hide").performClick()
         find("Nothing here yet")
         val manager = ui.activity.getSystemService(android.app.NotificationManager::class.java)
@@ -216,6 +547,9 @@ class PhoneTest {
         find("Worker needs permission")
         find("Decline").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("Decline").fetchSemanticsNodes().isEmpty() }
+        find("Stop work in this chat").performClick()
+        find("Confirm").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Stop work in this chat").fetchSemanticsNodes().isEmpty() }
         menu("Work")
         find("Synthetic worker")
         find("Open work").performClick()
@@ -272,12 +606,19 @@ class PhoneTest {
         find("New password for shop.example.com")
         find("Use at least 12 characters")
         find("Set new password").performClick()
+        find("Current password").performTouchInput { click() }
+        find("Current password").assertIsFocused()
         find("Current password").performTextInput("example-only")
         find("New password").performTextInput("fake-only-password")
         find("Repeat password").performTextInput("mismatch")
         find("Confirm").assertIsNotEnabled()
         find("Repeat password").performTextReplacement("fake-only-password")
         find("Confirm").assertIsEnabled()
+        find("Cancel").performClick()
+        find("Add this login to the vault").performClick()
+        find("Add shop-example-com")
+        find("Username").performTouchInput { click() }
+        find("Username").assertIsFocused()
         find("Cancel").performClick()
         find("Forget device").performClick()
         find("Forget").performClick()
@@ -303,15 +644,32 @@ class PhoneTest {
         find("Remind me on my Mac").performScrollTo()
         find("Turn on Messages?")
         find("‹ All chats").performClick()
+        find("Main chat").performClick()
+        fun ask(question: String, reply: String) {
+            find("Message").performTextInput(question)
+            find("Send").performClick()
+            find(reply)
+        }
+        ask("Remember juniper824", "Saved.")
+        ask("recall:juniper824", "I remember.")
+        find("‹ All chats").performClick()
         find("Start fresh").performClick()
         find("Confirm").performClick()
         find("Main chat").performClick()
         find("Started fresh")
+        ask("recall:juniper824", "Forgotten.")
         find("‹ All chats").performClick()
         find("Mac requests").performClick()
         find("Remind me on my Mac")
-        find("Message").performClick()
+        fun ime(expected: Boolean) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) ui.waitUntil(5000) {
+                ui.runOnUiThread { ui.activity.window.decorView.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()) == expected }
+            }
+        }
+        find("Message").performTouchInput { click() }
+        ime(true)
         find("Menu").performClick()
+        ime(false)
         find("Message").assertIsNotFocused()
         ui.onAllNodesWithText("Settings").onLast().performScrollTo().performClick()
         repeat(2) { round ->
@@ -330,8 +688,9 @@ class PhoneTest {
     @Test fun subscriptionReturn() {
         val link = InstrumentationRegistry.getArguments().getString("signInLink")
         assumeNotNull(link)
-        find("Pairing link").performTextInput(link!!)
-        find("Pair").performClick()
+        ui.runOnUiThread { ui.activity.hosting = TestStore(link!!) }
+        find("Get a private, secure server").performClick()
+        find("Continue with Base").performClick()
         find("Passcode").performTextInput("2468")
         find("Unlock").performClick()
         find("Name your assistant")
@@ -343,10 +702,18 @@ class PhoneTest {
         find("Assistant name").performTextReplacement("Android setup")
         find("Next").performClick()
         find("Conversation sharing is off.")
+        find("Local usage count on").performClick()
+        find("Local usage count off")
+        find("Use OpenCode free")
         find("Back").performClick()
         check(name() == "Android setup")
         find("Keep original name").performClick()
+        find("Local usage count off").performClick()
         find("Choose a model").performClick()
+        find("Use openai").performScrollTo().performClick()
+        find("API key")
+        find("Cancel").performClick()
+        find("Sign in with ChatGPT")
         find("Sign in with Claude").performScrollTo().performClick()
         find("Open sign-in page")
         check(signInPage("claude-subscription", "https://claude.com.example.test/login") == null)
@@ -364,6 +731,7 @@ class PhoneTest {
         find("Subscription connected")
         find("Done").performClick()
         find("Claude subscription")
+        ui.runOnUiThread { ui.activity.hosting = null }
         find("Forget device").performClick()
         find("Forget").performClick()
         find("Pairing link")
@@ -415,6 +783,14 @@ class PhoneTest {
         find("Unlock").performClick()
         find("Test conversation").performClick()
         find("Test history").assertIsDisplayed()
+        ui.onNodeWithTag("assistant").performClick()
+        find("Schedules").performClick()
+        find("Weekly report")
+        find("‹ Chats  /  Schedules").performClick()
+        ui.onNodeWithTag("phone").performTouchInput { swipeRight(startX = 1f) }
+        find("Settings")
+        ui.onAllNodesWithText("Chats").onLast().performClick()
+        find("Test conversation").performClick()
         transfer()
         find("‹ All chats").performClick()
         find("Requests").performClick()
@@ -424,6 +800,14 @@ class PhoneTest {
         find("Feed").performClick()
         find("Train timetable").assertIsDisplayed()
         find("To-do").performClick()
+        find("Check tickets").performClick()
+        find("From the chat")
+        find("Open in chat")
+        ui.onNodeWithTag("detailDone").performClick()
+        find("Mark not done")
+        ui.onNodeWithTag("detailDone").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Mark not done").fetchSemanticsNodes().isEmpty() }
+        find("Close").performClick()
         find("Mark done").performClick()
         find("Reopen").performClick()
         find("Mark done")
@@ -442,6 +826,13 @@ class PhoneTest {
         find("‹ All spaces").performClick()
         menu("Library")
         find("sample.txt")
+        find("Test space")
+        find("Media").performClick()
+        find("chart.png")
+        find("Files").performClick()
+        find("q3-summary.md").performClick()
+        find("# Q3\nRevenue up 12%.")
+        find("Close").performClick()
         menu("Search")
         find("Search chats and files").performTextInput("history")
         find("Find").performClick()
@@ -458,7 +849,7 @@ class PhoneTest {
         menu("Browser")
         find("Take over").performClick()
         find("Browser input").performTextInput("Hello browser")
-        find("Type").performClick()
+        find("Type").performScrollTo().performClick()
         find("Hand back").performClick()
         menu("Settings")
         find("Rename assistant").performClick()
@@ -474,6 +865,10 @@ class PhoneTest {
         find("Soul")
         ui.onAllNodesWithText("Read or edit").onFirst().performClick()
         find("Edit Soul")
+        find("Value").performTextReplacement("Android test soul")
+        find("Save").performClick()
+        ui.onAllNodesWithText("Read or edit").onFirst().performClick()
+        find("Android test soul\n")
         find("Cancel").performClick()
         menu("Devices")
         find("‹ Chats  /  Devices")

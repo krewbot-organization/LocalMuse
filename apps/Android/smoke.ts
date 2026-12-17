@@ -14,6 +14,7 @@ import { fakeClaude } from "../../server/test/support/scripted-sign-in.ts";
 import { rmSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { renderFixture } from "./browser-fixture.ts";
 const serial = process.env.ANDROID_SERIAL;
 if (!serial?.match(/^emulator-\d+$/))
   throw Error("Set ANDROID_SERIAL to the dedicated test emulator");
@@ -62,18 +63,30 @@ try {
     timeZone: "UTC",
     when: { at: "2035-01-01T10:00" },
   });
-  let typed = "";
-  const tab = await t.app.services.browsers.openPage(
-    t.mainChatId,
-    "about:blank",
+  await Bun.write(
+    t.dirs.userDir + "/workspace/q3-summary.md",
+    "# Q3\nRevenue up 12%.",
   );
-  tab.page.type = async (text) => {
-    typed += text;
-  };
+  await Bun.write(
+    t.dirs.userDir + "/workspace/chart.png",
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
+  await t.app.services.connectors
+    .add({ url: "http://127.0.0.1:9/mcp", name: "Example Notes" })
+    .catch(() => undefined);
+  t.app.services.db
+    .query(
+      "INSERT INTO accounts (id, provider, email, scopes, status, connected_at) VALUES (?, 'imap', ?, '', 'ok', ?)",
+    )
+    .run("test-mail", "team@example.com", Date.now());
+  let typed = "";
   spaces.save(
     "example",
     "Test space",
-    `<html><body><button id="mark">Mark read</button>
+    `<html><meta name="viewport" content="width=device-width, initial-scale=1"><body style="font:18px sans-serif;padding:24px;color:#52221b;background:#fff9f5"><h2>Day trip to Sintra</h2><p>Train from Rossio at noon</p><button style="font-size:18px;padding:12px" id="mark">Mark read</button>
     <script>
     krewbot.load().then(state => { if (state?.done) mark.textContent = "Finished" });
     mark.onclick = async () => { await krewbot.save({done:true}); mark.textContent="Finished" }
@@ -82,7 +95,11 @@ try {
   tracking.track(t.mainChatId, { title: "Check tickets", status: "Open" });
   feed.post(
     { title: "Train timetable", body: "Leaves at noon." },
-    { sourceType: "gmail", sourceRef: "gmail:test" },
+    {
+      sourceType: "web",
+      sourceRef: "web:https://example.test/times",
+      searchQuery: "train times",
+    },
     "test",
   );
   t.fake.enqueue({ text: "Received" });
@@ -96,10 +113,13 @@ try {
   let approved = 0,
     workerRequest = 0;
   for (const method of [
+    "localModels",
     "invalidLink",
     "offlineForget",
+    "cloudAndPlan",
     "subscriptionReturn",
     "manageChat",
+    "appearances",
     "pairedJourney",
     "settingsAndSharing",
     "approvalAndFeed",
@@ -108,6 +128,10 @@ try {
     "taskConsent",
     "passwordCard",
     "navigationAndQuotes",
+    "liveBrowser",
+    "sleepAndStream",
+    "voiceCall",
+    "lockAndShare",
   ]) {
     if (method === "subscriptionReturn") {
       const fixture = fakeClaude();
@@ -158,7 +182,69 @@ try {
       }
       continue;
     }
+    if (method === "pairedJourney") {
+      const tab = await t.app.services.browsers.openPage(
+        t.mainChatId,
+        "about:blank",
+      );
+      tab.page.type = async (text) => {
+        typed += text;
+      };
+    }
+    if (method === "lockAndShare")
+      t.app.services.settings.file.update(
+        (d) => void (d.appLock = { afterMinutes: 0 }),
+      );
+    let voiceId = "";
+    if (method === "voiceCall") {
+      voiceId = (await t.host.call("chats.create", { title: "Voice test" }))
+        .chat.id;
+      if (
+        await adb(
+          "shell",
+          "pm",
+          "grant",
+          "com.krewbot.android",
+          "android.permission.RECORD_AUDIO",
+        ).exited
+      )
+        throw Error("Test microphone permission");
+      t.fake.reset();
+      t.fake.fallback = () => ({
+        text: "You said: Testing voice",
+        chunkDelayMs: 300,
+      });
+    }
+    let sleepId = "";
+    if (method === "sleepAndStream") {
+      sleepId = (await t.host.call("chats.create", { title: "Sleep test" }))
+        .chat.id;
+      t.fake.reset();
+      t.fake.enqueue(
+        {
+          text: "Streaming " + "one two three ".repeat(12) + "last word",
+          chunkDelayMs: 75,
+        },
+        () => {
+          setTimeout(() => void t.app.services.macSleep.willSleep(), 550);
+          setTimeout(() => t.app.services.macSleep.didWake(), 5200);
+          return { text: "pausing ".repeat(100), chunkDelayMs: 100 };
+        },
+      );
+      t.fake.fallback = () => ({ text: "Continuing after wake." });
+    }
     if (method === "navigationAndQuotes") {
+      t.fake.reset();
+      t.fake.fallback = (req) => {
+        const previous = JSON.stringify(req.body.messages ?? []);
+        return {
+          text: !previous.includes("recall:juniper824")
+            ? "Saved."
+            : previous.includes("Remember juniper824")
+              ? "I remember."
+              : "Forgotten.",
+        };
+      };
       const room = (
         await t.host.call("chats.create", { title: "Mac requests" })
       ).chat;
@@ -272,12 +358,38 @@ try {
       )
         throw Error("Notification permission");
     }
+    let renderer,
+      liveId = "",
+      liveChat = "";
+    if (method === "liveBrowser") {
+      const browsers = t.app.services.browsers;
+      for (const old of browsers.list()) await browsers.close(old.id);
+      liveChat = (
+        await t.host.call("chats.create", { title: "Browser conversation" })
+      ).chat.id;
+      const live = await browsers.openPage(liveChat, "about:blank");
+      liveId = live.id;
+      browsers.hold(live.id);
+      renderer = await renderFixture(live.page);
+      const endpoint = "tcp:" + renderer.port;
+      if (await adb("reverse", endpoint, endpoint).exited)
+        throw Error("Renderer unavailable");
+      await adb(
+        "shell",
+        "pm",
+        "grant",
+        "com.krewbot.android",
+        "android.permission.POST_NOTIFICATIONS",
+      ).exited;
+      t.fake.fallback = () => ({ text: "Back in control." });
+    }
     const alerts =
-      method === "alertsAndFeed"
+      method === "alertsAndFeed" || method === "liveBrowser"
         ? setInterval(() => {
             t.app.services.events.publish({
               type: "alert",
               chatId: chat.id,
+              ...(liveId ? { browserId: liveId, chatId: liveChat } : {}),
               title: "Sensitive title",
               body: "Private test",
             });
@@ -292,6 +404,9 @@ try {
       "class",
       "com.krewbot.android.PhoneTest#" + method,
       "-e",
+      "renderer",
+      String(renderer?.port ?? 0),
+      "-e",
       "badPin",
       encodePairingLink({ ...payload, fingerprint: "0".repeat(64) }),
       "-e",
@@ -301,9 +416,59 @@ try {
     );
     const output = await new Response(test.stdout).text();
     clearInterval(alerts);
+    if (renderer) {
+      renderer.close();
+      await adb("reverse", "--remove", "tcp:" + renderer.port).exited;
+    }
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
+    if (voiceId) {
+      const messages = (await t.host.call("messages.list", { chatId: voiceId }))
+        .messages;
+      if (
+        messages.filter(
+          (m) =>
+            m.author === "user" &&
+            m.parts.some(
+              (p) => p.type === "text" && p.text === "Testing voice",
+            ),
+        ).length !== 1
+      )
+        throw Error("Missing voice input");
+    }
+    if (sleepId) {
+      const messages = (await t.host.call("messages.list", { chatId: sleepId }))
+        .messages;
+      if (
+        messages.filter(
+          (m) =>
+            m.author === "user" &&
+            m.parts.some(
+              (p) => p.type === "text" && p.text === "Are you back?",
+            ),
+        ).length !== 1
+      )
+        throw Error("Deferred send count");
+    }
+    if (liveId) {
+      const live = t.app.services.browsers.list().find((b) => b.id === liveId);
+      if (live?.takenOver)
+        throw Error("Message did not return browser control");
+      const messages = (
+        await t.host.call("messages.list", { chatId: liveChat })
+      ).messages;
+      if (
+        !messages.some(
+          (m) =>
+            m.author === "user" &&
+            m.parts.some(
+              (p) => p.type === "text" && p.text === "Continue please",
+            ),
+        )
+      )
+        throw Error("No handback message");
+    }
   }
   await t.app.services.turns.idle(chat.id);
   const history = await t.host.call("messages.list", { chatId: chat.id });
@@ -326,6 +491,11 @@ try {
   if (feed.list().length) throw Error("Post still visible");
   if (approvals.get(workerRequest).status !== "rejected")
     throw Error("Worker decision lost");
+  if (
+    (await t.host.call("memory.get", { page: "soul" })).text.trim() !==
+    "Android test soul"
+  )
+    throw Error("Soul edit lost");
   if (typed !== "Hello browser") throw Error("Browser did not receive text");
   const space = await t.host.call("spaces.get", { name: "example" });
   if (space.state !== '{"done":true}') throw Error("Space did not persist");

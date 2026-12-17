@@ -92,6 +92,11 @@ class Vault(context: Context) {
         write(data.put("active", id ?: ""))
     }
 
+    fun reset() {
+        file.delete()
+        store.deleteEntry(alias)
+    }
+
     fun forget() {
         val data = runCatching { all() }.getOrNull()
         val servers = data?.getJSONObject("servers")

@@ -12,7 +12,7 @@ android {
         versionName = "0.1-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     sourceSets["test"].resources.srcDir("../../protocol/fixtures")
 }
 dependencies {

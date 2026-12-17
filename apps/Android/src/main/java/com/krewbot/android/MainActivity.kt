@@ -1,5 +1,7 @@
 package com.krewbot.android
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import android.app.Notification
@@ -23,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -33,6 +36,8 @@ import org.json.JSONObject
 import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
+    var hosting by mutableStateOf<Hosting?>(null)
+    var previewBuild by mutableStateOf(BuildConfig.DEBUG)
     private val vault by lazy { Vault(this) }
     private var connection: Connection? = null
     private var status by mutableStateOf("Connecting")
@@ -46,25 +51,41 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private val retry = android.os.Handler(android.os.Looper.getMainLooper())
     private var retrySeconds = 1
+    private var sleeping by mutableStateOf(false)
+    private var waitingSend by mutableStateOf("")
     private var backgrounded: Long? = null
     private var unlocked = false
     private var lockVersion = -1
-    private val speech by lazy { Speech(this) { warning = it } }
+    internal var speech: AudioSession = Speech(this) { endSpeech(); warning = it }
+    private var callState by mutableStateOf("")
     private var callChat by mutableStateOf("")
     private var speakAfter = ""
     private var sharedText by mutableStateOf("")
     private fun dictate() {
         val target = chat
+        val auto = target == callChat
+        if (auto) callState = "Listening"
         speech.listen { text ->
+            if (auto && (callChat != target || draft.isNotEmpty() || target in attachments || busy)) {
+                endSpeech()
+                return@listen
+            }
             if (target == chat && status == "Ready" && page == Page.Thread && !busy) {
                 draft = (draft + " " + text).trim()
                 draftId = java.util.UUID.randomUUID().toString()
+                if (auto && draft.isNotBlank()) {
+                    callState = "Thinking…"
+                    send()
+                }
             }
         }
     }
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed && status == "Ready" && page == Page.Thread) dictate()
-        else if (!allowed) warning = "Microphone permission denied"
+        else {
+            endSpeech()
+            if (!allowed) warning = "Microphone permission denied"
+        }
     }
     private fun feature(name: String) = info.has("alpha") && info.rows("alpha").any {
         it.optString("id") == name && it.optBoolean("enabled")
@@ -88,6 +109,8 @@ class MainActivity : ComponentActivity() {
     private var search by mutableStateOf("")
     private var archived by mutableStateOf(false)
     private var older by mutableStateOf(false)
+    private var media by mutableStateOf(false)
+    private var librarySpaces by mutableStateOf(emptyList<JSONObject>())
     private var activeWork by mutableStateOf(emptyList<JSONObject>())
     private val questions = mutableStateMapOf<String, JSONObject>()
     private var requests by mutableStateOf(emptyList<JSONObject>())
@@ -152,6 +175,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         persistDrafts()
+        if (sleeping) unlocked = false
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
         confirmForget = false
@@ -166,6 +190,9 @@ class MainActivity : ComponentActivity() {
         frame = null
         watched = ""
         popup = null
+        media = false
+        librarySpaces = emptyList()
+        liveTab = null
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
@@ -181,17 +208,19 @@ class MainActivity : ComponentActivity() {
 
     private fun connect(data: JSONObject) {
         disconnect()
+        if (sleeping) status = "Your Mac is asleep"
         connection = Connection(data, paired = {
             it.put("name", data.optString("name", "KrewBot"))
             vault.save(it)
             assistants = vault.names()
             connect(it)
         }, ready = {
+            sleeping = false
             info = it
             if (activeServer.isBlank()) {
                 activeServer = it.getString("serverId")
                 if (resumeSubscription?.getString("server") != activeServer) resumeSubscription = null
-                setupStep = if (!it.optBoolean("setupDone") && !it.optBoolean("hosted") &&
+                setupStep = if (!it.optBoolean("setupDone") &&
                     it.getJSONObject("model").optString("status") == "not_configured") 1 else 0
                 data.optJSONObject("drafts")?.let { saved ->
                     for (id in saved.keys()) {
@@ -244,8 +273,9 @@ class MainActivity : ComponentActivity() {
             loading = false
             if (connection?.closed == true || status == "Connecting") {
                 disconnect()
+                sleeping = it == "Your Mac is asleep"
                 status = it
-                if (data.has("token") && it in listOf("Can't reach KrewBot. Check Wi-Fi or Tailscale.",
+                if (data.has("token") && it in listOf("Your Mac is asleep", "Can't reach KrewBot. Check Wi-Fi or Tailscale.",
                     "Disconnected. Check recent actions before retrying.", "Server closed the connection.", "Connection lost.")) {
                     if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
                     retry.postDelayed({ resumePairing() }, retrySeconds * 1000L)
@@ -256,11 +286,14 @@ class MainActivity : ComponentActivity() {
         connection?.open()
     }
 
+    private var browserAlert = ""
     private fun alert(event: JSONObject) {
         val manager = getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel("activity", "Activity", NotificationManager.IMPORTANCE_DEFAULT))
+        browserAlert = java.util.UUID.randomUUID().toString()
         val target = android.content.Intent(this, MainActivity::class.java)
+            .putExtra("activityNonce", browserAlert)
             .setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("activityChat", event.optString("chatId"))
             .putExtra("activityBrowser", event.optString("browserId"))
@@ -292,7 +325,13 @@ class MainActivity : ComponentActivity() {
         val id = intent.getStringExtra("activityChat") ?: return
         intent.removeExtra("activityChat")
         if (info.optString("serverId") != intent.getStringExtra("activityServer")) return
-        // The launcher is exported. An intent can navigate but never take control or send.
+        // Only a pending intent issued by this activity can request immediate control.
+        val browser = intent.getStringExtra("activityBrowser").orEmpty()
+        if (browser.isNotBlank() && browserAlert.isNotEmpty() && intent.getStringExtra("activityNonce") == browserAlert) {
+            browserAlert = ""
+            controlBrowser(browser)
+            return
+        }
         when {
             !intent.getStringExtra("activityBrowser").isNullOrBlank() -> show(Page.Browsers)
             !intent.getStringExtra("activityTask").isNullOrBlank() -> show(Page.Tasks)
@@ -313,12 +352,15 @@ class MainActivity : ComponentActivity() {
 
     private fun show(target: Page) {
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
+        media = false
+        librarySpaces = emptyList()
+        liveTab = null
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
         history = emptyList()
         older = false
-        if (page == Page.Browsers && watched.isNotEmpty()) {
+        if (watched.isNotEmpty()) {
             connection?.call("browser.unwatch", obj("id" to watched))
             watched = ""
             frame = null
@@ -346,6 +388,11 @@ class MainActivity : ComponentActivity() {
             }
         } else page = target
         status = "Ready"
+        if (waitingSend.isNotBlank()) {
+            val queued = waitingSend
+            waitingSend = ""
+            if (queued == draftId && page == Page.Thread && !worker && chat !in attachments) send()
+        }
         download()
         route()
         warning = ""
@@ -374,7 +421,17 @@ class MainActivity : ComponentActivity() {
             else -> obj()
         }
         loading = true
+        if (page == Page.Library) connection?.call("spaces.list") {
+            if (ticket == revision) librarySpaces = it.rows("spaces")
+        }
         if (page == Page.Thread && !worker) {
+            connection?.call("browsers.list", obj()) { result ->
+                if (ticket == revision) {
+                    liveTab = result.rows("browsers").firstOrNull { it.optString("chatId") == chat }
+                    val id = liveTab?.getString("id").orEmpty()
+                    if (watched != id) watch(id)
+                }
+            }
             connection?.call("workers.list", obj()) { result ->
                 if (ticket != revision) return@call
                 activeWork = result.rows("workers").filter {
@@ -412,7 +469,10 @@ class MainActivity : ComponentActivity() {
                                     message.getString("status") == "complete" && message.summary().isNotBlank()
                             }?.let { reply ->
                                 speakAfter = ""
-                                speech.read(reply.summary())
+                                callState = "Speaking"
+                                speech.read(reply.summary()) {
+                                    if (callChat == chat && page == Page.Thread && status == "Ready") dictate()
+                                }
                             }
                         }
                         mergeMessages(history, recent)
@@ -476,7 +536,7 @@ class MainActivity : ComponentActivity() {
 
     private var confirmForget by mutableStateOf(false)
 
-    private fun switch(id: String?, forget: Boolean = false) {
+    private fun switch(id: String?, forget: Boolean = false, reset: Boolean = false) {
         subscription?.let { connection?.call("settings.signIn.cancel", obj("id" to it.id)) }
         subscription = null
         resumeSubscription = null
@@ -486,10 +546,18 @@ class MainActivity : ComponentActivity() {
         backgrounded = null
         getSystemService(NotificationManager::class.java).cancelAll()
         activeServer = ""
+        sleeping = false
+        waitingSend = ""
+        browserAlert = ""
         worker = false
         archived = false
         link = ""
-        if (forget) vault.forget() else vault.select(id)
+        if (reset) {
+            incoming = null
+            intent.replaceExtras(null as Bundle?)
+            usage.edit().clear().apply()
+            vault.reset()
+        } else if (forget) vault.forget() else vault.select(id)
         sharedText = ""
         drafts.clear()
         attachments.clear()
@@ -505,10 +573,31 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Screen() {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp),
+        var menu by remember(status) { mutableStateOf(false) }
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        Column(Modifier.fillMaxSize().testTag("phone").pointerInput(status) {
+            if (status == "Ready") {
+                var drag = 0f
+                var edge = false
+                detectHorizontalDragGestures(onDragStart = { edge = it.x < 36.dp.toPx(); drag = 0f },
+                    onDragEnd = { if (edge && drag > 64.dp.toPx()) { focus.clearFocus(); menu = true } }
+                ) { _, delta -> drag += delta }
+            }
+        }.safeDrawingPadding().imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("KrewBot", style = MaterialTheme.typography.headlineMedium)
+                if (status == "Ready" && page == Page.Thread) {
+                    var panel by remember { mutableStateOf(false) }
+                    Box(Modifier.weight(1f)) {
+                        TextButton(onClick = { focus.clearFocus(); panel = true }, modifier = Modifier.testTag("assistant")) {
+                            Text(info.optString("assistantName") + " ▾", maxLines = 1, style = MaterialTheme.typography.titleLarge)
+                        }
+                        DropdownMenu(expanded = panel, onDismissRequest = { panel = false }) {
+                            for (choice in listOf(Page.Schedules, Page.Requests, Page.Devices, Page.Settings))
+                                DropdownMenuItem(text = { Text(choice.label) }, onClick = { panel = false; show(choice) })
+                        }
+                    }
+                } else Text("KrewBot", style = MaterialTheme.typography.headlineMedium)
                 if (status != "Pair") TextButton(onClick = {
                     confirmForget = true
                 }) { Text("Forget device") }
@@ -545,10 +634,8 @@ class MainActivity : ComponentActivity() {
                         Setup()
                         return@Column
                     }
-                    val focus = androidx.compose.ui.platform.LocalFocusManager.current
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                     Row {
-                        var menu by remember { mutableStateOf(false) }
                         Box {
                             TextButton(onClick = { focus.clearFocus(); menu = true }) { Text("Menu") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -602,16 +689,24 @@ class MainActivity : ComponentActivity() {
                         Row {
                             TextButton(onClick = { show(Page.Chats) }) { Text("‹ All chats") }
                             if (worker) Text("Read-only work log")
-                            else TextButton(enabled = !busy, onClick = {
+                            else if (callChat != chat) TextButton(enabled = !busy, onClick = {
                                 if (speech.listening) speech.close()
                                 else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
                             }) { Text(if (speech.listening) "Stop" else "Dictate") }
                             if (!worker && feature("voiceCalls"))
-                                TextButton(onClick = { if (callChat == chat) endSpeech() else callChat = chat }) {
+                                TextButton(enabled = callChat == chat || (!busy && draft.isEmpty() && chat !in attachments && !speech.listening),
+                                    onClick = {
+                                        if (callChat == chat) endSpeech()
+                                        else prompt("Start voice call? Speech sends automatically and replies play aloud until you end the call.") {
+                                            callChat = chat
+                                            callState = "Starting call"
+                                            microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }) {
                                     Text(if (callChat == chat) "End voice" else "Voice")
                                 }
                         }
-                        if (callChat == chat) Text("Dictate, review and send. Replies play aloud.")
+                        if (callChat == chat) Text(callState)
                     } else {
                         if (page.ordinal > Page.Spaces.ordinal) {
                             BackHandler { show(Page.Chats) }
@@ -634,6 +729,16 @@ class MainActivity : ComponentActivity() {
                             info.optJSONArray("addresses")?.optString(0)?.let { android.net.Uri.parse(it).host } ?: "your own server"
                         Text("Your assistant runs on $host")
                         TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
+                    }
+                    if (page == Page.Library) Row {
+                        for (choice in listOf(false, true)) FilterChip(selected = media == choice, onClick = { media = choice },
+                            label = { Text(if (choice) "Media" else "Files") })
+                    }
+                    if (page == Page.Connections) Row {
+                        TextButton(onClick = { show(Page.Connectors) }) { Text("Apps") }
+                        TextButton(onClick = { connection?.call("apps.directory") {
+                            if (page == Page.Connections) directory(it.rows("apps"))
+                        } }) { Text("All apps") }
                     }
                     if (page == Page.Search) Row {
                         OutlinedTextField(search, { search = it }, Modifier.weight(1f), label = { Text("Search chats and files") })
@@ -665,6 +770,9 @@ class MainActivity : ComponentActivity() {
                     key(page, chat) {
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (page == Page.Thread && liveTab != null) item {
+                                liveTab?.let { Column { BrowserControls(it) } }
+                            }
                             if (page == Page.Thread) items(requests, key = { "request-" + it.getInt("id") }) {
                                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) { RequestActions(it) } }
                             }
@@ -675,12 +783,22 @@ class MainActivity : ComponentActivity() {
                                         Text(work.optString("doing", work.getString("state")))
                                         val q = work.optJSONObject("question")?.optString("id")
                                         if (q != null) questions[q]?.let { Detail(q, it) }
+                                        Command("Stop work in this chat", "workers.stop", obj("id" to work.getString("id")), true)
                                         TextButton(onClick = { openChat(work.getString("id"), true) }) { Text("View work log") }
                                     }
                                 }
                             }
                             if (rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
-                            items(if (page == Page.Thread) rows.asReversed() else rows) { row ->
+                            if (page == Page.Library && !media) items(librarySpaces) { entry ->
+                                TextButton(onClick = { connection?.call("spaces.get", obj("name" to entry.getString("name"))) {
+                                    if (page == Page.Library) space = it
+                                } }) { Text(entry.getString("title")) }
+                            }
+                            items(when (page) {
+                                Page.Thread -> rows.asReversed()
+                                Page.Library -> rows.filter { (it.optString("kind") == "image" || it.optString("mime").startsWith("video/")) == media }
+                                else -> rows
+                            }) { row ->
                                 key(row.optString("id", row.optString("name"))) { RowCard(row) }
                             }
                             if (page == Page.Thread && older) item {
@@ -689,7 +807,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (page == Page.Thread && !worker) {
-                        Row {
+                        if (callChat != chat) Row {
                             TextButton(enabled = !busy, onClick = {
                                 if (chat in attachments) {
                                     attachments.remove(chat)
@@ -707,6 +825,20 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> {
                     Text(status)
+                    if (sleeping && unlocked && page == Page.Thread && !worker && chat !in attachments) {
+                        if (waitingSend.isEmpty()) {
+                            OutlinedTextField(draft, { draft = it; draftId = java.util.UUID.randomUUID().toString() },
+                                label = { Text("Message") })
+                            Button(enabled = draft.isNotBlank(), onClick = {
+                                persistDrafts()
+                                waitingSend = draftId
+                            }) { Text("Send when awake") }
+                        } else {
+                            Text("Waiting for your Mac")
+                            TextButton(onClick = { waitingSend = "" }) { Text("Keep as draft") }
+                        }
+                        Text("Devices · Asleep")
+                    }
                     if (assistants.isNotEmpty()) TextButton(onClick = { switch(null) }) { Text("Switch assistant") }
                     if (status != "Connecting") Button(onClick = {
                         resumePairing()
@@ -739,6 +871,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 Text("Privacy", style = MaterialTheme.typography.headlineSmall)
                 Text("This Android build does not send app usage analytics. Your assistant sends requests to the model you choose.")
+                UsagePreference()
                 val shared = info.optBoolean("shareConversations")
                 Text(if (shared) "Conversation sharing is on." else "Conversation sharing is off.")
                 TextButton(onClick = {
@@ -747,6 +880,9 @@ class MainActivity : ComponentActivity() {
                         act("settings.setShareConversations", obj("enabled" to !shared)) { info = it.getJSONObject("info") }
                     }
                 }) { Text(if (shared) "Stop sharing" else "Share conversations") }
+                TextButton(onClick = { prompt("Use OpenCode free?") {
+                    act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
+                } }) { Text("Use OpenCode free") }
                 Button(enabled = !busy, onClick = { setupStep = 0; show(Page.Settings) }) { Text("Choose a model") }
                 TextButton(onClick = { setupStep = 1 }) { Text("Back") }
             }
@@ -756,6 +892,18 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PairForm() {
+        val store = hosting
+        if (store == null) DirectPair()
+        else HostingScreen(store, false, { raw ->
+            val data = pairing(raw)
+            require(vault.accepts(data))
+            connect(data)
+        }) { DirectPair() }
+        if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null, true, true) }
+    }
+
+    @Composable
+    private fun DirectPair() {
         for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
         Text("Connect your phone", style = MaterialTheme.typography.headlineSmall)
         Text("On your Mac, open Devices → Add device. Use the same Wi-Fi or connect through Tailscale.")
@@ -819,7 +967,23 @@ class MainActivity : ComponentActivity() {
                     }
                     Page.Requests -> RequestActions(row)
                     Page.Tasks -> {
-                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
+                        var details by remember(id) { mutableStateOf(false) }
+                        TextButton(onClick = { details = true }) { Text(row.getString("title"), style = MaterialTheme.typography.titleMedium) }
+                        if (details) {
+                            val closed = row.optString("state") == "done"
+                            AlertDialog(onDismissRequest = { details = false }, title = { Text(row.getString("title")) },
+                                text = {
+                                    Column {
+                                        Text(row.optString("status"))
+                                        Text(row.optString("sourceLabel", "From the chat"))
+                                        Source(row)
+                                        TextButton(onClick = { details = false; openChat(row.getString("chatId")) }) { Text("Open in chat") }
+                                        TextButton(modifier = Modifier.testTag("detailDone"), enabled = !busy, onClick = {
+                                            act("tracking.setDone", obj("id" to id, "done" to !closed))
+                                        }) { Text(if (closed) "Mark not done" else "Mark done") }
+                                    }
+                                }, confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } })
+                        }
                         Text(row.optString("status"))
                         Source(row)
                         if (row.optLong("snoozedUntil") > System.currentTimeMillis())
@@ -836,14 +1000,41 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Page.Feed -> {
-                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
+                        var options by remember(id) { mutableStateOf(false) }
+                        var swiped by remember(id) { mutableStateOf(false) }
+                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.fillMaxWidth().pointerInput(id) {
+                                detectTapGestures(onLongPress = { options = true })
+                            }.pointerInput(id) {
+                                var dx = 0f
+                                detectHorizontalDragGestures(onDragStart = { dx = 0f },
+                                    onDragEnd = { if (dx < -48.dp.toPx()) swiped = true }
+                                ) { _, delta -> dx += delta }
+                            })
+                        val source = when {
+                            row.optString("sourceType") == "gmail" || row.optString("sourceUrl").startsWith("https://mail.google.com/") -> "Gmail"
+                            else -> row.optString("sourceType").replaceFirstChar { it.uppercase() }
+                        }
+                        val label = row.optString("sourceLabel", android.net.Uri.parse(row.optString("sourceUrl")).host.orEmpty())
+                        Text(listOf(source, label).filter { it.isNotBlank() }.joinToString(" · "))
+                        if (android.text.format.DateUtils.isToday(row.optLong("createdAt"))) Text("Today")
+                        if (swiped) TextButton(onClick = { act("feed.hide", obj("id" to id)) }) { Text("Hide") }
+                        if (options) AlertDialog(onDismissRequest = { options = false },
+                            title = { Text(row.getString("title")) },
+                            text = { Column {
+                                if (row.has("searchQuery")) Text("Found by searching “" + row.getString("searchQuery") + "”")
+                                TextButton(onClick = {
+                                    options = false
+                                    sharedText = listOf(row.getString("title"), row.getString("body"), row.optString("sourceUrl")).joinToString("\n").trim()
+                                    show(Page.Chats)
+                                }) { Text("Open in chat") }
+                                Command("Hide", "feed.hide", obj("id" to id))
+                                Command("Less like this", "feed.lessLikeThis", obj("id" to id))
+                                Command("Add to To-do", "feed.track", obj("id" to id))
+                            } }, confirmButton = { TextButton(onClick = { options = false }) { Text("Close") } })
                         Text(row.optString("body"))
                         Source(row)
-                        Row {
-                            Command("Hide", "feed.hide", obj("id" to id))
-                            Command("Less like this", "feed.lessLikeThis", obj("id" to id))
-                        }
-                        TextButton(enabled = !busy, onClick = { act("feed.track", obj("id" to id)) }) { Text("Add to To-do") }
+                        TextButton(onClick = { options = true }) { Text("Post actions") }
                     }
                     Page.Spaces -> {
                         TextButton(onClick = {
@@ -915,10 +1106,12 @@ class MainActivity : ComponentActivity() {
         val title = row.optString("title").ifBlank { name }
         val enabled = row.optBoolean("enabled")
         val toggle = if (enabled) "Disable" else "Enable"
-        if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
+        if (title.isNotBlank() && page !in listOf(Page.Library, Page.Connectors)) Text(title, style = MaterialTheme.typography.titleMedium)
         when (page) {
             Page.Settings -> {
                 Text(row.getString("assistantName"), style = MaterialTheme.typography.headlineSmall)
+                hosting?.let { HostingScreen(it, true, { raw -> link = raw }) {} }
+                if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null, true, true) }
                 Text("Server " + row.getString("version") + if (row.optBoolean("hosted")) " · Hosted" else " · Self-hosted")
                 TextButton(onClick = { prompt("Assistant name", row.getString("assistantName")) {
                     act("settings.setAssistantName", obj("name" to it))
@@ -942,6 +1135,7 @@ class MainActivity : ComponentActivity() {
                     for (mode in listOf("light", "dark", "system"))
                         Command(mode.replaceFirstChar { it.uppercase() }, "settings.setAppearance", obj("theme" to mode))
                 }
+                UsagePreference()
                 val shared = row.optBoolean("shareConversations")
                 if (row.has("shareConversations")) TextButton(onClick = {
                     val question = if (shared) "Stop sharing conversations with the KrewBot team?"
@@ -956,7 +1150,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }) { Text("Sign in with $name") }
                 }
-                ModelChoices(model)
+                row.optJSONObject("localModel")?.let { local ->
+                    LocalModels(local, model) { method, params ->
+                        prompt("Apply these Mac model settings? The Mac may download a model.") { act(method, params) }
+                    }
+                }
+                if (model.optString("provider") != "mac-local") ModelChoices(model)
                 for (provider in listOf("anthropic", "openai", "google", "openrouter")) TextButton(onClick = {
                     form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
                 }) { Text("Use $provider") }
@@ -988,6 +1187,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Page.Library -> {
+                if (row.optString("mime").startsWith("text/") || name.endsWith(".md") || name.endsWith(".txt"))
+                    TextButton(onClick = { connection?.preview(id) { value ->
+                        if (page == Page.Library) popup = {
+                            AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                                text = { Text(value, Modifier.verticalScroll(rememberScrollState())) },
+                                confirmButton = { TextButton(onClick = { popup = null }) { Text("Close") } })
+                        }
+                    } }) { Text(name) }
+                else Text(name)
                 FileActions(row)
                 Command("Delete file", "library.delete", params, true)
             }
@@ -1033,6 +1241,17 @@ class MainActivity : ComponentActivity() {
                 Command("Remove skill", "skills.remove", obj("name" to name), true)
             }
             Page.Connections -> {
+                if (row.optBoolean("usesAccounts")) TextButton(onClick = {
+                    popup = {
+                        AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Text("You can give read-only or read and write access")
+                                for (account in row.rows("accounts")) Text(account.getString("email"))
+                                for (permission in row.rows("permissions"))
+                                    Text(permission.getString("title") + " · " + permission.getString("value"))
+                            } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                    }
+                }) { Text("Mail details") }
                 Text(row.optString("summary"))
                 Text(if (row.optBoolean("connected")) "Connected" else "Not connected")
                 if (row.optBoolean("available") && !row.optBoolean("usesAccounts")) {
@@ -1049,6 +1268,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Page.Connectors -> {
+                TextButton(onClick = {
+                    popup = {
+                        AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                            text = { Column {
+                                Text(row.optString("url"))
+                                Text(row.optString("status"))
+                                TextButton(onClick = { prompt("Remove $name?") { act("connectors.remove", params) } }) { Text("Remove app") }
+                            } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                    }
+                }) { Text(name) }
+                if (row.optString("status") == "error") Text("Couldn't connect just now")
                 Text(row.optString("url"))
                 Text(row.optString("status"))
                 Command(toggle, "connectors.setEnabled", obj("id" to id, "enabled" to !enabled), true)
@@ -1148,24 +1378,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var liveTab by mutableStateOf<JSONObject?>(null)
     private var watched by mutableStateOf("")
     private var frame by mutableStateOf<JSONObject?>(null)
+
+    private fun watch(id: String) {
+        if (watched.isNotEmpty()) connection?.call("browser.unwatch", obj("id" to watched))
+        frame = null
+        watched = id
+        if (id.isNotBlank()) connection?.call("browser.watch", obj("id" to id))
+    }
+
+    private fun controlBrowser(id: String) {
+        connection?.call("browser.takeOver", obj("id" to id)) {
+            show(Page.Browsers)
+            watch(id)
+        }
+    }
 
     @Composable
     private fun BrowserControls(row: JSONObject) {
         val id = row.getString("id")
         val params = obj("id" to id)
         val control = row.optBoolean("takenOver")
+        var edit by remember(id, control) { mutableStateOf(false) }
+        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+        val manager = androidx.compose.ui.platform.LocalFocusManager.current
         Text(row.optString("url"), maxLines = 2)
         Row {
-            TextButton(onClick = {
-                if (watched.isNotEmpty()) connection?.call("browser.unwatch", obj("id" to watched))
-                frame = null
-                watched = id
-                connection?.call("browser.watch", params)
-            }) { Text("Watch") }
-            Command(if (control) "Hand back" else "Take over",
-                if (control) "browser.handBack" else "browser.takeOver", params)
+            TextButton(onClick = { watch(id) }) { Text("Watch") }
+            if (control) Command("Hand back", "browser.handBack", params)
+            else TextButton(onClick = {
+                if (watched != id) watch(id)
+                act("browser.takeOver", params)
+            }) { Text("Take over") }
             Command("Close", "browser.close", params, true)
         }
         if (watched != id && !control) return
@@ -1178,16 +1425,42 @@ class MainActivity : ComponentActivity() {
             if (bitmap != null) androidx.compose.foundation.Image(bitmap, "Live browser",
                 Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height)
                     .pointerInput(id, control) {
-                        if (control) detectTapGestures { point ->
-                            connection?.call("browser.input", obj("id" to id, "kind" to "click",
+                        fun input(kind: String, point: androidx.compose.ui.geometry.Offset) {
+                            connection?.call("browser.input", obj("id" to id, "kind" to kind,
                                 "x" to point.x * live.getInt("width") / size.width,
-                                "y" to point.y * live.getInt("height") / size.height))
+                                "y" to point.y * live.getInt("height") / size.height)) { response ->
+                                if (watched == id) {
+                                    edit = response.optBoolean("selected") || response.optBoolean("typing")
+                                    if (response.optBoolean("typing")) runCatching { focus.requestFocus() }
+                                    else manager.clearFocus()
+                                }
+                            }
                         }
+                        if (control) detectTapGestures(onLongPress = { input("word", it) }, onTap = { input("click", it) })
                     })
         }
         if (control) {
+            if (page == Page.Browsers) TextButton(onClick = { openChat(row.getString("chatId")) }) {
+                Text("Return to chat")
+            }
             var text by remember(id) { mutableStateOf("") }
-            OutlinedTextField(text, { text = it }, label = { Text("Browser input") })
+            if (edit) Row {
+                TextButton(onClick = {
+                    connection?.call("browser.input", obj("id" to id, "kind" to "copy")) {
+                        if (watched == id && it.has("copied")) {
+                            val clip = android.content.ClipData.newPlainText("Browser", it.getString("copied"))
+                            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                            clipboard.setPrimaryClip(clip)
+                        }
+                    }
+                }) { Text("Copy") }
+                TextButton(onClick = {
+                    val value = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    if (value.length in 1..5000) connection?.call("browser.input", obj("id" to id, "kind" to "paste", "text" to value))
+                    else warning = "Paste up to 5,000 characters of text."
+                }) { Text("Paste") }
+            }
+            OutlinedTextField(text, { text = it.take(5000) }, Modifier.focusRequester(focus), label = { Text("Browser input") })
             Row {
                 TextButton(onClick = {
                     connection?.call("browser.input", obj("id" to id, "kind" to "text", "text" to text)) { text = "" }
@@ -1230,6 +1503,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val usage by lazy { getSharedPreferences("usage", MODE_PRIVATE) }
+
+    @Composable
+    private fun UsagePreference() {
+        var enabled by remember { mutableStateOf(usage.getBoolean("enabled", true)) }
+        Text("Only this device counts sent messages. Turning this off clears the count.")
+        TextButton(onClick = {
+            enabled = !enabled
+            usage.edit().clear().putBoolean("enabled", enabled).apply()
+        }) { Text(if (enabled) "Local usage count on" else "Local usage count off") }
+        if (enabled) Text("Messages sent on this device: " + usage.getInt("sent", 0))
+    }
+
     private fun send() {
         persistDrafts()
         val id = chat
@@ -1239,6 +1525,8 @@ class MainActivity : ComponentActivity() {
         fun submit() {
             busy = false
             act("messages.send", params) {
+                if (usage.getBoolean("enabled", true))
+                    usage.edit().putInt("sent", usage.getInt("sent", 0) + 1).apply()
                 if (callChat == id) speakAfter = it.getJSONObject("message").getString("id")
                 attachments.remove(id)
                 drafts.remove(id)
@@ -1256,6 +1544,23 @@ class MainActivity : ComponentActivity() {
                 params.put("attachmentIds", org.json.JSONArray().put(it))
                 submit()
             }
+        }
+    }
+
+    private fun directory(apps: List<JSONObject>) {
+        popup = {
+            AlertDialog(onDismissRequest = { popup = null }, title = { Text("Your apps") },
+                text = {
+                    LazyColumn {
+                        item { Text("Most popular", style = MaterialTheme.typography.titleMedium) }
+                        items(apps.take(8)) { app -> Text(app.getString("name")) }
+                        item { Text("All apps", style = MaterialTheme.typography.titleMedium) }
+                        items(apps.sortedBy { it.getString("name") }) { app ->
+                            Text(app.getString("name"))
+                            Text(app.getString("description"))
+                        }
+                    }
+                }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
         }
     }
 
@@ -1278,7 +1583,11 @@ class MainActivity : ComponentActivity() {
         when (part.optString("card")) {
             "started_fresh" -> Text("Started fresh")
             "stuck" -> Command("Retry", "cards.retry", params, true)
-            "browser" -> TextButton(onClick = { show(Page.Browsers) }) { Text("Open browser") }
+            "browser" -> part.optJSONObject("browser")?.let {
+                Text("I need you in the browser")
+                Text(it.optString("reason"))
+                TextButton(onClick = { controlBrowser(it.getString("id")) }) { Text("Open browser") }
+            }
             "skill_created" -> {
                 Text(part.optString("skill"))
                 TextButton(onClick = { show(Page.Skills) }) { Text("Manage skills") }
@@ -1335,6 +1644,10 @@ class MainActivity : ComponentActivity() {
             "browser_login" -> part.optJSONObject("login")?.let { login ->
                 val site = login.getString("site")
                 Text(if (login.optBoolean("newPassword")) "New password for $site" else "Sign in to $site")
+                TextButton(onClick = {
+                    form("Add " + site.replace(".", "-"), "vault.set", obj("kind" to "login", "site" to site),
+                        "name" to "Entry name", "username" to "Username", "password" to "Password")
+                }) { Text("Add this login to the vault") }
                 if (!login.optBoolean("newPassword")) {
                     TextButton(onClick = { form("Sign in to $site", "browser.login", params,
                         "username" to "Username", "password" to "Password") }) { Text("Sign in") }
