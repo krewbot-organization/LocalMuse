@@ -16,9 +16,9 @@ and test registration. Review the assertions separately.
 | `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | alertsAndFeed | Alert waits behind lock, open sheets and handed-over requests need testing |
 | `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Gap | none | Settings via menu only |
 | `PhoneAsDeviceUITests.testAnUnreachableAssistantCanAlwaysBeForgotten` | Covered | offlineForget | Forget a stored assistant while unreachable |
-| `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Partial | pairedJourney | Device list and switch tested, host location incomplete |
-| `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Gap | none | Text selection only |
-| `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Partial | none | Start fresh exists, destructive path untested |
+| `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Covered | navigationAndQuotes | Shows assistant host and local forget confirmation |
+| `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Covered | navigationAndQuotes | Verify only quoted lines reach clipboard and Copied appears |
+| `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Partial | navigationAndQuotes | Confirm and verify divider, model forgetting untested |
 | `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Gap | none | Reconnection exists, sleep-specific status and continuation untested |
 | `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Gap | none | No hardware filter |
 | `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Gap | none | No advanced runtime controls |
@@ -43,10 +43,10 @@ and test registration. Review the assertions separately.
 | `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Select catalog model and restore default on scripted subscription |
 | `PhoneUITests.testConnectionsListAndDetail` | Partial | settingsAndSharing | Connections list, permission details untested |
 | `PhoneUITests.testSignInWithAppleCard` | Gap | none | No Apple sign-in card |
-| `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Partial | none | Fallback directions untested |
-| `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Partial | pairedJourney | Switch between side chats |
-| `PhoneUITests.testSettingsOpensAgainAfterDone` | Partial | settingsAndSharing | Settings changes tested, repeat navigation untested |
-| `PhoneUITests.testTheMenuPutsTheKeyboardAway` | Partial | none | Opening menu clears focus, keyboard untested |
+| `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Covered | navigationAndQuotes | Messages and cookie import guidance, Mac reminder button |
+| `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen side chat and check its pending request |
+| `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close settings twice |
+| `PhoneUITests.testTheMenuPutsTheKeyboardAway` | Partial | navigationAndQuotes | Focus dismissed, keyboard visibility unasserted |
 | `PhoneUITests.testASwipeFromTheLeftEdgeOpensTheDrawer` | Gap | none | Android uses a menu button |
 | `PhoneUITests.testPasswordCards` | Partial | passwordCard | Rejection, current password, mismatch and cancel. Real site submission untested |
 | `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Partial | pairedJourney | Stand-in browser listing and takeover |

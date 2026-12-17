@@ -582,7 +582,10 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = { archived = !archived; refresh() }) { Text(if (archived) "Hide archived" else "Show archived") }
                     }
                     if (page == Page.Devices) {
-                        Text(info.optString("assistantName") + if (info.optBoolean("hosted")) " · Hosted" else " · Self-hosted")
+                        Text(info.optString("assistantName") + " · Connected")
+                        val host = if (info.optBoolean("hosted")) "KrewBot Cloud" else
+                            info.optJSONArray("addresses")?.optString(0)?.let { android.net.Uri.parse(it).host } ?: "your own server"
+                        Text("Your assistant runs on $host")
                         TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
                     }
                     if (page == Page.Search) Row {
@@ -693,7 +696,7 @@ class MainActivity : ComponentActivity() {
                 val id = row.optString("id")
                 when (page) {
                     Page.Chats -> {
-                        TextButton(enabled = !busy, onClick = { openChat(id) }) { Text(row.optString("title").ifBlank { "Main chat" }) }
+                        TextButton(enabled = !busy, onClick = { openChat(id) }) { Text(if (row.optString("kind") == "main") "Main chat" else row.optString("title").ifBlank { "Untitled chat" }) }
                         if (row.has("preview")) Text(row.getString("preview"), maxLines = 2)
                         if (row.optInt("unreadCount") > 0) Text(row.getInt("unreadCount").toString() + " unread")
                         if (row.optBoolean("busy")) Command("Stop reply", "turn.cancel", obj("chatId" to id))
@@ -710,6 +713,19 @@ class MainActivity : ComponentActivity() {
                     Page.Thread -> {
                         Text(row.getString("author"), color = MaterialTheme.colorScheme.primary)
                         if (row.summary().isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(row.summary()) }
+                        if (row.optString("author") == "agent" && row.optString("status") == "complete") {
+                            for (quote in remember(row) { quotedDrafts(row.summary()) }) {
+                                var copied by remember(id, quote) { mutableStateOf(false) }
+                                TextButton(onClick = {
+                                    val clip = android.content.ClipData.newPlainText("Quote", quote)
+                                    clip.description.extras = android.os.PersistableBundle().apply {
+                                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                    }
+                                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                                    copied = true
+                                }) { Text(if (copied) "Copied" else "Copy quote") }
+                            }
+                        }
                         for (part in row.rows("parts")) if (!worker && part.optString("type") == "card") Detail(id, part)
                         if (row.has("error")) Text(row.getString("error"), color = MaterialTheme.colorScheme.error)
                         for (part in row.rows("parts")) if (part.optString("type") == "attachment") {
@@ -1189,8 +1205,13 @@ class MainActivity : ComponentActivity() {
                 Text(schedule.getString("timeZone"))
                 Command("Delete schedule", "schedules.delete", obj("id" to schedule.getString("id")), true)
             }
+            "cookie_import" -> {
+                Text("Import browser cookies on your Mac in KrewBot.")
+                part.optJSONObject("cookies")?.let { Text(it.optString("reason")) }
+            }
             "mac_access" -> part.optJSONObject("access")?.let { access ->
-                Text("Permission needed on Mac · " + access.getString("kind"))
+                Text("Turn on " + access.getString("kind").replaceFirstChar { it.uppercase() } + "?")
+                Text("Only KrewBot on your Mac can turn on this permission.")
                 Text(access.getString("reason"))
                 Command("Remind me on my Mac", "mac.access", obj("messageId" to messageId, "action" to "remind"))
                 Command("Check again", "mac.access", obj("messageId" to messageId, "action" to "check"))

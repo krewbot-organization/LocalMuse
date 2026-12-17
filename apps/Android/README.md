@@ -9,33 +9,57 @@ Scan the QR or paste its direct pairing link, check the address and choose Pair.
 network or a reachable Tailscale address. Enter the assistant passcode if prompted. Forget device
 clears local credentials. Remove the phone in Devices on the Mac to revoke its token.
 
+Use Menu → Devices to switch assistants. Credentials and text drafts are encrypted locally.
+An app restart, assistant change or expired background timeout requires unlocking again
+when the assistant has a passcode. Check chat history before retrying an interrupted send.
+Alerts require an active connection and notification permission.
+
 ## Reproduce the checks
 
 Install the server dependencies with `(cd ../../server && bun install --frozen-lockfile)`.
-Use a fresh dedicated emulator with no existing pairing. Set ANDROID_SERIAL to its adb identifier.
-The smoke script uses an isolated server, synthetic messages and adb reverse for the TLS connection.
-It expects both APKs installed on the same emulator. The connected Gradle test alone skips the
-paired journey because it has no test server.
+Use a fresh dedicated API 35 Google APIs emulator with WebView. Set ANDROID_SERIAL to its
+adb identifier. The tests add sample files, pair test assistants, change notification
+permission and forget their own pairings. Never run these on a personal device.
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
+python3 check_parity.py
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 adb install -r build/outputs/apk/debug/KrewBot-debug.apk
 adb install -r build/outputs/apk/androidTest/debug/KrewBot-debug-androidTest.apk
 bun smoke.ts
-(cd ../../server && bun test test/e2e/android.test.ts)
+ANDROID_ENGINE=opencode bun smoke.ts
+(cd ../../server && bun test --timeout 30000 test/e2e/android.test.ts test/e2e/device-cap.test.ts)
 ```
+
+The smoke harness starts a temporary server, uses adb reverse for pinned TLS, runs each
+instrumentation journey separately, then checks the server's state. Gradle connected tests
+alone skip flows requiring pairing arguments. The real engines use scripted model responses.
+Browser input goes to a stand-in. The file test supplies real MediaStore documents in place
+of user interaction with the system picker. The alert test invokes the system PendingIntent
+and checks for generic content. It does not exercise a push provider.
+
+On a Mac runner where nested sandbox-exec fails with sandbox_apply, set
+`KREWBOT_SCRIPTED_TEST=1` for these smoke commands only, inside an already isolated runner.
+This omits the test server's extra engine sandbox. Never use live credentials or real data.
+Production server settings are unchanged.
 
 ## Phone parity status
 
-| Journey | Preview | Remaining work |
-| --- | --- | --- |
-| Connect | Direct QR/link, encrypted token, server passcode on every resume | Relay, hosted sign-in, physical camera and tailnet QA, timed lock, automatic reconnection |
-| Chat | Existing chats, recent history and text sends | Older pages, streaming deltas, attachments, rich cards, creation and management, offline outbox |
-| Requests | Review, approve once, decline | Draft edits, withdrawal, retry and permission management |
-| Feed and To-do | Read posts, track a post, complete and reopen tasks | Source actions, snooze, dismiss, hide and feedback |
-| Spaces | List, pin, unpin and static preview | Interactive scripts and state bridge with network isolation |
-| Alerts | Generic local notification for connected alert events | Encrypted background FCM, relay integration and notification routing |
-| Other iPhone features | Pending | Settings, browser takeover, voice, search, sharing, library, schedules, Ideas and account flows |
+Review [all iPhone UI scenarios](PARITY.md) when either client changes. Link the Android
+test to the visible outcome and check durable effects on the server. The inventory check
+catches missing rows and unscheduled Android journeys. It cannot prove equivalent behavior.
 
-Before distribution, verify accessibility, rotation, offline recovery, physical devices, release signing
-and published-build compatibility. Keep this table current when changing either phone client.
+| Area | Available in this build | Outstanding |
+| --- | --- | --- |
+| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector | Hosted accounts, first-run wizard, relay, device attestation, physical QR and tailnet tests |
+| Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs and in-chat questions | Offline sending and recovery, rich media, all card types, full worker and sleep recovery |
+| Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
+| Feed and To-do | Read, hide, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
+| Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
+| Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact browser, task and friend targets |
+| Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Live browser QA, media previews, full account sign-in, friends and connectors |
+| Settings | Assistant name, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Full provider onboarding, local runtimes, client usage controls and purchasing |
+| Voice | Android dictation and optional speech playback | Full voice calls and audio testing |
+
+Before distribution, verify accessibility, rotation, offline recovery, physical devices,
+production relay and push, release signing and compatibility with published builds.

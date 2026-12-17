@@ -9,6 +9,10 @@ class ProtocolTest {
         checkNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() }
     )
 
+    @Test fun copyOnlyTheQuotedDraft() {
+        assertEquals(listOf("one\n\ntwo", "three"), quotedDrafts("Intro\n> one\n>\n> two\nEnd\n> three\n~~~\n> ignored\n~~~"))
+    }
+
     @Test fun defaultsRequireProviderSupport() {
         for (provider in listOf("openai", "openrouter", "google", "chatgpt-subscription", "model-server"))
             assertFalse(hasModelDefault(provider))

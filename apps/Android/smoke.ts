@@ -102,7 +102,37 @@ try {
     "workerApproval",
     "taskConsent",
     "passwordCard",
+    "navigationAndQuotes",
   ]) {
+    if (method === "navigationAndQuotes") {
+      const room = (
+        await t.host.call("chats.create", { title: "Mac requests" })
+      ).chat;
+      chats.addMessage(room.id, "system", [
+        {
+          type: "card",
+          card: "mac_access",
+          access: { kind: "messages", reason: "To find an address" },
+        },
+      ]);
+      chats.addMessage(room.id, "system", [
+        {
+          type: "card",
+          card: "cookie_import",
+          cookies: {
+            browser: "chrome",
+            site: "example.com",
+            reason: "To read your inbox",
+          },
+        },
+      ]);
+      chats.addMessage(room.id, "agent", [
+        {
+          type: "text",
+          text: "Draft follows.\n> Hello there.\n> Thanks.\nNothing sent.",
+        },
+      ]);
+    }
     if (method === "passwordCard") {
       const room = (
         await t.host.call("chats.create", { title: "Password cards" })

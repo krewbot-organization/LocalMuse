@@ -90,3 +90,24 @@ fun formParams(base: JSONObject, input: JSONObject): JSONObject = JSONObject(bas
 
 // Mirrors the keyless defaults and Claude engine branch in server/src/runtime/providers.ts.
 fun hasModelDefault(provider: String) = provider in setOf("claude-subscription", "anthropic", "opencode-free", "mac-local")
+
+// Preserve blank lines inside Markdown blockquotes and never copy the surrounding reply.
+fun quotedDrafts(text: String): List<String> = buildList {
+    val lines = mutableListOf<String>()
+    fun finish() {
+        val quote = lines.joinToString("\n").trim()
+        if (quote.isNotEmpty()) add(quote)
+        lines.clear()
+    }
+    var fence: String? = null
+    for (line in text.lineSequence()) {
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+            val marker = trimmed.take(3)
+            if (fence == null) fence = marker else if (fence == marker) fence = null
+        }
+        if (fence == null && trimmed.startsWith(">")) lines.add(trimmed.drop(1).removePrefix(" "))
+        else finish()
+    }
+    finish()
+}

@@ -284,6 +284,49 @@ class PhoneTest {
         find("Pairing link")
     }
 
+    @Test fun navigationAndQuotes() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Mac requests").performClick()
+        find("Copy quote").performClick()
+        find("Copied")
+        ui.runOnUiThread {
+            val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+            check(clipboard.primaryClip?.getItemAt(0)?.text.toString() == "Hello there.\nThanks.")
+            clipboard.clearPrimaryClip()
+        }
+        find("Import browser cookies on your Mac in KrewBot.")
+        find("Remind me on my Mac").performScrollTo()
+        find("Turn on Messages?")
+        find("‹ All chats").performClick()
+        find("Start fresh").performClick()
+        find("Confirm").performClick()
+        find("Main chat").performClick()
+        find("Started fresh")
+        find("‹ All chats").performClick()
+        find("Mac requests").performClick()
+        find("Remind me on my Mac")
+        find("Message").performClick()
+        find("Menu").performClick()
+        find("Message").assertIsNotFocused()
+        ui.onAllNodesWithText("Settings").onLast().performScrollTo().performClick()
+        repeat(2) { round ->
+            find("Rename assistant")
+            find("‹ Chats  /  Settings").performClick()
+            find("Main chat")
+            if (round == 0) menu("Settings")
+        }
+        menu("Devices")
+        ui.onNodeWithText("Your assistant runs on", substring = true).assertExists()
+        find("Forget device").performClick()
+        find("Forget").performClick()
+        find("Pairing link")
+    }
+
     @Test fun manageChat() {
         val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
         assumeNotNull(link)
