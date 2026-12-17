@@ -20,7 +20,7 @@ class ProtocolTest {
         val card = obj("messageId" to "m1")
         val submit = formParams(card, obj("password" to "synthetic", "newPassword" to "example"))
         assertEquals("synthetic", submit.getString("password"))
-        assertEquals(setOf("messageId"), card.keySet())
+        assertEquals(setOf("messageId"), card.keys().asSequence().toSet())
         assertFalse(formParams(card, obj()).has("newPassword"))
     }
 
