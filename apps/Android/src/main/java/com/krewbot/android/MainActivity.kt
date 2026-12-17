@@ -96,8 +96,24 @@ class MainActivity : ComponentActivity() {
     private var popup by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var loading by mutableStateOf(false)
 
+    // Only opaque identifiers cross recreation. Fetch the state after server verification and unlock.
+    private var resumeSubscription: Bundle? = null
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val pending = subscription?.let {
+            Bundle().apply {
+                putString("server", activeServer)
+                putString("provider", it.provider)
+                putString("id", it.id)
+            }
+        } ?: resumeSubscription
+        if (pending != null) outState.putBundle("subscription", pending)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        resumeSubscription = savedInstanceState?.getBundle("subscription")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val dark = when (info.optJSONObject("appearance")?.optString("theme")) {
@@ -174,6 +190,7 @@ class MainActivity : ComponentActivity() {
             info = it
             if (activeServer.isBlank()) {
                 activeServer = it.getString("serverId")
+                if (resumeSubscription?.getString("server") != activeServer) resumeSubscription = null
                 setupStep = if (!it.optBoolean("setupDone") && !it.optBoolean("hosted") &&
                     it.getJSONObject("model").optString("status") == "not_configured") 1 else 0
                 data.optJSONObject("drafts")?.let { saved ->
@@ -311,7 +328,23 @@ class MainActivity : ComponentActivity() {
             connection?.call("workers.watch", obj())
         }
         if (target == Page.Thread && worker) connection?.call("workers.watch", obj("id" to chat))
-        page = target
+        val pending = resumeSubscription
+        if (pending != null && pending.getString("server") == activeServer) {
+            setupStep = 0
+            page = Page.Settings
+            val id = pending.getString("id").orEmpty()
+            val provider = pending.getString("provider").orEmpty()
+            busy = true
+            connection?.call("settings.signIn.status", obj("id" to id), failure = {
+                busy = false
+                resumeSubscription = null
+                warning = "Sign-in expired. Start again in Settings."
+            }) { response ->
+                busy = false
+                resumeSubscription = null
+                subscription = Subscription(id, provider, response.getJSONObject("state"))
+            }
+        } else page = target
         status = "Ready"
         download()
         route()
@@ -446,6 +479,7 @@ class MainActivity : ComponentActivity() {
     private fun switch(id: String?, forget: Boolean = false) {
         subscription?.let { connection?.call("settings.signIn.cancel", obj("id" to it.id)) }
         subscription = null
+        resumeSubscription = null
         if (!forget) persistDrafts()
         disconnect()
         unlocked = false
@@ -916,7 +950,7 @@ class MainActivity : ComponentActivity() {
                 }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
                 val model = row.getJSONObject("model")
                 for ((id, name) in listOf("claude-subscription" to "Claude", "chatgpt-subscription" to "ChatGPT")) {
-                    if (model.optString("provider") != id) TextButton(enabled = !busy, onClick = {
+                    if (model.optString("provider") != id || model.optString("status") == "needs_replacing") TextButton(enabled = !busy, onClick = {
                         act("settings.signIn.start", obj("provider" to id, "here" to false)) { result ->
                             subscription = Subscription(result.getString("id"), id, result.getJSONObject("state"))
                         }
