@@ -5,11 +5,10 @@
   times when no passcode is set, otherwise with "Show a new code"), and "✓ {device} paired" once it pairs.
   While pairing, the phone shows its steps (reaching the assistant, checking it's the right one, pairing)
   with a Cancel button. A spent or expired code says so and what to do: show a new code (Devices → Add
-  device on another of your devices, or `krewbot pair`) and scan again. Pairing is
-  one tap on a Mac (it doesn't ask for the passcode). On an assistant running on the user's own Mac or server,
-  every paired device is equal: any of them (a Mac or an iPhone) shows Add device and removes devices, and
-  `krewbot pair` / `krewbot` on the server always can. On a hosted assistant only its owner's devices make codes
-  (invites); a guest's can't. The QR
+  device on a paired Mac, or `krewbot pair` on a self-hosted server) and scan again.
+  On an already paired iPhone, use Devices → Scan QR code to join another assistant. If the camera is
+  unavailable, paste the pairing link. Cancel keeps the current pairing. The iPhone never displays an
+  invitation code. On a self-hosted assistant both Mac and iPhone can remove devices. The QR
   carries the relay route when this assistant is on the relay: a device at home pairs directly and can then reach
   it from anywhere through the relay too; a device that can't reach it directly pairs through the relay instead.
   A code is only made once there's a way to reach the assistant away from home: the relay, or a
@@ -29,7 +28,7 @@
   account is removed. `krewbot account status` shows the owner's account and which devices came through it. Before
   a device joins, the assistant reads the account's log (removals, automatic join) from the KrewBot accounts
   service; if that can't be read, the join waits ("Try again in a moment") rather than going ahead unchecked.
-- **Owners and guests (hosted).** Each device of a hosted assistant is the owner's or a guest's. Owner devices make
+- **Owners and guests (hosted).** Each device of a hosted assistant is the owner's or a guest's. The owner's paired Mac makes
   invite codes (Devices → Add device). Redeeming one needs Sign in with Apple on the new device: the owner's Apple ID
   makes another owner device, anyone else's a guest device (one invite per device). A guest uses everything (chats,
   memory, connected apps) but can't add or remove devices, rename the assistant or erase it; it can leave

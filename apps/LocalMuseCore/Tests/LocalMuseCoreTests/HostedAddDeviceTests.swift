@@ -1,12 +1,11 @@
-// A hosted assistant's devices are added by signing in with Apple, or with Add device on another of the
-// owner's devices (Mac or iPhone). Self-hosted wording stays as it was.
+// A hosted assistant's devices are added by signing in with Apple, or with Add device on a paired Mac. Self-hosted wording stays as it was.
 import XCTest
 @testable import LocalMuseCore
 @testable import LocalMuseUI
 
 @MainActor
 final class HostedAddDeviceTests: XCTestCase {
-    private let hostedText = "To add a device, open KrewBot on it and sign in with Apple, or use Devices → Add device on another of your devices."
+    private let hostedText = "To add a device, open KrewBot on it and sign in with Apple, or use Devices → Add device on a paired Mac."
 
     private var creds: ServerCredentials {
         ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: ["wss://192.0.2.1:47111"], fingerprint: "f", deviceId: "d1")

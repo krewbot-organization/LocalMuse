@@ -36,6 +36,31 @@ final class PhoneAsDeviceUITests: XCTestCase {
         add(a)
     }
 
+    func testDevicesScansInsteadOfInviting() {
+        openDevices()
+        let scan = app.buttons["Scan QR code"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Add device"].exists)
+        attachSettled(app, "Devices on iPhone")
+        scan.tap()
+        XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
+        attachSettled(app, "Pairing without a camera")
+        let field = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "placeholderValue BEGINSWITH 'krewbot'")).firstMatch
+        field.tap()
+        field.typeText("broken")
+        let connect = app.buttons["Connect"]
+        if !connect.isHittable { app.swipeUp() }
+        connect.tap()
+        let error = app.staticTexts["That isn't a KrewBot code."]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(error.isHittable)
+        shot("Invalid pairing link")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(scan.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Forget and pair again"].exists)
+    }
+
     private func openDevices() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         // Settings → Devices (owner, 2026-12-02).

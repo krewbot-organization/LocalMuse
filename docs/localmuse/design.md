@@ -89,6 +89,12 @@ for ownership and consent terms. For changes, follow the [verification process](
 
 ## 4. Connectivity and pairing
 
+On iPhone, Devices → Scan QR code opens the camera to join an assistant. The Mac or server supplies the code.
+If scanning is unavailable, paste the pairing link. Cancel keeps the current assistant paired, including
+when a permission request finishes late (see `verification/models/phone_pairing.py`). Present
+`PairingView` from `DevicesView` because Settings already occupies a sheet. The regression test is
+`PhoneAsDeviceUITests.testDevicesScansInsteadOfInviting`.
+
 **Connections:**
 
 - **Same Wi-Fi:** a direct connection using a pinned self-signed certificate (its fingerprint is in the QR)
@@ -726,8 +732,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
 - **Sign in with Apple (built 2026-11-28; account redesign 2026-12-01).** KrewBot accounts are Sign in with Apple accounts: no email registration, mailed codes or
   invitations. The cloud keeps the design record and the wire spec (later decisions win). Only a **hosted**
   assistant is on an account: a self-hosted one (the Mac server, a container, the CLI) has no owner Apple ID
-  and takes no account joins; its devices pair by code or link, every one is equal (any paired device makes codes
-  and removes devices; the host always can), and Apple sign-in or sign-out never touches them. Account state such a
+  and takes no account joins; its devices pair by code or link, every one is equal (the server allows paired devices to request codes
+  and remove devices; the host always can), and Apple sign-in or sign-out never touches them. Account state such a
   server kept from before is never read. `server/src/account/` holds the account at a hosted assistant. Apple's
   identity tokens (RS256) are checked with Apple's keys, which the server fetches itself (`account.appleKeysUrl`). A
   token must be for the native apps' bundle IDs (`account.audiences`), fresh (`exp` + 60 s, `iat` within

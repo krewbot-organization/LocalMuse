@@ -299,6 +299,12 @@ struct LocalMuseIOSApp: App {
             .id(model.session?.credentials.serverId)
             .clientUsage(model.session)
             .environment(\.museAssistants, model.assistants)
+            .environment(\.phonePairing, { close in
+                AnyView(PairingView(startWith: nil, scanImmediately: true, onCancel: close) { creds in
+                    close()
+                    model.paired(creds)
+                })
+            })
             .environment(\.museResetThisDevice, model.testFlight ? { await model.resetThisDevice() } : nil)
             // Adding another assistant: the pairing screen over the one in front, which stays paired.
             .sheet(isPresented: $model.adding, onDismiss: { model.linkToPair = nil }) {

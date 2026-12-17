@@ -46,8 +46,7 @@ export const ORGANIZATION_SIGN_IN = "Devices sign in through your organization h
  * `krewbot pair` on a hosted assistant's machine (nobody is at its terminal): its devices sign in with Apple, or a
  * paired Mac adds one with a code.
  */
-export const HOSTED_PAIR_HERE =
-  "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on your iPhone or Mac.";
+export const HOSTED_PAIR_HERE = "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.";
 /** A guest's device asking for an invite: only the owner's devices add devices. */
 export const SHARED_ADD_DEVICE = "This assistant is shared with you, so only its owner can add devices. Ask them for a code.";
 /** A guest's device removing another device: it can only leave. */
@@ -70,7 +69,7 @@ export function tooManyDevices(cap: MaxDevices): string {
 
 /** A spent or expired code, said with what to do next; the apps word it for where they pair from. */
 export const PAIRING_CODE_SPENT =
-  "This pairing code expired or was already used. Make a new one (Devices → Add device on another of your devices, or krewbot pair on the server) and try again.";
+  "This pairing code expired or was already used. Make a new one (Devices → Add device on a paired Mac, or krewbot pair on the server) and try again.";
 
 /**
  * An APNs address: the device token, the APNs environment it belongs to and the app's bundle ID; and, when the
