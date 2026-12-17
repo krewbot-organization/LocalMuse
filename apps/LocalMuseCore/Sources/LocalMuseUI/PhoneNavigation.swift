@@ -1,7 +1,7 @@
 // The iPhone's navigation, as Muse's (owner, 2026-12-02; design §16): a floating bar of icons at the bottom (Chat,
 // Feed, To-do, Library); at the top of every tab ≡ (the drawer), the assistant's face and name (its panel, a
 // full-screen sheet: AssistantPanelViews.swift) and the page's own button; the drawer has the tabs, the Spaces, the
-// side chats, the other assistants and Add an assistant (Ideas among them while that alpha is on), with Settings, Search and New chat at its foot.
+// side chats, the other assistants and Add an assistant, with Settings, Search and New chat at its foot.
 #if os(iOS)
 import LocalMuseCore
 import SwiftUI
@@ -28,19 +28,16 @@ enum PhoneTab: Hashable, CaseIterable {
         }
     }
 
-    /// The tabs shown: Ideas only while its alpha is on (ideas.md; a tab like Muse's since 2026-12-08).
-    static func shown(ideas: Bool) -> [PhoneTab] { allCases.filter { $0 != .ideas || ideas } }
 }
 
 /// The floating bar of icons at the bottom: the open tab in a soft pill, a count where there's something new.
 struct PhoneTabBar: View {
     @Binding var tab: PhoneTab
-    var tabs: [PhoneTab] = PhoneTab.shown(ideas: false)
     var badges: [PhoneTab: Int] = [:]
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(tabs, id: \.self) { t in
+            ForEach(PhoneTab.allCases, id: \.self) { t in
                 let on = tab == t
                 Button { tab = t } label: {
                     Image(systemName: t.symbol)
@@ -142,7 +139,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
                     if query.isEmpty {
                         header("Tabs")
-                        ForEach(PhoneTab.shown(ideas: session.ideasGate.showsIdeasRow), id: \.self) { t in
+                        ForEach(PhoneTab.allCases, id: \.self) { t in
                             let tabRow = row(t == .chat ? "Main chat" : t.title, symbol: t.symbol, on: t == tab && (t != .chat || selectedChat == session.mainChat?.id)) {
                                 openTab(t)
                             }

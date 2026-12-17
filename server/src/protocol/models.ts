@@ -1024,7 +1024,7 @@ export const IdeaFeedback = Type.Union([
 export type IdeaFeedback = Static<typeof IdeaFeedback>;
 
 /**
- * Something the assistant offers to build or do for the user (ideas.md, alpha `ideas`): personal ones written
+ * Something the assistant offers to build or do for the user (ideas.md): personal ones written
  * by the daily pass, or one of the server's catalog (id catalog:<slug>). Its instructions never leave the server.
  */
 export const Idea = Type.Object({

@@ -27,7 +27,7 @@ import { checkKeyProof } from "../relay/gate.ts";
 import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { ownerOnlyChanges, sharingWidened } from "../security/critical.ts";
-import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, IDEAS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
+import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
 import { checkGrant } from "../push/relay-push.ts";
 import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 
@@ -257,12 +257,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
   r.on("feed.track", ({ id }) => s.feed.track(id));
 
-  // Ideas (docs/localmuse/ideas.md), alpha: while it's off the list is empty and everything else is refused.
-  r.guard((method) => {
-    if (!method.startsWith("ideas.") || method === "ideas.list" || alphaOn(s.settings.file.value, "ideas")) return;
-    throw RpcError.forbidden(IDEAS_OFF);
-  });
-  r.on("ideas.list", () => ({ ideas: alphaOn(s.settings.file.value, "ideas") ? s.ideas.list(s.ideasSetUp()) : [] }));
+  r.on("ideas.list", () => ({ ideas: s.ideas.list(s.ideasSetUp()) }));
   r.on("ideas.start", ({ id, skipParts }, { device }) => {
     const chatId = s.chats.mainChatId();
     const idea = s.ideas.get(id);

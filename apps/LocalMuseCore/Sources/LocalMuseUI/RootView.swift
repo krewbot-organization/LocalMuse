@@ -1,5 +1,5 @@
 // Navigation shared by the Mac, iPad and iPhone (design §13, §16). The Mac and iPad have one flat sidebar that
-// shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, Ideas (alpha),
+// shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, Ideas,
 // To-do, Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
 // iPhone has tabs (Chat, Feed, To-do, Library); the Chat tab opens on Muse, with the list one step back and Settings
 // and Devices behind its gear.
@@ -9,7 +9,7 @@ import SwiftUI
 public enum Destination: Hashable {
     case chat(String)
     case feed
-    /// What the assistant offers to build or do (ideas.md, alpha).
+    /// What the assistant offers to build or do (ideas.md).
     case ideas
     case tracking
     case library
@@ -721,8 +721,7 @@ public struct RootView: View {
                     }
                     RailIcon(title: "Search", symbol: "magnifyingglass", selected: selection == .search, shortcut: "⌘K") { selection = .search }
                     railIcon("Feed", "sparkles.rectangle.stack", .feed)
-                    // Ideas is alpha (ideas.md, 2026-12-06): after Feed, no icon at all while it's off.
-                    if session.ideasGate.showsIdeasRow { railIcon("Ideas", "lightbulb", .ideas) }
+                    railIcon("Ideas", "lightbulb", .ideas)
                     railIcon("To-do", "checklist", .tracking, badge: openTracking)
                     railIcon("Library", "books.vertical", .library)
                     // Friends is alpha (docs/localmuse/alpha-features.md): no icon at all while it's off.
@@ -861,7 +860,7 @@ public struct RootView: View {
         .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
         .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
                               startingFresh: $startingFresh))
-        // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, Ideas (alpha), To-do and Library are tabs;
+        // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, Ideas, To-do and Library are tabs;
         // Approvals and Schedules in the assistant's panel; the rest as a page over the tabs.
         .onChange(of: selection, initial: true) { _, d in
             if let d { phoneOpen(d) }
@@ -900,7 +899,6 @@ public struct RootView: View {
     /// The tabs along the bottom. Choosing a tab starts it at its top (what was pushed on the last one goes).
     private var phoneTabBar: some View {
         PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
-                    tabs: PhoneTab.shown(ideas: session.ideasGate.showsIdeasRow),
                     badges: [.chat: session.unreadTotal, .tracking: openTracking])
     }
 
@@ -980,8 +978,7 @@ public struct RootView: View {
             }
             if showsAll {
                 Label("Feed", systemImage: "sparkles.rectangle.stack").tag(Destination.feed)
-                // Ideas is alpha (ideas.md, 2026-12-06): no row at all while it's off.
-                if session.ideasGate.showsIdeasRow { Label("Ideas", systemImage: "lightbulb").tag(Destination.ideas) }
+                Label("Ideas", systemImage: "lightbulb").tag(Destination.ideas)
                 Label("To-do", systemImage: "checklist").badge(openTracking).tag(Destination.tracking)
                 Label("Library", systemImage: "books.vertical").tag(Destination.library)
             }
@@ -1108,14 +1105,7 @@ public struct RootView: View {
         case .feed:
             FeedView(session: session, openChat: openChat)
         case .ideas:
-            // Turned off while open (from another device): its page says so.
-            if session.ideasGate.showsIdeasPage {
-                IdeasView(session: session, openChat: { id in
-                    openChat(id)
-                })
-            } else {
-                IdeasOffView(openSettings: openAlphaSettings)
-            }
+            IdeasView(session: session, openChat: openChat)
         case .tracking:
             TrackingView(session: session, openChat: openChat)
         case .library:

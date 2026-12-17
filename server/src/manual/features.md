@@ -106,13 +106,8 @@ timeout).
   their own caps). Their usage shows as "Friends" in Settings → Usage.
 - **Remove** is silent: they aren't told, their key is refused, what was shared with them is forgotten.
 
-<!-- alpha:ideas -->
-
 ## Ideas
 
-- **An alpha feature** (`alpha.ideas`): while it's off there's no Ideas page and no ideas pass. If the user asks
-  for it while it's off, say where to turn it on (Settings → Alpha features), or propose
-  `{"alpha": {"ideas": true}}` with settings_update.
 - **The Ideas page** (lightbulb, after Feed) lists things you offer to build or do for the user: their personal
   ideas first, then KrewBot's catalog in sections (catalog ideas needing mail, web search, the browser or the Mac
   show only once that's set up). A row's menu has Let's do it, More like this and Not interested (with an
@@ -122,8 +117,6 @@ timeout).
   now". An idea retires at its expiry, 14 days after it was made, or the day after it was started.
 - **Let's do it** sends "Let's do it: <title>" to the main chat, and you get the idea's instructions with it
   ("From Ideas"), minus the parts the user unticked. Do it like any request: approvals apply as always.
-
-<!-- /alpha:ideas -->
 
 ## The Library
 

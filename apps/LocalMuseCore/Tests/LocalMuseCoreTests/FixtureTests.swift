@@ -688,7 +688,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(alert.title, "Morning inbox summary")
         guard case .feedUpserted(let post) = frames[24].params.event else { return XCTFail() }
         XCTAssertEqual(post.sourceLabel, "Lee Dental")
-        // Ideas (alpha, 2026-12-06): a personal idea written, then gone.
+        // Ideas (2026-12-06): a personal idea written, then gone.
         guard case .ideaUpserted(let idea) = frames[26].params.event else { return XCTFail() }
         XCTAssertEqual(idea.parts.map(\.kind), [.space, .schedule])
         guard case .ideaDeleted(idea.id) = frames[27].params.event else { return XCTFail() }

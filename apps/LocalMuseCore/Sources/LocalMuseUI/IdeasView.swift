@@ -1,4 +1,4 @@
-// Ideas (docs/localmuse/ideas.md, decided 2026-12-06; alpha): things the assistant offers to build or do for you.
+// Ideas (docs/localmuse/ideas.md, decided 2026-12-06): things the assistant offers to build or do for you.
 // Personal ideas first with no heading, then the catalog in its sections. A row's ⋯ (Mac) or long press (iPhone) has
 // Let's do it, More like this and Not interested; tapping it opens its preview, where each part can be left out.
 import LocalMuseCore
@@ -462,20 +462,6 @@ struct IdeaFeedbackSheet: View {
             #endif
         }
         .padding(24)
-        .background(MuseTheme.canvas)
-    }
-}
-
-/// An Ideas page left open while Ideas is turned off (from another device): it says so, with a way to Settings.
-struct IdeasOffView: View {
-    let openSettings: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            MuseEmptyState(title: "Ideas is off", symbol: "lightbulb", detail: IdeasGate.offMessage)
-            Button(AlphaFeatures.openSettingsButton, action: openSettings).buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MuseTheme.canvas)
     }
 }

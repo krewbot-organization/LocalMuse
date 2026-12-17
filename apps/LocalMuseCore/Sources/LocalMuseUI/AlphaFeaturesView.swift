@@ -11,7 +11,7 @@ struct AlphaFeaturesSection: View {
 
     var body: some View {
         Section {
-            ForEach(session.info?.alpha ?? []) { f in
+            ForEach(AlphaFeatures.configurable(in: session.info)) { f in
                 Toggle(isOn: .init(get: { f.enabled }, set: { on in
                     error = nil
                     Task {

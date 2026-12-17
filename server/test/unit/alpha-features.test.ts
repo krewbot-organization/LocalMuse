@@ -13,13 +13,13 @@ describe("alpha features", () => {
     expect(alphaOn({}, "friends")).toBe(false);
     expect(alphaOn({ alpha: { friends: false } }, "friends")).toBe(false);
     expect(alphaOn({ alpha: { friends: true } }, "friends")).toBe(true);
+    expect(alphaOn({ alpha: { ideas: false } }, "ideas")).toBe(true);
     expect(alphaOn({}, "workers")).toBe(true);
     // smallMacLocalModels is no longer alpha (local models from 18 GB for everyone): a settings.json that still
     // has it is read as before, the key ignored, and Settings → Alpha features doesn't list it.
-    expect(alphaFeatures({ alpha: { friends: true, gone: true, smallMacLocalModels: true } })).toEqual([
+    expect(alphaFeatures({ alpha: { friends: true, ideas: true, gone: true, smallMacLocalModels: true } })).toEqual([
       expect.objectContaining({ id: "friends", title: "Friends", enabled: true }),
       expect.objectContaining({ id: "voiceCalls", title: "Voice calls", enabled: false }),
-      expect.objectContaining({ id: "ideas", title: "Ideas", enabled: false }),
     ]);
     expect(alphaOn({}, "voiceCalls")).toBe(false);
     expect(alphaOn({ alpha: { voiceCalls: true } }, "voiceCalls")).toBe(true);

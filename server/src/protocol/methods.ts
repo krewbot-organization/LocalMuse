@@ -322,7 +322,7 @@ export const Methods = {
   "feed.lessLikeThis": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.track": { params: Type.Object({ id: Id }), result: Type.Object({ post: FeedPost, item: TrackingItem }) },
 
-  /** Ideas (ideas.md, alpha `ideas`): while it's off the list is empty and the others are refused. */
+  /** Ideas (ideas.md). */
   "ideas.list": {
     params: Empty,
     result: Type.Object({

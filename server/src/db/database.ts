@@ -552,7 +552,7 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE vault_entries ADD COLUMN saved_by TEXT;
   `,
-  // 2026-12-06 Ideas (docs/localmuse/ideas.md, alpha): one row per personal idea, and one per catalog idea the user
+  // 2026-12-06 Ideas (docs/localmuse/ideas.md): one row per personal idea, and one per catalog idea the user
   // acted on (id catalog:<slug>). Retired and dismissed rows stay: the daily pass reads them so it doesn't repeat
   // itself. A user message sent by "Let's do it" names its idea.
   `

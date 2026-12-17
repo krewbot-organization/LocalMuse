@@ -119,7 +119,7 @@ struct SettingsView: View {
 
     private var pages: [SettingsPage] {
         SettingsPage.allCases.filter {
-            ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty)
+            ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(AlphaFeatures.configurable(in: session.info)).isEmpty)
                 // A hosted assistant's plan.
                 && ($0 != .plan || session.isHosted)
                 && ($0 != .voice || VoiceCalls.isOn(in: session.info)) && $0.matches(query)

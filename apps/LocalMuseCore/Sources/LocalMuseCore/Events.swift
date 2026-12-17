@@ -44,7 +44,7 @@ public enum ServerEvent: Sendable {
     case friendMessage(FriendMessage)
     /// A conversation with a friend's assistant started or moved on (a side chat: friends.md).
     case friendConversation(FriendConversation)
-    /// An idea was written, started, dismissed or retired (ideas.md, alpha).
+    /// An idea was written, started, dismissed or retired (ideas.md).
     case ideaUpserted(Idea)
     /// An idea is gone from the list.
     case ideaDeleted(String)

@@ -143,13 +143,13 @@ public final class Session {
     private(set) var allFeedPosts: [FeedPost] = []
     /// The Feed to show: its "ask a friend" suggestions only while Friends is on (alpha, FriendsGate).
     public var feedPosts: [FeedPost] { allFeedPosts.filter(friendsGate.showsFeedPost) }
-    /// Every idea the server listed or sent (Ideas, alpha: ideas.md), in the server's order: personal ones newest first,
+    /// Every idea the server listed or sent (Ideas, ideas.md), in the server's order: personal ones newest first,
     /// then the catalog. `ideas` is what the page lists.
     private(set) var allIdeas: [Idea] = []
     /// Every idea seen since launch, gone from the list or not: a chat's "Let's do it" quotes its idea after it retires.
     private(set) var seenIdeas: [String: Idea] = [:]
-    /// The Ideas page: new and started ideas, none while Ideas is off (IdeasGate).
-    public var ideas: [Idea] { ideasGate.on ? allIdeas.filter(\.isListed) : [] }
+    /// The Ideas page: new and started ideas.
+    public var ideas: [Idea] { allIdeas.filter(\.isListed) }
     /// Where the Feed's "New" divider goes.
     public private(set) var feedLastSeenAt: Int64?
     /// Text to put in a chat's composer when it opens (Open in chat from the Feed or Library quotes the item).
@@ -1606,10 +1606,7 @@ public final class Session {
             devices.removeAll { $0.id == id }
         case .serverUpdated(let info):
             let friendsWereOn = friendsGate.on
-            let ideasWereOn = ideasGate.on
             self.info = info
-            // Ideas turned on from another device: its list comes now (the server answered empty while it was off).
-            if ideasGate.on, !ideasWereOn { Task { try? await reloadIdeas() } }
             // Friends turned on from another device: its list comes now (the server gave none while it was off).
             if friendsGate.on, !friendsWereOn { Task { try? await reloadFriends() } }
             refreshAddresses(from: info)  // e.g. the Tailscale address once the host signs in
@@ -2364,21 +2361,17 @@ public final class Session {
     public func snoozeTracking(_ id: String, until: Date) async throws { upsertTracking(try await conn().snoozeTracking(id, until: until)) }
     public func dismissTracking(_ id: String) async throws { upsertTracking(try await conn().dismissTracking(id)) }
 
-    // Ideas (docs/localmuse/ideas.md, alpha since 2026-12-06).
-    public var ideasGate: IdeasGate { IdeasGate(info: info) }
+    // Ideas (docs/localmuse/ideas.md).
 
-    /// The idea a message started (its `ideaId`), for the quote above it; nil while Ideas is off or it's unknown here.
+    /// The idea a message started (its `ideaId`), for the quote above it; nil if unknown here.
     public func idea(for message: Message) -> Idea? {
-        guard ideasGate.showsQuote(message), let id = message.ideaId else { return nil }
+        guard let id = message.ideaId else { return nil }
         return seenIdeas[id]
     }
 
-    func reloadIdeas() async throws { setIdeas(try await conn().ideas()) }
-
-    /// Ideas aren't in the cache: read on every connect while on (after the events replayed, which are older), emptied
-    /// while off.
+    /// Refresh after replaying events on each connection. Older servers may lack ideas.list.
     private func loadIdeas(_ conn: Connection) async {
-        if ideasGate.on { if let list = try? await conn.ideas() { setIdeas(list) } } else { allIdeas = [] }
+        if let list = try? await conn.ideas() { setIdeas(list) }
     }
 
     /// Let's do it: the server sends "Let's do it: <title>" to the main chat (quoting the idea) and starts the turn with

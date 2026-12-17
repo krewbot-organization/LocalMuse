@@ -24,8 +24,6 @@ const NEEDS: Record<IdeaNeed, string> = {
 
 export interface IdeasPassDeps {
   db: Db;
-  /** The alpha (ideas.md): off, the pass never runs. */
-  on(): boolean;
   /** Follows the check-in's on/off switch. */
   enabled(): boolean;
   modelReady(): boolean;
@@ -49,11 +47,10 @@ export interface IdeasPassDeps {
   now?: () => number;
 }
 
-export type IdeasOutcome =
-  { ran: false; reason: "off" | "disabled" | "not_due" | "no_model" | "busy" } | { ran: true; ok: boolean; added: number };
+export type IdeasOutcome = { ran: false; reason: "disabled" | "not_due" | "no_model" | "busy" } | { ran: true; ok: boolean; added: number };
 
 /**
- * The daily ideas pass (docs/localmuse/ideas.md, alpha): once a day, right after the morning check-in (like the
+ * The daily ideas pass (docs/localmuse/ideas.md): once a day, right after the morning check-in (like the
  * news pass), a hidden run on the fast model reads what the assistant already knows (in its prompt: nothing is
  * fetched) and proposes at most three personal ideas, retiring ones that no longer fit. It has only the idea
  * tools: no mail, web, files, shell or browser. There is no "run now".
@@ -77,14 +74,13 @@ export class IdeasPass {
 
   /** Now when today's morning check-in has run and the pass hasn't (WakeClock); never while it can't run. */
   nextDueAt(): number | undefined {
-    if (!this.d.on() || !this.d.enabled() || !this.d.modelReady()) return undefined;
+    if (!this.d.enabled() || !this.d.modelReady()) return undefined;
     const today = dayOf(this.now(), this.d.timeZone());
     return kvGet(this.d.db, "checkIn.lastDay") === today && kvGet(this.d.db, "ideas.lastDay") !== today ? this.now() : undefined;
   }
 
   /** Runs the pass if today's morning check-in has run and the pass hasn't. Called every minute. */
   async tick(): Promise<IdeasOutcome> {
-    if (!this.d.on()) return { ran: false, reason: "off" };
     if (!this.d.enabled()) return { ran: false, reason: "disabled" };
     const tz = this.d.timeZone();
     const today = dayOf(this.now(), tz);

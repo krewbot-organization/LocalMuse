@@ -4,8 +4,8 @@ Ideas are things the assistant offers to build or do for you: "I can turn your i
 "I can add kickoff times to your Serie A Space". They answer the question new users have most: what can it do
 for me? Modelled on Meta Muse's Ideas tab (studied on its Mac and iPhone apps, 2026-12-06).
 
-**Starts alpha** (`alpha.ideas`, docs/localmuse/alpha-features.md): it adds a daily model call, a new page and a
-new storage place, and we want to see what the assistant proposes before everyone gets it.
+**Stable since 2026-12-17.** Ideas is available to every assistant. The server ignores any old
+`alpha.ideas` value. The daily model call still follows the morning check-in schedule.
 
 ## Decisions (owner, 2026-12-06)
 
@@ -14,13 +14,12 @@ new storage place, and we want to see what the assistant proposes before everyon
    in sections.
 2. **Personal ideas come from a daily pass**, right after the morning check-in (like the news pass,
    feed-design.md §2). No "run now".
-3. **Alpha first**, off by default.
+
 
 ## What you see
 
 - **Where:** an **Ideas** page (lightbulb) after Feed: on the Mac's rail and iPad's sidebar, and on the iPhone a
-  fifth tab, full screen like Muse's (Chat, Feed, Ideas, To-do, Library; 2026-12-08). It shows only while the alpha
-  is on.
+  fifth tab, full screen like Muse's (Chat, Feed, Ideas, To-do, Library; 2026-12-08).
 - **The list:** personal ideas first, with no heading; then the catalog in sections (Everyday, Mail and
   calendar, Spaces, On the web, On your Mac). Catalog ideas that need something you haven't set up (mail, a web
   search service, the browser, the Mac) aren't shown.
@@ -92,17 +91,13 @@ Models: `Idea` = the table's fields except `instructions` and `basis`; `IdeaPart
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `ideas.list` | `{}` | `{ideas: Idea[]}`: live personal ideas (newest first), then the catalog in its order, without dismissed ones. Empty while the alpha is off |
+| `ideas.list` | `{}` | `{ideas: Idea[]}`: live personal ideas (newest first), then the catalog in its order, without dismissed ones. |
 | `ideas.start` | `{id, skipParts?: number[]}` | `{idea, chatId, message}`: sends "Let's do it: <title>" to the main chat (with `ideaId`), runs the turn with the idea's instructions (minus skipped parts), marks it started |
 | `ideas.feedback` | `{id, feedback: "more"}` | `{idea}` |
 | `ideas.dismiss` | `{id, reason?, text?}` | `{idea}`: dismisses; called again with a reason or text, it only records them |
 
 Events: `idea.upserted {idea}`, `idea.deleted {ideaId}`. Messages get an optional `ideaId` (the app shows the
 quoted idea above "Let's do it").
-
-While the alpha is off: `ideas.list` answers empty, the others are refused with "Ideas is an alpha feature: turn
-it on in Settings → Alpha features.", the pass doesn't run, its tools aren't offered and the manual and
-instructions don't name Ideas.
 
 ## Not now
 

@@ -56,7 +56,7 @@ export interface IdeaInput {
 export type IdeaForPass = Idea & { basis?: string };
 
 /**
- * Ideas (docs/localmuse/ideas.md, alpha): personal ideas the daily pass writes, and the catalog that ships with the
+ * Ideas (docs/localmuse/ideas.md): personal ideas the daily pass writes, and the catalog that ships with the
  * server. Catalog ideas get a row only once the user acts on one. Retired and dismissed rows stay: the pass reads
  * them so it doesn't repeat itself. The instructions never leave the server; on Let's do it they travel with the
  * queued message as a separate note.
