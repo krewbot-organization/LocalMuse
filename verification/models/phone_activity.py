@@ -46,3 +46,18 @@ if __name__ == "__main__":
             print("Rejected", fault)
         else:
             raise AssertionError("Missing counterexample")
+
+    # Two sessions may have the same message id. Changing the foreground session
+    # or its color cannot change an already started activity's identity.
+    for order in permutations(("switch", "recolor", "update")):
+        faces = {"a": ("Ada", "ocean"), "b": ("Bea", "forest")}
+        front = "a"
+        activity = faces[front]
+        for event in order:
+            if event == "switch":
+                front = "b"
+            elif event == "recolor":
+                faces[front] = (faces[front][0], "mono")
+            else:
+                assert activity == ("Ada", "ocean")
+        assert faces[front] != activity  # Reading the current face would fail.

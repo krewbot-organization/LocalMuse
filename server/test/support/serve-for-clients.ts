@@ -309,6 +309,7 @@ t.fake.fallback = (req) => {
     };
   return { text: `You said: ${lastText}` };
 };
+if (process.argv.includes("--ocean")) await t.host.call("settings.setAppearance", { avatarColor: "ocean" });
 const info = await t.host.call("server.info", {});
 const devices = t.app.services.devices as unknown as {
   addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;

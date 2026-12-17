@@ -180,7 +180,10 @@ targets:
   ReplyWidget:
     type: app-extension
     platform: iOS
-    sources: [iOS/ReplyWidget, iOS/ActivityShared]
+    sources:
+      - iOS/ReplyWidget
+      - iOS/ActivityShared
+      - LocalMuseCore/Sources/LocalMuseUI/MuseFaceDrawing.swift
     info:
       path: iOS/ReplyWidget/Info.plist
       properties:

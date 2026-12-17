@@ -18,16 +18,25 @@ struct ReplyWidget: Widget {
         }
     }
 
-    private func symbol(_ context: Context) -> Image {
-        Image(systemName: context.isStale ? "arrow.clockwise" : context.state.phase == "writing" ? "pencil.line" : "sparkles")
+    private func face(_ context: Context, size: CGFloat) -> some View {
+        let phase = context.state.phase
+        let mood: MuseMood = phase == "done" ? .done : phase == "failed" ? .oops : .thinking
+        return MuseFaceDrawing(palette: .named(context.attributes.avatarColor), size: size, mood: mood,
+                               look: mood == .thinking ? CGSize(width: 0, height: -size * 0.06) : .zero)
+            .frame(width: size, height: size)
+            .accessibilityLabel(context.attributes.assistantName ?? "KrewBot")
+    }
+
+    private func name(_ context: Context) -> some View {
+        Text(verbatim: context.attributes.assistantName ?? "KrewBot").font(.headline).lineLimit(1)
     }
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ReplyAttributes.self) { context in
             HStack(spacing: 14) {
-                symbol(context).font(.title2.bold()).foregroundStyle(.orange)
+                face(context, size: 38)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("KrewBot").font(.headline)
+                    name(context)
                     Text(label(context)).font(.subheadline).foregroundStyle(.secondary)
                 }.layoutPriority(1)
                 Spacer()
@@ -38,18 +47,20 @@ struct ReplyWidget: Widget {
             }.padding(18)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Label("KrewBot", systemImage: "sparkles").foregroundStyle(.orange) }
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 8) { face(context, size: 28); name(context) }
+                }
                 DynamicIslandExpandedRegion(.trailing) {
                     if !context.isStale { Text(context.attributes.started, style: .timer).monospacedDigit().frame(width: 80) }
                 }
                 DynamicIslandExpandedRegion(.bottom) { Text(label(context)).frame(maxWidth: .infinity, alignment: .leading) }
             } compactLeading: {
-                symbol(context).foregroundStyle(.orange)
+                face(context, size: 20)
             } compactTrailing: {
                 if context.isStale { Image(systemName: "questionmark") }
                 else { Text(context.attributes.started, style: .timer).monospacedDigit().frame(width: 50) }
             } minimal: {
-                symbol(context).foregroundStyle(.orange)
+                face(context, size: 20)
             }
         }
     }

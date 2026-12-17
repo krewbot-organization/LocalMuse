@@ -13,7 +13,9 @@ final class ReplyActivities {
     deinit { for task in listeners.values { task.cancel() } }
 
     func start(_ message: Message) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, let owner = session else { return }
+        let name = owner.info?.assistantName ?? owner.credentials.name
+        let color = owner.avatarColor
         Task { [weak self] in
             guard let self, let session,
                   let phase = await session.replyPhase(message.id), phase != "inactive",
@@ -21,7 +23,7 @@ final class ReplyActivities {
                   !Live.activities.contains(where: { $0.attributes.messageId == message.id && $0.attributes.serverId == session.credentials.serverId })
             else { return }
             let attributes = ReplyAttributes(serverId: session.credentials.serverId, chatId: message.chatId,
-                                             messageId: message.id, started: Date())
+                                             messageId: message.id, started: Date(), assistantName: name, avatarColor: color)
             let content = ActivityContent(state: ReplyAttributes.ContentState(phase: phase), staleDate: Date().addingTimeInterval(120))
             // A development build can run without the push entitlement.
             let live = try? Live.request(attributes: attributes, content: content, pushType: session.pushAddress == nil ? nil : .token)

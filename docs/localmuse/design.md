@@ -3238,3 +3238,9 @@ are transient, separate from alert addresses, and never written to disk by the s
 On restart a missing registration is inactive. The phone reconciles on reconnect.
 Only generic phases leave the server for the Lock Screen. Check
 `verification/models/phone_activity.py` and `server/test/e2e/phone-activity.test.ts`.
+
+The phone snapshots the sending session's assistant name and resolved avatar color
+(including the local distinction between two coral assistants) in ReplyAttributes.
+WidgetKit renders the same face drawing as chat. A foreground switch or later color
+change cannot reassign an existing activity. Neither field travels in the push payload.
+Older activities without these fields use KrewBot and coral until dismissed.
