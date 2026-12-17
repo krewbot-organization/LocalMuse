@@ -38,14 +38,14 @@ fun MemoryCards(connection: Connection) {
         for (key in keys) {
             val info = pages[key]
             val detail = when {
-                info == null -> "Loading…"
+                info == null -> if (failure.isEmpty()) "Loading…" else "Unavailable"
                 !info.has("changedAt") -> "Not changed yet"
                 else -> "Changed " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.optLong("changedAt")))
             }
             Column(Modifier.weight(1f).raised().clickable(enabled = info != null && !opening) {
                 opening = true
                 failure = ""
-                connection.call("memory.get", obj("page" to key), failure = { failure = it; opening = false }) {
+                connection.call("memory.get", obj("page" to key), failure = { pages.remove(key); failure = it; opening = false }) {
                     pages[key] = it
                     opening = false
                     selected = key
