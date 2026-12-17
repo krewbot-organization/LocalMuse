@@ -226,14 +226,21 @@ export class LocalGate {
     let target!: GateTarget;
     let slot = -1;
     let released = true;
+    let preparing = false;
     const release = () => {
-      if (released) return;
+      if (released || preparing) return;
       released = true;
       this.release(slot);
     };
     // The engine request now: dropped when the caller goes away, or when a person's turn stops this call (D87).
     let upstream = new AbortController();
-    const callerGone = () => upstream.abort();
+    // An interrupted worker can resume. A cancelled request or response stream cannot.
+    const lifetime = new AbortController();
+    const callerGone = () => {
+      lifetime.abort();
+      upstream.abort();
+    };
+    if (req.signal.aborted) callerGone();
     req.signal.addEventListener("abort", callerGone, { once: true });
     let retried = false;
     let pending = "";
@@ -252,8 +259,8 @@ export class LocalGate {
         !stopped &&
         !(target.omlx && pending.trim()) &&
         (stoppedAt === undefined || progress > progressAtStop || Date.now() - stoppedAt >= RESTOP_AFTER_MS),
-      // Its slot goes at once (the person may be waiting for it), its request is dropped: the engine stops within a
-      // batch, keeping what it read in the slot's cache (saved, if the person's conversation takes the slot).
+      // Drop the engine request immediately. A snapshot already in progress must finish before the next
+      // owner can save or restore the same physical slot. In that case again() or end() releases it.
       stop: () => {
         stopped = true;
         progressAtStop = progress;
@@ -281,22 +288,28 @@ export class LocalGate {
     // One run of the call: a slot, the conversation's cache in it, and the engine's response.
     const open = async (resumed: boolean): Promise<Response> => {
       for (;;) {
-        target = await this.waitForModel(req.signal);
+        target = await this.waitForModel(lifetime.signal);
         this.use(target);
         if (this.freeSlot(session) === undefined || this.queue.length || this.held || (!first && this.deferBackground())) stage("queued");
-        slot = await this.acquire(first, session, resumed, req.signal);
+        slot = await this.acquire(first, session, resumed, lifetime.signal);
         released = false;
         // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
         if (this.d.current() === target) break;
         release();
       }
-      if (req.signal.aborted) throw gone();
+      if (lifetime.signal.aborted) throw gone();
       stage("prefill");
       if (session) this.reuse.delete(session);
       this.d.activity(session, false);
       if (target.omlx && path !== "/v1/chat/completions") return new Response(null, { status: 404 });
       if (session && Array.isArray(body.messages) && (target.omlx || this.d.stable?.())) this.remember(session, body);
-      await this.prepare(target, slot, session);
+      preparing = true;
+      try {
+        await this.prepare(target, slot, session);
+      } finally {
+        preparing = false;
+        if (ended) release();
+      }
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
       const read = target.vision ? body : withoutImages(body);
       const sent = target.omlx
@@ -310,7 +323,7 @@ export class LocalGate {
           );
       const busySince = Date.now();
       for (;;) {
-        if (stopped || req.signal.aborted) throw gone();
+        if (stopped || lifetime.signal.aborted) throw gone();
         upstream = new AbortController();
         try {
           const res = target.omlx
@@ -366,7 +379,7 @@ export class LocalGate {
         try {
           return await open(true);
         } catch (err) {
-          if (!stopped || req.signal.aborted) throw err;
+          if (!stopped || lifetime.signal.aborted) throw err;
         }
       }
     };
@@ -375,13 +388,13 @@ export class LocalGate {
       try {
         res = await open(false);
       } catch (err) {
-        if (!stopped || req.signal.aborted) throw err;
+        if (!stopped || lifetime.signal.aborted) throw err;
         res = await again();
       }
     } catch (err) {
       end();
       this.d.activity(session, false);
-      if (req.signal.aborted) return new Response(null, { status: 499 });
+      if (lifetime.signal.aborted) return new Response(null, { status: 499 });
       return modelError(err instanceof Error ? err.message : String(err));
     }
     if (!res.body) {
@@ -562,8 +575,9 @@ export class LocalGate {
         }
       },
       cancel: (reason) => {
+        callerGone();
         end();
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => {});
       },
     });
     return new Response(stream, { status: res.status, headers: res.headers });
