@@ -392,7 +392,7 @@ test("two oMLX slots leave room for a person when two workers want to write", as
   }
 });
 
-test("32 GB overlap requires a fresh normal reading after the last warning, including an unreadable level", () => {
+test("32–47 GB overlap requires a fresh normal reading after the last warning, including an unreadable level", () => {
   let level: number | undefined = 1,
     time = 0;
   const allow = omlxOverlap(
@@ -400,7 +400,11 @@ test("32 GB overlap requires a fresh normal reading after the last warning, incl
     () => level,
     () => time,
   )!;
-  expect(omlxOverlap(36)).toBeUndefined();
+  for (let gb = 32; gb < 48; gb++) {
+    expect(omlxOverlap(gb, () => 2)!()).toBe(false);
+    expect(omlxOverlap(gb, () => 1)!()).toBe(true);
+  }
+  expect(omlxOverlap(31)).toBeUndefined();
   expect(omlxOverlap(48)).toBeUndefined();
   expect(allow()).toBe(true);
   for (const warning of [2, 4, undefined]) {

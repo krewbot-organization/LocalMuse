@@ -24,7 +24,7 @@ export function macPressureLevel(): number | undefined {
 
 /** Only an observed normal level permits overlap. Keep serial admission for ten seconds after a warning. */
 export function omlxOverlap(memoryGB: number, read = macPressureLevel, now = () => performance.now()) {
-  if (memoryGB !== 32) return undefined;
+  if (!(memoryGB >= 32 && memoryGB < 48)) return undefined;
   let holdUntil = 0;
   return () => {
     const normal = read() === 1;
