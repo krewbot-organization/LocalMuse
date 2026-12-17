@@ -18,6 +18,7 @@ import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData, erasingMarker } from "./core/erase.ts";
+import { maintainDatabase } from "./db/compaction.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
 import { RpcError } from "./core/errors.ts";
@@ -250,6 +251,7 @@ export interface Interfaces {
     resumed: () => void;
     /** Before the machine sleeps (after goodnight): the browser machine's logins back, and its suspend. */
     beforeSleep?: () => Promise<void>;
+    maintenance?: () => ReturnType<typeof maintainDatabase>;
     /** Claims every heartbeat carries (the browser machine's session). */
     heartbeatClaims?: () => Record<string, unknown>;
     /** Parking: the last use for each idle hand-over, and the gateway's answer to it. */
@@ -270,7 +272,7 @@ export const DEFAULT_INTERFACES: Interfaces = {
     const key = () => settings.apnsKey();
     return new RoutedNotifier(new ApnsNotifier(new ApnsSender(apnsHosts), key), new RelayPushNotifier(relay), key);
   },
-  wakeClock: ({ settings, gateway, link, goodnight, resumed, beforeSleep, heartbeatClaims, parking, idleMs, heartbeatMs }) => {
+  wakeClock: ({ settings, gateway, link, goodnight, resumed, beforeSleep, maintenance, heartbeatClaims, parking, idleMs, heartbeatMs }) => {
     if (!settings.value.gateway?.url) return new InProcessClock();
     return new GatewayClock({
       gateway,
@@ -278,6 +280,7 @@ export const DEFAULT_INTERFACES: Interfaces = {
       goodnight,
       resumed,
       beforeSleep,
+      maintenance,
       heartbeatClaims,
       lastUseAt: parking && (() => parking.lastUseAt()),
       idleAnswered: parking && ((a) => parking.idleAnswered(a)),
@@ -968,6 +971,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     link: relayLink,
     goodnight: async () => void (await late.http?.sleeping()),
     beforeSleep: () => browserMachines.beforeSleep(),
+    maintenance: opts.standby ? undefined : () => maintainDatabase(db, paths.db),
     heartbeatClaims: () => browserMachines.heartbeatClaims(),
     resumed: () => {
       gatewayMirror.push();
@@ -1326,6 +1330,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const protectedPaths = [
     paths.db,
+    `${paths.db}.maintenance`,
     `${paths.db}-wal`,
     `${paths.db}-shm`,
     join(paths.dataDir, "secrets.json"),
