@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf(Page.Chats)
     private var rows by mutableStateOf(listOf<JSONObject>())
     private var chat = ""
+    private var worker = false
     private var space by mutableStateOf<JSONObject?>(null)
     private var revision = 0
     private var busy by mutableStateOf(false)
@@ -62,6 +63,9 @@ class MainActivity : ComponentActivity() {
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed && status == "Ready" && page == Page.Thread) dictate()
         else if (!allowed) warning = "Microphone permission denied"
+    }
+    private fun feature(name: String) = info.has("alpha") && info.rows("alpha").any {
+        it.optString("id") == name && it.optBoolean("enabled")
     }
     private fun endSpeech() {
         speech.close()
@@ -164,7 +168,11 @@ class MainActivity : ComponentActivity() {
             } else if (status == "Ready") {
                 if (type == "browser.frame" && event.optString("browserId") == watched) frame = event
                 if (type == "alert") alert(event)
-                if (type == "server.updated") info = event.getJSONObject("info")
+                if (type == "server.updated") {
+                    info = event.getJSONObject("info")
+                    if (callChat.isNotEmpty() && !feature("voiceCalls")) endSpeech()
+                    if (page == Page.Friends && !feature("friends")) show(Page.Chats)
+                }
                 if (type == "part.delta" && page == Page.Thread && event.optString("chatId") == chat) {
                     val message = rows.firstOrNull { it.optString("id") == event.optString("messageId") }
                     val part = message?.optJSONArray("parts")?.optJSONObject(event.optInt("partIndex"))
@@ -241,7 +249,11 @@ class MainActivity : ComponentActivity() {
             watched = ""
             frame = null
         }
-        if (page == Page.Thread) endSpeech()
+        if (page == Page.Thread) {
+            endSpeech()
+            connection?.call("workers.watch", obj())
+        }
+        if (target == Page.Thread && worker) connection?.call("workers.watch", obj("id" to chat))
         page = target
         status = "Ready"
         download()
@@ -288,7 +300,7 @@ class MainActivity : ComponentActivity() {
                                 speech.read(reply.summary())
                             }
                         }
-                        (history + recent).distinctBy { m -> m.getString("id") }
+                        mergeMessages(history, recent)
                     }
                     Page.Memory -> listOf("soul", "memory", "user", "now").map { key ->
                         obj("page" to key, "title" to key.replaceFirstChar { c -> c.uppercase() })
@@ -325,7 +337,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openChat(id: String) {
+    private fun openChat(id: String, readOnly: Boolean = false) {
+        worker = readOnly
         drafts[chat] = draft to draftId
         chat = id
         draft = drafts[id]?.first ?: ""
@@ -418,7 +431,7 @@ class MainActivity : ComponentActivity() {
                     if (sharedText.isNotBlank()) {
                         Text(sharedText, maxLines = 2)
                         Row {
-                            if (page == Page.Thread) TextButton(onClick = {
+                            if (page == Page.Thread && !worker) TextButton(onClick = {
                                 draft = (draft + " " + sharedText).trim()
                                 draftId = java.util.UUID.randomUUID().toString()
                                 sharedText = ""
@@ -432,8 +445,11 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = { space = null }) { Text("‹ All spaces") }
                         val name = preview.getJSONObject("space").getString("name")
                         key(preview) {
-                            SpacePreview(preview.getString("html"), preview.optString("state", "null")) { value ->
-                                if (space === preview) connection?.call("spaces.saveState", obj("name" to name, "state" to value))
+                            SpacePreview(preview.getString("html"), preview.optString("state", "null")) { value, finish ->
+                                val current = connection
+                                if (space !== preview || current == null) finish(false)
+                                else current.call("spaces.saveState", obj("name" to name, "state" to value),
+                                    failure = { warning = it; finish(false) }) { finish(true) }
                             }
                         }
                         return@Column
@@ -442,11 +458,12 @@ class MainActivity : ComponentActivity() {
                         BackHandler { show(Page.Chats) }
                         Row {
                             TextButton(onClick = { show(Page.Chats) }) { Text("‹ All chats") }
-                            TextButton(enabled = !busy, onClick = {
+                            if (worker) Text("Read-only work log")
+                            else TextButton(enabled = !busy, onClick = {
                                 if (speech.listening) speech.close()
                                 else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
                             }) { Text(if (speech.listening) "Stop" else "Dictate") }
-                            if (info.has("alpha") && info.rows("alpha").any { it.optString("id") == "voiceCalls" && it.optBoolean("enabled") })
+                            if (!worker && feature("voiceCalls"))
                                 TextButton(onClick = { if (callChat == chat) endSpeech() else callChat = chat }) {
                                     Text(if (callChat == chat) "End voice" else "Voice")
                                 }
@@ -485,14 +502,18 @@ class MainActivity : ComponentActivity() {
                         }) { Text("Connect $preset") }
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (page == Page.Thread) {
+                    val listState = remember(page, chat) { androidx.compose.foundation.lazy.LazyListState() }
+                    if (page == Page.Thread && !worker) {
+                        val atEnd by remember(listState) { derivedStateOf {
+                            listState.layoutInfo.visibleItemsInfo.isNotEmpty() && !listState.canScrollBackward
+                        } }
                         val through = rows.takeWhile { it.optString("status") != "streaming" }.lastOrNull()?.getString("id")
-                        LaunchedEffect(chat, through) {
-                            if (through != null) connection?.call("chats.markRead", obj("chatId" to chat, "through" to through))
+                        LaunchedEffect(chat, through, atEnd) {
+                            if (atEnd && through != null) connection?.call("chats.markRead", obj("chatId" to chat, "through" to through))
                         }
                     }
                     key(page, chat) {
-                        LazyColumn(Modifier.weight(1f), reverseLayout = page == Page.Thread,
+                        LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (rows.isEmpty() && !loading) item { Text("Nothing here yet") }
                             items(if (page == Page.Thread) rows.asReversed() else rows) { row ->
@@ -503,7 +524,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (page == Page.Thread) {
+                    if (page == Page.Thread && !worker) {
                         Row {
                             TextButton(enabled = !busy, onClick = {
                                 if (chat in attachments) {
@@ -570,7 +591,7 @@ class MainActivity : ComponentActivity() {
                     Page.Thread -> {
                         Text(row.getString("author"), color = MaterialTheme.colorScheme.primary)
                         if (row.summary().isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(row.summary()) }
-                        for (part in row.rows("parts")) if (part.optString("type") == "card") Detail(id, part)
+                        for (part in row.rows("parts")) if (!worker && part.optString("type") == "card") Detail(id, part)
                         if (row.has("error")) Text(row.getString("error"), color = MaterialTheme.colorScheme.error)
                         for (part in row.rows("parts")) if (part.optString("type") == "attachment") {
                             FileActions(JSONObject(part.toString()).put("id", "att:" + part.getString("attachmentId")))
@@ -686,8 +707,11 @@ class MainActivity : ComponentActivity() {
                         Command(mode.replaceFirstChar { it.uppercase() }, "settings.setAppearance", obj("theme" to mode))
                 }
                 val shared = row.optBoolean("shareConversations")
-                Command(if (shared) "Stop sharing conversations" else "Share conversations", "settings.setShareConversations",
-                    obj("enabled" to !shared), true)
+                if (row.has("shareConversations")) TextButton(onClick = {
+                    val question = if (shared) "Stop sharing conversations with the KrewBot team?"
+                        else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
+                    prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
+                }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
                 Text("Model · " + row.optJSONObject("model")?.optString("model").orEmpty())
                 for (provider in listOf("anthropic", "openai", "google", "openrouter")) TextButton(onClick = {
                     form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
@@ -746,7 +770,7 @@ class MainActivity : ComponentActivity() {
             Page.Workers -> {
                 Text(row.optString("doing", row.optString("state")))
                 Text(row.optString("result"))
-                TextButton(onClick = { openChat(id) }) { Text("Open work") }
+                TextButton(onClick = { openChat(id, true) }) { Text("Open work") }
                 if (row.optString("state") in listOf("waiting", "running"))
                     Command("Stop work", "workers.stop", params, true)
             }

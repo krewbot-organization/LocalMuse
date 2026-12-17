@@ -78,3 +78,7 @@ fun JSONObject.summary(): String = rows("parts").joinToString("\n") { part ->
 
 fun request(id: Int, method: String, params: JSONObject) =
     obj("jsonrpc" to "2.0", "id" to id, "method" to method, "params" to params)
+
+// LinkedHashMap replaces overlapping snapshots without moving their transcript positions.
+fun mergeMessages(history: List<JSONObject>, recent: List<JSONObject>): List<JSONObject> =
+    (history + recent).associateBy { it.getString("id") }.values.toList()

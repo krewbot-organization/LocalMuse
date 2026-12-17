@@ -50,7 +50,8 @@ class Connection(
     var closed = false
         private set
     private var serial = 0
-    private val pending = mutableMapOf<Int, (JSONObject) -> Unit>()
+    private class Reply(val success: (JSONObject) -> Unit, val failure: (String) -> Unit)
+    private val pending = mutableMapOf<Int, Reply>()
 
     fun close() {
         closed = true
@@ -92,8 +93,8 @@ class Connection(
                     val message = JSONObject(text)
                     if (message.optString("method") == "event") event(message.getJSONObject("params"))
                     else pending.remove(message.getInt("id"))?.let { receive ->
-                        if (message.has("error")) error(message.getJSONObject("error").getString("message"))
-                        else receive(message.getJSONObject("result"))
+                        if (message.has("error")) receive.failure(message.getJSONObject("error").getString("message"))
+                        else receive.success(message.getJSONObject("result"))
                     }
                 }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = dispatch {
@@ -129,9 +130,9 @@ class Connection(
         }
     }
 
-    fun call(method: String, params: JSONObject = obj(), receive: (JSONObject) -> Unit = {}) {
+    fun call(method: String, params: JSONObject = obj(), failure: (String) -> Unit = error, receive: (JSONObject) -> Unit = {}) {
         val id = ++serial
-        pending[id] = receive
+        pending[id] = Reply(receive, failure)
         if (socket?.send(request(id, method, params).toString()) != true) return fail("Connection lost.")
         main.postDelayed({ if (pending.containsKey(id)) fail("No response. Check recent actions before retrying.") }, 30000)
     }

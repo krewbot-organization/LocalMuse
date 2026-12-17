@@ -42,4 +42,12 @@ class ProtocolTest {
         val wire = fixture("rpc").getJSONObject("request")
         assertEquals(wire.toString(), request(7, "messages.send", fixture("params").getJSONObject("messages.send")).toString())
     }
+
+    @Test fun recentSnapshotsReplaceOlderStreamingRows() {
+        val old = obj("id" to "a")
+        val pending = obj("id" to "b", "status" to "streaming")
+        val complete = obj("id" to "b", "status" to "complete")
+        val next = obj("id" to "c")
+        assertEquals(listOf(old, complete, next), mergeMessages(listOf(old, pending), listOf(complete, next)))
+    }
 }

@@ -10,7 +10,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 // An opaque data origin, no storage, native object or navigation. The only bridge operation
 // accepts bounded JSON for this particular Space. Prefix policy and bridge before page scripts.
 @Composable
-fun SpacePreview(html: String, state: String, save: (String) -> Unit) {
+fun SpacePreview(html: String, state: String, save: (String, (Boolean) -> Unit) -> Unit) {
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
         WebView(context).apply {
             settings.allowFileAccess = false
@@ -26,10 +26,11 @@ fun SpacePreview(html: String, state: String, save: (String) -> Unit) {
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
-                    if (message == "save" && defaultValue != null && defaultValue.length <= 262144 &&
+                    if (message == "save" && defaultValue != null && defaultValue.toByteArray().size <= 262144 &&
                         runCatching { org.json.JSONTokener(defaultValue).nextValue() }.isSuccess) {
-                        save(defaultValue)
-                        result.confirm("saved")
+                        save(defaultValue) { ok ->
+                            if (ok) result.confirm("saved") else result.cancel()
+                        }
                     } else result.cancel()
                     return true
                 }

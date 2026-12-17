@@ -134,6 +134,38 @@ class PhoneTest {
         find("Pairing link")
     }
 
+    @Test fun approvalAndFeed() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Pairing link").performTextInput(link!!)
+        find("Pair").performClick()
+        find("Passcode").performTextInput("2468")
+        find("Unlock").performClick()
+        find("Requests").performClick()
+        find("Approve synthetic action")
+        find("Approve once").performClick()
+        find("Nothing here yet")
+        find("Feed").performClick()
+        find("Add to To-do").performClick()
+        find("Nothing here yet")
+        find("To-do").performClick()
+        find("Train timetable")
+        menu("Permissions")
+        find("Nothing here yet")
+        menu("Usage")
+        find("‹ Chats  /  Usage")
+        menu("Ideas")
+        find("‹ Chats  /  Ideas")
+        menu("Work")
+        find("‹ Chats  /  Work")
+        menu("Connectors")
+        find("‹ Chats  /  Connectors")
+        menu("Skills")
+        find("‹ Chats  /  Skills")
+        find("Forget device").performClick()
+        find("Pairing link")
+    }
+
     @Test fun pairedJourney() {
         val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
         assumeNotNull(link)
