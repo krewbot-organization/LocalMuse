@@ -12,6 +12,7 @@ public struct AppleSignInButton: View {
     var label: SignInWithAppleButton.Label = .signIn
     /// After the accounts service took the sign-in.
     let onDone: () async -> Void
+    @State private var requestLogin: Int?
     @State private var busy = false
     @State private var error: String?
     @Environment(\.colorScheme) private var scheme
@@ -48,6 +49,7 @@ public struct AppleSignInButton: View {
             .accessibilityIdentifier("account.signInWithApple")
             #else
             SignInWithAppleButton(label) { request in
+                requestLogin = account.loginGeneration
                 request.requestedScopes = [.email]
                 request.nonce = try? account.joinNonce()
             } onCompletion: { result in
@@ -58,6 +60,7 @@ public struct AppleSignInButton: View {
                     Task {
                         defer { busy = false }
                         do {
+                            guard requestLogin == account.loginGeneration else { return }
                             try await account.complete(AppleIDSheet.credential(authorization))
                             await onDone()
                         } catch { self.error = error.localizedDescription }

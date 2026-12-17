@@ -67,7 +67,7 @@ public final class AssistantList {
     public func restore(_ all: [ServerCredentials]) {
         let order = defaults?.stringArray(forKey: Self.orderKey) ?? []
         let sorted = all.sorted { (order.firstIndex(of: $0.serverId) ?? .max) < (order.firstIndex(of: $1.serverId) ?? .max) }
-        for creds in sorted { add(creds, activate: false) }
+        for creds in sorted { add(creds, activate: false, restoring: true) }
         if active == nil || activeId == nil { activeId = sessions.first?.credentials.serverId }
         startIfNeeded()
         followPendingAssistant()
@@ -78,6 +78,11 @@ public final class AssistantList {
     /// Mac's own assistant). `activate`: bring it to the front.
     @discardableResult
     public func add(_ creds: ServerCredentials, activate: Bool = true, first: Bool = false) -> Session {
+        add(creds, activate: activate, first: first, restoring: false)
+    }
+
+    @discardableResult
+    private func add(_ creds: ServerCredentials, activate: Bool, first: Bool = false, restoring: Bool) -> Session {
         let id = creds.serverId
         let previous = active
         if let i = sessions.firstIndex(where: { $0.credentials.serverId == id }) {
@@ -98,7 +103,7 @@ public final class AssistantList {
         if !keepsAllConnected, let previous, previous !== active, sessions.contains(where: { $0 === previous }) { previous.pause() }
         saveOrder()
         startIfNeeded()
-        followPendingAssistant()
+        if !restoring { followPendingAssistant() }
         return sessions.first { $0.credentials.serverId == id }!
     }
 

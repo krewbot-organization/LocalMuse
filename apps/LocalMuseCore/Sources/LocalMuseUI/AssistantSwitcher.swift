@@ -324,6 +324,7 @@ struct AssistantPicker: View {
                             list.activate(session.credentials.serverId)
                             dismiss()
                         } label: { AssistantPickerRow(session: session, active: session === list.active, live: list.isLive(session)) }
+                        .accessibilityIdentifier(session === list.active ? "assistant.active" : "assistant.other")
                     }
                     .onMove { list.move(fromOffsets: $0, toOffset: $1) }
                 } footer: {

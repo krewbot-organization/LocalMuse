@@ -192,15 +192,6 @@ struct SettingsView: View {
         }
         #else
         List {
-            // Signed out (2026-11-28): the soft "Sign in with Apple" card at the top, as in the iPhone's own Settings.
-            if !KrewBotAccount.shared.signedIn && SignInWithAppleCard.canSignIn && query.isEmpty {
-                Section {
-                    SignInWithAppleCard(session: session)
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                } footer: {
-                    Text("Reach your assistants from all your devices.")
-                }
-            }
             if notificationsOff { NotificationsOffRow() }
             if let assistants { PendingRemovals(list: assistants) }
             ForEach(Self.groups, id: \.self) { group in
@@ -209,26 +200,29 @@ struct SettingsView: View {
                     Section {
                         if group.contains(.muse), query.isEmpty {
                             let summary = AssistantSummary(session: session)
-                            Button { picking = true } label: {
-                                HStack(spacing: 12) {
-                                    AssistantFace(session: session, size: 40)
-                                    VStack(alignment: .leading) {
-                                        Text(summary.name).font(.headline)
-                                        Text(summary.place).foregroundStyle(.secondary).font(.caption)
-                                    }
-                                    Spacer()
-                                    if assistants?.showsSwitcher == true { Image(systemName: "arrow.triangle.2.circlepath") }
+                            let header = HStack(spacing: 12) {
+                                AssistantFace(session: session, size: 40)
+                                VStack(alignment: .leading) {
+                                    Text(summary.name).font(.headline)
+                                    Text(summary.place).foregroundStyle(.secondary).font(.caption)
                                 }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(assistants?.showsSwitcher != true)
-                            .accessibilityIdentifier("settings.assistant")
+                                Spacer()
+                                if assistants?.showsSwitcher == true { Image(systemName: "arrow.triangle.2.circlepath") }
+                            }.contentShape(Rectangle())
+                            if assistants?.showsSwitcher == true {
+                                Button { picking = true } label: { header }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("settings.assistant")
+                            } else { header }
                         }
                         ForEach(rows) { p in
                             NavigationLink(value: p) {
                                 Label { Text(p.title) } icon: { SettingsIcon(symbol: p.symbol).foregroundStyle(MuseTheme.ink) }
                             }
                             .accessibilityIdentifier("settings.\(p.rawValue)")
+                        }
+                        if group.contains(.muse), query.isEmpty, session.isGuestHere {
+                            LeaveAssistantButton(session: session, onLeave: onUnpair)
                         }
                         if group.contains(.muse), query.isEmpty, !session.onHostedAssistant,
                            !session.credentials.requiresAccount, !session.isGuestHere, let onUnpair {
@@ -280,7 +274,6 @@ struct SettingsPageView: View {
     /// The server this (self-built) Mac runs has joined the relay (by email): its footer then needn't say Tailscale is the only way.
     @State private var serverJoinedRelay: Bool?
     @State private var confirmErase = false
-    @State private var confirmLeave = false
     @Environment(\.musePairAgain) private var pairAgain
     @Environment(\.museResetThisDevice) private var resetThisDevice
     @State private var eraseWord = ""
@@ -739,30 +732,9 @@ struct SettingsPageView: View {
             }
         }
         if session.isGuestHere {
-            // A guest leaves; erasing is its owner's.
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(session.info?.assistantName ?? "This assistant") is shared with you. Leaving removes this device from it; its owner can invite you again.")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Button("Leave this assistant…", systemImage: "rectangle.portrait.and.arrow.right") { confirmLeave = true }
-                        .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
-                        .disabled(!session.isConnected)
-                        .accessibilityIdentifier("settings.leave")
-                }
-                .padding(.vertical, 4)
-                .confirmationDialog("Leave \(session.info?.assistantName ?? "this assistant")?", isPresented: $confirmLeave, titleVisibility: .visible) {
-                    Button("Leave", role: .destructive) {
-                        Task {
-                            do {
-                                try await session.leave()
-                                pairAgain?()
-                            } catch { self.error = error.localizedDescription }
-                        }
-                    }
-                } message: {
-                    Text("This device stops reaching it. Its chats and memory stay with its owner.")
-                }
-            }
+            #if os(macOS)
+            Section { LeaveAssistantButton(session: session, onLeave: pairAgain) }
+            #endif
         } else {
         Section {
             VStack(alignment: .leading, spacing: 10) {
@@ -1319,5 +1291,34 @@ private func usageStatus(_ state: ClientUsage.Delivery) -> String {
     case .unsupported: "This assistant doesn’t support usage uploads."
     case .transferFailed: "Upload authorized. Couldn’t reach the usage service."
     case .rejected: "The usage service declined the last report."
+    }
+}
+
+private struct LeaveAssistantButton: View {
+    let session: Session
+    let onLeave: (() -> Void)?
+    @State private var confirm = false
+    @State private var leaving = false
+    @State private var error: String?
+
+    var body: some View {
+        Button("Leave this assistant", role: .destructive) { confirm = true }
+            .disabled(!session.isConnected || leaving)
+            .accessibilityIdentifier("settings.leave")
+            .confirmationDialog("Leave \(AssistantSummary(session: session).name)?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Leave", role: .destructive) {
+                    leaving = true
+                    Task {
+                        defer { leaving = false }
+                        do {
+                            try await session.leave()
+                            onLeave?()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text("This device loses access. The owner can invite you again.")
+            }
+        if let error { ErrorLine(error) }
     }
 }

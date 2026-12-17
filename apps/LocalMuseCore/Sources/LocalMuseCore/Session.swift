@@ -2118,7 +2118,17 @@ public final class Session {
         let info = try await connection.serverInfo()
         guard info.serverId == old.serverId else { throw ConnectionError.serverIdentityChanged }
         guard try await connection.devices().contains(where: { $0.id == id && !$0.isHost }) else { return }
-        try await connection.removeDevice(id, passcode: nil)
+        do {
+            try await connection.removeDevice(id, passcode: nil)
+        } catch {
+            // The server can close our own socket before sending the RPC reply.
+            // Verify with the retired credential; an outage alone proves nothing.
+            do {
+                let check = try await session.connectToBestEndpoint(automatic: true)
+                defer { check.close() }
+                if try await check.devices().contains(where: { $0.id == id }) { throw error }
+            } catch ConnectionError.deviceRemoved { return }
+        }
     }
 
     public func createPairingCode() async throws -> PairingCode {

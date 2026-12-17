@@ -71,6 +71,16 @@ final class SeveralAssistantsTests: XCTestCase {
         XCTAssertFalse(CredentialStore.pendingRemovals().contains(old))
     }
 
+    func testColdNotificationWaitsUntilAllAssistantsAreRestored() {
+        let l = list()
+        l.pause()
+        AppActions.shared.pending = .openChat("chat")
+        AppActions.shared.pendingAssistant = "B"
+        l.restore([creds("A"), creds("B")])
+        XCTAssertEqual(l.activeId, "B")
+        XCTAssertEqual(AppActions.shared.pending, .openChat("chat"))
+    }
+
     func testAddingSwitchingMovingAndForgetting() {
         let l = list()
         l.add(creds("a"))

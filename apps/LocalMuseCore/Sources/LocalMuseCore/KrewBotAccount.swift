@@ -406,7 +406,7 @@ public final class KrewBotAccount {
 
     private(set) var saved: Saved?
     /// A callback must belong to this login, even after signing back in as the same user.
-    private(set) var loginGeneration = 0
+    public private(set) var loginGeneration = 0
     public private(set) var status: AccountStatus?
     /// The account was deleted (on this device or another): "Deleted with your account".
     public private(set) var deleted = false
@@ -531,7 +531,10 @@ public final class KrewBotAccount {
     /// need an approval first.
     public func signIn() async throws {
         let me = try identity()
-        try await complete(apple(AccountKeys.joinNonce(me.signer.publicJWK)), identity: me)
+        let generation = loginGeneration
+        let credential = try await apple(AccountKeys.joinNonce(me.signer.publicJWK))
+        guard generation == loginGeneration else { throw AccountError.cancelled }
+        try await complete(credential, identity: me)
     }
 
     /// The nonce for Apple's own Sign in with Apple button (its request), as `signIn` asks with.
@@ -580,7 +583,9 @@ public final class KrewBotAccount {
     public func joinToken(aid: String, now: Date = Date()) async throws -> String {
         if let t = freshJoinToken(aid: aid, now: now) { return t }
         let me = try identity()
+        let generation = loginGeneration
         let c = try await apple(AccountKeys.assistantNonce(me.signer.publicJWK, aid: aid))
+        guard generation == loginGeneration else { throw AccountError.cancelled }
         joinTokens[aid] = (c.identityToken, now)
         return c.identityToken
     }

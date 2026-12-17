@@ -36,6 +36,38 @@ final class PhoneAsDeviceUITests: XCTestCase {
         add(a)
     }
 
+    func testSwitchFromSettingsAndReturnToSingleAssistant() throws {
+        guard let extra = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_EXTRA_SERVERS"] else {
+            throw XCTSkip("Needs a second --phone test server")
+        }
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_EXTRA_SERVERS"] = extra
+        app.launch()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
+        app.phoneSettings()
+        let switcher = app.buttons["settings.assistant"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        let original = switcher.label
+        switcher.tap()
+        let other = app.buttons["assistant.other"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        attachSettled(app, "Two assistants")
+        other.tap()
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 20))
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        XCTAssertNotEqual(switcher.label, original)
+        attachSettled(app, "Settings after switching")
+        let forget = app.buttons["settings.forget"]
+        if !forget.isHittable { app.swipeUp() }
+        forget.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Forget this assistant' AND identifier != 'settings.forget'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawer()
+        XCTAssertTrue(app.buttons["drawer.addAssistant"].waitForExistence(timeout: 5))
+    }
+
     func testAddUsesPairingAndCancelKeepsExistingAssistant() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneDrawer()

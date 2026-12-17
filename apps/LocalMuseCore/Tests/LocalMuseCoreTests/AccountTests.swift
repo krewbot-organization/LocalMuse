@@ -500,6 +500,29 @@ extension AccountTests {
     }
 
     @MainActor
+    func testSigningOutDuringAppleSheetDiscardsLateCredentials() async throws {
+        for joining in [true, false] {
+            let cloud = Cloud(), me = try DeviceIdentity.ephemeral()
+            @MainActor final class Hook { var action: (() async throws -> Void)? }
+            let hook = Hook()
+            let service = AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { try cloud.post($0, $1) })
+            let account = KrewBotAccount(service: service, keychainAccount: "test-\(UUID())", allowsCloud: { _ in true },
+                apple: { nonce in
+                    try await hook.action?()
+                    return AppleCredential(identityToken: "apple-" + nonce, authorizationCode: "code", user: "001234.apple")
+                }, identity: { me })
+            try await account.signIn()
+            hook.action = { [weak account] in try await account?.signOut() }
+            do {
+                if joining { _ = try await account.joinToken(aid: "H") } else { try await account.signIn() }
+                XCTFail("Stale Apple response accepted")
+            } catch AccountError.cancelled {}
+            XCTAssertFalse(account.signedIn)
+            XCTAssertNil(account.freshJoinToken(aid: "H"))
+        }
+    }
+
+    @MainActor
     func testRefreshCannotSignInAgainAfterSignOut() async throws {
         let cloud = Cloud()
         let me = try DeviceIdentity.ephemeral()
