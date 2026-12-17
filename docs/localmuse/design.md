@@ -3252,3 +3252,10 @@ current servers. Only a method-not-found response lets Session use that
 chat’s busy state until it goes idle or disappears. Older servers cannot
 deliver per-message remote updates. A connection loss leaves the activity
 to go stale until reconnection.
+
+The Dynamic Island shows the working face without elapsed time. The Lock Screen
+keeps the timer. On each successful reconnect, refresh the visible transcript
+and the activity together. A server confirmation renews freshness even if the
+stage is unchanged. SwiftUI can miss a brief disconnected state, and streamed
+text deltas are absent from replay. Bound a stalled iPhone resume so the normal
+retry loop can take over. Check IntegrationTests.testEachResumeRefreshesTheTranscriptAndActivity.

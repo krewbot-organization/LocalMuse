@@ -298,7 +298,7 @@ public final class Session {
     private var generation = 0
     /// Chats whose messages have been loaded (others load when opened).
     private var loadedChats = Set<String>()
-    /// A full sync can happen while waking, when isConnected stays true.
+    /// Visible chats must reload missed streaming deltas even when SwiftUI never saw us disconnect.
     public private(set) var transcriptRevision = 0
     /// Reconnecting from `dozing` (the person did something): the state stays `dozing` meanwhile, and a
     /// retryable failure isn't shown until `wakeGrace` has passed (a hosted machine can take a while to wake).
@@ -1121,6 +1121,17 @@ public final class Session {
                 conn = c
                 guard current() else { c.close(); return }
                 connection = c
+                #if os(iOS)
+                // A resumed socket can open but never answer sync. Release its pending
+                // calls so this loop can retry. Only this attempt owns this socket.
+                let resumeDeadline = lastSeq > 0 ? Task { @MainActor in
+                    try await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, self.generation == g, self.connection === c else { return }
+                    Self.log.notice("resume sync timed out")
+                    c.close()
+                } : nil
+                defer { resumeDeadline?.cancel() }
+                #endif
                 // In with a pass that has expired (within its grace): the assistant gives it back unrenewed and
                 // serves nothing until it's renewed here, so that comes first.
                 let renewFirst = c.isRelayed && credentials.relay.map { $0.passExpired(now: clock().timeIntervalSince1970) || c.relayPass == $0.pass } == true
@@ -1140,7 +1151,11 @@ public final class Session {
                 }
                 if let params = pushParams() { try? await c.setPushToken(params) }
                 guard current() else { c.close(); return }
+                #if os(iOS)
+                resumeDeadline?.cancel()
+                #endif
                 state = .connected
+                transcriptRevision += 1
                 reconcileActivities?(nil)
                 noTurnAttempts = 0
                 wakingSince = nil
@@ -1301,7 +1316,6 @@ public final class Session {
         // Visible transcripts reload on connection. Leave inactive ones until opened.
         let live = Set(self.chats.map(\.id)).union(self.workers.map(\.id))
         for id in loadedChats.union(messages.keys).subtracting(live) { forgetMessages(id) }
-        transcriptRevision += 1
         saveCache()
     }
 

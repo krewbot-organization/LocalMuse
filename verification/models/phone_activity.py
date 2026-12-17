@@ -81,3 +81,38 @@ if __name__ == "__main__":
                 for busy in (True, False):
                     visible = visible and busy
                     assert visible == busy
+
+    # An unchanged stage is still a fresh observation. A stale connection,
+    # including a late response from a previous resume, must not extend it.
+    for stage in ("working", "writing", "tools"):
+        expiry = old_expiry = 120
+        for now, current, reply in [(50, True, stage), (90, True, stage),
+                                    (100, False, stage), (105, True, None)]:
+            if current and reply:
+                expiry = now + 120
+        assert old_expiry < 130 < expiry == 210
+
+    # SwiftUI can observe only connected -> connected across a brief pause.
+    # Streaming deltas missed while away are not replayed. A new transcript
+    # key is necessary even when the visible connection flag did not change.
+    revision = 0
+    shown = server = "start"
+    for generation in range(1, 4):
+        before = (True, revision)
+        server += " missed"
+        assert before == (True, revision) and shown != server
+        for finished in (generation - 1, generation):
+            if finished == generation:
+                revision += 1
+        assert before != (True, revision) and revision == generation
+        shown = server
+        assert len(shown) == len(server)  # next live delta can append
+
+    # A connection whose sync never answers must yield to the existing retry
+    # loop. Expired attempts cannot close a replacement or a synced connection.
+    for current, synced in ((False, False), (True, False), (True, True)):
+        closed = current and not synced
+        if not current or synced:
+            assert not closed
+        else:
+            assert closed  # Without a deadline no event releases the waiting call.

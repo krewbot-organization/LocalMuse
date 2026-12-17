@@ -70,7 +70,8 @@ final class ReplyActivities {
         if phase == "inactive" {
             listeners.removeValue(forKey: live.id)?.cancel()
             await live.end(nil, dismissalPolicy: .immediate)
-        } else if let phase, phase != live.content.state.phase || live.activityState == .stale {
+        } else if let phase {
+            // A confirmed unchanged phase also renews the stale deadline after resume.
             await live.update(ActivityContent(state: .init(phase: phase), staleDate: Date().addingTimeInterval(120)))
         }
     }

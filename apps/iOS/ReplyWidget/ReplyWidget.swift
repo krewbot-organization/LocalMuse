@@ -50,15 +50,11 @@ struct ReplyWidget: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 8) { face(context, size: 28); name(context) }
                 }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if !context.isStale { Text(context.attributes.started, style: .timer).monospacedDigit().frame(width: 80) }
-                }
                 DynamicIslandExpandedRegion(.bottom) { Text(label(context)).frame(maxWidth: .infinity, alignment: .leading) }
             } compactLeading: {
                 face(context, size: 20)
             } compactTrailing: {
-                if context.isStale { Image(systemName: "questionmark") }
-                else { Text(context.attributes.started, style: .timer).monospacedDigit().frame(width: 50) }
+                EmptyView()
             } minimal: {
                 face(context, size: 20)
             }
