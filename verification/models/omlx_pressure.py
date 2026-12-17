@@ -44,3 +44,32 @@ def safe(ignore_busy=False, skip_wakeup=False):
 assert safe()
 assert not safe(ignore_busy=True)
 assert not safe(skip_wakeup=True)
+
+# Either of two concurrent calls may have long history. A queued short call
+# must also wait for a long one to drain. Releases and grants are atomic.
+def serial_long(check_current=True, check_incoming=True):
+    for long in ("A", "B", "C"):
+        for order in permutations(("A", "B", "C", "-A", "-B", "-C")):
+            running, pending = set(), []
+            for item in order:
+                if item.startswith("-"):
+                    if item[1:] not in running:
+                        break
+                    running.remove(item[1:])
+                else:
+                    pending.append(item)
+                while pending and len(running) < 2:
+                    if running and ((check_current and long in running) or
+                                    (check_incoming and pending[0] == long)):
+                        break
+                    running.add(pending.pop(0))
+                if long in running and len(running) > 1:
+                    return False
+                if pending and not running:
+                    return False
+    return True
+
+
+assert serial_long()
+assert not serial_long(check_current=False)
+assert not serial_long(check_incoming=False)

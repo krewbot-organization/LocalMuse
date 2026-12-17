@@ -441,3 +441,40 @@ test("pressure drains both oMLX streams, then admits one at a time even if slot 
     e.server.stop(true);
   }
 });
+
+test("long oMLX history waits for a short request, then releases both slots to short requests", async () => {
+  const e = engine();
+  const { gate, call } = gateOn(e.url, 2, true, () => true);
+  gate["d"].omlxSerialBytes = 32768;
+  try {
+    const short = {
+      writeMs: 90,
+      messages: [
+        { role: "system", content: "s".repeat(33000) },
+        { role: "user", content: "hi" },
+      ],
+    };
+    const long = {
+      writeMs: 90,
+      messages: [
+        { role: "user", content: "x".repeat(17000) },
+        { role: "tool", content: "y".repeat(17000) },
+      ],
+    };
+    const first = answer(call("p1", "one", 100, short));
+    for (let i = 0; i < 100 && !e.seen.length; i++) await Bun.sleep(5);
+    const second = answer(call("p2", "two", 100, long));
+    const a = answer(call("p3", "three", 100, short));
+    const b = answer(call("p4", "four", 100, short));
+    for (let i = 0; i < 100 && gate.state().queued < 3; i++) await Bun.sleep(5);
+    expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 3 });
+    expect((await first).ended).toBe(true);
+    expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 2 });
+    expect((await second).ended).toBe(true);
+    expect(gate.state()).toMatchObject({ slotsBusy: 2, queued: 0 });
+    expect((await Promise.all([a, b])).every((r) => r.ended)).toBe(true);
+    expect(gate.busy).toBe(false);
+  } finally {
+    e.server.stop(true);
+  }
+});

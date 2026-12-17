@@ -211,6 +211,7 @@ export class LocalModel {
 
     this.gate = new LocalGate({
       omlxOverlap: omlxOverlap(this.hw.memoryGB),
+      omlxSerialBytes: this.hw.memoryGB === 32 ? 32 * 1024 : undefined,
       ready: () => this.ready(),
       current: () => this.loaded?.target,
       crashed: (t) => this.crashed(t),
