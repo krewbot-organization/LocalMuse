@@ -2,7 +2,8 @@
 import { lstatSync, realpathSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { MlxRuntime } from "./lamq.ts";
-import { deepSeekOffload, ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./models.ts";
+import { WordsError } from "./download.ts";
+import { deepSeekOffload, inklingOffload, ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./models.ts";
 
 export type OmlxRuntime = MlxRuntime & { engine: "omlx" };
 // Populated only after the archived, signed runtime passes app qualification on the corresponding OS.
@@ -61,7 +62,7 @@ function privateMetalCache(): string | undefined {
 }
 
 export function omlxLaunch(
-  o: { file: string; slotsDir: string; context: number; model: LocalModelSpec },
+  o: { file: string; slotsDir: string; context: number; memoryGB?: number; model: LocalModelSpec },
   port: number,
   key: string,
   disk: number,
@@ -72,7 +73,10 @@ export function omlxLaunch(
   const cache = join(base, "cache");
   // An idle unload, a server restart or a crash can leave a cache without a live target to compare.
   const keyFile = join(base, "revision");
-  const revision = JSON.stringify([o.model, o.context]);
+  // Inkling's DSpark draft head and on-demand experts cannot be active together.
+  const inkling = inklingOffload(o.model, o.memoryGB);
+  const fraction = inkling ? 48 / 128 : undefined;
+  const revision = JSON.stringify(inkling ? [o.model, o.context, fraction] : [o.model, o.context]);
   if (!existsSync(keyFile) || readFileSync(keyFile, "utf8") !== revision) rmSync(base, { recursive: true, force: true });
   // Never reuse imported Python modules, user settings or credentials across starts.
   rmSync(home, { recursive: true, force: true });
@@ -91,10 +95,11 @@ export function omlxLaunch(
           moe_expert_offload_resident_fraction: 80 / 384,
         }
       : {}),
+    ...(inkling ? { moe_expert_offload_enabled: true, moe_expert_offload_resident_fraction: fraction } : {}),
     enable_thinking: think,
     max_context_window: o.context,
     max_tokens: 8192,
-    mtp_enabled: o.model.settings?.mtp ?? false,
+    mtp_enabled: inkling ? false : (o.model.settings?.mtp ?? false),
     trust_remote_code: o.model.trustRemoteCode ?? false,
     qwen4_ple_ssd_offload: o.model.pleOffload ?? false,
   };
@@ -144,6 +149,12 @@ export async function loadOmlx(url: string, key: string, id: string, signal: Abo
   const models = (await list.json()) as { data?: { id: string }[] };
   if (!list.ok || models.data?.length !== 1 || models.data[0]?.id !== id) throw new Error("Unexpected oMLX model directory");
   const load = await fetch(url + "/v1/models/" + encodeURIComponent(id) + "/load", { method: "POST", headers, redirect: "error", signal });
+  if (load.status === 507) {
+    await load.body?.cancel();
+    throw new WordsError(
+      "This Mac doesn't have enough free memory to load the model. Close other apps or choose a smaller model in Settings → Model.",
+    );
+  }
   if (!load.ok || ((await load.json()) as { model_id?: string }).model_id !== id)
     throw new Error("oMLX could not load the selected model (" + load.status + ")");
 }

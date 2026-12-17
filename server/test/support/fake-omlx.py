@@ -107,6 +107,8 @@ class Service(BaseHTTPRequestHandler):
                 if not (cache / "hold").exists():
                     break
                 time.sleep(.01)
+        if (cache / "persistent-http-refusal").exists():
+            return self.reply({"error": {"omlx_code": "prefill_memory_exceeded"}}, 400)
         if not (cache / "refused").exists():
             (cache / "refused").touch()
             return self.reply({"error": {"omlx_code": "prefill_memory_exceeded"}}, 400)
@@ -138,6 +140,9 @@ class Service(BaseHTTPRequestHandler):
                 time.sleep(10)
             if name == "exit-after-text":
                 os._exit(1)
+            return
+        if (cache / "persistent-refusal").exists():
+            self.wfile.write(b'data: {"error":{"omlx_code":"prefill_memory_aborted"}}\n\n')
             return
         if (cache / "stream-refusal").exists():
             (cache / "stream-refusal").unlink()
