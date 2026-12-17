@@ -1,61 +1,59 @@
 # iPhone and Android coverage
 
-Each row names the closest Android instrumentation journey. Covered refers to the behavior
-in the evidence column using isolated fixtures. Partial includes narrower paths and untested
-implementations. Gap means the scenario still needs implementation or verification.
-Run `python3 check_parity.py` when either phone suite changes. The script checks inventory
-and test registration. Review the assertions separately.
+Every iPhone scenario has an Android emulator journey. The rows describe functional checks on isolated fixtures. Covered means the listed behavior was exercised. Partial identifies differences, narrower checks or missing dependencies. Visual fidelity is a separate review. No row certifies pixel equivalence, real credentials or production delivery.
+
+The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileLocked`. Run `python3 check_parity.py` when either suite changes. The script checks inventory and test registration only.
 
 | iPhone test | Status | Android journey | Evidence or gap |
 | --- | --- | --- | --- |
-| `CloudSetupUITests.testGetAPrivateServer` | Gap | none | Hosted provisioning and sign-in |
-| `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Gap | none | Hosted naming and setup |
-| `CloudSetupUITests.testYourMacPairsWithACode` | Partial | pairedJourney | Direct link and rejected pin covered, no manual short code |
+| `CloudSetupUITests.testGetAPrivateServer` | Partial | cloudAndPlan | Welcome, Mac first, simulated Base checkout, provisioning state, direct pairing and chat. No live cloud |
+| `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Partial | subscriptionReturn | Test store returns an unconfigured assistant. Draw a new name, keep it and return from provider choice |
+| `CloudSetupUITests.testYourMacPairsWithACode` | Partial | cloudAndPlan | Mac option opens the scanner entry. Direct TLS link tested separately. Physical scan unverified |
 | `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |
-| `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Partial | subscriptionReturn | Simulated Claude sign-in across backgrounding. Live provider and setup completion untested |
-| `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | alertsAndFeed | Alert waits behind lock, open sheets and handed-over requests need testing |
-| `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Gap | none | Settings via menu only |
+| `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Covered | subscriptionReturn | Search More providers, inspect OpenRouter key form, validate manual Claude token and complete scripted code sign-in across recreation |
+| `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | lockAndShare | Settings disappears behind the lock. A shared request stays hidden until unlock and awaits explicit insertion. Android never auto-sends shared text |
+| `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Covered | pairedJourney | Open the assistant panel from the face and visit schedules |
 | `PhoneAsDeviceUITests.testAnUnreachableAssistantCanAlwaysBeForgotten` | Covered | offlineForget | Forget a stored assistant while unreachable |
-| `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Covered | navigationAndQuotes | Shows assistant host and local forget confirmation |
-| `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Covered | navigationAndQuotes | Verify only quoted lines reach clipboard and Copied appears |
-| `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Partial | navigationAndQuotes | Confirm and verify divider, model forgetting untested |
-| `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Gap | none | Reconnection exists, sleep-specific status and continuation untested |
-| `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Gap | none | No hardware filter |
-| `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Gap | none | No advanced runtime controls |
-| `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Review conversation sharing off. No Android usage collection or toggle |
-| `PhoneUITests.testUsagePrivacy` | Partial | none | Consent dialog exists, sharing not exercised |
-| `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | settingsAndSharing | Theme changes only, visual review pending |
-| `PhoneUITests.testReadmeScreenshots` | Gap | none | No screenshot suite |
-| `PhoneUITests.testChatSendsAndStreamsTheReply` | Partial | pairedJourney | Send and final response, intermediate deltas unasserted |
-| `PhoneUITests.testTaskConsentResumesInChat` | Covered | taskConsent | Decline browser checks, see the paused worker resume in chat |
-| `PhoneUITests.testWorkStaysInChat` | Partial | taskConsent | Worker question in chat, full progress UI untested |
-| `PhoneUITests.testAWorkersApprovalShowsInItsChat` | Covered | workerApproval | Decline in parent chat and verify decision on server |
-| `PhoneUITests.testFeedCardsMenuAndTrackThis` | Partial | approvalAndFeed | Track and verify To-do entry, incomplete menu |
-| `PhoneUITests.testFeedSwipeHides` | Partial | alertsAndFeed | Hide by button, no swipe |
-| `PhoneUITests.testTrackingTickAndSnooze` | Covered | pairedJourney | Mark done, reopen and verify snooze on server |
-| `PhoneUITests.testTappingATrackingItemOpensIt` | Partial | none | Related chat action only |
-| `PhoneUITests.testAnUnsentDraftStaysWithTheChat` | Covered | pairedJourney | Switch chats, recreate activity and recover draft |
-| `PhoneUITests.testLibraryFilesMediaAndPreview` | Partial | pairedJourney | Upload and save bytes, no inline media preview |
-| `PhoneUITests.testSpaceShowsAndKeepsItsState` | Covered | pairedJourney | Change interactive state, refresh and check persisted value |
-| `PhoneUITests.testSideMenuSearchSchedulesAndSettings` | Covered | pairedJourney | Search, pause, resume and rename |
-| `PhoneUITests.testSoulAndMemoryCards` | Partial | pairedJourney | Read Soul, editing untested |
-| `PhoneUITests.testConnectorPageAndBack` | Partial | approvalAndFeed | List only |
-| `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Select catalog model and restore default on scripted subscription |
-| `PhoneUITests.testConnectionsListAndDetail` | Partial | settingsAndSharing | Connections list, permission details untested |
-| `PhoneUITests.testSignInWithAppleCard` | Gap | none | No Apple sign-in card |
+| `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Covered | navigationAndQuotes | Check the host and local forget confirmation |
+| `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Covered | navigationAndQuotes | Clipboard contains only the quoted lines and Copied appears |
+| `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Covered | navigationAndQuotes | Check model recall before and after the divider using actual scripted model input |
+| `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Covered | sleepAndStream | Stream interrupted by server sleep. Check Devices, delayed send exactly once, resumed reply and answer after wake |
+| `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Partial | localModels | Injected hardware snapshot filters impossible models and returns the selected ID. No signed manifest or hardware matrix |
+| `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Partial | localModels | Injected model state shows loaded model, automatic download, context controls and return to Recommended. No actual model runtime |
+| `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Toggle local message count and server sharing independently, restore sharing off. Android has no usage uploader |
+| `PhoneUITests.testUsagePrivacy` | Partial | settingsAndSharing | Toggle the local counter and verify clearing. No iPhone-style usage upload pipeline |
+| `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | showcase | Capture Chat, Feed, To-do, Library and Space in light and dark on the emulator. Typography and some controls differ |
+| `PhoneUITests.testReadmeScreenshots` | Covered | showcase | Use the iPhone README seed for the restaurant, calendar, trip, documents and tracking items |
+| `PhoneUITests.testChatSendsAndStreamsTheReply` | Covered | sleepAndStream | Assert a partial response before the final words appear |
+| `PhoneUITests.testTaskConsentResumesInChat` | Covered | taskConsent | Decline browser checks and see the paused worker resume in chat |
+| `PhoneUITests.testWorkStaysInChat` | Covered | workerApproval | Stop the worker from its parent chat and inspect the read-only work log |
+| `PhoneUITests.testAWorkersApprovalShowsInItsChat` | Covered | workerApproval | Decline the request in its parent chat and verify rejection on the server |
+| `PhoneUITests.testFeedCardsMenuAndTrackThis` | Covered | approvalAndFeed | Long press, search disclosure, actions, move to To-do and verify persistence. Gmail labels covered in alertsAndFeed |
+| `PhoneUITests.testFeedSwipeHides` | Covered | alertsAndFeed | Swipe and hide two posts, then verify an empty Feed |
+| `PhoneUITests.testTrackingTickAndSnooze` | Covered | pairedJourney | Close today, reopen, long-press and snooze until next week. Verify server state |
+| `PhoneUITests.testTappingATrackingItemOpensIt` | Covered | pairedJourney | Open details, source and chat actions. Toggle the item twice in the dialog |
+| `PhoneUITests.testAnUnsentDraftStaysWithTheChat` | Covered | pairedJourney | Switch chats, recreate the activity and recover the encrypted draft |
+| `PhoneUITests.testLibraryFilesMediaAndPreview` | Covered | pairedJourney | Check Files, Spaces, Media and Markdown preview, transfer and compare attachment bytes |
+| `PhoneUITests.testSpaceShowsAndKeepsItsState` | Covered | pairedJourney | Interact with a WebView, refresh and check persisted state on the server |
+| `PhoneUITests.testSideMenuSearchSchedulesAndSettings` | Covered | pairedJourney | Search, open a hit, pause and resume a schedule, rename the assistant |
+| `PhoneUITests.testSoulAndMemoryCards` | Partial | pairedJourney | Edit and reopen Soul, verify stored text. Broader memory card behavior needs comparison |
+| `PhoneUITests.testConnectorPageAndBack` | Covered | approvalAndFeed | Open Example Notes, inspect actions and return to the connector list |
+| `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Choose the catalog model and restore the default |
+| `PhoneUITests.testConnectionsListAndDetail` | Covered | settingsAndSharing | Mail account, Send emails permission, Notion search and Composio key form. External connections untested |
+| `PhoneUITests.testSignInWithAppleCard` | Partial | cloudAndPlan | Apple card placement tested with injected provider only. Real Android account entry unavailable |
 | `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Covered | navigationAndQuotes | Messages and cookie import guidance, Mac reminder button |
-| `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen side chat and check its pending request |
-| `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close settings twice |
-| `PhoneUITests.testTheMenuPutsTheKeyboardAway` | Partial | navigationAndQuotes | Focus dismissed, keyboard visibility unasserted |
-| `PhoneUITests.testASwipeFromTheLeftEdgeOpensTheDrawer` | Gap | none | Android uses a menu button |
-| `PhoneUITests.testPasswordCards` | Partial | passwordCard | Rejection, current password, mismatch and cancel. Real site submission untested |
-| `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Partial | pairedJourney | Stand-in browser listing and takeover |
-| `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Gap | none | Live frames limited to Browser screen |
-| `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Partial | pairedJourney | Stand-in browser input and handback only |
-| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Gap | none | No Play purchase flow |
-| `ResetThisDeviceUITests.testNotInTheAppStoresBuild` | Gap | none | Distribution build rules pending |
-| `ResetThisDeviceUITests.testResetGoesBackToTheFirstScreen` | Partial | pairedJourney | Forget returns to pairing, full reset untested |
-| `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Partial | pairedJourney | Type and hand back, no handback message |
-| `TakeOverUITests.testCopyAndPasteWithTheEditMenu` | Gap | none | Edit menu untested |
-| `TakeOverUITests.testTheNotificationOpensTheBrowserInControl` | Partial | alertsAndFeed | Chat alert routing tested, browser control requires a tap |
-| `VoiceCallUITests.testACallHearsTheMicrophoneAndSends` | Gap | none | Dictation and playback only, no full call |
+| `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen a side chat and verify its pending request |
+| `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close Settings twice |
+| `PhoneUITests.testTheMenuPutsTheKeyboardAway` | Covered | navigationAndQuotes | Assert Android keyboard insets and composer focus before and after opening the drawer |
+| `PhoneUITests.testASwipeFromTheLeftEdgeOpensTheDrawer` | Covered | pairedJourney | Swipe from the left edge and navigate through the drawer |
+| `PhoneUITests.testPasswordCards` | Covered | passwordCard | Rejected password, current password focus, mismatch, correction, cancel and masked vault login form |
+| `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Covered | liveBrowser | Open-session count and page title in the assistant panel. Empty state covered by pairedJourney |
+| `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Partial | liveBrowser | In-chat live frames from a local Chromium WebView with a simulated desktop browser bridge |
+| `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Partial | liveBrowser | Take control, focus a field, enter text and hand back on a fixture page. Desktop Chrome unverified |
+| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Partial | cloudAndPlan | Verify selection alone never purchases and only Plus upgrades. Instrumentation store only |
+| `ResetThisDeviceUITests.testNotInTheAppStoresBuild` | Covered | cloudAndPlan | Check reset hidden in distribution mode and locally test a release build signed with the test key |
+| `ResetThisDeviceUITests.testResetGoesBackToTheFirstScreen` | Covered | cloudAndPlan | Typed RESET clears local credentials and returns to welcome |
+| `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Partial | liveBrowser | Hand back via chat message and verify ownership and message on server using the fixture |
+| `TakeOverUITests.testCopyAndPasteWithTheEditMenu` | Partial | liveBrowser | Paste clipboard, type, select and copy a word, paste it back and verify the resulting title |
+| `TakeOverUITests.testTheNotificationOpensTheBrowserInControl` | Partial | liveBrowser | System notification intent after recreation waits for unlock and opens control. Connected delivery only |
+| `VoiceCallUITests.testACallHearsTheMicrophoneAndSends` | Partial | voiceCall | Enable alpha, recreate, inject recognized text and verify voice context, speech output callback and hangup. No real microphone, recognizer or speaker |

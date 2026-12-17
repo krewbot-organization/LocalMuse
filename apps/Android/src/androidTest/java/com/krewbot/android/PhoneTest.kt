@@ -591,7 +591,7 @@ class PhoneTest {
         find("Ask about this").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("> Train timetable\n> Leaves at noon.",substring=true).fetchSemanticsNodes().isNotEmpty() }
         find("Message").performTextClearance()
-        find("Feed").performClick()
+        menu("Feed")
         find("Train timetable").performTouchInput { longClick() }
         find("Found by searching “train times”")
         find("Open in chat")

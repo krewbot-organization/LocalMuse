@@ -18,10 +18,11 @@ Alerts require an active connection and notification permission.
 
 Install the server dependencies with `(cd ../../server && bun install --frozen-lockfile)`.
 Use a fresh dedicated API 35 Google APIs emulator with WebView. Set ANDROID_SERIAL to its
-adb identifier. The tests add sample files, pair test assistants, change notification
+adb identifier. Enable the soft keyboard for hardware input on that emulator. The tests add sample files, pair test assistants, change notification
 permission and forget their own pairings. Never run these on a personal device.
 
 ```sh
+adb shell settings put secure show_ime_with_hard_keyboard 1
 python3 check_parity.py
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 adb install -r build/outputs/apk/debug/KrewBot-debug.apk
@@ -34,7 +35,10 @@ ANDROID_ENGINE=opencode bun smoke.ts
 The smoke harness starts a temporary server, uses adb reverse for pinned TLS, runs each
 instrumentation journey separately, then checks the server's state. Gradle connected tests
 alone skip flows requiring pairing arguments. The real engines use scripted model responses.
-Browser input goes to a stand-in. The file test supplies real MediaStore documents in place
+Browser input goes through a test bridge to a local Chromium WebView. Hosting and
+checkout use an instrumentation-only store. Production builds omit hosted acquisition
+until an account and payment service is configured. Local Models uses an injected hardware
+snapshot. The call test supplies a transcript and a playback callback. The file test supplies real MediaStore documents in place
 of user interaction with the system picker. The alert test invokes the system PendingIntent
 and checks for generic content. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
 
@@ -52,14 +56,35 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 | Area | Available in this build | Outstanding |
 | --- | --- | --- |
 | Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector | Hosted accounts, relay, device attestation, physical QR and tailnet tests |
-| Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs and in-chat questions | Offline sending and recovery, rich media, all card types, full worker and sleep recovery |
+| Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs, in-chat questions and Mac sleep recovery | General offline recovery, rich media, all card types and full worker recovery |
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
-| Feed and To-do | Read, hide, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
+| Feed and To-do | Read, swipe to hide, quote, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
 | Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
 | Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact browser, task and friend targets |
-| Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Live browser QA, media previews, full account sign-in, friends and connectors |
-| Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, client usage controls and purchasing |
-| Voice | Android dictation and optional speech playback | Full voice calls and audio testing |
+| Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, full account sign-in, friends and connectors |
+| Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, usage uploads and purchasing |
+| Voice | Android dictation, speech playback and alpha voice conversation | Real microphone, recognition and speaker testing |
 
 Before distribution, verify accessibility, rotation, offline recovery, physical devices,
 production relay and push, release signing and compatibility with published builds.
+
+## Comparing the phone interfaces
+
+Use the same server sample data as the iPhone suite. The final showcase test captures
+Chat, Feed, To-do, Library and Space in both appearances. Save them before clearing
+the dedicated emulator. Example for the debug build on a single emulator
+
+```sh
+for screen in Chat Feed To-do Library Space; do
+  for theme in Light Dark; do
+    file="$screen-$theme.png"
+    adb exec-out run-as com.krewbot.android cat "cache/$file" > "$file"
+  done
+done
+```
+
+Compare against docs/screenshots/iphone-* and the current LocalMuseUI SwiftUI files.
+The checked-in images predate Ideas and omit Library. Review spacing, colors, type,
+tool states, iconography, keyboard, navigation, transitions and content at matched
+widths. Android typography, glyphs and system bars differ. Assistant controls,
+settings, onboarding and account sheets still need visual comparison and refinement.

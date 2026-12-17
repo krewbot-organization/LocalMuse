@@ -379,7 +379,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var navigation = 0L
     private fun show(target: Page) {
+        navigation++
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
         section = "Files"
         librarySpaces = emptyList()
@@ -562,9 +564,9 @@ class MainActivity : ComponentActivity() {
         val source = listOf(post.optString("sourceLabel"),post.optString("sourceUrl")).filter { it.isNotBlank() }.joinToString(" · ")
         val quote = listOf(post.getString("title"),post.getString("body"),source).filter { it.isNotBlank() }
             .flatMap { it.lines() }.joinToString("\n") { "> $it" } + "\n\n"
-        val ticket=revision
+        val ticket=navigation
         connection?.call("chats.list") { result ->
-            if(page!=Page.Feed || ticket!=revision) return@call
+            if(page!=Page.Feed || ticket!=navigation) return@call
             val main=result.rows("chats").find { it.optString("kind")=="main" } ?: return@call
             openChat(main.getString("id"))
             draft=quote+draft
@@ -942,9 +944,6 @@ class MainActivity : ComponentActivity() {
                             if(page==Page.Library && !loading && rows.none { librarySection(it)==section } && (section!="Files" || librarySpaces.isEmpty())) item {
                                 Text(when(section) { "Files" -> "Your library is empty"; "Media" -> "No media yet"; else -> "No saved links yet" },style=MaterialTheme.typography.titleLarge)
                             }
-                            if (snoozed.isNotEmpty()) item {
-                                TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
-                            }
                             if (page == Page.Tasks && rows.isNotEmpty()) {
                                 val visible=rows.filterNot { it in snoozed }
                                 val open=visible.filter { it.optString("state")=="open" }
@@ -953,12 +952,15 @@ class MainActivity : ComponentActivity() {
                                 val groups=visible.groupBy(::groupForTask)
                                 for(group in listOf("Overdue","Today","This week","Later","No date","Closed today","Closed")) {
                                     val entries=groups[group] ?: continue
-                                    item { Row(Modifier.padding(top=20.dp,bottom=2.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                                        Glyph(if(group=="No date") group else "Calendar",dp=18)
+                                    item { Row(Modifier.padding(top=26.dp,bottom=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                        Glyph(if(group=="No date" || group=="Today") group else "Calendar",dp=18)
                                         Text(group,style=MaterialTheme.typography.titleMedium)
                                     } }
                                     items(entries,key={it.getString("id")}) { RowCard(it) }
                                 }
+                            }
+                            if (snoozed.isNotEmpty()) item {
+                                TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
                             }
                             if(expanded) items(snoozed,key={it.getString("id")}) { RowCard(it) }
                             items(when (page) {
@@ -1131,12 +1133,13 @@ class MainActivity : ComponentActivity() {
                         var expandedTools by remember(id) { mutableStateOf(true) }
                         for (part in parts) {
                             if (part.optString("type")=="tool") {
-                                if (tools.size>1 && part===tools.first()) Text("✓  Used ${tools.size} tools  ⌄",Modifier.background(scheme.primaryContainer.copy(alpha=.45f),capsule).clickable { expandedTools=!expandedTools }.padding(9.dp,5.dp), color=scheme.onSurfaceVariant)
+                                if (tools.size>1 && part===tools.first()) {
+                                    val status=tools.firstOrNull { it.optString("status")!="done" }?.optString("status") ?: "done"
+                                    ToolChip("Used ${tools.size} tools  "+if(expandedTools)"⌄" else "›",status) { expandedTools=!expandedTools }
+                                }
                                 if (expandedTools || part.has("approvalId")) {
                                     var detail by remember(part) { mutableStateOf(false) }
-                                    Text((if(part.has("approvalId")) "✋  " else "✓  ")+part.optString("name")+"  ›",
-                                        Modifier.padding(start=if(part.has("approvalId"))0.dp else 14.dp).background(scheme.primaryContainer.copy(alpha=.45f),capsule)
-                                        .clickable { detail=!detail }.padding(10.dp,5.dp),color=scheme.onSurfaceVariant)
+                                    ToolChip(part.optString("name")+"  ›",part.optString("status"),!part.has("approvalId")) { detail=!detail }
                                     if(detail) Text(part.optString("summary"))
                                 }
                                 requests.find { it.optInt("id")==part.optInt("approvalId",-1) }?.let { ApprovalCard(it) }
@@ -1278,7 +1281,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun RequestActions(row: JSONObject) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("✋",Modifier.background(scheme.tertiary.copy(alpha=.14f),RoundedCornerShape(10.dp)).padding(7.dp))
+            Box(Modifier.background(scheme.tertiary.copy(alpha=.14f),RoundedCornerShape(10.dp)).padding(8.dp)) { Glyph("Approval",scheme.tertiary,18) }
             Text("Okay to go ahead?",style=MaterialTheme.typography.titleMedium)
         }
         Text(row.getString("action"),Modifier.fillMaxWidth().background(scheme.background,RoundedCornerShape(10.dp)).padding(10.dp))
@@ -1287,7 +1290,7 @@ class MainActivity : ComponentActivity() {
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             for (choice in listOf("approve", "reject")) {
                 Button(colors=if(choice=="approve") ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(containerColor=scheme.primaryContainer,contentColor=scheme.primary),
-                    contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
+                    contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
                     val answer = obj("id" to row.getInt("id"), "decision" to choice)
                     if (choice == "approve" && row.has("draft")) answer.put("text", edit)
                     act("approvals.decide", answer)

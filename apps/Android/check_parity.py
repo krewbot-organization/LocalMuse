@@ -19,6 +19,8 @@ if not swift or len(rows) != len(listed) or swift != listed:
 if not cases or scheduled != cases:
     raise SystemExit(f"Update smoke.ts and PhoneTest.kt for {scheduled ^ cases}")
 for key, status, test, note in rows:
-    if status not in {"Covered", "Partial", "Gap"} or (test != "none" and test not in cases) or (status == "Covered" and test == "none"):
+    if status not in {"Covered", "Partial", "Gap"} or (status != "Gap" and test not in cases) or (status == "Gap" and test != "none"):
         raise SystemExit(f"Check Android evidence for {key}")
 print(f"{len(rows)} iPhone scenarios inventoried, {len(cases)} Android journeys scheduled")
+for state in ("Covered", "Partial", "Gap"):
+    print(f"{state} {sum(status == state for _,status,_,_ in rows)}")

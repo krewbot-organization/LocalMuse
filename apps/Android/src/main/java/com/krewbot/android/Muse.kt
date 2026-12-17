@@ -106,7 +106,27 @@ val capsule = RoundedCornerShape(50)
                 "Calendar" -> {rect(2,4,20,17);line(2,9,22,9);line(7,2,7,6);line(17,2,17,6)}
                 "Gmail" -> {rect(2,5,20,14);line(2,5,12,13);line(12,13,22,5)}
                 "Web" -> {drawCircle(color,10f,Offset(12f,12f),style=stroke);line(2,12,22,12);drawOval(color,Offset(8f,2f),Size(8f,20f),style=stroke)}
-                "No date" -> {rect(2,8,20,12);line(3,13,8,13);line(16,13,21,13)}
+                "Today" -> {
+                    drawCircle(color,5f,Offset(12f,12f),style=stroke)
+                    repeat(8) { rotate(it*45f,Offset(12f,12f)) { line(12,1,12,4) } }
+                }
+                "No date" -> {
+                    line(2,12,6,5);line(6,5,18,5);line(18,5,22,12)
+                    line(2,12,2,20);line(2,20,22,20);line(22,20,22,12)
+                    line(2,12,8,12);line(8,12,10,15);line(10,15,14,15);line(14,15,16,12);line(16,12,22,12)
+                }
+                "Approval" -> {
+                    drawRoundRect(color,Offset(3f,9f),Size(15f,14f),CornerRadius(7f))
+                    for ((i,y) in listOf(6,3,1,3).withIndex()) {
+                        val x=3f+4f*i
+                        drawRoundRect(color,Offset(x,y.toFloat()),Size(3.2f,14f-y),CornerRadius(1.6f))
+                    }
+                    drawLine(color,Offset(16f,17f),Offset(21f,10f),4f,StrokeCap.Round)
+                }
+                "Urgent" -> drawPath(Path().apply {
+                    moveTo(11f,1f);cubicTo(12f,9f,3f,9f,5f,17f)
+                    cubicTo(8f,26f,23f,22f,19f,11f);lineTo(17f,13f);quadraticTo(18f,6f,11f,1f)
+                },color)
                 "Stop" -> drawRoundRect(color,Offset(5f,5f),Size(14f,14f),CornerRadius(3f))
                 else -> for(x in listOf(5,12,19)) drawCircle(color,1.9f,Offset(x.toFloat(),12f))
             }
@@ -166,8 +186,13 @@ val capsule = RoundedCornerShape(50)
                 Box { if(value.isEmpty()) Text("Message",color=scheme.onSurface.copy(alpha=.32f)); field() }
             })
         if (listening) IconAction("Stop") { dictate() }
-        else if (value.isNotBlank() || attached) IconAction("Send") { if(enabled) send() }
-        else IconAction("Dictate") { if(enabled) dictate() }
+        if (value.isNotBlank() || attached) IconAction("Send") {
+            if(enabled) {
+                if(listening) dictate()
+                send()
+            }
+        }
+        else if (!listening) IconAction("Dictate") { if(enabled) dictate() }
     }
 }
 
@@ -201,8 +226,13 @@ fun groupForTask(item:org.json.JSONObject):String {
         Column(Modifier.fillMaxWidth().combinedClickable(onClick=details,onLongClick=snooze),verticalArrangement=Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(row.getString("title"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f,fill=false))
-                if(row.optBoolean("urgent")) Text("Urgent",Modifier.background(scheme.tertiary.copy(alpha=.13f),capsule).padding(9.dp,3.dp),
-                    color=scheme.tertiary,style=MaterialTheme.typography.labelMedium)
+                if(row.optBoolean("urgent")) Row(
+                    Modifier.background(scheme.tertiary.copy(alpha=.13f),capsule).padding(9.dp,3.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)
+                ) {
+                    Glyph("Urgent",scheme.tertiary,13)
+                    Text("Urgent",color=scheme.tertiary,style=MaterialTheme.typography.labelMedium)
+                }
             }
             Text(row.optString("status"),color=scheme.onSurfaceVariant)
             if(row.has("dueDate")) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -308,5 +338,23 @@ fun librarySection(item:org.json.JSONObject):String {
             Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+fun ToolChip(label:String,status:String,indent:Boolean=false,onClick:()->Unit) {
+    val dark=scheme.background.luminance()<.5f
+    Row(Modifier.padding(start=if(indent)14.dp else 0.dp)
+        .background(scheme.primaryContainer.copy(alpha=.45f),capsule)
+        .clickable(onClick=onClick).padding(10.dp,5.dp),
+        horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
+        when(status) {
+            "done" -> Text("✓",color=if(dark) Color(0xff8cc7a6) else Color(0xff4f8a6b))
+            "running" -> CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
+            "awaiting_approval" -> Glyph("Approval",if(dark) Color(0xfff6c27e) else Color(0xfff5b562),16)
+            "error" -> Text("⚠",color=scheme.error)
+            "denied" -> Text("⊘",color=scheme.error)
+        }
+        Text(label,color=scheme.onSurfaceVariant)
     }
 }
