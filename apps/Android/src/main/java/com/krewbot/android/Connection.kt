@@ -123,6 +123,9 @@ class Connection(
                             require(result.getString("serverId") == server.id)
                             val saved = obj("v" to 1, "serverId" to server.id, "addresses" to data.getJSONArray("addresses"),
                                 "fingerprint" to server.pin, "token" to result.getString("token"))
+                            result.optJSONObject("device")?.let { device ->
+                                saved.put("guest", device.optString("role") == "guest" || device.optBoolean("shared"))
+                            }
                             paired(saved)
                         }
                     }

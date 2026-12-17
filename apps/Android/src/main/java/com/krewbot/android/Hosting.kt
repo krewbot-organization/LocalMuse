@@ -20,7 +20,7 @@ interface Hosting {
 }
 
 @Composable
-fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, direct: @Composable () -> Unit) {
+fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, direct: @Composable (() -> Unit) -> Unit) {
     var screen by remember { mutableStateOf(if (settings) "settings" else "welcome") }
     var selected by remember { mutableStateOf(host.offers.first().id) }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -49,23 +49,14 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, di
     }
     if (error.isNotBlank()) Text(error)
     when (screen) {
-        "welcome" -> {
-            Button(onClick = { screen = "direct" }) { Text("Use it with your Mac") }
-            Button(onClick = { screen = "plans" }) { Text("Get a private, secure server") }
-            Text(host.offers.first().price)
-            TextButton(onClick = { screen = "signIn" }) { Text("Already have an account?") }
-            TextButton(onClick = { pending = "restore" }) { Text("Restore purchases") }
-            Row {
-                TextButton(onClick = { host.legal(false) }) { Text("Terms") }
-                TextButton(onClick = { host.legal(true) }) { Text("Privacy") }
-            }
-        }
+        "welcome" -> Welcome(host, { screen = "direct" }, { screen = "plans" },
+            { screen = "signIn" }, { pending = "restore" })
         "settings", "signIn" -> {
             TextButton(onClick = { pending = "signIn" }) { Text("Sign in with Apple") }
             if (settings) TextButton(onClick = { screen = "plans" }) { Text("Plan") }
             else TextButton(onClick = { screen = "direct" }) { Text("Pair with a code instead") }
         }
-        "direct" -> direct()
+        "direct" -> direct { screen = "welcome" }
         "plans" -> {
             for (offer in host.offers) {
                 Text(offer.name + " · " + offer.price)
@@ -82,7 +73,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, di
             }
         }
     }
-    if (screen != "settings" && screen != "welcome")
+    if (screen != "settings" && screen != "welcome" && screen != "direct")
         TextButton(onClick = { screen = if (settings) "settings" else "welcome" }) { Text("Back") }
 }
 

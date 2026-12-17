@@ -51,7 +51,7 @@ val capsule = RoundedCornerShape(50)
     shadow(9.dp,shape,clip=false,ambientColor=scheme.primary.copy(alpha=.15f),spotColor=scheme.primary.copy(alpha=.12f))
         .background(fill,shape).border(1.dp,scheme.outlineVariant,shape)
 
-@Composable fun MuseFace(palette:String="", sizeDp:Int=30, thinking:Boolean=false) {
+@Composable fun MuseFace(palette:String="", sizeDp:Int=30, thinking:Boolean=false, smiling:Boolean=false) {
     val stops = when(palette) {
         "ocean" -> listOf(0x3BA7C9,0x8FD3E8,0x2E4A9E)
         "forest" -> listOf(0x5FA36B,0xC9DE7A,0x245C46)
@@ -66,6 +66,8 @@ val capsule = RoundedCornerShape(50)
         val d=size.width
         rotate(30f) { drawCircle(Brush.sweepGradient(stops+stops.first())) }
         drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha=.45f),Color.Transparent),Offset(.3f*d,.25f*d),d*.55f))
+        if (smiling) drawArc(Color(0xff291f29),35f,110f,false,Offset(.33f*d,.48f*d),Size(.34f*d,.22f*d),
+            style=Stroke(.045f*d,cap=StrokeCap.Round))
         for (i in listOf(-1,1)) {
             drawOval(Color(0x47FF7A8A), Offset((.42f+i*.26f)*d,.575f*d),Size(.16f*d,.09f*d))
             val h=if(blink) .024f else .20f
@@ -83,6 +85,48 @@ val capsule = RoundedCornerShape(50)
         fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
         scale(size.width/24f,Offset.Zero) {
             when(icon) {
+                "Forward" -> { line(9,5,16,12); line(16,12,9,19) }
+                "Close" -> { line(5,5,19,19);line(19,5,5,19) }
+                "Search" -> { drawCircle(color,7f,Offset(10f,10f),style=stroke);line(15,15,21,21) }
+                "QR" -> {rect(2,2,7,7,1f);rect(15,2,7,7,1f);rect(2,15,7,7,1f)
+                    line(14,14,18,14);line(14,14,14,18);line(18,18,22,18);line(22,18,22,22);line(14,22,17,22)}
+                "Schedules" -> for (y in listOf(5,12,19)) {drawCircle(color,1.7f,Offset(4f,y.toFloat()));line(10,y,22,y)}
+                "Approvals" -> {line(3,5,12,2);line(12,2,21,5);line(3,5,4,15);line(21,5,20,15)
+                    line(4,15,12,22);line(20,15,12,22);line(8,12,11,15);line(11,15,16,8)}
+                "Browser" -> {rect(2,3,20,14);line(12,17,12,21);line(8,21,16,21)}
+                "Identity" -> {for(i in 0..2) drawArc(color,155f,220f,false,Offset(2f+3*i,2f+3*i),Size(20f-6*i,20f-6*i),style=stroke)
+                    line(12,12,10,20);line(16,12,14,22);line(19,13,18,19);line(8,12,6,18)}
+                "Clock" -> {drawArc(color,180f,320f,false,Offset(3f,3f),Size(18f,18f),style=stroke)
+                    line(12,7,12,12);line(12,12,16,16);line(1,10,3,13);line(3,13,6,10)}
+                "Mac" -> {rect(3,5,18,13);line(1,19,23,19)}
+                "Devices" -> {rect(6,2,12,20,2.5f);line(10,4,14,4);line(10,20,14,20)}
+                "KrewBot" -> for((x,y,r) in listOf(Triple(14f,14f,9f),Triple(5f,7f,4f),Triple(10f,3f,2f))) {
+                    drawPath(Path().apply {
+                        moveTo(x-r,y);quadraticTo(x,y,x,y-r);quadraticTo(x,y,x+r,y)
+                        quadraticTo(x,y,x,y+r);quadraticTo(x,y,x-r,y)
+                    },color)
+                }
+                "Usage" -> {rect(1,13,5,9);rect(9,9,5,13);rect(17,4,5,18)}
+                "Advanced" -> for((x,y) in listOf(14 to 5,7 to 12,17 to 19)) {
+                    line(2,y,x-3,y);line(x+3,y,22,y);drawCircle(color,2.5f,Offset(x.toFloat(),y.toFloat()),style=stroke)
+                }
+                "Account" -> {drawCircle(color,10f,Offset(12f,12f),style=stroke);drawCircle(color,4f,Offset(12f,10f))
+                    drawArc(color,180f,180f,true,Offset(5f,16f),Size(14f,10f))}
+                "Privacy & Security" -> {
+                    drawPath(Path().apply {moveTo(12f,2f);lineTo(21f,6f);lineTo(21f,13f);quadraticTo(21f,18f,12f,22f)
+                        quadraticTo(3f,18f,3f,13f);lineTo(3f,6f);close()},color,style=stroke)
+                    rect(9,11,6,5,1f);drawArc(color,180f,180f,false,Offset(10f,7f),Size(4f,6f),style=stroke)
+                }
+                "Model" -> {rect(4,4,16,16);rect(8,8,8,8,1f)
+                    repeat(4) { rotate(it*90f,Offset(12f,12f)) { for(x in 6..18 step 4) line(x,2,x,4) } }}
+                "Connections" -> drawPath(Path().apply {
+                    moveTo(2f,3f);lineTo(15f,3f);lineTo(15f,9f);cubicTo(24f,4f,24f,19f,15f,14f)
+                    lineTo(15f,21f);lineTo(2f,21f);lineTo(2f,14f);cubicTo(11f,19f,11f,4f,2f,9f);close()
+                },color,style=stroke)
+                "Alpha features" -> {line(8,2,16,2);line(9,2,9,10);line(15,2,15,10);line(9,10,3,21)
+                    line(15,10,21,21);line(3,21,21,21);line(7,15,17,15)}
+                "Muted" -> {line(2,2,22,22);line(4,17,16,17);line(4,17,6,9);line(10,21,14,21)
+                    drawArc(color,240f,120f,false,Offset(6f,3f),Size(12f,12f),style=stroke);line(18,9,19,14)}
                 "Menu" -> for(y in listOf(7,12,17)) line(2,y,22,y)
                 "Chat" -> drawPath(Path().apply {
                     moveTo(6f,4f);lineTo(18f,4f);quadraticTo(22f,4f,22f,8f);lineTo(22f,15f);quadraticTo(22f,18f,18f,18f)
@@ -322,7 +366,7 @@ fun librarySection(item:org.json.JSONObject):String {
 }
 
 @Composable fun DrawerHeading(label:String) {
-    Text(label,Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+    Text(label.uppercase(),Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
 }
 
 @Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",action:()->Unit) {

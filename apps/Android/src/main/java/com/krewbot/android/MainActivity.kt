@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var chat = ""
     private var initialChat = true
     private var worker = false
+    private var guest by mutableStateOf(false)
     private val counts = mutableStateMapOf<Page, Int>()
     private var waiting by mutableIntStateOf(0)
     private fun badges() {
@@ -241,6 +242,7 @@ class MainActivity : ComponentActivity() {
         }, ready = {
             sleeping = false
             info = it
+            guest = data.optBoolean("guest")
             if (activeServer.isBlank()) {
                 activeServer = it.getString("serverId")
                 if (resumeSubscription?.getString("server") != activeServer) resumeSubscription = null
@@ -379,8 +381,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var panelOrigin by mutableStateOf<Page?>(null)
+    private var settingsOrigin = Page.Chats
+    private var category by mutableStateOf("")
     private var navigation = 0L
     private fun show(target: Page) {
+        if (target !in panelPages) panelOrigin = null
+        if (target == Page.Settings && page != Page.Settings) settingsOrigin = page
+        if (page != target) category = ""
         navigation++
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
         section = "Files"
@@ -404,6 +412,7 @@ class MainActivity : ComponentActivity() {
         val pending = resumeSubscription
         if (pending != null && pending.getString("server") == activeServer) {
             setupStep = 0
+            category = "Model"
             page = Page.Settings
             val id = pending.getString("id").orEmpty()
             val provider = pending.getString("provider").orEmpty()
@@ -630,6 +639,10 @@ class MainActivity : ComponentActivity() {
         downloadId = ""
         search = ""
         chat = ""
+        category = ""
+        pairFormOpen = false
+        panelOrigin = null
+        settingsOrigin = Page.Chats
         page = Page.Chats
         draft = ""
         resumePairing()
@@ -640,6 +653,7 @@ class MainActivity : ComponentActivity() {
     private fun Screen() {
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        val sheet = page == Page.Settings && status == "Ready" && setupStep == 0
         Column(Modifier.fillMaxSize().testTag("phone").pointerInput(status) {
             if (status == "Ready") {
                 var drag = 0f
@@ -648,7 +662,11 @@ class MainActivity : ComponentActivity() {
                     onDragEnd = { if (edge && drag > 64.dp.toPx()) { focus.clearFocus(); menu = true } }
                 ) { _, delta -> drag += delta }
             }
-        }.safeDrawingPadding().imePadding().padding(horizontal=if(space!=null) 0.dp else 16.dp,vertical=6.dp),
+        }.then(if(status=="Pair" && !pairFormOpen) Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(Color(0xfff5b562).copy(alpha=.17f),scheme.tertiary.copy(alpha=.12f),scheme.primary.copy(alpha=.10f)))) else Modifier)
+            .then(if(sheet) Modifier.background(Color.Black.copy(alpha=.20f)).safeDrawingPadding()
+                .padding(top=24.dp).background(scheme.background,RoundedCornerShape(topStart=38.dp,topEnd=38.dp)).padding(top=10.dp)
+                else Modifier.safeDrawingPadding()).imePadding().padding(horizontal=if(space!=null) 0.dp else 16.dp,vertical=6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (status != "Ready" && status != "Locked" && status != "Pair") Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -665,7 +683,8 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
             if (status!="Locked" && warning.isNotEmpty()) Text(warning, color = MaterialTheme.colorScheme.error)
             when (status) {
-                "Pair" -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { PairForm() }
+                "Pair" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement =
+                    Arrangement.spacedBy(8.dp,if(pairFormOpen) Alignment.Top else Alignment.CenterVertically)) { PairForm() }
                 "Locked" -> PasscodePad(busy,warning,info.optBoolean("hosted")) { code ->
                     busy=true
                     warning=""
@@ -684,7 +703,8 @@ class MainActivity : ComponentActivity() {
                         return@Column
                     }
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                    var panel by remember { mutableStateOf(false) }
+                    val origin = panelOrigin
+                    fun closePanel() { if (origin != null) { panelOrigin = null; show(origin) } }
                     val name = info.optString("assistantName","KrewBot")
                     val palette = info.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
                     val primary = page in listOf(Page.Thread,Page.Chats,Page.Tasks,Page.Library,Page.Feed,Page.Ideas)
@@ -695,23 +715,14 @@ class MainActivity : ComponentActivity() {
                             Text(preview.getJSONObject("space").optString("title"),style=MaterialTheme.typography.titleMedium)
                             Box(Modifier.padding(end=16.dp)) { IconAction("More","Refresh",true) { refreshPreview(); refresh() } }
                         }
+                    } else if (origin != null) {
+                        AssistantHeader(name,palette,page,::closePanel,::show)
                     } else if (primary) PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
-                        { focus.clearFocus(); menu=true },{ focus.clearFocus(); panel=true })
-                    else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        { focus.clearFocus(); menu=true },{ focus.clearFocus(); panelOrigin=page; show(Page.Schedules) })
+                    else if (page != Page.Settings) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         IconAction("Back","‹ Chats  /  "+page.label,true) { show(Page.Chats) }
                         Text(page.label,style=MaterialTheme.typography.titleMedium)
                         IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
-                    }
-                    if (panel) androidx.compose.ui.window.Dialog(onDismissRequest={panel=false},
-                        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
-                        Column(Modifier.fillMaxSize().background(scheme.background).padding(20.dp).verticalScroll(rememberScrollState()),
-                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                            TextButton(onClick={panel=false},modifier=Modifier.align(Alignment.End)) { Text("Done") }
-                            MuseFace(palette,72)
-                            Text(name,style=MaterialTheme.typography.titleLarge)
-                            for(choice in listOf(Page.Schedules,Page.Requests,Page.Browsers,Page.Devices,Page.Settings))
-                                TextButton(modifier=Modifier.fillMaxWidth().raised(),onClick={panel=false;show(choice)}) { Text(choice.label) }
-                        }
                     }
                     if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
                         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
@@ -725,8 +736,7 @@ class MainActivity : ComponentActivity() {
                         fun navigate(target:Page) { menu=false; show(target) }
                         Box(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxSize().clickable { menu=false })
-                            Column(Modifier.fillMaxHeight().fillMaxWidth(.87f).background(scheme.surfaceContainerHighest,
-                                RoundedCornerShape(topEnd=22.dp,bottomEnd=22.dp)).padding(12.dp)) {
+                            Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).padding(8.dp)) {
                                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                     Text(name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(12.dp))
                                     val main=chats.find { it.optString("kind")=="main" }
@@ -737,6 +747,7 @@ class MainActivity : ComponentActivity() {
                                             choice==page && (page!=Page.Thread || main?.optString("id")==chat)) {
                                             if(choice==Page.Thread) main?.let { menu=false; openChat(it.getString("id")) } else navigate(choice)
                                         }
+                                        HorizontalDivider(Modifier.padding(12.dp))
                                         DrawerHeading("Spaces")
                                         for(entry in spaces.sortedByDescending { it.optBoolean("pinned") }) DrawerRow(entry.getString("title")) {
                                             navigate(Page.Library)
@@ -750,10 +761,11 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                    HorizontalDivider(Modifier.padding(12.dp))
                                     DrawerHeading("Side chats")
                                     for(room in chats.filter { it.optString("kind")!="main" && (it.optString("title").contains(query,true) || it.optString("preview").contains(query,true)) }) {
                                         val id=room.getString("id")
-                                        DrawerRow(room.optString("title").ifBlank { "Untitled chat" },active=chat==id && page==Page.Thread,detail=room.optString("preview")) {
+                                        DrawerRow(room.optString("title").ifBlank { "Untitled chat" },"Chat",active=chat==id && page==Page.Thread,detail=room.optString("preview")) {
                                             menu=false;openChat(id)
                                         }
                                     }
@@ -808,6 +820,10 @@ class MainActivity : ComponentActivity() {
                         }
                         return@Column
                     }
+                    if (page == Page.Settings) {
+                        PhoneSettings()
+                        return@Column
+                    }
                     if (page == Page.Thread) {
                         BackHandler { show(Page.Chats) }
                         Row {
@@ -826,7 +842,7 @@ class MainActivity : ComponentActivity() {
                                 }
                         }
                         if (callChat == chat) Text(callState)
-                    } else if(page!=Page.Chats) BackHandler { show(Page.Chats) }
+                    } else if(page!=Page.Chats) BackHandler { if(origin!=null) closePanel() else show(Page.Chats) }
                     if (page == Page.Browsers && !loading) Text(when (rows.size) {
                         0 -> "Nothing open"
                         1 -> "1 browser session"
@@ -843,7 +859,7 @@ class MainActivity : ComponentActivity() {
                         val host = if (info.optBoolean("hosted")) "KrewBot Cloud" else
                             info.optJSONArray("addresses")?.optString(0)?.let { android.net.Uri.parse(it).host } ?: "your own server"
                         Text("Your assistant runs on $host")
-                        TextButton(onClick = { switch(null) }) { Text("Add or switch assistant") }
+                        TextButton(onClick = { switch(null) }) { Text(if(guest) "Switch assistant" else "Add or switch assistant") }
                     }
                     if (page == Page.Library) Row(Modifier.fillMaxWidth().background(scheme.surfaceContainerHighest,capsule).padding(4.dp)) {
                         for (choice in listOf("Files","Media","Links")) {
@@ -922,7 +938,20 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            if (page==Page.Memory) item { connection?.let { MemoryCards(it) } }
+                            if (page==Page.Memory) {
+                                if (origin!=null && !guest) item {
+                                    AssistantNames(name,null,busy) { method,value -> act(method,obj("name" to value)) }
+                                }
+                                item { connection?.let { MemoryCards(it) } }
+                            } else if (origin!=null && page==Page.Schedules && !loading && rows.isEmpty()) item {
+                                Column(Modifier.fillMaxWidth().padding(top=80.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                                    verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                                    Box(Modifier.raised().padding(22.dp)) { Glyph("Clock",scheme.primary,46) }
+                                    Text("Nothing scheduled",style=MaterialTheme.typography.titleLarge)
+                                    Text("Ask in a chat, like “remind me Friday at 9 to call the bank” or “every Monday at 8, summarize my week”.",
+                                        color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                                }
+                            }
                             else if (page!=Page.Library && rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
                             if (page == Page.Library && section=="Files") items(librarySpaces.sortedByDescending { it.optBoolean("pinned") }) { entry ->
                                 val pinned=entry.optBoolean("pinned")
@@ -1058,48 +1087,106 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { prompt("Use OpenCode free?") {
                     act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
                 } }) { Text("Use OpenCode free") }
-                Button(enabled = !busy, onClick = { setupStep = 0; show(Page.Settings) }) { Text("Choose a model") }
+                Button(enabled = !busy, onClick = { setupStep = 0; show(Page.Settings); category = "Model" }) { Text("Choose a model") }
                 TextButton(onClick = { setupStep = 1 }) { Text("Back") }
             }
             TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
         }
     }
 
+    private var pairFormOpen by mutableStateOf(false)
+
     @Composable
     private fun PairForm() {
         val store = hosting
-        if (store == null) DirectPair()
-        else HostingScreen(store, false, { raw ->
+        if (store == null) {
+            if (pairFormOpen) DirectPair { pairFormOpen=false }
+            else Welcome(null, { pairFormOpen=true })
+        } else HostingScreen(store, false, { raw ->
             val data = pairing(raw)
             require(vault.accepts(data))
             connect(data)
-        }) { DirectPair() }
+        }) { back ->
+            DisposableEffect(Unit) { pairFormOpen=true; onDispose { pairFormOpen=false } }
+            DirectPair(back)
+        }
         if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null, true, true) }
     }
 
     @Composable
-    private fun DirectPair() {
+    private fun DirectPair(cancel: () -> Unit) {
+        fun exitPairing() { link = ""; warning = ""; cancel() }
+        BackHandler { exitPairing() }
+        TextButton(onClick=::exitPairing,modifier=Modifier.raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) { Text("Cancel",color=scheme.onSurface,style=MaterialTheme.typography.bodyLarge) }
+        Text("Add an assistant",fontWeight=FontWeight.Bold,fontSize=34.sp)
         for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
-        Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            MuseFace(sizeDp=72)
+        Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            MuseFace(sizeDp=72,smiling=true)
             Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-            Text("Scan a pairing code from KrewBot on a Mac (Devices → Add device), or the one your server printed.",
+            Text("Scan a pairing code: from KrewBot on a Mac (Devices → Add device), or the one your server printed.",
                 color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-            Button(modifier=Modifier.fillMaxWidth().height(48.dp),onClick={
+            Button(modifier=Modifier.fillMaxWidth().height(46.dp),onClick={
                 scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
-            }) { Text("Scan QR code") }
+            }) { Glyph("QR",scheme.onPrimary,17);Spacer(Modifier.width(8.dp));Text("Scan QR code",style=MaterialTheme.typography.titleMedium) }
         }
-        Text("Or paste the pairing link",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelLarge)
-        OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(),label = { Text("Pairing link") }, singleLine = true,
-            shape=RoundedCornerShape(16.dp),visualTransformation = PasswordVisualTransformation())
-        val data = remember(link) { runCatching { pairing(link) }.getOrNull() }
-        if (data != null) {
-            Text("Connect to " + data.optString("name") + " at " + Server.read(data).addresses.first())
-            Button(onClick = {
-                if (!vault.accepts(data)) warning = "The certificate changed. Verify the new link and forget the old pairing first."
-                else { link = ""; connect(data) }
-            }) { Text("Pair") }
-        } else if (link.isNotEmpty()) Text("Use a direct KrewBot pairing link. Relay-only links aren't supported.")
+        Text("Or paste the pairing link",Modifier.padding(start=16.dp,top=18.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
+        Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(24.dp)).padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            androidx.compose.foundation.text.BasicTextField(link,{link=it},Modifier.fillMaxWidth().heightIn(min=32.dp)
+                .semantics { contentDescription="Pairing link" },singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),
+                visualTransformation=PasswordVisualTransformation(),decorationBox={ field ->
+                    Box { if(link.isEmpty()) Text("krewbot://pair?…",color=scheme.onSurfaceVariant);field() }
+                })
+            HorizontalDivider(color=scheme.outlineVariant)
+            val data = remember(link) { runCatching { pairing(link) }.getOrNull() }
+            if (data != null) Text("Connect to " + data.optString("name") + " at " + Server.read(data).addresses.first())
+            else if(link.isNotEmpty()) Text("Use a direct KrewBot pairing link. Relay-only links aren't supported.",color=scheme.error)
+            Button(enabled=data!=null,colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),disabledContentColor=scheme.onPrimary),onClick={
+                if (data!=null) {
+                    if (!vault.accepts(data)) warning = "The certificate changed. Verify the new link and forget the old pairing first."
+                    else { link = ""; pairFormOpen=false; connect(data) }
+                }
+            }) { Text("Connect",style=MaterialTheme.typography.titleMedium) }
+        }
+        Text("Lost every device signed in to your KrewBot account? Write to info@krewbot.com.",
+            Modifier.fillMaxWidth().padding(top=24.dp).background(scheme.surface,RoundedCornerShape(24.dp)).padding(16.dp),
+            color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+    }
+
+    @Composable
+    private fun PhoneSettings() {
+        val row = rows.firstOrNull()
+        fun close() { show(settingsOrigin) }
+        fun back() { if (category.isEmpty()) close() else category="" }
+        BackHandler { back() }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            if (category.isNotEmpty()) IconAction("Back","Settings categories",true,::back)
+            Spacer(Modifier.weight(1f))
+            if(category.isNotEmpty()) {
+                Text(category,style=MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+            }
+            IconAction("Close","Close settings",true,::close)
+        }
+        if (category.isEmpty()) Text("Settings",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
+        if (category.isEmpty()) {
+            Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                SettingsList(!getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                }) { title ->
+                    when (title) {
+                        "Usage" -> show(Page.Usage)
+                        "Connections" -> show(Page.Connections)
+                        "Devices" -> show(Page.Devices)
+                        else -> category=title
+                    }
+                }
+            }
+        } else if (row == null) LinearProgressIndicator() else key(category) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(10.dp)) { More(row) }
+        }
     }
 
     @Composable
@@ -1334,83 +1421,102 @@ class MainActivity : ComponentActivity() {
         val title = row.optString("title").ifBlank { name }
         val enabled = row.optBoolean("enabled")
         val toggle = if (enabled) "Disable" else "Enable"
-        if (title.isNotBlank() && page !in listOf(Page.Library, Page.Connectors)) Text(title, style = MaterialTheme.typography.titleMedium)
+        if (title.isNotBlank() && page !in listOf(Page.Library, Page.Connectors, Page.Settings)) Text(title, style = MaterialTheme.typography.titleMedium)
         when (page) {
-            Page.Settings -> {
-                Text(row.getString("assistantName"), style = MaterialTheme.typography.headlineSmall)
-                hosting?.let { HostingScreen(it, true, { raw -> link = raw }) {} }
-                if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null, true, true) }
-                Text("Server " + row.getString("version") + if (row.optBoolean("hosted")) " · Hosted" else " · Self-hosted")
-                TextButton(onClick = { prompt("Assistant name", row.getString("assistantName")) {
-                    act("settings.setAssistantName", obj("name" to it))
-                } }) { Text("Rename assistant") }
-                TextButton(onClick = { prompt("Your name", row.optString("userName")) {
-                    act("settings.setUserName", obj("name" to it))
-                } }) { Text("Your name") }
-                val locked = row.getJSONObject("passcode").getBoolean("set")
-                Row {
-                    TextButton(onClick = {
-                        if (locked) form("Change passcode", "passcode.set", obj(), "current" to "Current passcode",
-                            "code" to "New passcode", "repeat" to "Repeat passcode")
-                        else form("Set passcode", "passcode.set", obj(), "code" to "New passcode", "repeat" to "Repeat passcode")
-                    }) { Text(if (locked) "Change passcode" else "Set passcode") }
-                    if (locked) TextButton(onClick = {
-                        form("Turn off passcode?", "passcode.clear", obj(), "current" to "Current passcode")
-                    }) { Text("Turn off passcode") }
+            Page.Settings -> when (category) {
+                "Account" -> {
+                    Text(row.getString("assistantName"),style=MaterialTheme.typography.titleLarge)
+                    hosting?.let { HostingScreen(it,true,{ raw -> link=raw }) {} }
+                    if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null,true,true) }
                 }
-                Text("Appearance")
-                Row {
-                    for (mode in listOf("light", "dark", "system"))
-                        Command(mode.replaceFirstChar { it.uppercase() }, "settings.setAppearance", obj("theme" to mode))
+                "Advanced" -> {
+                    Text("Server " + row.getString("version") + if (row.optBoolean("hosted")) " · Hosted" else " · Self-hosted")
+                    TextButton(onClick={show(Page.Schedules)}) { Text("Schedules") }
                 }
-                UsagePreference()
-                val shared = row.optBoolean("shareConversations")
-                if (row.has("shareConversations")) TextButton(onClick = {
-                    val question = if (shared) "Stop sharing conversations with the KrewBot team?"
-                        else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
-                    prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
-                }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
-                val model = row.getJSONObject("model")
-                for ((id, name) in listOf("claude-subscription" to "Claude", "chatgpt-subscription" to "ChatGPT")) {
-                    if (model.optString("provider") != id || model.optString("status") == "needs_replacing") TextButton(enabled = !busy, onClick = {
-                        act("settings.signIn.start", obj("provider" to id, "here" to false)) { result ->
-                            subscription = Subscription(result.getString("id"), id, result.getJSONObject("state"))
+                "KrewBot" -> {
+                    Text("The assistant's name and look, what it calls you, and its soul and memory.",
+                        Modifier.padding(horizontal=16.dp),color=scheme.onSurfaceVariant)
+                    if (!guest) {
+                        Text("Assistant",Modifier.padding(start=16.dp,top=18.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+                        AssistantNames(row.getString("assistantName"),row.optString("userName"),busy) { method,value ->
+                            act(method,obj("name" to value))
                         }
-                    }) { Text("Sign in with $name") }
-                }
-                row.optJSONObject("localModel")?.let { local ->
-                    LocalModels(local, model) { method, params ->
-                        prompt("Apply these Mac model settings? The Mac may download a model.") { act(method, params) }
                     }
+                    Text("Look",Modifier.padding(start=16.dp,top=18.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+                    val look=row.optJSONObject("appearance")
+                    AppearanceChoices(look?.optString("avatarColor") ?: "coral",look?.optString("theme") ?: "system",!busy) { field,value ->
+                        act("settings.setAppearance",obj(field to value))
+                    }
+                    Text("The color of the assistant's face, and light or dark, on all your devices.",
+                        Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                    Text("Soul and memory",Modifier.padding(start=16.dp,top=10.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+                    connection?.let { MemoryCards(it) }
                 }
-                if (model.optString("provider") != "mac-local") ModelChoices(model)
-                TextButton(onClick = {
-                    form("Connect Claude", "settings.setModel", obj("provider" to "claude-subscription"), "token" to "Paste a token")
-                }) { Text("Use a Claude token") }
-                fun apiKey(provider: String) {
-                    form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
+                "Privacy & Security" -> {
+                    val locked = row.getJSONObject("passcode").getBoolean("set")
+                    Row {
+                        TextButton(onClick = {
+                            if (locked) form("Change passcode", "passcode.set", obj(), "current" to "Current passcode",
+                                "code" to "New passcode", "repeat" to "Repeat passcode")
+                            else form("Set passcode", "passcode.set", obj(), "code" to "New passcode", "repeat" to "Repeat passcode")
+                        }) { Text(if (locked) "Change passcode" else "Set passcode") }
+                        if (locked) TextButton(onClick = {
+                            form("Turn off passcode?", "passcode.clear", obj(), "current" to "Current passcode")
+                        }) { Text("Turn off passcode") }
+                    }
+                    UsagePreference()
+                    val shared = row.optBoolean("shareConversations")
+                    if (row.has("shareConversations")) TextButton(onClick = {
+                        val question = if (shared) "Stop sharing conversations with the KrewBot team?"
+                            else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
+                        prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
+                    }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
                 }
-                TextButton(onClick = { apiKey("google") }) { Text("Gemini") }
-                TextButton(onClick = {
-                    popup = {
-                        var query by remember { mutableStateOf("") }
-                        AlertDialog(onDismissRequest = { popup = null }, title = { Text("More providers") }, text = {
-                            Column {
-                                OutlinedTextField(query, { query = it }, label = { Text("Search providers") })
-                                for (provider in listOf("anthropic", "openai", "openrouter").filter { it.contains(query, true) }) {
-                                    TextButton(onClick = { apiKey(provider) }) { Text("Use $provider") }
-                                }
+                "Model" -> {
+                    val model = row.getJSONObject("model")
+                    for ((id, name) in listOf("claude-subscription" to "Claude", "chatgpt-subscription" to "ChatGPT")) {
+                        if (model.optString("provider") != id || model.optString("status") == "needs_replacing") TextButton(enabled = !busy, onClick = {
+                            act("settings.signIn.start", obj("provider" to id, "here" to false)) { result ->
+                                subscription = Subscription(result.getString("id"), id, result.getJSONObject("state"))
                             }
-                        }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                        }) { Text("Sign in with $name") }
                     }
-                }) { Text("More providers") }
-                Command("Use OpenCode free", "settings.setModel", obj("provider" to "opencode-free"), true)
-                if (!row.optBoolean("setupDone")) Command("Finish setup", "setup.finish", obj(), true)
-                if (row.has("alpha")) for (feature in row.rows("alpha")) {
-                    Text(feature.optString("description"))
-                    val on = feature.optBoolean("enabled")
-                    Command((if (on) "Disable " else "Enable ") + feature.getString("title"), "settings.setAlpha",
-                        obj("id" to feature.getString("id"), "enabled" to !on), true)
+                    row.optJSONObject("localModel")?.let { local ->
+                        LocalModels(local, model) { method, params ->
+                            prompt("Apply these Mac model settings? The Mac may download a model.") { act(method, params) }
+                        }
+                    }
+                    if (model.optString("provider") != "mac-local") ModelChoices(model)
+                    TextButton(onClick = {
+                        form("Connect Claude", "settings.setModel", obj("provider" to "claude-subscription"), "token" to "Paste a token")
+                    }) { Text("Use a Claude token") }
+                    fun apiKey(provider: String) {
+                        form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
+                    }
+                    TextButton(onClick = { apiKey("google") }) { Text("Gemini") }
+                    TextButton(onClick = {
+                        popup = {
+                            var query by remember { mutableStateOf("") }
+                            AlertDialog(onDismissRequest = { popup = null }, title = { Text("More providers") }, text = {
+                                Column {
+                                    OutlinedTextField(query, { query = it }, label = { Text("Search providers") })
+                                    for (provider in listOf("anthropic", "openai", "openrouter").filter { it.contains(query, true) }) {
+                                        TextButton(onClick = { apiKey(provider) }) { Text("Use $provider") }
+                                    }
+                                }
+                            }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                        }
+                    }) { Text("More providers") }
+                    Command("Use OpenCode free", "settings.setModel", obj("provider" to "opencode-free"), true)
+                    if (!row.optBoolean("setupDone")) Command("Finish setup", "setup.finish", obj(), true)
+                }
+                "Alpha features" -> {
+                    if (row.has("alpha")) for (feature in row.rows("alpha")) {
+                        Text(feature.optString("description"))
+                        val on = feature.optBoolean("enabled")
+                        Command((if (on) "Disable " else "Enable ") + feature.getString("title"), "settings.setAlpha",
+                            obj("id" to feature.getString("id"), "enabled" to !on), true)
+                    }
                 }
             }
             Page.Search -> {
@@ -1485,7 +1591,7 @@ class MainActivity : ComponentActivity() {
             Page.Browsers -> BrowserControls(row)
             Page.Devices -> {
                 Text(row.optString("platform") + if (row.optBoolean("connected")) " · Online" else " · Offline")
-                if (!row.optBoolean("isHost")) Command("Remove device", "devices.remove", obj("deviceId" to id), true)
+                if (!guest && !row.optBoolean("isHost")) Command("Remove device", "devices.remove", obj("deviceId" to id), true)
             }
             Page.Permissions -> {
                 Text(row.getString("label"))
