@@ -69,6 +69,9 @@ struct PairingView: View {
                     TextField("krewbot://pair?…", text: $pasted, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if let error {
+                        Text(error).foregroundStyle(MuseTheme.danger)
+                    }
                     Button("Connect") { pair(pasted) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .disabled(working || pasted.isEmpty)
@@ -89,9 +92,6 @@ struct PairingView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                     }
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(MuseTheme.danger) }
                 }
                 // Said only when the code carries the relay route: otherwise it would promise what it can't give.
                 if awayLink?.carriesRelayRoute == true {
