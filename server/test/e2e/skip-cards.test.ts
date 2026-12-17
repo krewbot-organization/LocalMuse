@@ -47,7 +47,6 @@ for (const [provider, tool] of [
   test(`starting fresh drops both the queued idea and its skipped-card notice (${provider})`, async () => {
     const t = await startTestServer({ provider });
     try {
-      await t.host.call("settings.setAlpha", { id: "ideas", enabled: true });
       const chatId = t.mainChatId;
       requestKey(t);
       await t.ask(chatId, "set up the script");

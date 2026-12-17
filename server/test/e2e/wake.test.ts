@@ -44,7 +44,7 @@ describe("the wake clock", () => {
     expect(clock(t).nextDue()).toEqual({ at: s.nextRunAt!, owner: "schedules" });
   });
 
-  test("the check-in is due now for a slot that hasn't run, then at the next slot; it holds the machine while it runs", async () => {
+  test("the morning check-in holds the machine, then the ideas pass is due before the next check-in", async () => {
     await t.host.call("settings.setCheckIn", { enabled: true, startHour: 8, endHour: 20, everyHours: 4 });
     expect(clock(t).nextDue()).toEqual({ at: now, owner: "check-in" }); // the 08:00 slot hasn't run
     let held = false;
@@ -59,6 +59,9 @@ describe("the wake clock", () => {
     expect(held).toBe(true);
     expect((await run).ran).toBe(true);
     expect(clock(t).busy()).toEqual([]);
+    expect(clock(t).nextDue()).toEqual({ at: now, owner: "ideas pass" });
+    t.fake.enqueue({ text: "No new ideas today." });
+    expect(await t.app.services.ideasPass.tick()).toEqual({ ran: true, ok: true, added: 0 });
     expect(clock(t).nextDue()).toEqual({ at: at("2026-11-12T12:00"), owner: "check-in" });
     now = at("2026-11-12T19:00"); // past the last slot (16:00) … its interval runs to 20:00
     expect(clock(t).nextDue()!.at).toBe(now);
