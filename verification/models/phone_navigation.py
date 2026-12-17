@@ -81,6 +81,18 @@ def explore(policy):
         assert s.active in s.local if s.local else not s.active
         # The owner must have a billing entry point without first joining.
         if policy in ("keep", "hide"):
+            # M is independently paired. Account transitions cannot erase it.
+            if not s.signed:
+                assert "C" not in s.local
+                if s.online:
+                    assert any(a == "pair M" and t.active == "M" and not t.signed
+                               for a, t in edges(s, policy))
+            if s.signed or s.online:
+                action = "sign out" if s.signed else "sign in"
+                result, = (t for a, t in edges(s, policy) if a == action)
+                assert result.signed != s.signed
+                assert set(result.local) == set(s.local) - {"C"}
+                assert result.renewing == s.renewing
             if s.hidden:
                 assert "C" not in s.local
             if s.signed and s.online and "C" not in s.local:
