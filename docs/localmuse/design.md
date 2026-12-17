@@ -13,7 +13,7 @@ for ownership and consent terms. For changes, follow the [verification process](
   - [permissions.md](permissions.md) covers policy and the lifetime of a decision.
   - [browser.md](browser.md) covers sign-in, permission cards and returning control.
   - [feed-design.md](feed-design.md): the Feed in detail, with the review's changes appended.
-  - [ideas.md](ideas.md): Ideas (alpha), what the assistant offers to build or do for you.
+  - [ideas.md](ideas.md): Ideas, what the assistant offers to build or do for you.
 - **Status (2026-11-10):** phases 1–4 (§20) are built, except voice calls (paused, §16). Push
   notifications are built for self-built and TestFlight apps (direct APNs); the push relay isn't. Sections marked "not yet" or "deferred" describe planned work.
 - Any mechanism not described here needs explicit approval before it is built.
@@ -1468,7 +1468,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 
 - **What it holds:** open loops that need action from you or the agent. That includes agent-proposed actions
   ("I can do this for you"). There's no Goals tab; things the assistant offers to build for you are Ideas
-  (alpha, [ideas.md](ideas.md)), not To-do items.
+  ([ideas.md](ideas.md)), not To-do items.
 - **Storage:** SQLite, managed by the agent through MCP tools. Each item has:
   - a title and a one-line status;
   - a due date;
@@ -1535,7 +1535,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     search results.
   - Post text is plain, and links come only from the source. Each card shows the real sender or site.
   - Calls to action from emails or web pages are never repeated.
-- **Ideas (alpha `ideas`, 2026-12-06; [ideas.md](ideas.md)):** an Ideas page of things the assistant offers to
+- **Ideas (stable since 2026-12-17; [ideas.md](ideas.md)):** an Ideas page of things the assistant offers to
   build or do: personal ideas from a daily **ideas pass** (a sibling of the news pass, right after the morning
   check-in, own slot `ideas.lastDay`, tools `idea_add`, `idea_retire`, `idea_list` only, step limit 10), then a
   catalog shipped with the server (`server/src/ideas/catalog.ts`). Let's do it sends "Let's do it: <title>" to the

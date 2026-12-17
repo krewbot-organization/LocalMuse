@@ -1,7 +1,4 @@
-// Ideas (docs/localmuse/ideas.md), alpha: the daily ideas pass after the morning check-in writes personal ideas
-// with its own tools only; ideas.list shows them before the catalog; Let's do it sends "Let's do it: <title>" to
-// the main chat with the idea's instructions as hidden context; feedback, dismissal, retirement and the caps; and
-// with the alpha off, nothing of it shows or runs. A real server, the scripted model.
+// Ideas on a real server with the scripted model.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { CATALOG } from "../../src/ideas/catalog.ts";
 import { type IdeaInput, MAX_LIVE_PERSONAL } from "../../src/ideas/ideas.ts";
@@ -23,7 +20,6 @@ afterAll(async () => {
 }, 30_000);
 beforeEach(() => t.fake.reset());
 
-const OFF = "Ideas is an alpha feature: turn it on in Settings → Alpha features.";
 const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
 const toolNames = (req: { body: { tools?: Array<{ name: string }> } }) => (req.body.tools ?? []).map((x) => x.name);
 
@@ -51,60 +47,19 @@ const checkIn = async (local: string) => {
   return t.app.services.checkIn.tick();
 };
 const list = async () => (await t.host.call("ideas.list", {})).ideas;
-const setAlpha = (enabled: boolean) => t.host.call("settings.setAlpha", { id: "ideas", enabled });
 
-describe("Ideas while the alpha is off", () => {
-  test("no list, RPCs refused, no pass, no tools or prompt text; the manual doesn't name it", async () => {
+describe("Ideas", () => {
+  test("Ideas is stable and cannot be switched off through alpha settings", async () => {
     const info = await t.host.call("server.info", {});
-    expect(info.alpha).toContainEqual(expect.objectContaining({ id: "ideas", title: "Ideas", enabled: false }));
-    expect(await list()).toEqual([]);
-    await expect(t.host.call("ideas.start", { id: "catalog:about-me" })).rejects.toThrow(OFF);
-    await expect(t.host.call("ideas.feedback", { id: "catalog:about-me", feedback: "more" })).rejects.toThrow(OFF);
-    await expect(t.host.call("ideas.dismiss", { id: "catalog:about-me" })).rejects.toThrow(OFF);
+    expect(info.alpha?.some((feature) => feature.id === "ideas")).toBe(false);
+    await expect(t.host.call("settings.setAlpha", { id: "ideas", enabled: false })).rejects.toThrow("Alpha feature");
+    expect(manualPage("features")).toContain("## Ideas");
+    expect((await list()).length).toBeGreaterThan(0);
+  });
 
-    expect(await checkIn("2026-12-07T07:01")).toMatchObject({ ran: true, morning: true });
-    expect(t.app.services.ideasPass.nextDueAt()).toBeUndefined();
-    expect(await pass("2026-12-07T07:05")).toEqual({ ran: false, reason: "off" });
-
-    // A chat turn: no idea tool listed, none callable, no prompt text; the manual's page leaves Ideas out.
-    t.fake.enqueue(
-      (req) => {
-        expect(toolNames(req).filter((n) => n.includes("idea_"))).toEqual([]);
-        expect(JSON.stringify(req.body)).not.toContain("Ideas");
-        return { tools: [tool("idea_list", {}), tool("manual_read", { page: "features" })] };
-      },
-      (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }),
-    );
-    const reply = textOf(await t.ask(t.mainChatId, "what ideas do you have?"));
-    expect(reply).not.toContain("Live ideas");
-    expect(reply).toContain("# What KrewBot does");
-    expect(reply).not.toContain("## Ideas");
-    expect(manualPage("features")).not.toContain("alpha.ideas");
-    expect(manualPage("features", (id) => id === "ideas")).toContain("alpha.ideas");
-  }, 90_000);
-
-  test("turning it on through settings_update is an Ask-only card", async () => {
-    t.fake.enqueue({ tools: [tool("settings_update", { change: { alpha: { ideas: true } } })] }, (req) => ({
-      text: req.toolResults.at(-1)!.text,
-    }));
-    expect(textOf(await t.ask(t.mainChatId, "turn on ideas"))).toContain("queued as #");
-    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "settings_update")!;
-    expect(pending).toMatchObject({ critical: true });
-    expect(pending.action).toBe("Change settings: alpha.ideas: null → true");
-    expect(pending.offersAlways).toBeUndefined();
-    expect(await list()).toEqual([]);
-    await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
-    await t.app.services.turns.idle(t.mainChatId);
-  }, 90_000);
-});
-
-describe("Ideas while it's on", () => {
   let personal: Idea[] = [];
 
   test("the catalog lists in its order, without what needs something not set up", async () => {
-    const updated = t.host.waitFor((e) => e.type === "server.updated" && !!e.info.alpha?.find((a) => a.id === "ideas")?.enabled, 15_000);
-    await setAlpha(true);
-    await updated;
     const setUp = t.app.services.ideasSetUp();
     expect(setUp.has("mail")).toBe(false); // no mail account in the test server
     const ideas = await list();
@@ -123,7 +78,7 @@ describe("Ideas while it's on", () => {
     t.app.services.tracking.track(t.mainChatId, { title: "Biglietti per il derby", status: "In vendita da venerdì" });
     t.app.services.spaces.save("serie-a", "Serie A 2026/27", "<!doctype html><html><body><p>Serie A</p></body></html>");
 
-    // Today's check-in ran while it was off: the pass is due now.
+    expect(await checkIn("2026-12-07T07:01")).toMatchObject({ ran: true, morning: true });
     expect(t.app.services.ideasPass.nextDueAt()).toBe(now);
     const before = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length;
     t.fake.enqueue(
@@ -199,7 +154,7 @@ describe("Ideas while it's on", () => {
     expect(await pass("2026-12-08T07:05")).toEqual({ ran: true, ok: true, added: 0 });
   }, 90_000);
 
-  test("chats never get the idea tools, even while it's on", async () => {
+  test("chats never get the idea tools", async () => {
     t.fake.enqueue(
       (req) => {
         expect(toolNames(req).filter((n) => n.includes("idea_"))).toEqual([]);
@@ -313,20 +268,6 @@ describe("Ideas while it's on", () => {
     now = at("2026-12-24T09:01");
     expect((await list()).filter((i) => i.kind === "personal")).toHaveLength(0);
   }, 60_000);
-
-  test("off again: dormant, its data kept; on again, it resumes", async () => {
-    t.app.services.ideas.add(idea(40) as IdeaInput, "test resume");
-    const before = await list();
-    await setAlpha(false);
-    expect(await list()).toEqual([]);
-    await expect(t.host.call("ideas.start", { id: before[0]!.id })).rejects.toThrow(OFF);
-    expect(await checkIn("2026-12-25T07:01")).toMatchObject({ ran: true });
-    expect(await pass("2026-12-25T07:05")).toEqual({ ran: false, reason: "off" });
-    await setAlpha(true);
-    expect(await list()).toEqual(before);
-    t.fake.enqueue({ text: "Nothing new." });
-    expect(await pass("2026-12-25T07:06")).toMatchObject({ ran: true });
-  }, 60_000);
 });
 
 describe("Ideas on the OpenCode engine (one MCP connection for every chat)", () => {
@@ -339,7 +280,6 @@ describe("Ideas on the OpenCode engine (one MCP connection for every chat)", () 
   }, 30_000);
 
   test("chats don't get the idea tools; the pass gets them and writes an idea", async () => {
-    await api.host.call("settings.setAlpha", { id: "ideas", enabled: true });
     api.fake.enqueue((req) => {
       expect(toolNames(req).filter((n) => n.includes("idea_"))).toEqual([]);
       return { text: "Hi." };

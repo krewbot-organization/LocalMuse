@@ -1,28 +1,15 @@
-// Ideas is an alpha feature (docs/localmuse/ideas.md, 2026-12-06): while it's off for an assistant, nothing of it
-// shows on the Mac, iPad or iPhone. Every surface (IdeasGate.Surface) is gone through with Ideas off, then on, on a
-// real Session fed the server's own frames; a new surface added to the enum fails to compile here until it's checked.
-// Then the models against the shared fixture, and the list's small logic (order, sections, parts left out).
 import XCTest
 @testable import LocalMuseCore
 @testable import LocalMuseUI
 
 @MainActor
-final class IdeasAlphaTests: XCTestCase {
+final class IdeasTests: XCTestCase {
     private var creds: ServerCredentials {
         ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: ["wss://192.0.2.1:47111"], fingerprint: "f", deviceId: "d1")
     }
 
     private func frame(_ json: [String: Any]) throws -> EventEnvelope {
         try JSONDecoder().decode(EventEnvelope.self, from: JSONSerialization.data(withJSONObject: json))
-    }
-
-    /// server.info with Ideas on, off, or not listed at all (nil: a server from before Ideas).
-    private func info(ideas: Bool?) throws -> [String: Any] {
-        var i = try JSONSerialization.jsonObject(with: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json"))) as! [String: Any]
-        var alpha: [[String: Any]] = [["id": "friends", "title": "Friends", "description": "d", "enabled": true]]
-        if let ideas { alpha.append(["id": "ideas", "title": "Ideas", "description": "d", "enabled": ideas]) }
-        i["alpha"] = alpha
-        return i
     }
 
     private func idea(_ id: String, kind: String = "personal", state: String = "new", section: String? = nil) -> [String: Any] {
@@ -42,61 +29,35 @@ final class IdeasAlphaTests: XCTestCase {
         return try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m))
     }
 
-    /// A session that saw a personal idea, a catalog one and a dismissed one while Ideas was on, then is told on or off.
-    private func session(ideas on: Bool) throws -> Session {
+    private func session() throws -> Session {
         let s = Session(credentials: creds)
-        s.apply(try frame(["type": "server.updated", "info": try info(ideas: true)]))
         s.apply(try frame(["type": "idea.upserted", "seq": 1, "idea": idea("catalog:inbox-plan", kind: "catalog", section: "Mail and calendar")]))
         s.apply(try frame(["type": "idea.upserted", "seq": 2, "idea": idea("idea_plan")]))
         s.apply(try frame(["type": "idea.upserted", "seq": 3, "idea": idea("idea_old", state: "dismissed")]))
-        s.apply(try frame(["type": "server.updated", "info": try info(ideas: on)]))
         return s
     }
 
-    private func check(_ surface: IdeasGate.Surface, on: Bool) throws {
-        let s = try session(ideas: on)
-        let gate = s.ideasGate
-        XCTAssertEqual(gate.on, on)
-        switch surface {
-        case .ideasRow:
-            XCTAssertEqual(gate.showsIdeasRow, on, "the rail's icon, the iPad's sidebar row, the iPhone's drawer row")
-        case .ideasPage:
-            XCTAssertEqual(gate.showsIdeasPage, on, "off: a page left open says Ideas is off")
-        case .ideasList:
-            XCTAssertEqual(s.ideas.map(\.id), on ? ["idea_plan", "catalog:inbox-plan"] : [], "a dismissed idea is never listed")
-        case .ideaQuote:
-            XCTAssertEqual(s.idea(for: try message(ideaId: "idea_plan"))?.title, on ? "I can idea_plan" : nil)
-            XCTAssertNil(s.idea(for: try message(ideaId: nil)))
-            XCTAssertEqual(gate.showsQuote(try message(ideaId: "idea_plan")), on)
-        }
+    func testOlderServerCannotRestoreIdeasSwitch() throws {
+        let data = try Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json"))
+        var info = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        info["alpha"] = ["friends", "ideas"].map { ["id": $0, "title": $0, "description": "d", "enabled": false] }
+        let s = try session()
+        s.apply(try frame(["type": "server.updated", "info": info]))
+        XCTAssertEqual(AlphaFeatures.configurable(in: s.info).map(\.id), ["friends"])
+        XCTAssertFalse(s.ideas.isEmpty)
     }
 
-    func testWithIdeasOffNothingOfItShowsAnywhere() throws {
-        for surface in IdeasGate.Surface.allCases { try check(surface, on: false) }
-    }
-
-    func testWithIdeasOnEverythingIsBack() throws {
-        for surface in IdeasGate.Surface.allCases { try check(surface, on: true) }
-    }
-
-    func testOffSaysHowToTurnItOn() {
-        XCTAssertEqual(IdeasGate.offMessage, "Ideas is an alpha feature: turn it on in Settings → Alpha features.")
-    }
-
-    /// Unlike Friends, a server that doesn't list Ideas is older than it: no page, no ideas.list call.
-    func testAServerWithoutIdeasHasItOff() throws {
-        XCTAssertFalse(IdeasGate(info: nil).on, "nothing flashes in before the info is known")
-        let old = try JSONDecoder().decode(ServerInfo.self, from: JSONSerialization.data(withJSONObject: try info(ideas: nil)))
-        XCTAssertFalse(IdeasGate(info: old).on)
-        XCTAssertTrue(FriendsGate(info: old).on, "Friends listed and on there")
-        let on = try JSONDecoder().decode(ServerInfo.self, from: JSONSerialization.data(withJSONObject: try info(ideas: true)))
-        XCTAssertTrue(IdeasGate(info: on).on)
+    func testIdeasWithoutAlphaSettings() throws {
+        let s = try session()
+        XCTAssertEqual(s.ideas.map(\.id), ["idea_plan", "catalog:inbox-plan"])
+        XCTAssertEqual(s.idea(for: try message(ideaId: "idea_plan"))?.title, "I can idea_plan")
+        XCTAssertNil(s.idea(for: try message(ideaId: nil)))
     }
 
     /// Events keep the list current: a new personal idea goes first, one dismissed (here or elsewhere) leaves the list,
     /// a deleted one is gone; a started one keeps its place, with its ✓.
     func testEventsKeepTheListCurrent() throws {
-        let s = try session(ideas: true)
+        let s = try session()
         s.apply(try frame(["type": "idea.upserted", "seq": 4, "idea": idea("idea_new")]))
         XCTAssertEqual(s.ideas.map(\.id), ["idea_new", "idea_plan", "catalog:inbox-plan"])
         s.apply(try frame(["type": "idea.upserted", "seq": 5, "idea": idea("catalog:inbox-plan", kind: "catalog", state: "started", section: "Mail and calendar")]))
@@ -151,7 +112,7 @@ final class IdeasAlphaTests: XCTestCase {
 
     /// The page: personal ideas first with no heading, then the catalog in its sections, in the server's order.
     func testCatalogSectionsAndPartsLeftOut() throws {
-        let s = try session(ideas: true)
+        let s = try session()
         s.apply(try frame(["type": "idea.upserted", "seq": 4, "idea": idea("catalog:space", kind: "catalog", section: "Spaces")]))
         s.apply(try frame(["type": "idea.upserted", "seq": 5, "idea": idea("catalog:triage", kind: "catalog", section: "Mail and calendar")]))
         let sections = IdeaSections.catalog(s.ideas)

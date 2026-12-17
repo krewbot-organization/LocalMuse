@@ -1504,7 +1504,7 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// Something the assistant offers to build or do for you (docs/localmuse/ideas.md, decided 2026-12-06): a personal
-/// one written by the daily ideas pass, or one of the catalog that ships with the server. Alpha (`alpha.ideas`).
+/// one written by the daily ideas pass, or one of the catalog that ships with the server.
 /// The server never sends its `instructions` or `basis`.
 public struct Idea: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case personal, catalog }

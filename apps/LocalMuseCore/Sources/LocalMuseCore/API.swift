@@ -193,7 +193,7 @@ public struct FeedResult: Decodable, Sendable { public let posts: [FeedPost]; pu
 public struct FeedSeenResult: Decodable, Sendable { public let lastSeenAt: Int64 }
 public struct FeedPostResult: Decodable, Sendable { public let post: FeedPost }
 public struct FeedTrackResult: Decodable, Sendable { public let post: FeedPost; public let item: TrackingItem }
-// Ideas (docs/localmuse/ideas.md, alpha).
+// Ideas (docs/localmuse/ideas.md).
 public struct IdeasResult: Decodable, Sendable { public let ideas: [Idea] }
 public struct IdeaResult: Decodable, Sendable { public let idea: Idea }
 /// ideas.start: the idea (started), the main chat and the "Let's do it: <title>" message sent there.
