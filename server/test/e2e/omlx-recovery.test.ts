@@ -9,8 +9,8 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const withPython = test.skipIf(!existsSync("/usr/bin/python3"));
 
-async function fixture(oneWindow = false, context = 65536) {
-  const memoryGB = context === 49_152 ? 32 : 64;
+async function fixture(oneWindow = false, context = 65536, contextSlots = false) {
+  const memoryGB = contextSlots || context === 49_152 ? 32 : 64;
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   let manifest = JSON.stringify({ schema: 1, serial: 1, channel: "dev", models: [], tiers: [] });
   const files = Bun.serve({
@@ -69,7 +69,13 @@ async function fixture(oneWindow = false, context = 65536) {
         ]),
       ),
       minApp: "1.0.0",
-      slots: memoryGB === 32 ? 2 : 1,
+      slots: memoryGB === 32 && !contextSlots ? 2 : 1,
+      slotsByContext: contextSlots
+        ? [
+            { context: 49152, slots: 2 },
+            { context: 65536, slots: 1 },
+          ]
+        : undefined,
       slotsByMemory: memoryGB === 32 ? undefined : [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
       minMemoryGB: Math.min(48, memoryGB),
       maxContext: context,
@@ -97,7 +103,7 @@ async function fixture(oneWindow = false, context = 65536) {
     expect(existsSync(join(dir, file))).toBe(false);
     expect(local.info().models.find((m) => m.id === model.id)?.downloaded).toBe(true);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));
-    expect(target.slots).toBe(oneWindow ? 1 : 2);
+    expect(target.slots).toBe(oneWindow || contextSlots ? 1 : 2);
     expect(existsSync(join(dest, "extra.py"))).toBe(false);
     expect(local.info().contexts?.find((c) => c.tokens === 131072)?.fits).toBe(false);
     return {
@@ -681,3 +687,25 @@ exercise("a final paste refusal does not poison the next turn", async (t, side) 
   expect(buildSeed(t.app.services.chats, side, "opencode", "zzzz")).toBeUndefined();
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
 });
+
+withPython(
+  "32 GB oMLX switches from one recommended 64K slot to two Advanced 48K slots and back",
+  async () => {
+    const f = await fixture(false, 65536, true);
+    try {
+      for (const [tokens, slots] of [
+        [49152, 2],
+        [65536, 1],
+      ] as const) {
+        await f.t.host.call("localModel.setContext", { tokens });
+        await waitFor(() => f.t.app.services.settings.file.value.localModel?.context === tokens);
+        const target = await f.local.ready();
+        expect([target.slots, target.omlx?.context]).toEqual([slots, tokens]);
+        expect(readFileSync(join(f.dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(slots));
+      }
+    } finally {
+      await f.stop();
+    }
+  },
+  60000,
+);
