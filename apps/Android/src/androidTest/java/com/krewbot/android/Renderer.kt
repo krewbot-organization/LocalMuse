@@ -38,7 +38,10 @@ class Renderer(private val activity: Activity, port: Int) : AutoCloseable {
                   switch(op){
                     case 'tap': focused=document.elementFromPoint(x*innerWidth/800,y*innerHeight/500)===input; break;
                     case 'typing': return String(focused);
-                    case 'word': const r=document.createRange();r.selectNodeContents(word);
+                    case 'word':
+                      const r=document.createRange();r.selectNodeContents(word);
+                      const rect=r.getBoundingClientRect(), px=x*innerWidth/800, py=y*innerHeight/500;
+                      if(px<rect.left||px>rect.right||py<rect.top||py>rect.bottom) return "false";
                       getSelection().removeAllRanges();getSelection().addRange(r);return "true";
                     case 'copy': copied=getSelection().toString();break;
                     case 'copied': const c=copied;copied="";return c;

@@ -92,6 +92,13 @@ class Vault(context: Context) {
         write(data.put("active", id ?: ""))
     }
 
+    fun setBrowserAlert(server: String, nonce: String) {
+        val data = all()
+        val entry = data.getJSONObject("servers").optJSONObject(server) ?: return
+        entry.put("browserAlert", nonce)
+        write(data)
+    }
+
     fun reset() {
         file.delete()
         store.deleteEntry(alias)

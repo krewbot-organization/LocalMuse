@@ -18,6 +18,7 @@ fun InputDialog(title: String, fields: List<Pair<String, String>>, cancel: () ->
     val pins = setOf("code", "current", "passcode", "repeat")
     fun valid(key: String): Boolean {
         val value = values[key].orEmpty()
+        if (key == "key" || key == "token") return value.trim().length >= 10
         if (key == "confirmPassword") return value == values["newPassword"]
         if (key == "repeat") return value == values["code"]
         return if (key in pins) value.matches(Regex("[0-9]{4}")) else value.isNotBlank()
@@ -25,7 +26,7 @@ fun InputDialog(title: String, fields: List<Pair<String, String>>, cancel: () ->
     AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((key, label) in fields) {
-                val secret = key in pins || key in setOf("value", "token", "password", "newPassword", "confirmPassword")
+                val secret = key in pins || key in setOf("value", "key", "token", "password", "newPassword", "confirmPassword")
                 OutlinedTextField(values[key].orEmpty(), { values[key] = if (key in pins) it.take(4) else it },
                     singleLine = true, label = { Text(label) },
                     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,

@@ -2,6 +2,7 @@ package com.krewbot.android
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import android.app.Notification
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private var sleeping by mutableStateOf(false)
     private var waitingSend by mutableStateOf("")
     private var backgrounded: Long? = null
+    private var foregroundVerified = false
     private var unlocked = false
     private var lockVersion = -1
     internal var speech: AudioSession = Speech(this) { endSpeech(); warning = it }
@@ -175,6 +177,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         persistDrafts()
+        foregroundVerified = false
         if (sleeping) unlocked = false
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
@@ -281,17 +284,20 @@ class MainActivity : ComponentActivity() {
                     retry.postDelayed({ resumePairing() }, retrySeconds * 1000L)
                     retrySeconds = minOf(retrySeconds * 2, 30)
                 }
-            } else warning = it
+            } else {
+                if (callChat.isNotEmpty()) endSpeech()
+                warning = it
+            }
         })
         connection?.open()
     }
 
-    private var browserAlert = ""
     private fun alert(event: JSONObject) {
         val manager = getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel("activity", "Activity", NotificationManager.IMPORTANCE_DEFAULT))
-        browserAlert = java.util.UUID.randomUUID().toString()
+        val browserAlert = if (event.optString("browserId").isBlank()) "" else java.util.UUID.randomUUID().toString()
+        runCatching { vault.setBrowserAlert(activeServer, browserAlert) }.getOrElse { return }
         val target = android.content.Intent(this, MainActivity::class.java)
             .putExtra("activityNonce", browserAlert)
             .setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -327,8 +333,9 @@ class MainActivity : ComponentActivity() {
         if (info.optString("serverId") != intent.getStringExtra("activityServer")) return
         // Only a pending intent issued by this activity can request immediate control.
         val browser = intent.getStringExtra("activityBrowser").orEmpty()
+        val browserAlert = if (browser.isBlank()) "" else runCatching { vault.read()?.optString("browserAlert") }.getOrNull().orEmpty()
         if (browser.isNotBlank() && browserAlert.isNotEmpty() && intent.getStringExtra("activityNonce") == browserAlert) {
-            browserAlert = ""
+            runCatching { vault.setBrowserAlert(activeServer, "") }.getOrElse { return }
             controlBrowser(browser)
             return
         }
@@ -387,6 +394,7 @@ class MainActivity : ComponentActivity() {
                 subscription = Subscription(id, provider, response.getJSONObject("state"))
             }
         } else page = target
+        foregroundVerified = true
         status = "Ready"
         if (waitingSend.isNotBlank()) {
             val queued = waitingSend
@@ -437,6 +445,7 @@ class MainActivity : ComponentActivity() {
                 activeWork = result.rows("workers").filter {
                     it.optString("chatId") == chat && it.optString("state") in listOf("running", "waiting")
                 }
+                if (activeWork.any { it.has("question") } && callChat == chat) endSpeech()
                 val pending = activeWork.mapNotNull { it.optJSONObject("question")?.optString("id") }.toSet()
                 for (id in questions.keys.toList()) if (id !in pending) questions.remove(id)
                 for (work in activeWork) {
@@ -453,7 +462,7 @@ class MainActivity : ComponentActivity() {
             connection?.call("approvals.list", obj("status" to "pending")) { result ->
                 if (ticket == revision) requests = result.rows("approvals").filter {
                     it.optString("chatId") == chat || it.optString("parentChatId") == chat
-                }
+                }.also { if (it.isNotEmpty() && callChat == chat) endSpeech() }
             }
         }
         connection?.call(page.method, params) {
@@ -465,12 +474,18 @@ class MainActivity : ComponentActivity() {
                         val recent = it.rows(page.key)
                         if (callChat == chat && speakAfter.isNotBlank()) {
                             recent.firstOrNull { message ->
-                                message.getString("id") > speakAfter && message.getString("author") == "agent" &&
-                                    message.getString("status") == "complete" && message.summary().isNotBlank()
-                            }?.let { reply ->
+                                message.getString("id") > speakAfter && message.getString("author") in listOf("agent", "user")
+                            }?.takeUnless { it.optString("status") == "streaming" }?.let { reply ->
                                 speakAfter = ""
+                                val spoken = reply.rows("parts").filter { it.optString("type") == "text" }
+                                    .joinToString(" ") { it.optString("text") }
+                                if (reply.optString("author") != "agent" || reply.optString("status") != "complete" || spoken.isBlank()) {
+                                    endSpeech()
+                                    warning = "Call ended. Check the chat for details."
+                                    return@let
+                                }
                                 callState = "Speaking"
-                                speech.read(reply.summary()) {
+                                speech.read(spoken) {
                                     if (callChat == chat && page == Page.Thread && status == "Ready") dictate()
                                 }
                             }
@@ -548,7 +563,7 @@ class MainActivity : ComponentActivity() {
         activeServer = ""
         sleeping = false
         waitingSend = ""
-        browserAlert = ""
+        foregroundVerified = false
         worker = false
         archived = false
         link = ""
@@ -593,7 +608,7 @@ class MainActivity : ComponentActivity() {
                             Text(info.optString("assistantName") + " ▾", maxLines = 1, style = MaterialTheme.typography.titleLarge)
                         }
                         DropdownMenu(expanded = panel, onDismissRequest = { panel = false }) {
-                            for (choice in listOf(Page.Schedules, Page.Requests, Page.Devices, Page.Settings))
+                            for (choice in listOf(Page.Schedules, Page.Requests, Page.Browsers, Page.Devices, Page.Settings))
                                 DropdownMenuItem(text = { Text(choice.label) }, onClick = { panel = false; show(choice) })
                         }
                     }
@@ -640,9 +655,9 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = { focus.clearFocus(); menu = true }) { Text("Menu") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 Page.entries.dropLast(1).filter { p ->
-                                    p != Page.Friends || (info.has("alpha") && info.rows("alpha").any {
+                                    p != Page.Browsers && (p != Page.Friends || (info.has("alpha") && info.rows("alpha").any {
                                         it.optString("id") == "friends" && it.optBoolean("enabled")
-                                    })
+                                    }))
                                 }.forEach { p ->
                                     DropdownMenuItem(text = { Text(p.label) }, onClick = {
                                         menu = false
@@ -717,6 +732,11 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    if (page == Page.Browsers && !loading) Text(when (rows.size) {
+                        0 -> "Nothing open"
+                        1 -> "1 browser session"
+                        else -> "${rows.size} browser sessions"
+                    })
                     if (page == Page.Chats) Row {
                         TextButton(onClick = { prompt("New chat", "") { title ->
                             act("chats.create", obj("title" to title)) { openChat(it.getJSONObject("chat").getString("id")) }
@@ -768,6 +788,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     key(page, chat) {
+                        val snoozed = if (page == Page.Tasks) rows.filter { it.optLong("snoozedUntil") > System.currentTimeMillis() } else emptyList()
+                        var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (page == Page.Thread && liveTab != null) item {
@@ -794,7 +816,11 @@ class MainActivity : ComponentActivity() {
                                     if (page == Page.Library) space = it
                                 } }) { Text(entry.getString("title")) }
                             }
+                            if (snoozed.isNotEmpty()) item {
+                                TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
+                            }
                             items(when (page) {
+                                Page.Tasks -> if (expanded) rows else rows.filterNot { it in snoozed }
                                 Page.Thread -> rows.asReversed()
                                 Page.Library -> rows.filter { (it.optString("kind") == "image" || it.optString("mime").startsWith("video/")) == media }
                                 else -> rows
@@ -825,7 +851,7 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> {
                     Text(status)
-                    if (sleeping && unlocked && page == Page.Thread && !worker && chat !in attachments) {
+                    if (sleeping && foregroundVerified && unlocked && page == Page.Thread && !worker && chat !in attachments) {
                         if (waitingSend.isEmpty()) {
                             OutlinedTextField(draft, { draft = it; draftId = java.util.UUID.randomUUID().toString() },
                                 label = { Text("Message") })
@@ -837,7 +863,12 @@ class MainActivity : ComponentActivity() {
                             Text("Waiting for your Mac")
                             TextButton(onClick = { waitingSend = "" }) { Text("Keep as draft") }
                         }
-                        Text("Devices · Asleep")
+                        var devices by remember { mutableStateOf(false) }
+                        TextButton(onClick = { devices = true }) { Text("Devices") }
+                        if (devices) AlertDialog(onDismissRequest = { devices = false }, title = { Text("Devices") },
+                            text = { Text("Asleep") }, confirmButton = {
+                                TextButton(onClick = { devices = false }) { Text("Back to chat") }
+                            })
                     }
                     if (assistants.isNotEmpty()) TextButton(onClick = { switch(null) }) { Text("Switch assistant") }
                     if (status != "Connecting") Button(onClick = {
@@ -968,7 +999,18 @@ class MainActivity : ComponentActivity() {
                     Page.Requests -> RequestActions(row)
                     Page.Tasks -> {
                         var details by remember(id) { mutableStateOf(false) }
-                        TextButton(onClick = { details = true }) { Text(row.getString("title"), style = MaterialTheme.typography.titleMedium) }
+                        var snooze by remember(id) { mutableStateOf(false) }
+                        if (row.optString("state") == "done" && android.text.format.DateUtils.isToday(row.optLong("closedAt"))) Text("Closed today")
+                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { details = true }, onLongClick = { snooze = true }))
+                        if (snooze) AlertDialog(onDismissRequest = { snooze = false }, title = { Text("Snooze") },
+                            text = { Column {
+                                for ((days, label) in listOf(1 to "Tomorrow", 7 to "Next week")) TextButton(onClick = {
+                                    snooze = false
+                                    val until = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, days) }
+                                    act("tracking.snooze", obj("id" to id, "until" to until.timeInMillis))
+                                }) { Text(label) }
+                            } }, confirmButton = { TextButton(onClick = { snooze = false }) { Text("Cancel") } })
                         if (details) {
                             val closed = row.optString("state") == "done"
                             AlertDialog(onDismissRequest = { details = false }, title = { Text(row.getString("title")) },
@@ -1016,7 +1058,7 @@ class MainActivity : ComponentActivity() {
                             else -> row.optString("sourceType").replaceFirstChar { it.uppercase() }
                         }
                         val label = row.optString("sourceLabel", android.net.Uri.parse(row.optString("sourceUrl")).host.orEmpty())
-                        Text(listOf(source, label).filter { it.isNotBlank() }.joinToString(" · "))
+                        Text(if (label.startsWith("$source · ")) label else listOf(source, label).filter { it.isNotBlank() }.joinToString(" · "))
                         if (android.text.format.DateUtils.isToday(row.optLong("createdAt"))) Text("Today")
                         if (swiped) TextButton(onClick = { act("feed.hide", obj("id" to id)) }) { Text("Hide") }
                         if (options) AlertDialog(onDismissRequest = { options = false },
@@ -1156,9 +1198,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (model.optString("provider") != "mac-local") ModelChoices(model)
-                for (provider in listOf("anthropic", "openai", "google", "openrouter")) TextButton(onClick = {
+                TextButton(onClick = {
+                    form("Connect Claude", "settings.setModel", obj("provider" to "claude-subscription"), "token" to "Paste a token")
+                }) { Text("Use a Claude token") }
+                fun apiKey(provider: String) {
                     form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
-                }) { Text("Use $provider") }
+                }
+                TextButton(onClick = { apiKey("google") }) { Text("Gemini") }
+                TextButton(onClick = {
+                    popup = {
+                        var query by remember { mutableStateOf("") }
+                        AlertDialog(onDismissRequest = { popup = null }, title = { Text("More providers") }, text = {
+                            Column {
+                                OutlinedTextField(query, { query = it }, label = { Text("Search providers") })
+                                for (provider in listOf("anthropic", "openai", "openrouter").filter { it.contains(query, true) }) {
+                                    TextButton(onClick = { apiKey(provider) }) { Text("Use $provider") }
+                                }
+                            }
+                        }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                    }
+                }) { Text("More providers") }
                 Command("Use OpenCode free", "settings.setModel", obj("provider" to "opencode-free"), true)
                 if (!row.optBoolean("setupDone")) Command("Finish setup", "setup.finish", obj(), true)
                 if (row.has("alpha")) for (feature in row.rows("alpha")) {
@@ -1405,6 +1464,7 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(android.content.ClipboardManager::class.java)
         val focus = remember { androidx.compose.ui.focus.FocusRequester() }
         val manager = androidx.compose.ui.platform.LocalFocusManager.current
+        if (page == Page.Thread && row.has("title")) Text(row.optString("title"), maxLines = 1)
         Text(row.optString("url"), maxLines = 2)
         Row {
             TextButton(onClick = { watch(id) }) { Text("Watch") }
@@ -1551,14 +1611,19 @@ class MainActivity : ComponentActivity() {
         popup = {
             AlertDialog(onDismissRequest = { popup = null }, title = { Text("Your apps") },
                 text = {
+                    var query by remember { mutableStateOf("") }
                     LazyColumn {
+                        item { OutlinedTextField(query, { query = it }, label = { Text("Search apps") }) }
                         item { Text("Most popular", style = MaterialTheme.typography.titleMedium) }
-                        items(apps.take(8)) { app -> Text(app.getString("name")) }
+                        items(if (query.isBlank()) apps.take(8) else emptyList()) { app -> Text(app.getString("name")) }
                         item { Text("All apps", style = MaterialTheme.typography.titleMedium) }
-                        items(apps.sortedBy { it.getString("name") }) { app ->
+                        items(apps.filter { it.getString("name").contains(query, true) }.sortedBy { it.getString("name") }) { app ->
                             Text(app.getString("name"))
                             Text(app.getString("description"))
                         }
+                        item { TextButton(onClick = {
+                            form("Composio", "apps.setComposioKey", obj(), "key" to "Composio API key")
+                        }) { Text("Use a Composio key instead") } }
                     }
                 }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
         }

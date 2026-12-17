@@ -62,6 +62,7 @@ jobs:
           trap 'adb emu kill || true' EXIT
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell input keyevent 82
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           adb install -r build/outputs/apk/debug/KrewBot-debug.apk
           adb install -r build/outputs/apk/androidTest/debug/KrewBot-debug-androidTest.apk
           bun smoke.ts

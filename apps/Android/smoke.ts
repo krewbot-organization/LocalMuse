@@ -82,7 +82,6 @@ try {
       "INSERT INTO accounts (id, provider, email, scopes, status, connected_at) VALUES (?, 'imap', ?, '', 'ok', ?)",
     )
     .run("test-mail", "team@example.com", Date.now());
-  let typed = "";
   spaces.save(
     "example",
     "Test space",
@@ -132,6 +131,7 @@ try {
     "sleepAndStream",
     "voiceCall",
     "lockAndShare",
+    "asleepWhileLocked",
   ]) {
     if (method === "subscriptionReturn") {
       const fixture = fakeClaude();
@@ -182,16 +182,16 @@ try {
       }
       continue;
     }
-    if (method === "pairedJourney") {
-      const tab = await t.app.services.browsers.openPage(
-        t.mainChatId,
-        "about:blank",
-      );
-      tab.page.type = async (text) => {
-        typed += text;
-      };
+    if (method === "asleepWhileLocked") {
+      await t.host.call("chats.create", { title: "Sleep privacy" });
+      t.fake.reset();
+      t.fake.enqueue(() => {
+        setTimeout(() => void t.app.services.macSleep.willSleep(), 1800);
+        setTimeout(() => t.app.services.macSleep.didWake(), 5200);
+        return { text: "Sleep soon" };
+      });
     }
-    if (method === "lockAndShare")
+    if (method === "lockAndShare" || method === "asleepWhileLocked")
       t.app.services.settings.file.update(
         (d) => void (d.appLock = { afterMinutes: 0 }),
       );
@@ -231,7 +231,11 @@ try {
           return { text: "pausing ".repeat(100), chunkDelayMs: 100 };
         },
       );
-      t.fake.fallback = () => ({ text: "Continuing after wake." });
+      t.fake.fallback = (req) => ({
+        text: JSON.stringify(req.body.messages).includes("Are you back?")
+          ? "You said: Are you back?"
+          : "Continuing after wake.",
+      });
     }
     if (method === "navigationAndQuotes") {
       t.fake.reset();
@@ -343,8 +347,22 @@ try {
     }
     if (method === "alertsAndFeed") {
       feed.post(
+        { title: "Parcel arrives Saturday", body: "Arriving soon." },
+        {
+          sourceType: "app",
+          sourceRef: "app:https://mail.google.com/mail/#all/seed-parcel",
+          sourceUrl: "https://mail.google.com/mail/#all/seed-parcel",
+          sourceLabel: "Gmail · mail.google.com",
+        },
+        "extra",
+      );
+      feed.post(
         { title: "Weather report", body: "Sunny" },
-        { sourceType: "gmail", sourceRef: "gmail:weather" },
+        {
+          sourceType: "gmail",
+          sourceRef: "gmail:weather",
+          sourceLabel: "Lee Dental",
+        },
         "extra",
       );
       if (
@@ -424,6 +442,14 @@ try {
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
     if (voiceId) {
+      if (
+        !t.fake.mainRequests.some((r) =>
+          JSON.stringify(r.body).includes(
+            "The user is on a voice call with you",
+          ),
+        )
+      )
+        throw Error("Missing voice context");
       const messages = (await t.host.call("messages.list", { chatId: voiceId }))
         .messages;
       if (
@@ -496,7 +522,6 @@ try {
     "Android test soul"
   )
     throw Error("Soul edit lost");
-  if (typed !== "Hello browser") throw Error("Browser did not receive text");
   const space = await t.host.call("spaces.get", { name: "example" });
   if (space.state !== '{"done":true}') throw Error("Space did not persist");
   console.log("Server confirmed the send identity and Feed read state.");

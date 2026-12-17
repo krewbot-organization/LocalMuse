@@ -45,13 +45,15 @@ fun LocalModels(local: JSONObject, model: JSONObject, choose: (String, JSONObjec
         return
     }
     for (entry in models) {
-        if (!entry.optBoolean("fitsShortest", entry.optBoolean("fits"))) continue
+        val possible = entry.optBoolean("fitsShortest", entry.optBoolean("fits"))
+        if (!possible && !entry.optBoolean("downloaded")) continue
         val id = entry.getString("id")
         TextButton(enabled = entry.optBoolean("fits"), modifier = Modifier.semantics { selected = active && id == current },
             onClick = { choose("settings.setModel", obj("provider" to "mac-local", "model" to id)) }) {
             Text(entry.getString("name"))
         }
-        if (!entry.optBoolean("fits")) Text("Requires a shorter context")
+        if (!possible) Text("Too big for this Mac’s memory")
+        else if (!entry.optBoolean("fits")) Text("Requires a shorter context")
         if (entry.has("note")) Text(entry.optString("note"))
     }
     if (active) {
