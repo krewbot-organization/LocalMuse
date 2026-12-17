@@ -56,6 +56,8 @@ export interface GateTarget {
 }
 
 export interface GateDeps {
+  /** Check live memory pressure before starting a second oMLX request. */
+  omlxOverlap?(): boolean;
   /** Shared with OpenCode only for the lifetime of this turn, including provider retries. */
   localTurn?(session: string): { terminalError?: string } | undefined;
   stage?(session: string, stage: Chat["modelWait"]): void;
@@ -120,6 +122,7 @@ export class LocalGate {
   /** The OpenCode session whose cache each slot holds, and whether a call runs there now. */
   private slots: Array<{ owner?: string; busy: boolean; usedAt: number }> = [];
   private queue: Waiter[] = [];
+  private pressureRetry?: ReturnType<typeof setTimeout>;
   /** Background calls running now (D87). */
   private background = new Set<Running>();
   /** People's calls holding or waiting for a slot: no background call starts reading meanwhile (D87). */
@@ -613,7 +616,16 @@ export class LocalGate {
 
   /** A free slot: the one already holding `session`'s cache, else the one used longest ago (its cache is the
    *  least likely to be wanted). */
-  private freeSlot(session?: string): number | undefined {
+  private freeSlot(session?: string, retry = false): number | undefined {
+    // Let both existing streams drain. Either physical slot may be the last one still writing.
+    if (this.target?.omlx && this.slots.length === 2 && this.running && this.d.omlxOverlap?.() === false) {
+      // Reconsider a queued request even if the remaining stream is still writing when pressure clears.
+      if (retry && this.slots.some((s) => !s.busy)) {
+        this.pressureRetry = setTimeout(() => this.next(), 1000);
+        this.pressureRetry.unref?.();
+      }
+      return undefined;
+    }
     const own = session ? this.slots.findIndex((s) => s.owner === session && !s.busy) : -1;
     if (own !== -1) return own;
     let best: number | undefined;
@@ -639,11 +651,13 @@ export class LocalGate {
   }
 
   private next() {
-    if (this.held) return;
+    clearTimeout(this.pressureRetry);
+    this.pressureRetry = undefined;
+    if (this.held || !this.queue.length) return;
     // The engine reads one prompt at a time: a background call reading now would hold a person's call up (D87).
     if (this.queue[0] && !this.queue[0].first && this.deferBackground()) return;
-    const free = this.freeSlot(this.queue[0]?.session);
-    if (free === undefined || !this.queue.length) return;
+    const free = this.freeSlot(this.queue[0]?.session, true);
+    if (free === undefined) return;
     this.slots[free]!.busy = true;
     this.queue.shift()!.go(free);
   }

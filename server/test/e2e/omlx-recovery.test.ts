@@ -1,3 +1,4 @@
+import { omlxOverlap } from "../../src/runtime/local/pressure.ts";
 import { buildSeed } from "../../src/turns/seed.ts";
 import { MEMORY } from "../../src/memory/wiki.ts";
 import { expect, test } from "bun:test";
@@ -157,6 +158,45 @@ withPython(
       const restarted = await f.restart();
       const target = await restarted.app.services.localModel.ready();
       expect([target.slots, target.omlx?.context]).toEqual([2, 49_152]);
+    } finally {
+      await f.stop();
+    }
+  },
+  60_000,
+);
+
+withPython(
+  "32 GB oMLX queues the second chat under pressure and resumes it without reloading or stopping the first",
+  async () => {
+    const f = await fixture(false, 49_152);
+    const marker = (name: string) => join(f.dir, "slots", "omlx", "cache", name);
+    const gate = f.local.gate;
+    try {
+      expect(gate["d"].omlxOverlap).toBeDefined();
+      let level = 2,
+        now = 0;
+      gate["d"].omlxOverlap = omlxOverlap(
+        32,
+        () => level,
+        () => now,
+      );
+      writeFileSync(marker("refused"), "");
+      writeFileSync(marker("hold"), "");
+      const { chat } = await f.t.host.call("chats.create", { title: "Waiting" });
+      const first = f.t.ask(f.t.mainChatId, "hold-slot one");
+      await waitFor(() => gate.running);
+      const second = f.t.ask(chat.id, "hold-slot two");
+      try {
+        await waitFor(() => f.t.app.services.chats.get(chat.id).modelWait === "queued");
+        expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 1 });
+        level = 1;
+        now = 10_000;
+        await waitFor(() => gate.state().slotsBusy === 2);
+        expect(await f.local.ready()).toBe(f.target);
+      } finally {
+        rmSync(marker("hold"), { force: true });
+        expect((await Promise.all([first, second])).map(textOf)).toEqual(["Recovered.", "Recovered."]);
+      }
     } finally {
       await f.stop();
     }

@@ -1,3 +1,4 @@
+import { omlxOverlap } from "../../src/runtime/local/pressure.ts";
 // D87: a person's turn stops background calls that are still reading their prompt; they wait again (ahead of the
 // other background calls) and go on from what the engine kept, on the same stream. Never a call that's writing; never
 // again before it read further; nothing stuck (the stress test at the end).
@@ -126,10 +127,11 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
   return { server, seen, refused: () => refused, url: `http://127.0.0.1:${server.port}` };
 }
 
-function gateOn(url: string, slots: number, mlx = false) {
+function gateOn(url: string, slots: number, mlx = false, overlap?: () => boolean) {
   const target = { url, key: "k", slots, ...(mlx ? { omlx: { id: "q", publicId: "m", context: 65536 } } : {}) };
   const waits: Array<[string | undefined, boolean]> = [];
   const gate = new LocalGate({
+    omlxOverlap: overlap,
     ready: async () => target,
     current: () => target,
     crashed: async () => {},
@@ -385,6 +387,52 @@ test("two oMLX slots leave room for a person when two workers want to write", as
     expect(e.seen.map((s) => s.tag)).toEqual(["a", "p"]);
     expect((await Promise.all([a, b])).every((r) => r.ended)).toBe(true);
     expect(e.seen.map((s) => s.tag)).toEqual(["a", "p", "b"]);
+  } finally {
+    e.server.stop(true);
+  }
+});
+
+test("32 GB overlap requires a fresh normal reading after the last warning, including an unreadable level", () => {
+  let level: number | undefined = 1,
+    time = 0;
+  const allow = omlxOverlap(
+    32,
+    () => level,
+    () => time,
+  )!;
+  expect(omlxOverlap(36)).toBeUndefined();
+  expect(omlxOverlap(48)).toBeUndefined();
+  expect(allow()).toBe(true);
+  for (const warning of [2, 4, undefined]) {
+    level = warning;
+    expect(allow()).toBe(false);
+    time += 9999;
+    level = 1;
+    expect(allow()).toBe(false);
+  }
+  time++;
+  expect(allow()).toBe(true);
+});
+
+test("pressure drains both oMLX streams, then admits one at a time even if slot zero finished first", async () => {
+  const e = engine();
+  let allow = true;
+  const { gate, call } = gateOn(e.url, 2, true, () => allow);
+  try {
+    const a = answer(call("p1", "one", 100, { writeMs: 60 }));
+    const b = answer(call("p2", "two", 100, { writeMs: 180 }));
+    for (let i = 0; i < 100 && e.seen.length < 2; i++) await Bun.sleep(5);
+    expect(gate.state().slotsBusy).toBe(2);
+    allow = false;
+    const c = answer(call("p3", "three", 100, { writeMs: 60 }));
+    const d = answer(call("p4", "four", 100));
+    expect((await a).ended).toBe(true);
+    expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 2 });
+    expect(e.seen.length).toBe(2);
+    expect((await b).ended).toBe(true);
+    expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 1 });
+    expect((await Promise.all([c, d])).every((r) => r.ended)).toBe(true);
+    expect(e.seen.map((s) => s.tag)).toEqual(["one", "two", "three", "four"]);
   } finally {
     e.server.stop(true);
   }

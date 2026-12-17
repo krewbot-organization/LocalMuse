@@ -10,6 +10,7 @@ import { systemBin } from "../../core/system-bin.ts";
 import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, fileIdentity, LowDiskError, sha256File, WordsError } from "./download.ts";
+import { omlxOverlap } from "./pressure.ts";
 import { LocalGate, type GateTarget, type GateDeps } from "./gate.ts";
 import { installRuntime, lamqFolder, omlxFolder, runtimeFile, unpackModel, verifiedRuntime, type LamqRuntime } from "./lamq.ts";
 import { installOmlx, staged, stagedBytes, CACHE_RESERVE } from "./omlx-install.ts";
@@ -209,6 +210,7 @@ export class LocalModel {
     this.noteSettings(!this.catalog.lost);
 
     this.gate = new LocalGate({
+      omlxOverlap: omlxOverlap(this.hw.memoryGB),
       ready: () => this.ready(),
       current: () => this.loaded?.target,
       crashed: (t) => this.crashed(t),
