@@ -46,8 +46,7 @@ export const ORGANIZATION_SIGN_IN = "Devices sign in through your organization h
  * `krewbot pair` on a hosted assistant's machine (nobody is at its terminal): its devices sign in with Apple, or a
  * paired Mac adds one with a code.
  */
-export const HOSTED_PAIR_HERE =
-  "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.";
+export const HOSTED_PAIR_HERE = "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.";
 /** A guest's device asking for an invite: only the owner's devices add devices. */
 export const SHARED_ADD_DEVICE = "This assistant is shared with you, so only its owner can add devices. Ask them for a code.";
 /** A guest's device removing another device: it can only leave. */
