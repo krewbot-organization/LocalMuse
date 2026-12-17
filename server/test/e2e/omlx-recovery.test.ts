@@ -1,3 +1,4 @@
+import { omlxOverlap } from "../../src/runtime/local/pressure.ts";
 import { buildSeed } from "../../src/turns/seed.ts";
 import { MEMORY } from "../../src/memory/wiki.ts";
 import { expect, test } from "bun:test";
@@ -9,8 +10,7 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const withPython = test.skipIf(!existsSync("/usr/bin/python3"));
 
-async function fixture(oneWindow = false, context = 65536) {
-  const memoryGB = context === 49_152 ? 32 : 64;
+async function fixture(oneWindow = false, context = 65536, memoryGB = context === 49_152 ? 32 : 64) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   let manifest = JSON.stringify({ schema: 1, serial: 1, channel: "dev", models: [], tiers: [] });
   const files = Bun.serve({
@@ -31,7 +31,12 @@ async function fixture(oneWindow = false, context = 65536) {
       configureModel: false,
       sandbox: false,
       localModel: {
-        hardware: { appleSilicon: true, macOS: "15.0", memoryGB, gpuLimitBytes: (oneWindow ? 2 : memoryGB === 32 ? 64 / 3 : 48) * 2 ** 30 },
+        hardware: {
+          appleSilicon: true,
+          macOS: "15.0",
+          memoryGB,
+          gpuLimitBytes: (oneWindow ? 2 : memoryGB < 48 ? (memoryGB * 2) / 3 : 48) * 2 ** 30,
+        },
         omlxBinary: join(runtime, "omlx"),
         manifestKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64"),
       },
@@ -69,8 +74,8 @@ async function fixture(oneWindow = false, context = 65536) {
         ]),
       ),
       minApp: "1.0.0",
-      slots: memoryGB === 32 ? 2 : 1,
-      slotsByMemory: memoryGB === 32 ? undefined : [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
+      slots: memoryGB < 48 ? 2 : 1,
+      slotsByMemory: memoryGB < 48 ? undefined : [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
       minMemoryGB: Math.min(48, memoryGB),
       maxContext: context,
       trustRemoteCode: true,
@@ -182,6 +187,46 @@ withPython(
   },
   60_000,
 );
+
+for (const memoryGB of [32, 36, 47])
+  withPython(
+    `${memoryGB} GB oMLX queues the second chat under pressure and resumes it without reloading or stopping the first`,
+    async () => {
+      const f = await fixture(false, 49_152, memoryGB);
+      const marker = (name: string) => join(f.dir, "slots", "omlx", "cache", name);
+      const gate = f.local.gate;
+      try {
+        expect(gate["d"].omlxOverlap).toBeDefined();
+        let level = 2,
+          now = 0;
+        gate["d"].omlxOverlap = omlxOverlap(
+          memoryGB,
+          () => level,
+          () => now,
+        );
+        writeFileSync(marker("refused"), "");
+        writeFileSync(marker("hold"), "");
+        const { chat } = await f.t.host.call("chats.create", { title: "Waiting" });
+        const first = f.t.ask(f.t.mainChatId, "hold-slot one");
+        await waitFor(() => gate.running);
+        const second = f.t.ask(chat.id, "hold-slot two");
+        try {
+          await waitFor(() => f.t.app.services.chats.get(chat.id).modelWait === "queued");
+          expect(gate.state()).toMatchObject({ slotsBusy: 1, queued: 1 });
+          level = 1;
+          now = 10_000;
+          await waitFor(() => gate.state().slotsBusy === 2);
+          expect(await f.local.ready()).toBe(f.target);
+        } finally {
+          rmSync(marker("hold"), { force: true });
+          expect((await Promise.all([first, second])).map(textOf)).toEqual(["Recovered.", "Recovered."]);
+        }
+      } finally {
+        await f.stop();
+      }
+    },
+    60_000,
+  );
 
 withPython(
   "signed MLX model, file repair, one prefill refusal, recovery and withdrawal through Run on this Mac",

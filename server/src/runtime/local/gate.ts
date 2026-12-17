@@ -56,6 +56,10 @@ export interface GateTarget {
 }
 
 export interface GateDeps {
+  /** Check live memory pressure before starting a second oMLX request. */
+  omlxOverlap?(): boolean;
+  /** Serialize large histories even before macOS reports memory pressure. */
+  omlxSerialBytes?: number;
   /** Shared with OpenCode only for the lifetime of this turn, including provider retries. */
   localTurn?(session: string): { terminalError?: string } | undefined;
   stage?(session: string, stage: Chat["modelWait"]): void;
@@ -93,6 +97,7 @@ export interface GateDeps {
 const STOPPED_AGAIN = "The model on this Mac stopped again. Try a shorter conversation or close other apps.";
 
 interface Waiter {
+  exclusive: boolean;
   first: boolean;
   /** A background call a person's turn stopped: back ahead of the other background calls. */
   resumed?: boolean;
@@ -118,8 +123,9 @@ interface Running {
 
 export class LocalGate {
   /** The OpenCode session whose cache each slot holds, and whether a call runs there now. */
-  private slots: Array<{ owner?: string; busy: boolean; usedAt: number }> = [];
+  private slots: Array<{ owner?: string; busy: boolean; exclusive?: boolean; usedAt: number }> = [];
   private queue: Waiter[] = [];
+  private pressureRetry?: ReturnType<typeof setTimeout>;
   /** Background calls running now (D87). */
   private background = new Set<Running>();
   /** People's calls holding or waiting for a slot: no background call starts reading meanwhile (D87). */
@@ -283,8 +289,10 @@ export class LocalGate {
       for (;;) {
         target = await this.waitForModel(req.signal);
         this.use(target);
-        if (this.freeSlot(session) === undefined || this.queue.length || this.held || (!first && this.deferBackground())) stage("queued");
-        slot = await this.acquire(first, session, resumed, req.signal);
+        const exclusive = this.exclusive(target, body.messages);
+        if (this.freeSlot(session, exclusive) === undefined || this.queue.length || this.held || (!first && this.deferBackground()))
+          stage("queued");
+        slot = await this.acquire(first, session, resumed, req.signal, exclusive);
         released = false;
         // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
         if (this.d.current() === target) break;
@@ -575,13 +583,32 @@ export class LocalGate {
     this.sharedOmlx = undefined;
     this.reuse.clear();
     const waiting = this.slots.length ? this.slots : [];
-    this.slots = Array.from({ length: target.slots }, (_, i) => ({ busy: waiting[i]?.busy ?? false, usedAt: 0 }));
+    this.slots = Array.from({ length: target.slots }, (_, i) => ({
+      busy: waiting[i]?.busy ?? false,
+      exclusive: waiting[i]?.exclusive,
+      usedAt: 0,
+    }));
   }
 
-  private acquire(first: boolean, session: string | undefined, resumed = false, signal?: AbortSignal): Promise<number> {
+  // A byte threshold is an admission heuristic, never the fit check. Count variable history
+  // (including tool results), leaving the shared system prompt and tool definitions out.
+  private exclusive(target: GateTarget, messages: unknown): boolean {
+    const limit = this.d.omlxSerialBytes;
+    if (!limit || !target.omlx || target.slots !== 2 || !Array.isArray(messages)) return false;
+    let bytes = 0;
+    for (const m of messages) {
+      if (m?.role === "system" || m?.role === "developer") continue;
+      bytes += Buffer.byteLength(JSON.stringify(m));
+      if (bytes >= limit) return true;
+    }
+    return false;
+  }
+
+  private acquire(first: boolean, session: string | undefined, resumed = false, signal?: AbortSignal, exclusive = false): Promise<number> {
     signal?.throwIfAborted();
-    const free = this.freeSlot(session);
+    const free = this.freeSlot(session, exclusive);
     if (free !== undefined && !this.queue.length && !this.held && (first || !this.deferBackground())) {
+      this.slots[free]!.exclusive = exclusive;
       this.slots[free]!.busy = true;
       return Promise.resolve(free);
     }
@@ -594,6 +621,7 @@ export class LocalGate {
         this.next();
       };
       const w: Waiter = {
+        exclusive,
         first,
         resumed,
         session,
@@ -613,7 +641,17 @@ export class LocalGate {
 
   /** A free slot: the one already holding `session`'s cache, else the one used longest ago (its cache is the
    *  least likely to be wanted). */
-  private freeSlot(session?: string): number | undefined {
+  private freeSlot(session: string | undefined, exclusive: boolean, retry = false): number | undefined {
+    // Let both existing streams drain. Either physical slot may be the last one still writing.
+    if (this.target?.omlx && this.slots.length === 2 && this.running && this.d.omlxOverlap?.() === false) {
+      // Reconsider a queued request even if the remaining stream is still writing when pressure clears.
+      if (retry && this.slots.some((s) => !s.busy)) {
+        this.pressureRetry = setTimeout(() => this.next(), 1000);
+        this.pressureRetry.unref?.();
+      }
+      return undefined;
+    }
+    if (this.running && (exclusive || this.slots.some((s) => s.busy && s.exclusive))) return undefined;
     const own = session ? this.slots.findIndex((s) => s.owner === session && !s.busy) : -1;
     if (own !== -1) return own;
     let best: number | undefined;
@@ -639,13 +677,20 @@ export class LocalGate {
   }
 
   private next() {
-    if (this.held) return;
-    // The engine reads one prompt at a time: a background call reading now would hold a person's call up (D87).
-    if (this.queue[0] && !this.queue[0].first && this.deferBackground()) return;
-    const free = this.freeSlot(this.queue[0]?.session);
-    if (free === undefined || !this.queue.length) return;
-    this.slots[free]!.busy = true;
-    this.queue.shift()!.go(free);
+    clearTimeout(this.pressureRetry);
+    this.pressureRetry = undefined;
+    for (;;) {
+      if (this.held || !this.queue.length) return;
+      // The engine reads one prompt at a time: a background call reading now would hold a person's call up (D87).
+      if (this.queue[0] && !this.queue[0].first && this.deferBackground()) return;
+      const free = this.freeSlot(this.queue[0]!.session, this.queue[0]!.exclusive, true);
+      if (free === undefined) return;
+      this.slots[free]!.busy = true;
+      const next = this.queue.shift()!;
+      this.slots[free]!.exclusive = next.exclusive;
+      next.go(free);
+      if (!this.d.omlxSerialBytes || !this.target?.omlx || this.slots.length !== 2 || !this.slots.some((s) => !s.busy)) return;
+    }
   }
 
   /** Puts `session`'s cache in `slot`: the slot's other conversation is saved first, and this one's restored. */
@@ -801,7 +846,7 @@ export class LocalGate {
     this.yielding.set(abort, session);
     const run = (async () => {
       this.use(target);
-      const slot = await this.acquire(false, session, false, abort.signal);
+      const slot = await this.acquire(false, session, false, abort.signal, this.exclusive(target, body.messages));
       try {
         abort.signal.throwIfAborted();
         if (this.d.current() !== target) return false;
@@ -1038,7 +1083,7 @@ export class LocalGate {
       memory === undefined ? (body.messages as unknown[]).slice(0, -1) : [...instructions(body), { role: "user", content: memory }];
     this.use(target);
     if (memory !== undefined) this.sharedOmlx = { ...body, messages: instructions(body) };
-    const slot = await this.acquire(!background, undefined, false, signal);
+    const slot = await this.acquire(!background, undefined, false, signal, this.exclusive(target, messages));
     try {
       return await this.readOmlx(target, { ...body, messages: [...messages, { role: "user", content: "." }] }, signal);
     } finally {
