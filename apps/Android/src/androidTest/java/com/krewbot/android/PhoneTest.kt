@@ -588,6 +588,10 @@ class PhoneTest {
         find("Allow once").performClick()
         find("Nothing here yet")
         menu("Feed")
+        find("Ask about this").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("> Train timetable\n> Leaves at noon.",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        find("Message").performTextClearance()
+        find("Feed").performClick()
         find("Train timetable").performTouchInput { longClick() }
         find("Found by searching “train times”")
         find("Open in chat")
@@ -952,6 +956,10 @@ class PhoneTest {
         find("Next week").performClick()
         find("Snoozed (1)")
         ui.onNodeWithText("Check tickets").assertDoesNotExist()
+        find("Snoozed (1)").performClick()
+        find("Check tickets")
+        find("0 open")
+        find("Snoozed (1)").performClick()
         menu("Spaces")
         menu("To-do")
         menu("Spaces")

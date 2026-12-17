@@ -165,8 +165,9 @@ val capsule = RoundedCornerShape(50)
             cursorBrush=SolidColor(scheme.primary),decorationBox={ field ->
                 Box { if(value.isEmpty()) Text("Message",color=scheme.onSurface.copy(alpha=.32f)); field() }
             })
-        if (value.isNotBlank() || attached) IconAction("Send") { if(enabled) send() }
-        else IconAction(if(listening)"Stop" else "Dictate") { if(enabled) dictate() }
+        if (listening) IconAction("Stop") { dictate() }
+        else if (value.isNotBlank() || attached) IconAction("Send") { if(enabled) send() }
+        else IconAction("Dictate") { if(enabled) dictate() }
     }
 }
 
@@ -185,7 +186,7 @@ fun groupForTask(item:org.json.JSONObject):String {
     return when {
         date<today -> "Overdue"
         date==today -> "Today"
-        date<=today.plusDays(7) -> "This week"
+        date<today.plusDays(7) -> "This week"
         else -> "Later"
     }
 }

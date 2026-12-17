@@ -558,6 +558,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun quotePost(post: JSONObject) {
+        val source = listOf(post.optString("sourceLabel"),post.optString("sourceUrl")).filter { it.isNotBlank() }.joinToString(" · ")
+        val quote = listOf(post.getString("title"),post.getString("body"),source).filter { it.isNotBlank() }
+            .flatMap { it.lines() }.joinToString("\n") { "> $it" } + "\n\n"
+        val ticket=revision
+        connection?.call("chats.list") { result ->
+            if(page!=Page.Feed || ticket!=revision) return@call
+            val main=result.rows("chats").find { it.optString("kind")=="main" } ?: return@call
+            openChat(main.getString("id"))
+            draft=quote+draft
+            draftId=java.util.UUID.randomUUID().toString()
+            persistDrafts()
+        }
+    }
+
     private fun openChat(id: String, readOnly: Boolean = false) {
         worker = readOnly
         drafts[chat] = draft to draftId
@@ -811,7 +826,7 @@ class MainActivity : ComponentActivity() {
                                 }
                         }
                         if (callChat == chat) Text(callState)
-                    } else BackHandler { if (page == Page.Chats && chat.isNotEmpty()) openChat(chat,worker) else show(Page.Chats) }
+                    } else if(page!=Page.Chats) BackHandler { show(Page.Chats) }
                     if (page == Page.Browsers && !loading) Text(when (rows.size) {
                         0 -> "Nothing open"
                         1 -> "1 browser session"
@@ -876,10 +891,18 @@ class MainActivity : ComponentActivity() {
                         var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
                             verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
-                            if (page == Page.Feed && rows.isNotEmpty()) item {
-                                val time=rows.first().optLong("createdAt")
-                                Text(if(android.text.format.DateUtils.isToday(time)) "Today" else android.text.format.DateFormat.getMediumDateFormat(this@MainActivity).format(java.util.Date(time)),
-                                    color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=24.dp,bottom=3.dp))
+                            if (page == Page.Feed) {
+                                val today=java.time.LocalDate.now()
+                                val zone=java.time.ZoneId.systemDefault()
+                                for ((day,posts) in rows.groupBy { java.time.Instant.ofEpochMilli(it.getLong("updatedAt")).atZone(zone).toLocalDate() }) {
+                                    val heading=when(day) {
+                                        today -> "Today"
+                                        today.minusDays(1) -> "Yesterday"
+                                        else -> day.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
+                                    }
+                                    item { Text(heading,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=24.dp,bottom=3.dp)) }
+                                    items(posts,key={it.getString("id")}) { RowCard(it) }
+                                }
                             }
                             if (page == Page.Thread && liveTab != null) item {
                                 liveTab?.let { Column { BrowserControls(it) } }
@@ -923,7 +946,7 @@ class MainActivity : ComponentActivity() {
                                 TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
                             }
                             if (page == Page.Tasks && rows.isNotEmpty()) {
-                                val visible=if(expanded) rows else rows.filterNot { it in snoozed }
+                                val visible=rows.filterNot { it in snoozed }
                                 val open=visible.filter { it.optString("state")=="open" }
                                 val urgent=open.count { it.optBoolean("urgent") }
                                 item { Text("${open.size} open" + if(urgent>0) " · $urgent urgent" else "",color=scheme.onSurfaceVariant,modifier=Modifier.padding(top=10.dp)) }
@@ -937,8 +960,9 @@ class MainActivity : ComponentActivity() {
                                     items(entries,key={it.getString("id")}) { RowCard(it) }
                                 }
                             }
+                            if(expanded) items(snoozed,key={it.getString("id")}) { RowCard(it) }
                             items(when (page) {
-                                Page.Tasks -> emptyList()
+                                Page.Tasks, Page.Feed -> emptyList()
                                 Page.Thread -> rows.asReversed()
                                 Page.Library -> rows.filter { librarySection(it)==section }
                                 else -> rows
@@ -951,6 +975,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (page == Page.Thread && !worker) {
+                        if (rows.any { it.optString("status")=="streaming" })
+                            Command("Stop reply","turn.cancel",obj("chatId" to chat))
                         if (callChat != chat) Composer(draft,!busy,chat in attachments,speech.listening,
                             {draft=it;draftId=java.util.UUID.randomUUID().toString()},
                             { if(chat in attachments) { attachments.remove(chat);draftId=java.util.UUID.randomUUID().toString() }
@@ -1193,7 +1219,7 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.size(24.dp).background(tint.copy(alpha=.14f),RoundedCornerShape(6.dp)),contentAlignment=Alignment.Center) { Glyph(source,tint,13) }
                             Text(if (label.startsWith("$source · ")) label else if (source=="Web" && label.isNotBlank()) label else listOf(source,label).filter { it.isNotBlank() }.joinToString(" · "),
                                 style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=1,modifier=Modifier.weight(1f,fill=false))
-                            Text("· "+android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(row.optLong("createdAt"))),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                            Text("· "+android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(row.optLong("updatedAt"))),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
                         Text(row.getString("title"), style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.fillMaxWidth().pointerInput(id) {
@@ -1212,8 +1238,7 @@ class MainActivity : ComponentActivity() {
                                 if (row.has("searchQuery")) Text("Found by searching “" + row.getString("searchQuery") + "”")
                                 TextButton(onClick = {
                                     options = false
-                                    sharedText = listOf(row.getString("title"), row.getString("body"), row.optString("sourceUrl")).joinToString("\n").trim()
-                                    show(Page.Chats)
+                                    quotePost(row)
                                 }) { Text("Open in chat") }
                                 Command("Hide", "feed.hide", obj("id" to id))
                                 Command("Less like this", "feed.lessLikeThis", obj("id" to id))
@@ -1222,10 +1247,7 @@ class MainActivity : ComponentActivity() {
                         Text(row.optString("body"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyLarge)
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             ChipAction("Add to To-do","To-do") { act("feed.track",obj("id" to id)) }
-                            ChipAction("Ask about this","Chat") {
-                                sharedText=listOf(row.getString("title"),row.getString("body"),row.optString("sourceUrl")).joinToString("\n").trim()
-                                show(Page.Chats)
-                            }
+                            ChipAction("Ask about this","Chat") { quotePost(row) }
                             Spacer(Modifier.weight(1f))
                             IconAction("More","Post actions") { options=true }
                         }
