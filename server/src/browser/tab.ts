@@ -443,7 +443,7 @@ export class Tab {
   /** Returning to an exact checkout already loaded here sends no new query to this origin. */
   async visitedCheckout(url: URL): Promise<boolean> {
     if (
-      !/^\/(?:convenience\/)?checkout(?:\/|$)/i.test(url.pathname) ||
+      !/^\/(?:(?:convenience|consumer)\/)?checkout(?:\/|$)/i.test(url.pathname) ||
       url.username ||
       url.password ||
       !URL.canParse(this.url()) ||
