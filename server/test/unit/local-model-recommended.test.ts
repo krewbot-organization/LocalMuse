@@ -91,6 +91,9 @@ afterAll(() => {
 });
 
 interface Mac {
+  stable?: boolean;
+  keep?: boolean;
+  power?: boolean;
   macOS?: string;
   model?: string;
   active?: boolean;
@@ -122,7 +125,9 @@ function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: nu
       else apply();
     },
     busy: () => s.busy ?? false,
-    keepLoaded: () => true,
+    keepLoaded: () => s.keep ?? true,
+    mayWork: () => s.power ?? true,
+    stableStart: () => s.stable ?? false,
     context: () => s.context ?? 65_536,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
@@ -162,6 +167,51 @@ function chooseRecommended(lm: LocalModel, s: Mac) {
 }
 
 describe("Recommended", () => {
+  test("24 GB Ora preloads an installed shared start on restart only at 64K with power and Keep Loaded", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lm-ora-"));
+    const id = "qwen4-35b-a3b-ora-2.6";
+    const s: Mac = { active: false, contexts: [], stable: true };
+    const hw = { memoryGB: 24, noList: true };
+    publish(
+      list(id, [model(id, { minMemoryGB: 24 })], 65536, {
+        tiers: [{ minMemoryGB: 24, model: id }],
+        recommended: [{ minMemoryGB: 24, model: id, context: 65536 }],
+      }),
+    );
+    const first = mac(dir, s, hw);
+    try {
+      await first.refreshList();
+      s.active = true;
+      expect(first.stableByDefault()).toBe(true);
+      expect(first.preload()).toBeUndefined();
+      expect(downloads).toEqual([]);
+      chooseRecommended(first, s);
+      await call(first);
+    } finally {
+      first.stop();
+    }
+    const other = mac(dir, s, { ...hw, memoryGB: 32 });
+    expect(other.stableByDefault()).toBe(false);
+    other.stop();
+    const next = mac(dir, s, hw);
+    try {
+      s.context = 32768;
+      expect(next.stableByDefault()).toBe(false);
+      expect(next.preload()).toBeUndefined();
+      s.context = 65536;
+      for (const key of ["stable", "power", "keep", "active"] as const) {
+        s[key] = false;
+        expect(next.preload()).toBeUndefined();
+        s[key] = true;
+      }
+      expect(next.preload()).toBe(true);
+      expect(next.preload()).toBeUndefined();
+      await until(() => next.info().state === "ready");
+      expect(downloads).toEqual([id + ".gguf"]);
+    } finally {
+      next.stop();
+    }
+  });
   test("an OS upgrade rechecks the cached signed recommendations without a new serial", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lm-os-"));
     const s: Mac = { active: false, contexts: [], macOS: "14.7.8" };

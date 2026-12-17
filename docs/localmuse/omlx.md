@@ -32,6 +32,8 @@ On subsequent loads KrewBot checks each shard's device, inode, size, modificatio
 
 In parallel KrewBot hashes the installed runtime, including paths, executable bits and internal link targets. A mismatch triggers replacement from the checked runtime archive. The replacement must match the pinned tree before execution. Authorization, withdrawal and memory checks still apply.
 
+New chats on a 24 GB Mac also use stable context for Qwen4 35B Ora 2.6 on llama.cpp at 65,536 tokens with one slot. This profile preloads installed weights with Keep Loaded and enough power. At 32K the smaller tool list already cuts the initial prompt, so the existing default stays in place. Explicit `model.stableContext: false` disables the Ora startup preload and shared start. Ora shares instructions and tools, then adds each chat’s memory on its own turn. If reading ahead fails, the chat can still read its own prompt. See `LocalModel.stableByDefault`, `LocalModel.preload` and `server/test/unit/local-model-recommended.test.ts`.
+
 New oMLX chats use stable context by default. Explicit `model.stableContext: false` keeps the previous layout, as do conversations that already have a session without a snapshot. With Keep Loaded and enough power, an idle engine reads the shared instructions, tools and current memory. When the engine reports at least 512 uncached tokens, a second one-token request with a different ending lets it cache the common prefix between block boundaries. The same approach applies after a summary when at least 576 tokens are uncached, allowing space for the checkpoint footer. Both reads yield to foreground work. Neither creates a visible chat message.
 
 ### Large messages
