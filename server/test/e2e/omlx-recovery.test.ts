@@ -9,8 +9,8 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const withPython = test.skipIf(!existsSync("/usr/bin/python3"));
 
-async function fixture(oneWindow = false, context = 65536, contextSlots = false) {
-  const memoryGB = contextSlots || context === 49_152 ? 32 : 64;
+async function fixture(oneWindow = false, context = 65536) {
+  const memoryGB = context === 49_152 ? 32 : 64;
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   let manifest = JSON.stringify({ schema: 1, serial: 1, channel: "dev", models: [], tiers: [] });
   const files = Bun.serve({
@@ -69,13 +69,7 @@ async function fixture(oneWindow = false, context = 65536, contextSlots = false)
         ]),
       ),
       minApp: "1.0.0",
-      slots: memoryGB === 32 && !contextSlots ? 2 : 1,
-      slotsByContext: contextSlots
-        ? [
-            { context: 49152, slots: 2 },
-            { context: 65536, slots: 1 },
-          ]
-        : undefined,
+      slots: memoryGB === 32 ? 2 : 1,
       slotsByMemory: memoryGB === 32 ? undefined : [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
       minMemoryGB: Math.min(48, memoryGB),
       maxContext: context,
@@ -103,7 +97,7 @@ async function fixture(oneWindow = false, context = 65536, contextSlots = false)
     expect(existsSync(join(dir, file))).toBe(false);
     expect(local.info().models.find((m) => m.id === model.id)?.downloaded).toBe(true);
     expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));
-    expect(target.slots).toBe(oneWindow || contextSlots ? 1 : 2);
+    expect(target.slots).toBe(oneWindow ? 1 : 2);
     expect(existsSync(join(dest, "extra.py"))).toBe(false);
     expect(local.info().contexts?.find((c) => c.tokens === 131072)?.fits).toBe(false);
     return {
@@ -121,6 +115,25 @@ async function fixture(oneWindow = false, context = 65536, contextSlots = false)
         await t.stop();
         t = await start();
         return t;
+      },
+      offerWindows: () => {
+        manifest = JSON.stringify({
+          ...list,
+          serial: 3,
+          models: [
+            {
+              ...model,
+              slots: 1,
+              maxContext: 65536,
+              slotsByMemory: [{ minMemoryGB: 33, slots: 2 }],
+              slotsByContext: [
+                { context: 49152, slots: 2 },
+                { context: 65536, slots: 1 },
+              ],
+            },
+          ],
+          recommended: [{ minMemoryGB: 32, model: model.id, context: 65536 }],
+        });
       },
       setSlots: (slots: number, serial: number) => {
         manifest = JSON.stringify({ ...list, serial, models: [{ ...model, slotsByMemory: [{ minMemoryGB: 64, slots }] }] });
@@ -689,10 +702,19 @@ exercise("a final paste refusal does not poison the next turn", async (t, side) 
 });
 
 withPython(
-  "32 GB oMLX switches from one recommended 64K slot to two Advanced 48K slots and back",
+  "32 GB adopts a 64K recommendation and keeps two Advanced slots at 48K",
   async () => {
-    const f = await fixture(false, 65536, true);
+    const f = await fixture(false, 49152);
     try {
+      f.offerWindows();
+      await f.local.refreshList();
+      expect(f.local.info().context).toBe(49152);
+      f.local["d"].now = () => Date.now() + 2 * 86400000;
+      f.local["tick"]();
+      await waitFor(() => f.t.app.services.settings.file.value.localModel?.context === 65536);
+      const one = await f.local.ready();
+      expect([one.slots, one.omlx?.context]).toEqual([1, 65536]);
+      await f.t.host.call("settings.setModel", { provider: "mac-local", model: f.model.id });
       for (const [tokens, slots] of [
         [49152, 2],
         [65536, 1],
