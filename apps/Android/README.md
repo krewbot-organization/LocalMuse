@@ -5,7 +5,7 @@ reject the Android device type. On a dedicated Android 9+ phone or emulator, use
 SDK platform 36, build tools 36 and platform tools. Set ANDROID_HOME and put adb on PATH.
 
 From apps/Android, run `./gradlew installDebug`. Open Devices → Add device on the Mac.
-Scan the QR or paste its direct pairing link, check the address and choose Pair. Use a trusted
+Choose Use it with your Mac. Scan the QR or paste its direct pairing link, check the address and choose Connect. Use a trusted
 network or a reachable Tailscale address. Enter the assistant passcode if prompted. Forget device
 clears local credentials. Remove the phone in Devices on the Mac to revoke its token.
 
@@ -71,11 +71,11 @@ production relay and push, release signing and compatibility with published buil
 ## Comparing the phone interfaces
 
 Use the same server sample data as the iPhone suite. The final showcase test captures
-Chat, Feed, To-do, Memory, Library and Space in both appearances. Save them before clearing
+Chat, Feed, To-do, Memory, Library, Settings, Assistant and Space in both appearances. Save them before clearing
 the dedicated emulator. Example for the debug build on a single emulator
 
 ```sh
-for screen in Chat Feed To-do Memory Library Space; do
+for screen in Chat Feed To-do Memory Library Settings Assistant Space; do
   for theme in Light Dark; do
     file="$screen-$theme.png"
     adb exec-out run-as com.krewbot.android cat "cache/$file" > "$file"
@@ -88,3 +88,12 @@ The checked-in images predate Ideas and omit Library and Memory. Review spacing,
 tool states, iconography, keyboard, navigation, transitions and content at matched
 widths. Android typography, glyphs and system bars differ. Assistant controls,
 settings, onboarding and account sheets still need visual comparison and refinement.
+
+
+On Xcode installations that use Device Hub, choose Xcode → Open Developer Tool →
+Device Hub and select the iPhone from Window. Use Device → Appearance for light
+and dark. Restore the original appearance after the check. Compare the public
+welcome, pairing and Settings screens. Keep private chats and account data out of
+shared screenshots. The Android cloudAndPlan journey captures the current system
+appearance with a test store. It uses Welcome-Light.png and Pairing-Light.png as
+cache names. Label copies by the actual emulator appearance before another run.

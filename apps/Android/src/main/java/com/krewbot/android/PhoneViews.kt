@@ -115,12 +115,12 @@ fun ColumnScope.SettingsList(notificationsOff: Boolean, notifications: () -> Uni
 }
 
 @Composable
-fun AssistantNames(assistant: String, user: String?, busy: Boolean, save: (String, String) -> Unit) {
+fun AssistantNames(assistant: String?, user: String?, busy: Boolean, save: (String, String) -> Unit) {
     Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(24.dp)).padding(18.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         for ((key,initial) in listOf("Assistant" to assistant, "User" to user)) {
             if (initial == null) continue
-            if (key == "User") HorizontalDivider(color=scheme.outlineVariant)
+            if (key == "User" && assistant != null) HorizontalDivider(color=scheme.outlineVariant)
             var draft by remember(key,initial) { mutableStateOf(initial) }
             val label = if (key=="Assistant") "Assistant name" else "What should I call you?"
             BasicTextField(draft,{draft=it},Modifier.fillMaxWidth().border(1.dp,scheme.outlineVariant,RoundedCornerShape(10.dp))

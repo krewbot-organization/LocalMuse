@@ -516,6 +516,11 @@ class PhoneTest {
         check(spoken.contains("You said: Testing voice"))
         ui.runOnUiThread { checkNotNull(done)() }
         find("Listening")
+        ui.onNodeWithTag("assistant").performClick()
+        find("End the voice call to open the assistant panel?")
+        find("Cancel").performClick()
+        find("Listening")
+        check(hear != null)
         find("End voice").performClick()
         find("Message")
         check(hear == null)

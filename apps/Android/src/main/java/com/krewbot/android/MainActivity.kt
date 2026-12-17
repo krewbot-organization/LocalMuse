@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var chat = ""
     private var initialChat = true
     private var worker = false
+    private var thisDevice = ""
     private var guest by mutableStateOf(false)
     private val counts = mutableStateMapOf<Page, Int>()
     private var waiting by mutableIntStateOf(0)
@@ -243,6 +244,7 @@ class MainActivity : ComponentActivity() {
             sleeping = false
             info = it
             guest = data.optBoolean("guest")
+            thisDevice = data.optString("deviceId")
             if (activeServer.isBlank()) {
                 activeServer = it.getString("serverId")
                 if (resumeSubscription?.getString("server") != activeServer) resumeSubscription = null
@@ -718,7 +720,12 @@ class MainActivity : ComponentActivity() {
                     } else if (origin != null) {
                         AssistantHeader(name,palette,page,::closePanel,::show)
                     } else if (primary) PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
-                        { focus.clearFocus(); menu=true },{ focus.clearFocus(); panelOrigin=page; show(Page.Schedules) })
+                        { focus.clearFocus(); menu=true },{
+                            focus.clearFocus()
+                            fun openPanel() { panelOrigin=page; show(Page.Schedules) }
+                            if (callChat.isNotEmpty()) prompt("End the voice call to open the assistant panel?") { openPanel() }
+                            else openPanel()
+                        })
                     else if (page != Page.Settings) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         IconAction("Back","‹ Chats  /  "+page.label,true) { show(Page.Chats) }
                         Text(page.label,style=MaterialTheme.typography.titleMedium)
@@ -1436,11 +1443,9 @@ class MainActivity : ComponentActivity() {
                 "KrewBot" -> {
                     Text("The assistant's name and look, what it calls you, and its soul and memory.",
                         Modifier.padding(horizontal=16.dp),color=scheme.onSurfaceVariant)
-                    if (!guest) {
-                        Text("Assistant",Modifier.padding(start=16.dp,top=18.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
-                        AssistantNames(row.getString("assistantName"),row.optString("userName"),busy) { method,value ->
-                            act(method,obj("name" to value))
-                        }
+                    Text("Assistant",Modifier.padding(start=16.dp,top=18.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+                    AssistantNames(if(guest) null else row.getString("assistantName"),row.optString("userName"),busy) { method,value ->
+                        act(method,obj("name" to value))
                     }
                     Text("Look",Modifier.padding(start=16.dp,top=18.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
                     val look=row.optJSONObject("appearance")
@@ -1591,7 +1596,8 @@ class MainActivity : ComponentActivity() {
             Page.Browsers -> BrowserControls(row)
             Page.Devices -> {
                 Text(row.optString("platform") + if (row.optBoolean("connected")) " · Online" else " · Offline")
-                if (!guest && !row.optBoolean("isHost")) Command("Remove device", "devices.remove", obj("deviceId" to id), true)
+                if (guest && thisDevice.isNotBlank() && id==thisDevice) Command("Leave this assistant", "devices.remove", obj("deviceId" to id), true)
+                else if (!guest && !row.optBoolean("isHost")) Command("Remove device", "devices.remove", obj("deviceId" to id), true)
             }
             Page.Permissions -> {
                 Text(row.getString("label"))
