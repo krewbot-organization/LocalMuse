@@ -43,6 +43,24 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertTrue(BargeIn.isUser("no actually move it to Friday", saying: saying))
     }
 
+    func testStopCanInterruptWithOrWithoutAnEchoedPrefix() {
+        let saying = ["We can take the train."]
+        XCTAssertTrue(BargeIn.isUser("Stop!", saying: saying))
+        XCTAssertTrue(BargeIn.isUser("we can stop", saying: saying))
+        XCTAssertFalse(BargeIn.isUser("stop", saying: ["The next stop is here."]))
+        XCTAssertFalse(BargeIn.isUser("we can stop", saying: ["We can stop there."]))
+        XCTAssertFalse(BargeIn.isUser("stopping", saying: saying))
+    }
+
+    func testInterruptionAfterAnEchoedPhrase() {
+        let reply = ["We can take the train to the park."]
+        XCTAssertTrue(BargeIn.isUser("we can change the subject", saying: reply))
+        XCTAssertTrue(BargeIn.isUser("take the train actually cancel", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("we can take the trai", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("we can take the plane", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("park train please wait", saying: reply))
+    }
+
     // MARK: Yes or no
 
     func testShortYesOrNo() {
@@ -346,7 +364,10 @@ final class VoiceCallTests: XCTestCase {
         var m = [msg("u1", .user, "tell me"), msg("a1", .agent, "One. Two", .streaming)]
         XCTAssertEqual(f.update(messages: m, approvals: [], now: t0), [.say("One.")])
         f.interrupted(m)
-        m[1] = msg("a1", .agent, "One. Two. Three.")
+        m[1] = msg("a1", .agent, "One. Two. Three. Four", .streaming)
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0), [])
+        m[1] = msg("a1", .agent, "One. Two. Three. Four.")
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0), [.turnDone])
         f.userSent("u2")
         XCTAssertEqual(f.update(messages: m + [msg("u2", .user, "stop")], approvals: [], now: t0), [])
     }

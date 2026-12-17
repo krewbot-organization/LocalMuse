@@ -2665,7 +2665,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     and something that isn't a manifest (a Wi-Fi sign-in page) is a network error.
   - **Simpler than the on-device stack above, decided while building (2026-12-01, by precedent):** Parakeet's streaming model has
     its own end-of-utterance token, so it tells when you've finished: Smart Turn isn't used. Cutting in is
-    recognised words (two or more) while it speaks, so Silero isn't used either; a cough doesn't stop it. The
+    recognised words while it speaks (see the interruption rule below), so Silero isn't used either; a cough doesn't stop it. The
     voice is in settings.json (`voice.voice`, eight Kokoro voices, af_heart by default) and Settings → Voice,
     listed only while calls are on. Until the models are downloaded, and on Intel Macs or in other languages,
     calls use Apple's speech, without saying so (recovery is invisible).
@@ -2692,8 +2692,18 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     touch and fading out over about two seconds, every four seconds.
   - **Voices:** Michael by default; Settings → Voice offers Michael, Alba, George, Mary and Vera. A
     settings.json still naming a Kokoro voice keeps loading and calls use Michael.
-  - **Cutting in, refined (by precedent):** words heard while it speaks stop it only when they're mostly not what
-    it's saying: before echo cancellation adapts, the microphone hears its own voice.
+  - **Cutting in.** Two or more words interrupt playback when most differ from the assistant's recent
+    speech. The call compares recognition with the last three sentences that reached playback. Sentences
+    still queued cannot displace the one being spoken. After an exact echoed phrase, the remaining words can
+    interrupt when at least two are new and those form a majority.
+    A transcript ending in “stop” also interrupts, even after an echoed fragment, unless the assistant
+    itself recently said “stop”. The call skips the remaining buffers and later sentences of that reply.
+    The assistant can finish the work in chat.
+  - **Listening between turns.** Parakeet confirms the end of a turn after one more quiet 320 ms chunk.
+    It keeps incoming speech across user turns. After playback it discards pending microphone buffers and
+    resets recognition so the assistant's last word cannot carry over through the recognizer's audio buffer.
+    At startup and after this reset, 160 ms of generated silence gives the first word some context without
+    delaying microphone input.
   - **A model for calls (owner, 2026-12-02):** Settings → Model has a third choice, "Voice calls", under
     Chats and Check-ins, while the alpha is on. It lists the same provider's models; the default is "Same as
     chats". It's saved as settings.json `model.voiceModel` (through `settings.setModel`, so another provider
