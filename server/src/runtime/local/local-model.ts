@@ -780,11 +780,24 @@ export class LocalModel {
     this.load();
   }
 
+  /** Only the single-slot Ora profile measured with the shared llama-server start. */
+  stableByDefault(m = this.current()): boolean {
+    return (
+      m?.engine === "omlx" ||
+      (m?.id === "qwen4-35b-a3b-ora-2.6" &&
+        !m.engine &&
+        this.hw.memoryGB === 24 &&
+        this.d.context() === 65_536 &&
+        slotsFor(m, this.hw) === 1)
+    );
+  }
+
   /** Join the normal load on startup or after clearing the shared cache. Never initiate a download here. */
   preload() {
     if (this.closed || this.pending || this.loaded || this.clearing || this.outOfMemory || !this.d.active() || !this.d.keepLoaded()) return;
     const m = this.current();
-    if (m?.engine !== "omlx" || this.revoked(m) || !fits(m, this.hw, this.d.context())) return;
+    if (!m || !this.stableByDefault(m) || this.revoked(m) || !fits(m, this.hw, this.d.context())) return;
+    if (m.engine !== "omlx" && !this.d.stableStart?.()) return;
     if (this.needsDownload(m) || !(this.d.mayWork ?? onPowerOrHalf)()) return;
     this.load();
     return true;

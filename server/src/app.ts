@@ -1211,9 +1211,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
   // On a small context (a Mac with little memory) only the core tools are listed: the rest wait behind find_tools.
   // The stable context has its own core (STABLE_CORE): this applies only while it's off.
-  // Omitted means automatic for oMLX. An explicit false keeps the original layout.
+  // Omitted follows the local model profile. An explicit false keeps the original layout.
   const stableContext = (): boolean =>
-    settingsFile.value.model?.stableContext ?? (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx");
+    settingsFile.value.model?.stableContext ?? (settings.model.provider === "mac-local" && localModel.stableByDefault());
   const coreOnly = () =>
     !stableContext() && isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
   mcp.useCoreOnly(coreOnly);
