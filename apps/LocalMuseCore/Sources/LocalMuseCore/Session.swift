@@ -192,6 +192,8 @@ public final class Session {
     /// Fired for approval reminders so the app can post a local notification.
     public var onReminder: ((Approval, ReminderReason) -> Void)?
     /// Fired for alerts (e.g. a scheduled task finished) so the app can post a local notification.
+    public var onChatSent: ((Message) -> Void)?
+    public var reconcileActivities: ((String?) -> Void)?
     public var onAlert: ((Alert) -> Void)?
     /// The Mac that ran the server, after a move (design §17): its own device on the new server, for Connect mode.
     public var onHandoff: ((ServerCredentials) -> Void)?
@@ -220,10 +222,36 @@ public final class Session {
         Task { try? await connection.setPushToken(params) }
     }
 
+    /// A successful empty snapshot means idle. A lost connection cannot settle work.
+    public func ongoingWork(address: PushTokenParams? = nil) async throws -> OngoingWork {
+        guard state == .connected, let c = connection else { throw CancellationError() }
+        let params = WorkParams(address: address.flatMap { pushParams(activity: $0) })
+        let work = try await c.call("session.ongoingWork", params, as: OngoingWork.self)
+        guard connection === c, state == .connected else { throw CancellationError() }
+        return work
+    }
+
+    /// Only the sending iPhone can follow an accepted message. A missing reply means the connection
+    /// changed or the lookup failed. Never queue this request or wake a sleeping server.
+    public func replyPhase(_ id: String, chatId: String, address: PushTokenParams? = nil) async -> String? {
+        guard state == .connected, let c = connection else { return nil }
+        let params = ActivityParams(messageId: id, address: address.flatMap { pushParams(activity: $0) })
+        do {
+            let result = try await c.call("messages.activity", params, as: ActivityResult.self)
+            return connection === c ? result.phase : nil
+        } catch ConnectionError.rpc(-32601, _) {
+            // Older servers only expose progress through the chat's busy flag.
+            guard connection === c, state == .connected else { return nil }
+            return chats.contains { $0.id == chatId && $0.busy } ? "working" : "inactive"
+        } catch {
+            return nil
+        }
+    }
+
     /// The push address as sent: with a fresh lm-pushgrant when there's a push key and a relay route (the grant
     /// is signed with this device's relay key, for the route's assistant). Without either, the plain address.
-    func pushParams() -> PushTokenParams? {
-        guard let a = pushAddress else { return nil }
+    func pushParams(activity: PushTokenParams? = nil) -> PushTokenParams? {
+        guard let a = activity ?? pushAddress else { return nil }
         guard a.grant == nil, let token = a.token, let relayPush, let relay = credentials.relay,
               let identity = relayClient?.identity ?? (try? DeviceIdentity.load()),
               // The extension checks alerts against the assistant's key and this device's did.
@@ -233,7 +261,7 @@ public final class Session {
               let pushKey = try? relayPush.pushKey(for: relay.aid),
               let expires = relay.passExpiry, expires > clock().timeIntervalSince1970,
               let grant = try? PushGrant.make(identity: identity, aid: relay.aid, apnsToken: token, environment: a.environment,
-                                              pushKey: pushKey, expires: expires, now: clock())
+                                              pushKey: pushKey, expires: expires, now: clock(), activity: activity != nil)
         else { return a }
         return PushTokenParams(token: token, environment: a.environment, topic: a.topic, grant: grant)
     }
@@ -279,7 +307,7 @@ public final class Session {
     private var generation = 0
     /// Chats whose messages have been loaded (others load when opened).
     private var loadedChats = Set<String>()
-    /// A full sync can happen while waking, when isConnected stays true.
+    /// Visible chats must reload missed streaming deltas even when SwiftUI never saw us disconnect.
     public private(set) var transcriptRevision = 0
     /// Reconnecting from `dozing` (the person did something): the state stays `dozing` meanwhile, and a
     /// retryable failure isn't shown until `wakeGrace` has passed (a hosted machine can take a while to wake).
@@ -448,6 +476,7 @@ public final class Session {
         guard !stopped else { return }
         switch state {
         case .connected:
+            reconcileActivities?(nil)
             if let connection { Task { await Self.probe(connection) } }
         case .dozing:
             wake()
@@ -1102,6 +1131,17 @@ public final class Session {
                 conn = c
                 guard current() else { c.close(); return }
                 connection = c
+                #if os(iOS)
+                // A resumed socket can open but never answer sync. Release its pending
+                // calls so this loop can retry. Only this attempt owns this socket.
+                let resumeDeadline = lastSeq > 0 ? Task { @MainActor in
+                    try await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, self.generation == g, self.connection === c else { return }
+                    Self.log.notice("resume sync timed out")
+                    c.close()
+                } : nil
+                defer { resumeDeadline?.cancel() }
+                #endif
                 // In with a pass that has expired (within its grace): the assistant gives it back unrenewed and
                 // serves nothing until it's renewed here, so that comes first.
                 let renewFirst = c.isRelayed && credentials.relay.map { $0.passExpired(now: clock().timeIntervalSince1970) || c.relayPass == $0.pass } == true
@@ -1121,7 +1161,12 @@ public final class Session {
                 }
                 if let params = pushParams() { try? await c.setPushToken(params) }
                 guard current() else { c.close(); return }
+                #if os(iOS)
+                resumeDeadline?.cancel()
+                #endif
                 state = .connected
+                transcriptRevision += 1
+                reconcileActivities?(nil)
                 noTurnAttempts = 0
                 wakingSince = nil
                 settleWakeWaiters(.success(c))
@@ -1236,16 +1281,20 @@ public final class Session {
         if let open = try? await conn.browsers() { adoptBrowsers(open) }
         if let watchedWorker { try? await conn.watchWorker(watchedWorker) }
 
+        // Only a complete snapshot can serve as the base for a later replay.
+        let snapshotSeq: Int
         if lastSeq > 0 {
             let r = try await conn.sync(since: lastSeq)
+            try Task.checkCancellation()
             if !r.resync {
                 replay(r)
                 await loadIdeas(conn)
                 return
             }
-            lastSeq = r.seq
+            snapshotSeq = r.seq
+            lastSeq = 0
         } else {
-            lastSeq = try await conn.sync(since: Int.max / 2).seq // just learn the current seq
+            snapshotSeq = try await conn.sync(since: Int.max / 2).seq // just learn the current seq
         }
         async let chats = conn.chats(includeArchived: true)
         async let approvals = conn.approvals()
@@ -1277,11 +1326,13 @@ public final class Session {
         self.allFeedPosts = f.posts
         self.feedLastSeenAt = f.lastSeenAt
         await loadIdeas(conn)
+        try Task.checkCancellation()
+        guard connection === conn else { throw ConnectionError.closed }
+        lastSeq = snapshotSeq
         libraryRevision += 1
         // Visible transcripts reload on connection. Leave inactive ones until opened.
         let live = Set(self.chats.map(\.id)).union(self.workers.map(\.id))
         for id in loadedChats.union(messages.keys).subtracting(live) { forgetMessages(id) }
-        transcriptRevision += 1
         saveCache()
     }
 
@@ -1572,21 +1623,30 @@ public final class Session {
         }
         switch env.event {
         case .chatUpserted(let chat):
+            if chats.first(where: { $0.id == chat.id })?.busy != chat.busy { reconcileActivities?(chat.id) }
             if let i = chats.firstIndex(where: { $0.id == chat.id }) { chats[i] = chat } else { chats.append(chat) }
             chats = sortChats(chats)
         case .chatDeleted(let id):
+            reconcileActivities?(id)
             chats.removeAll { $0.id == id }
             forgetMessages(id)
         case .workerUpserted(let w):
+            reconcileActivities?(nil)
             workers = sortWorkers(workers.filter { $0.id != w.id } + [w])
         case .workerDeleted(let id):
+            reconcileActivities?(nil)
             forgetMessages(id)
             workers.removeAll { $0.id == id }
         case .messageUpserted(let m):
+            if m.author == .agent, m.status == .streaming, let last = m.parts.last,
+               case .tool = last, messages[m.chatId]?.last?.parts.count != m.parts.count {
+                reconcileActivities?(m.chatId)
+            }
             outboxSaw(m)
             usageResponse(m)
             upsert(m)
         case .partDelta(let chatId, let messageId, let partIndex, let offset, let text):
+            if offset == 0 { reconcileActivities?(chatId) }
             guard var list = messages[chatId], let i = list.firstIndex(where: { $0.id == messageId }),
                   list[i].status == .streaming else { return }
             var parts = list[i].parts
@@ -1611,8 +1671,10 @@ public final class Session {
             if friendsGate.on, !friendsWereOn { Task { try? await reloadFriends() } }
             refreshAddresses(from: info)  // e.g. the Tailscale address once the host signs in
         case .scheduleUpserted(let x):
+            reconcileActivities?(nil)
             if let i = schedules.firstIndex(where: { $0.id == x.id }) { schedules[i] = x } else { schedules.append(x) }
         case .scheduleDeleted(let id):
+            reconcileActivities?(nil)
             schedules.removeAll { $0.id == id }
         case .trackingUpserted(let x):
             upsertTracking(x)

@@ -871,6 +871,15 @@ struct ModelParams: Encodable { let provider: String; let token: String?; let mo
 struct PasscodeSetParams: Encodable { let code: String; let current: String? }
 struct SecretParams: Encodable { let messageId: String; let value: String; let confirmServers: Bool?; let passcode: String? }
 struct IdPass: Encodable { let id: String; let passcode: String? }
+struct WorkParams: Encodable, Sendable { let address: PushTokenParams? }
+public struct OngoingWork: Decodable, Sendable { public let chatId: String? }
+
+struct ActivityParams: Encodable, Sendable {
+    let messageId: String
+    let address: PushTokenParams?
+}
+struct ActivityResult: Decodable, Sendable { let phase: String }
+
 public struct PushTokenParams: Encodable, Sendable {
     public enum Environment: String, Encodable, Sendable { case sandbox, production }
     public let token: String?

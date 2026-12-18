@@ -56,6 +56,8 @@
     "attachmentIds": [],
     "timeZone": "Europe/Rome"
   },
+  "session.ongoingWork": {},
+  "messages.activity": {"messageId":"m1"},
   "turn.cancel": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },

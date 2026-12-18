@@ -175,6 +175,15 @@ const one = <K extends string, T extends TSchema>(key: K, schema: T) => Type.Obj
 const list = <K extends string, T extends TSchema>(key: K, schema: T) =>
   Type.Object({ [key]: Type.Array(schema) } as { [P in K]: ReturnType<typeof Type.Array<T>> });
 
+const ActivityAddress = Type.Optional(
+  Type.Object({
+    token: Type.String({ pattern: "^[0-9a-f]{32,400}$" }),
+    topic: Type.String({ minLength: 1, maxLength: 200 }),
+    environment: Type.Union([Type.Literal("sandbox"), Type.Literal("production")]),
+    grant: Type.Optional(Type.String({ maxLength: 8192 })),
+  }),
+);
+
 export const Methods = {
   "server.info": { params: Empty, result: ServerInfo },
   /** Erase everything (design §17): wipes all the server's data, then it starts again empty. Critical. */
@@ -249,6 +258,19 @@ export const Methods = {
       via: Type.Optional(Type.Literal("call")),
     }),
     result: one("message", Message),
+  },
+  "session.ongoingWork": {
+    params: Type.Object({ address: ActivityAddress }),
+    result: Type.Object({ chatId: Type.Optional(Id) }),
+  },
+  "messages.activity": {
+    params: Type.Object({
+      messageId: Id,
+      address: ActivityAddress,
+    }),
+    result: Type.Object({
+      phase: Type.Union([Type.Literal("working"), Type.Literal("tools"), Type.Literal("writing"), Type.Literal("inactive")]),
+    }),
   },
   "turn.cancel": { params: Type.Object({ chatId: Id }), result: Type.Object({ cancelled: Type.Boolean() }) },
 

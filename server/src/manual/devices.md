@@ -66,7 +66,9 @@
   the phone shows notifications only while the app is running.
   The published iPhone app (once it's out) needs none of that: an app version that sends a push grant gets its alerts
   through the relay (relay.url), encrypted so that only the phone can read them; Apple and the relay see
-  only "New activity in KrewBot". It needs no setup and no key on the server. A self-built app with the
+  only "New activity in KrewBot" for alerts. When the sending iPhone disconnects, a chat reply
+  can alert it once on completion or failure. With Live Activities enabled the Lock Screen shows
+  elapsed time and generic progress. Apple and the relay can see that stage, never the chat text. It needs no setup and no key on the server. A self-built app with the
   user's own key still goes straight to Apple. `krewbot push test` tries every device either way.
 - **A hosted assistant's sleep.** After `gateway.idleMinutes` with nothing running, a hosted assistant
   tells its connected devices it's going to sleep, ends their connections, and is suspended. After a

@@ -100,6 +100,7 @@ if (macModel) {
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const macMemory = Number(process.argv.find((a) => a.startsWith("--mac-memory="))?.split("=")[1]) || undefined;
 const t = await startTestServer({
+  provider: process.argv.includes("--opencode") ? "anthropic" : "claude-subscription",
   // The stand-in llama-server is a bun script, which macOS's sandbox for llama-server won't start.
   ...(macModel ? { sandbox: false } : {}),
   onMac: !process.argv.includes("--container"),
@@ -288,6 +289,8 @@ t.fake.fallback = (req) => {
     return {
       text: "Here's the message to send.\n\nIt's short, as you asked.\n\n> Hi Ahmed, thanks for the offer.\n>\n> **Scope:** 10 posts and 10 comments.\n> See [the job](https://upwork.com/j/1).\n\nI haven't sent it.",
     };
+  if (lastText.includes("background-reply-test"))
+    return { text: "The report is ready. I checked every entry and found three matching items.", chunkDelayMs: 950 };
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
   const sleep = lastText.match(/sleepmac:(.+)$/m);
@@ -306,6 +309,7 @@ t.fake.fallback = (req) => {
     };
   return { text: `You said: ${lastText}` };
 };
+if (process.argv.includes("--ocean")) await t.host.call("settings.setAppearance", { avatarColor: "ocean" });
 const info = await t.host.call("server.info", {});
 const devices = t.app.services.devices as unknown as {
   addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;

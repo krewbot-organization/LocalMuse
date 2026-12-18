@@ -213,7 +213,7 @@ export class RelayLink {
    * for, within the same 15 s; `not_linked` when it isn't ready by then, `timeout` with no answer.
    */
   async push(
-    m: { grant: string; pass: string; sealed: string; collapseId?: string },
+    m: { grant: string; pass: string; sealed?: string; activity?: string; collapseId?: string },
     timeoutMs = PUSH_TIMEOUT_MS,
   ): Promise<{ code?: string }> {
     const deadline = Date.now() + timeoutMs;

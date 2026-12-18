@@ -241,7 +241,9 @@ export interface HiddenTurnResult {
   code?: TurnFailureCode;
 }
 
+type ReplyWatch = { started(): void; finish(reply?: Message): void };
 type UserMessageOptions = {
+  watch?: (message: Message) => ReplyWatch;
   attachmentIds?: string[];
   timeZone?: string;
   clientMsgId?: string;
@@ -257,7 +259,7 @@ type SystemOptions = { hidden?: boolean; note?: string; asker?: string };
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem = (
-  | { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
+  | { kind: "user"; watch?: ReplyWatch; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
   | {
       kind: "system";
       message: Message;
@@ -324,7 +326,7 @@ export class TurnRunner {
   private resultNotes = new Map<string, MessageItem>();
   /** Results to answer apart that came before their note (OpenCode may queue a worker's result before its end). */
   private apartEarly = new Set<string>();
-  private running = new Map<string, AbortController>();
+  private running = new Map<string, AbortController & { asker?: string }>();
   private idleWaiters = new Map<string, Array<() => void>>();
   /** Set during a migration's handoff (design §17): why new turns can't start right now. */
   private frozen: string | undefined;
@@ -390,7 +392,7 @@ export class TurnRunner {
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
     this.idleCompactions.get(chatId)?.abort();
-    this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
+    this.enqueue(chatId, { kind: "user", watch: options.watch?.(message), message, timeZone, asker, via, notes });
     return message;
   }
 
@@ -430,7 +432,9 @@ export class TurnRunner {
   }
 
   private discardQueue(chatId: string) {
-    for (const i of this.queues.get(chatId) ?? []) if (i.kind === "system") i.onReply?.();
+    for (const i of this.queues.get(chatId) ?? [])
+      if (i.kind === "system") i.onReply?.();
+      else if (i.kind === "user") i.watch?.finish();
     this.queues.delete(chatId);
     this.notifyIdle(chatId);
   }
@@ -524,6 +528,17 @@ export class TurnRunner {
   /** Chats with a turn running now (the owner's own work; friends' questions wait for it). */
   busyCount(): number {
     return this.running.size;
+  }
+
+  /** A conversation for this person's ongoing work. A worker's own turn belongs to its parent. */
+  ongoingChat(asker: string): string | undefined {
+    const worker = this.chats.activeWorkerChat(asker);
+    if (worker) return worker;
+    const visible = (id: string) => this.chats.exists(id) && !this.chats.parentOf(id);
+    for (const [id, turn] of this.running) if (turn.asker === asker && visible(id)) return id;
+    for (const [id, q] of this.queues) if (q.some((item) => personOf(item) === asker) && visible(id)) return id;
+    for (const note of this.resultNotes.values()) if (personOf(note) === asker && visible(note.message.chatId)) return note.message.chatId;
+    return this.chats.pendingReports().find((r) => r.asker === asker)?.chatId;
   }
 
   isBusy(chatId: string): boolean {
@@ -1001,6 +1016,7 @@ export class TurnRunner {
         for (const i of batch) {
           if (i.kind !== "wake") this.chats.rejectQueued(i.message);
           if (i.kind === "system") i.onReply?.();
+          else if (i.kind === "user") i.watch?.finish();
         }
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
@@ -1012,10 +1028,11 @@ export class TurnRunner {
         else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
       }
       const ctl = new AbortController();
-      this.running.set(chatId, ctl);
+      this.running.set(chatId, Object.assign(ctl, { asker: gone ? undefined : asker }));
       this.chats.setBusy(chatId, true);
       let reply: Message | undefined;
       try {
+        for (const i of items) if (i.kind === "user") i.watch?.started();
         if (items.length) reply = await this.runTurn(chatId, items, ctl.signal);
         else
           await this.runWake(
@@ -1028,7 +1045,9 @@ export class TurnRunner {
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
-        for (const i of items) if (i.kind === "system") i.onReply?.(reply);
+        for (const i of items)
+          if (i.kind === "system") i.onReply?.(reply);
+          else i.watch?.finish(ctl.signal.aborted && reply?.status !== "error" ? undefined : reply);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -1162,30 +1181,10 @@ export class TurnRunner {
         this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
         if (status === "completed" && this.pauseForInput(worker.id)) return;
-        const ended = this.chats.endWorker(worker.id);
-        this.env.finishWorkerPages?.(worker.id);
-        const asker = this.chats.askerOf(worker.id);
-        // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
-        // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
-        // hidden note too, so a restart before the agent answered it resumes it (resumeQueued): a reply after it
-        // answers it (a running turn's started before it, so doesn't).
         const last = this.chats.workerRun(worker.id);
         const report = last ? textOf(last) || last.error || "" : "";
-        const kept = this.chats.addHiddenMessage(
-          chatId,
-          "system",
-          [
-            {
-              type: "text",
-              text:
-                ended.state === "done"
-                  ? `The worker "${ended.title}" finished. Its report:\n${report}`
-                  : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-            },
-          ],
-          asker,
-        );
-        this.keepResult(chatId, w.taskId, kept, asker);
+        const saved = this.finishWithReport(worker.id, report);
+        if (saved) this.keepResult(chatId, w.taskId, saved.message, saved.asker);
         this.fillSlots();
       },
     };
@@ -1414,14 +1413,20 @@ export class TurnRunner {
   }
 
   /** Scheduled and waiting workers own a session. Finish it even if the parent no longer needs the report. */
-  private async finishWorkerSession(id: string, reply: Message | undefined, interactive = false) {
+  private finishWithReport(id: string, report: string) {
+    const saved = this.chats.finishWithReport(id, (ended) =>
+      ended.state === "done"
+        ? `The worker "${ended.title}" finished. Its report:\n${report}`
+        : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+    );
+    this.env.finishWorkerPages?.(id);
+    return saved;
+  }
+
+  private async closeWorkerSession(id: string) {
     await this.idle(id);
     this.env.runtime()?.closeChat?.(id);
-    if (!this.chats.exists(id)) return;
-    if (interactive && reply?.status === "complete" && !reply.error && this.pauseForInput(id)) return;
-    const ended = this.chats.endWorker(id);
-    if (interactive) this.env.finishWorkerPages?.(id);
-    return { ended, text: reply ? textOf(reply) || reply.error || "" : "" };
+    return this.chats.exists(id);
   }
 
   private async runWaiting(id: string): Promise<void> {
@@ -1438,18 +1443,22 @@ export class TurnRunner {
     this.continuations.delete(id);
     const reply =
       brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
-    const run = await this.finishWorkerSession(id, reply, true);
-    this.fillSlots();
-    if (!run || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
-    const { ended, text: report } = run;
-    if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
-    this.sendSystem(
-      w.chatId,
-      ended.state === "done"
-        ? `The worker "${w.title}" finished. Its report:\n${report}`
-        : `The worker "${w.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-      { hidden: true, asker: this.chats.askerOf(id) },
-    );
+    try {
+      if (!(await this.closeWorkerSession(id))) return;
+      if (reply?.status === "complete" && !reply.error && this.pauseForInput(id)) {
+        return;
+      }
+      if (!this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) {
+        this.chats.endWorker(id);
+        this.env.finishWorkerPages?.(id);
+        return;
+      }
+      if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
+      const saved = this.finishWithReport(id, reply ? textOf(reply) || reply.error || "" : "");
+      if (saved) this.enqueue(w.chatId, { kind: "system", message: saved.message, asker: saved.asker });
+    } finally {
+      this.fillSlots();
+    }
   }
 
   /** Stop on a worker's row: that worker only. */
@@ -1502,9 +1511,10 @@ export class TurnRunner {
     const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker }).finally(() =>
       this.mcp.scheduleRunEnded(worker.id),
     );
-    const run = await this.finishWorkerSession(worker.id, reply);
-    if (!run || this.chats.isClosing(chatId)) return { result: "deleted" };
-    const { ended, text } = run;
+    if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
+    const ended = this.chats.endWorker(worker.id);
+    if (this.chats.isClosing(chatId)) return { result: "deleted" };
+    const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // The first run after setup or an edit always reports, even for a quiet success (#21).

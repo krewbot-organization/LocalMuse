@@ -190,10 +190,31 @@ export class ChatStore {
   }
 
   endWorker(id: string): Worker {
-    this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.markEnded(id);
+    return this.publishEnd(id);
+  }
+
+  private markEnded(id: string) {
+    return this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id).changes;
+  }
+
+  private publishEnd(id: string) {
     this.waitingForBrowser.delete(id);
     this.questions.delete(id);
     return this.publishWorker(id);
+  }
+
+  /** Observers of the worker ending can already find its answer. */
+  finishWithReport(id: string, describe: (worker: Worker) => string) {
+    const saved = this.db.transaction(() => {
+      if (!this.markEnded(id)) return;
+      const worker = this.worker(id);
+      const asker = this.askerOf(id);
+      const message = this.addHiddenMessage(worker.chatId, "system", [{ type: "text", text: describe(worker) }], asker);
+      return { message, asker };
+    })();
+    if (saved) this.publishEnd(id);
+    return saved;
   }
 
   worker(id: string): Worker {
@@ -251,7 +272,7 @@ export class ChatStore {
     this.db.query("UPDATE chats SET asker = ? WHERE id = ?").run(asker, chatId);
   }
 
-  private creatorOf(scheduleId: string): string {
+  creatorOf(scheduleId: string): string {
     return (
       (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
     );
@@ -270,6 +291,16 @@ export class ChatStore {
 
   parentOf(chatId: string): string | undefined {
     return this.row(chatId).parent_chat_id ?? undefined;
+  }
+
+  /** Filter before choosing a conversation. A worker retains its own asker across parent turns. */
+  activeWorkerChat(asker: string): string | undefined {
+    const row = this.db
+      .query(
+        "SELECT parent_chat_id FROM chats WHERE parent_chat_id IS NOT NULL AND ended_at IS NULL AND asker = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(asker) as { parent_chat_id: string } | null;
+    return row?.parent_chat_id;
   }
 
   /** Running workers, then those that ended in the last day; newest first. */

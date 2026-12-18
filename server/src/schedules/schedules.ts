@@ -101,7 +101,7 @@ export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "whe
 export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
-  private running = new Map<string, { started: boolean }>();
+  private running = new Map<string, { started: boolean; chatId: string; asker: string }>();
   private stopped = false;
 
   constructor(
@@ -366,9 +366,13 @@ export class Schedules {
     this.timer = setTimeout(() => void this.tick(), wait);
   }
 
+  activeChat(asker: string) {
+    for (const run of this.running.values()) if (run.started && run.asker === asker) return run.chatId;
+  }
+
   private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
-    const run = { started: false };
+    const run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
     const current = () => this.running.get(s.id) === run;
     const chat = () => (this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId());
@@ -378,6 +382,7 @@ export class Schedules {
         if (!current()) return;
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
+        run.chatId = chat();
         run.started = true;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);

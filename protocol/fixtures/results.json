@@ -265,6 +265,8 @@
       ]
     }
   },
+  "session.ongoingWork": {"chatId":"c1"},
+  "messages.activity": {"phase":"working"},
   "turn.cancel": {
     "cancelled": true
   },

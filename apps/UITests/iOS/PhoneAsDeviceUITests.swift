@@ -16,6 +16,31 @@ final class PhoneAsDeviceUITests: XCTestCase {
         app?.terminate()
     }
 
+    func testBackgroundReply() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("background-reply-test")
+        app.buttons["Send"].tap()
+        sleep(3)
+        attachSettled(app, "streaming", timeout: 1)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.001))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)))
+        sleep(2)
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "lock-screen"
+        screen.lifetime = .keepAlways
+        add(screen)
+        XCUIDevice.shared.press(.home)
+        sleep(12)
+        app.activate()
+        app.waitFor("The report is ready. I checked every entry and found three matching items.", timeout: 15)
+        attachSettled(app, "caught-up")
+    }
+
     /// Run on both Duo displays. The regular layout can open with its sidebar covering the chat.
     func testChatHeaderOpensAssistantPanel() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))

@@ -7,7 +7,7 @@ export interface Received {
   topic: string;
   pushType: string;
   jwt: string;
-  body: { aps: { alert: { title: string; body: string } }; chatId?: string };
+  body: { aps: { event?: string; alert: { title: string; body: string } }; chatId?: string };
 }
 
 /** A stand-in for api.push.apple.com: tokens starting with "dead" are gone (410 Unregistered). */

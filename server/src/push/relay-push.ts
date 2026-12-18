@@ -32,7 +32,7 @@ export interface PushAnswer {
 
 export interface RelayPushDeps {
   /** Sends `{t:"push", …}` on the relay link and resolves with the relay's `pushed` (RelayLink.push). */
-  push(m: { grant: string; pass: string; sealed: string; collapseId?: string }): Promise<PushAnswer>;
+  push(m: { grant: string; pass: string; sealed?: string; activity?: string; collapseId?: string }): Promise<PushAnswer>;
   /** A fresh pass for the device (RelayGate.issuePass): the relay checks the grant against it. */
   passFor(did: string): Promise<string>;
   /** The relay link is set up (a relay URL); it may still be connecting. */
@@ -50,7 +50,7 @@ export interface RelayPushDeps {
  */
 export async function checkGrant(
   grant: string,
-  want: { aid: string; did: string | undefined; token: string; environment: string; nowSeconds: number },
+  want: { aid: string; did: string | undefined; token: string; environment: string; nowSeconds: number; activity?: boolean },
 ): Promise<{ pushKey: string }> {
   const bad = (why: string) => new RpcError(-32602, `The push grant ${why}.`);
   if (!want.did) throw bad("needs this device's relay key: connect through the relay once first");
@@ -61,6 +61,7 @@ export async function checkGrant(
     throw bad("isn't signed by this device's relay key");
   }
   if (claims.did !== want.did || claims.aid !== want.aid) throw bad("is for another device or assistant");
+  if ((claims.activity === true) !== !!want.activity) throw bad("has the wrong purpose");
   if (claims.apnsToken !== want.token || claims.env !== want.environment) throw bad("doesn't match the token it came with");
   // The relay refuses a grant without exp, or past it: one kept here would never work.
   if (typeof claims.exp !== "number" || claims.exp <= want.nowSeconds) throw bad("has no expiry, or has expired");
@@ -153,14 +154,17 @@ export class RelayPushNotifier implements Notifier {
     let answer: PushAnswer;
     try {
       const iat = (this.d.now ?? (() => Math.floor(Date.now() / 1000)))();
-      const alert = await alertFor(n, { aid: this.d.identity.id, did: relay.did, iat }, this.d.identity);
-      const sealed = await sealPush(relay.pushKey, alert);
-      answer = await this.d.push({
-        grant: relay.grant,
-        pass: await this.d.passFor(relay.did),
-        sealed,
-        ...(n.collapseId ? { collapseId: n.collapseId } : {}),
-      });
+      if (n.activity) answer = await this.d.push({ grant: relay.grant, pass: await this.d.passFor(relay.did), activity: n.activity });
+      else {
+        const alert = await alertFor(n, { aid: this.d.identity.id, did: relay.did, iat }, this.d.identity);
+        const sealed = await sealPush(relay.pushKey, alert);
+        answer = await this.d.push({
+          grant: relay.grant,
+          pass: await this.d.passFor(relay.did),
+          sealed,
+          ...(n.collapseId ? { collapseId: n.collapseId } : {}),
+        });
+      }
     } catch (err) {
       return { ok: false, gone: false, reason: String(err) };
     }

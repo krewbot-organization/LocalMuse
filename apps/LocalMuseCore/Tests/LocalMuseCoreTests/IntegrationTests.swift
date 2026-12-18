@@ -281,6 +281,40 @@ final class IntegrationTests: XCTestCase {
         session.stop()
     }
 
+    func testInterruptedFirstSyncStillLoadsMainChat() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        defer { session.stop() }
+        session.start()
+        let deadline = Date().addingTimeInterval(10)
+        while session.info == nil && Date() < deadline { await Task.yield() }
+        XCTAssertNotNil(session.info)
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 2_000_000)
+            session.pause()
+            session.resume()
+        }
+        try await eventually(15, "connected after interruptions") { session.isConnected }
+        XCTAssertTrue(session.chats.contains { $0.id == server.info.mainChatId })
+    }
+
+    func testEachResumeRefreshesTheTranscriptAndActivity() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        defer { session.stop() }
+        var refreshes = 0
+        session.reconcileActivities = { if $0 == nil { refreshes += 1 } }
+        session.start()
+        try await eventually(15, "connected") { session.isConnected }
+        for _ in 0..<3 {
+            let previous = session.transcriptRevision
+            let count = refreshes
+            session.pause()
+            session.resume()
+            try await eventually(15, "resumed") { session.isConnected }
+            XCTAssertGreaterThan(session.transcriptRevision, previous)
+            XCTAssertGreaterThan(refreshes, count)
+        }
+    }
+
     /// The app asks to reconnect on every foreground and network change, often while a connect is still under
     /// way: the superseded attempt must not clear the connection the newer one made.
     func testReconnectingWhileConnectingLeavesOneWorkingConnection() async throws {

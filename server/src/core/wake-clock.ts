@@ -73,6 +73,8 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   // the apps' own housekeeping on connect
   "mac.register",
   "devices.setPushToken",
+  "session.ongoingWork",
+  "messages.activity",
   "relay.status",
   "relay.enroll",
   // the Mac answering the agent's tool call

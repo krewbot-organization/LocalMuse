@@ -3232,3 +3232,39 @@ ingestor. The cloud and relay parts are in their own design records.
   1 KB") instead of their file names (built). When names can't be looked for (low memory), Send says to try again.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default
   `unknown_service:<argv0>` (which can carry a path) never leaves the machine.
+
+### iPhone chat progress (section 16)
+
+An accepted non-call iPhone message owns its reply until the queue settles it. A retry
+uses the original message. A batched reply alerts each sending device at most once,
+only if disconnected at settlement. Cancellation ends any activity without a success
+alert. A different chat, a guest or another device cannot register for that message.
+A chat-wide completion would incorrectly end a queued follow-up. Activity tokens
+are transient, separate from alert addresses, and never written to disk by the server.
+On restart a missing registration is inactive. The phone reconciles on reconnect.
+Only generic phases leave the server for the Lock Screen. Check
+`verification/models/phone_activity.py` and `server/test/e2e/phone-activity.test.ts`.
+
+The phone snapshots the sending session's assistant name and resolved avatar color
+(including the local distinction between two coral assistants) in ReplyAttributes.
+WidgetKit renders the same face drawing as chat. A foreground switch or later color
+change cannot reassign an existing activity. Neither field travels in the push payload.
+Older activities without these fields use KrewBot and coral until dismissed.
+
+The sending iPhone starts local progress at foreground acceptance. Waiting for
+a second round trip loses the chance to start if the phone locks, and older
+servers reject the lookup. ReplyActivities reconciles against the message on
+current servers. Only a method-not-found response lets Session use that
+chat’s busy state until it goes idle or disappears. Older servers cannot
+deliver per-message remote updates. A connection loss leaves the activity
+to go stale until reconnection.
+
+The Dynamic Island shows the working face without elapsed time. The Lock Screen
+keeps the timer. On each successful reconnect, refresh the visible transcript
+and the activity together. A server confirmation renews freshness even if the
+stage is unchanged. SwiftUI can miss a brief disconnected state, and streamed
+text deltas are absent from replay. Bound a stalled iPhone resume so the normal
+retry loop can take over. Check IntegrationTests.testEachResumeRefreshesTheTranscriptAndActivity.
+
+Publish a sync cursor only once the full snapshot loads. If backgrounding
+interrupts the first snapshot, retry it before replaying later changes.

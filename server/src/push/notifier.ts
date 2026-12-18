@@ -3,7 +3,9 @@
 // own key; others would hand it to a push relay (encrypted end to end) or to a gateway's queue.
 import type { PushAddress } from "../devices/device-registry.ts";
 
+export type ActivityPhase = "working" | "tools" | "writing" | "done" | "failed" | "stopped";
 export interface Notice {
+  activity?: ActivityPhase;
   title: string;
   body: string;
   chatId?: string;
