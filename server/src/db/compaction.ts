@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { RESERVE_BYTES } from "../core/disk-reserve.ts";
+import { procMemory } from "../core/quotas.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import { kvGet, kvSet, type Db } from "./database.ts";
@@ -42,11 +43,24 @@ function sizes(db: Db) {
   return { sizeBytes: scalar(db, "page_count") * page, reusableBytes: scalar(db, "freelist_count") * page };
 }
 
-// Keep the emergency reserve untouched. Budget a full backup plus SQLite's worst-case
-// two database sizes for VACUUM and a further margin for concurrent writes.
-export function compactionPlan(sizeBytes: number, reusableBytes: number, available: number, backupMade = false) {
+const MiB = 1024 * 1024;
+const HEAP_LIMIT = 256 * MiB;
+const MIN_RAM = HEAP_LIMIT + 384 * MiB;
+
+// The usual path allows a full backup plus two database sizes for SQLite. On a
+// smaller volume a bounded worker can keep the transient rebuild in memory.
+// Disk still has to hold the verified backup AND a full WAL with frame overhead.
+// Measure free bytes again after the backup, never infer its size from the freelist.
+export function compactionPlan(sizeBytes: number, reusableBytes: number, available: number, backupMade = false, ram = 0) {
   if (reusableBytes < MIN_BYTES || reusableBytes * 4 < sizeBytes) return "small";
-  return available < sizeBytes * (backupMade ? 2 : 3) + RESERVE_BYTES ? "space" : "ready";
+  if (available >= sizeBytes * (backupMade ? 2 : 3) + RESERVE_BYTES) return "ready";
+  if (sizeBytes > 192 * MiB || available < sizeBytes + Math.ceil(sizeBytes / 16) + RESERVE_BYTES) return "space";
+  if (ram < MIN_RAM) return "busy";
+  return "memory";
+}
+
+function availableRam() {
+  return process.platform === "linux" ? (procMemory()?.available ?? 0) : 0;
 }
 
 function free(path: string) {
@@ -65,7 +79,7 @@ function checkpoint(db: Db) {
 
 // A separate process bounds the time spent in native SQLite without blocking the server's heartbeat.
 // Only SQLite writes the live database. Never replace it with a copy while the server has it open.
-function compact(path: string): Outcome {
+function compact(path: string, memory: boolean): Outcome {
   const dir = path + ".maintenance";
   const backup = join(dir, "verified.sqlite");
   const pending = join(dir, "pending.sqlite");
@@ -78,8 +92,17 @@ function compact(path: string): Outcome {
     if (!checkpoint(db)) return "busy";
     const version = scalar(db, "data_version");
     const { sizeBytes, reusableBytes } = sizes(db);
-    const plan = compactionPlan(sizeBytes, reusableBytes, free(path));
-    if (plan !== "ready") return plan;
+    const plan = compactionPlan(sizeBytes, reusableBytes, free(path), false, availableRam());
+    if (plan !== "ready" && plan !== "memory") return plan;
+    if (memory || plan === "memory") {
+      // Only this disposable child changes the SQLite process-wide allocator limit.
+      if (sizeBytes > 192 * MiB || availableRam() < MIN_RAM) return "busy";
+      if (db.query("PRAGMA journal_mode").values()[0]?.[0] !== "wal" || scalar(db, "page_size") < 4096) return "space";
+      db.run("PRAGMA temp_store=MEMORY");
+      const limit = scalar(db, "hard_heap_limit=" + HEAP_LIMIT);
+      if (!(limit > 0 && limit <= HEAP_LIMIT) || scalar(db, "temp_store") !== 2) return "space";
+      memory = true;
+    }
     stage = "verify";
     if (!healthy(db)) return "verify";
     stage = "backup";
@@ -109,11 +132,16 @@ function compact(path: string): Outcome {
     // Recheck headroom and activity after the copy. A second writer can still win the lock;
     // SQLite serializes the operation or returns SQLITE_BUSY.
     let result: Outcome;
-    if (scalar(db, "data_version") !== version) result = "busy";
-    else if (compactionPlan(sizeBytes, reusableBytes, free(path), true) !== "ready") result = "space";
+    const ram = availableRam();
+    const after = compactionPlan(sizeBytes, reusableBytes, free(path), true, ram);
+    if (scalar(db, "data_version") !== version || (memory && ram < MIN_RAM)) result = "busy";
+    else if (after !== "ready" && !(memory && after === "memory")) result = "space";
     else {
       stage = "vacuum";
       db.run("VACUUM");
+      // A short read started during the backup may still pin the old snapshot.
+      // Only wait after commit, within the worker deadline. Keep the copy on failure.
+      db.run("PRAGMA busy_timeout=1500");
       if (!checkpoint(db)) return "vacuum";
       stage = "verify";
       if (!healthy(db)) return "verify";
@@ -131,11 +159,11 @@ function compact(path: string): Outcome {
 }
 
 if (import.meta.main) {
-  process.stdout.write(compact(process.argv[2]!));
+  process.stdout.write(compact(process.argv[2]!, process.argv[3] === "memory"));
 }
 
-async function run(path: string): Promise<Outcome> {
-  const child = Bun.spawn(lowPriority([process.execPath, import.meta.path, path]), {
+async function run(path: string, mode: "ready" | "memory"): Promise<Outcome> {
+  const child = Bun.spawn(lowPriority([process.execPath, import.meta.path, path, mode]), {
     env: { SQLITE_TMPDIR: path + ".maintenance", TMPDIR: path + ".maintenance" },
     stdout: "pipe",
     stderr: "ignore",
@@ -168,8 +196,8 @@ export async function maintainDatabase(db: Db, path: string, now = Date.now()): 
     report.availableBytes = free(path);
     if (existsSync(path + ".maintenance")) report.result = "backup";
     else {
-      const plan = compactionPlan(report.sizeBytes, report.reusableBytes, report.availableBytes);
-      report.result = plan === "ready" ? await run(path) : plan;
+      const plan = compactionPlan(report.sizeBytes, report.reusableBytes, report.availableBytes, false, availableRam());
+      report.result = plan === "ready" || plan === "memory" ? await run(path, plan) : plan;
       if (report.result === "compacted") report.reclaimedBytes = Math.max(0, report.sizeBytes - statSync(path).size);
     }
   } catch {
