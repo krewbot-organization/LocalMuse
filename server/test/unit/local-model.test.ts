@@ -579,7 +579,16 @@ test("the list's chat template starts llama-server with or without the stable co
   mkdirSync(join(dataDir, "models"));
   writeFileSync(join(dataDir, "models", "t.gguf"), weights);
   const sha256 = createHash("sha256").update(weights).digest("hex");
-  const model = { id: "t", name: "T", file: "t.gguf", sha256, sizeBytes: 12, minMemoryGB: 16, slots: 1, chatTemplate: "{{ messages }}[THINK]" };
+  const model = {
+    id: "t",
+    name: "T",
+    file: "t.gguf",
+    sha256,
+    sizeBytes: 12,
+    minMemoryGB: 16,
+    slots: 1,
+    chatTemplate: "{{ messages }}[THINK]",
+  };
   for (const stable of [false, true]) {
     const lm = new LocalModel({
       builtIn: { models: [model], tiers: [] },
@@ -599,7 +608,9 @@ test("the list's chat template starts llama-server with or without the stable co
     });
     try {
       await lm.ready();
-      const log = readFileSync(join(dataDir, "models", "fake-llama.jsonl"), "utf8").trim().split("\n");
+      const log = readFileSync(join(dataDir, "models", "fake-llama.jsonl"), "utf8")
+        .trim()
+        .split("\n");
       const started = (JSON.parse(log.at(-1)!) as { started: string[] }).started;
       const file = started[started.indexOf("--chat-template-file") + 1]!;
       expect(started).toContain("--chat-template-file");
