@@ -197,12 +197,6 @@ struct ApprovalsView: View {
 
 // MARK: - Devices (design §4)
 
-#if os(iOS)
-extension EnvironmentValues {
-    @Entry public var phonePairing: (@MainActor (@escaping () -> Void) -> AnyView)?
-}
-#endif
-
 struct DevicesView: View {
     let session: Session
     let canAddDevices: Bool
@@ -215,16 +209,56 @@ struct DevicesView: View {
     /// This device is a guest on a hosted assistant: no Add device, no Remove; it can leave (Settings).
     private var thisIsGuest: Bool { session.isGuestHere }
     /// A hosted assistant's owner device sees its devices in two parts, the owner's and the guests'.
-    private var owners: [Device] { session.devices.filter { !$0.isGuest } }
-    private var guests: [Device] { session.devices.filter(\.isGuest) }
+    private var clients: [Device] {
+        #if os(iOS)
+        session.devices.filter { !$0.isHost }
+        #else
+        session.devices
+        #endif
+    }
+    private var owners: [Device] { clients.filter { !$0.isGuest } }
+    private var guests: [Device] { clients.filter(\.isGuest) }
     private var split: Bool { session.onHostedAssistant && !thisIsGuest && !guests.isEmpty }
 
     #if os(macOS)
     static let signInThere = "On your iPhone, open KrewBot and sign in with Apple"
     static let bringIt = "Bring KrewBot to your iPhone"
     #else
-    @Environment(\.phonePairing) private var phonePairing
-    @State private var showScanner = false
+    @Environment(\.museAssistants) private var assistants
+    @State private var copied = false
+    @State private var copying = false
+    @State private var request: UUID?
+    @State private var invite = false
+
+    private func copyLink() {
+        guard session.canInviteHere, !copying else { return }
+        let id = UUID(), original = session.credentials
+        request = id
+        copying = true
+        copied = false
+        error = nil
+        Task {
+            defer { if request == id { copying = false } }
+            do {
+                if let status = try? await session.relayStatus(), let cap = status.maxDevices,
+                   cap.isFull(.iphone, among: session.devices) {
+                    if request == id { error = cap.fullMessage(inDevices: true) }
+                    return
+                }
+                guard request == id, session.canInviteHere, assistants?.active === session else { return }
+                let code = try await session.createPairingCode()
+                guard request == id, session.canInviteHere, assistants?.active === session,
+                      session.credentials.sameDevice(as: original), code.expiresAt.date > Date() else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": code.link]],
+                    options: [.localOnly: true, .expirationDate: code.expiresAt.date])
+                copied = true
+                try? await Task.sleep(for: .seconds(2))
+                if request == id { copied = false }
+            } catch is PasscodeCancelled {} catch {
+                if request == id { self.error = error.localizedDescription }
+            }
+        }
+    }
     #endif
 
     var body: some View {
@@ -243,15 +277,21 @@ struct DevicesView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(guests) { d in row(d) }
             } else {
-                ForEach(session.devices) { d in row(d) }
+                ForEach(clients) { d in row(d) }
             }
             #if os(iOS)
-            if let phonePairing {
-                Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
-                    .buttonStyle(MusePrimaryButtonStyle())
-                    .sheet(isPresented: $showScanner) {
-                        phonePairing { showScanner = false }
-                    }
+            if canAddDevices && session.canInviteHere {
+                Button(copied ? "Link copied" : "Copy pairing link", systemImage: copied ? "checkmark" : "link") {
+                    invite = true
+                }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .disabled(copying)
+                .accessibilityIdentifier("devices.copy")
+                .confirmationDialog("Invite a device to \(AssistantSummary(session: session).name)?", isPresented: $invite, titleVisibility: .visible) {
+                    Button("Copy link", action: copyLink)
+                } message: {
+                    Text("Anyone who uses this link can access this assistant’s chats, memory and connected apps. Share it privately. It works once and expires in five minutes.")
+                }
             }
             #else
             if canAddDevices, !thisIsGuest {
@@ -285,13 +325,17 @@ struct DevicesView: View {
         .museCentered(width: 600)
         .navigationTitle("Devices")
         #if os(iOS)
+        .onDisappear { request = nil; copying = false; copied = false }
+        .onChange(of: session.canInviteHere) { _, allowed in
+            if !allowed { request = nil; copying = false; copied = false }
+        }
         // A small title over the page, as the other Settings pages (and Muse's) (owner, 2026-12-03).
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .confirmationDialog(confirmTitle, isPresented: .init(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
-                guard let d = confirmRemove else { return }
+                guard let d = confirmRemove, canRemove(d) else { return }
                 Task {
                     do {
                         try await session.removeDevice(d)
@@ -369,7 +413,7 @@ struct DevicesView: View {
                 }
                 Spacer(minLength: 0)
                 // A guest removes no one; it leaves from Settings.
-                if !d.isHost, !thisIsGuest {
+                if canRemove(d) {
                     Button(role: .destructive) { confirmRemove = d } label: {
                         Image(systemName: "trash").font(.callout).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
@@ -379,6 +423,14 @@ struct DevicesView: View {
                 }
             }
             .museCard(padding: 14)
+    }
+
+    private func canRemove(_ d: Device) -> Bool {
+        #if os(iOS)
+        return session.canInviteHere && !d.isHost && !session.isThisDevice(d) && d.joinedVia != "account"
+        #else
+        return !d.isHost && !thisIsGuest
+        #endif
     }
 
     private var confirmTitle: String {
@@ -422,16 +474,24 @@ struct AssistantHomeCard: View {
                     .frame(width: 46, height: 46)
                     .background(MuseTheme.wash, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
+                    #if os(iOS)
+                    Text(AssistantSummary(session: session).name).font(MuseTheme.headline)
+                    Text(AssistantSummary(session: session).place).font(.caption).foregroundStyle(.secondary)
+                    #else
                     Text("Your assistant runs on").font(.caption).foregroundStyle(.secondary)
                     Text(name).font(MuseTheme.headline)
+                    #endif
                     Label(status.0, systemImage: "circle.fill").font(.caption).foregroundStyle(status.1)
                 }
             }
+            #if os(macOS)
             Button("Forget and pair again", systemImage: "arrow.triangle.2.circlepath", role: .destructive) { confirm = true }
                 .buttonStyle(MuseSecondaryButtonStyle())
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .museCard(padding: 14)
+        #if os(macOS)
         .pairAgainDialog(session, isPresented: $confirm) {
             Task {
                 if session.state == .connected, let me = session.devices.first(where: session.isThisDevice) {
@@ -440,6 +500,7 @@ struct AssistantHomeCard: View {
                 onUnpair()
             }
         }
+        #endif
     }
 }
 

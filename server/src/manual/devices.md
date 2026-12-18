@@ -6,9 +6,12 @@
   While pairing, the phone shows its steps (reaching the assistant, checking it's the right one, pairing)
   with a Cancel button. A spent or expired code says so and what to do: show a new code (Devices → Add
   device on a paired Mac, or `krewbot pair` on a self-hosted server) and scan again.
-  On an already paired iPhone, use Devices → Scan QR code to join another assistant. If the camera is
-  unavailable, paste the pairing link. Cancel keeps the current pairing. The iPhone never displays an
-  invitation code. On a self-hosted assistant both Mac and iPhone can remove devices. The QR
+  On a paired iPhone, tap + in the sidebar, or use the assistant switcher → Add an assistant.
+  Choose Connect your own, then scan or paste a link. Cancel keeps the current pairing.
+  To invite a device to this assistant, use Settings → Devices → Copy pairing link on an
+  authorized iPhone. Guests cannot invite. To unpair this iPhone from a self-hosted assistant,
+  use Settings → Forget this assistant. A pending removal retries when the phone can reach it.
+  The QR
   carries the relay route when this assistant is on the relay: a device at home pairs directly and can then reach
   it from anywhere through the relay too; a device that can't reach it directly pairs through the relay instead.
   A code is only made once there's a way to reach the assistant away from home: the relay, or a

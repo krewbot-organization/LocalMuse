@@ -19,6 +19,17 @@ public final class AssistantList {
     public let keepsAllConnected: Bool
     /// Set by the app: opens its pairing screen, to add another assistant.
     public var onAdd: (() -> Void)?
+    public var onPairByCode: (() -> Void)?
+    var reopenSettings = false
+    public var pendingRemovalNames: [String] = []
+
+    /// Remove sessions through their original identity, never through the selection.
+    public func forgetAccountSessions(_ aids: Set<String>) {
+        for s in sessions where s.credentials.requiresAccount || s.onHostedAssistant || s.isGuestHere
+            || s.credentials.relay.map({ aids.contains($0.aid) }) == true {
+            forget(s.credentials.serverId)
+        }
+    }
     /// Set by the app: when an assistant is forgotten, after its session stopped and forgot what this device kept for it
     /// (the Keychain items, push keys and reminders are the app's to remove).
     public var onForget: ((Session) -> Void)?
@@ -56,7 +67,7 @@ public final class AssistantList {
     public func restore(_ all: [ServerCredentials]) {
         let order = defaults?.stringArray(forKey: Self.orderKey) ?? []
         let sorted = all.sorted { (order.firstIndex(of: $0.serverId) ?? .max) < (order.firstIndex(of: $1.serverId) ?? .max) }
-        for creds in sorted { add(creds, activate: false) }
+        for creds in sorted { add(creds, activate: false, restoring: true) }
         if active == nil || activeId == nil { activeId = sessions.first?.credentials.serverId }
         startIfNeeded()
         followPendingAssistant()
@@ -67,6 +78,11 @@ public final class AssistantList {
     /// Mac's own assistant). `activate`: bring it to the front.
     @discardableResult
     public func add(_ creds: ServerCredentials, activate: Bool = true, first: Bool = false) -> Session {
+        add(creds, activate: activate, first: first, restoring: false)
+    }
+
+    @discardableResult
+    private func add(_ creds: ServerCredentials, activate: Bool, first: Bool = false, restoring: Bool) -> Session {
         let id = creds.serverId
         let previous = active
         if let i = sessions.firstIndex(where: { $0.credentials.serverId == id }) {
@@ -87,7 +103,7 @@ public final class AssistantList {
         if !keepsAllConnected, let previous, previous !== active, sessions.contains(where: { $0 === previous }) { previous.pause() }
         saveOrder()
         startIfNeeded()
-        followPendingAssistant()
+        if !restoring { followPendingAssistant() }
         return sessions.first { $0.credentials.serverId == id }!
     }
 
@@ -268,8 +284,8 @@ public final class AssistantList {
         let actions = AppActions.shared
         guard let id = actions.pendingAssistant, !sessions.isEmpty else { return }
         guard let s = session(for: id) else {
-            // Not one of these (forgotten since): whichever is in front takes the action.
-            actions.pendingAssistant = nil
+            // A stale notification must never open a chat on another assistant.
+            actions.finish()
             return
         }
         activate(s.credentials.serverId)

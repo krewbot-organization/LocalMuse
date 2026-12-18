@@ -1,4 +1,4 @@
-"""One Devices presentation, two assistants. Run with python3, assertions enabled.
+"""One Add assistant presentation, two assistants. Run with python3, assertions enabled.
 
 Each main-actor action is atomic. Pairing and the notification prompt may suspend.
 Cancel and completion may race. Only the first terminal action wins. A new
@@ -8,10 +8,10 @@ from itertools import product
 
 
 def run(events, *, invite=False, late_commit=False):
-    screen = "devices"
+    screen = "add"
     active = "original"
     for event in events:
-        if screen == "devices" and event in ("camera", "unsupported"):
+        if screen == "add" and event in ("camera", "unsupported"):
             screen = "invite" if invite else ("scanner" if event == "camera" else "form")
         elif screen == "scanner" and event == "close":
             screen = "form"

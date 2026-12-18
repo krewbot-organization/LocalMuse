@@ -107,13 +107,13 @@ public enum UITestServer {
     private static func testCredentials() -> ServerCredentials? {
         #if DEBUG
         guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"], let data = json.data(using: .utf8) else { return nil }
-        struct Info: Decodable { let baseUrl: String; let hostToken: String; let fingerprint: String; let serverId: String; let phoneToken: String? }
+        struct Info: Decodable { let baseUrl: String; let hostToken: String; let fingerprint: String; let serverId: String; let phoneToken: String?; let phoneId: String? }
         guard let info = try? JSONDecoder().decode(Info.self, from: data) else { return nil }
         let address = info.baseUrl.replacingOccurrences(of: "http", with: "ws")
         // KREWBOT_UI_TEST_AS_PHONE: a paired iPhone, not the host (whose address is 127.0.0.1).
         if ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_AS_PHONE"] == "1", let phone = info.phoneToken {
             return ServerCredentials(serverId: info.serverId, name: "UI test Mac", token: phone,
-                                     addresses: [address.replacingOccurrences(of: "127.0.0.1", with: "localhost")], fingerprint: info.fingerprint)
+                                     addresses: [address.replacingOccurrences(of: "127.0.0.1", with: "localhost")], fingerprint: info.fingerprint, deviceId: info.phoneId)
         }
         return ServerCredentials(serverId: info.serverId, name: "UI test", token: info.hostToken,
                                  addresses: [address], fingerprint: info.fingerprint)
@@ -142,12 +142,12 @@ public enum UITestServer {
     public static func extraCredentials() -> [ServerCredentials] {
         #if DEBUG
         guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_EXTRA_SERVERS"], let data = json.data(using: .utf8) else { return [] }
-        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String?; let assistantName: String? }
+        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String?; let phoneId: String?; let assistantName: String? }
         guard let infos = try? JSONDecoder().decode([Info].self, from: data) else { return [] }
         return infos.compactMap { info in
             guard let token = info.phoneToken else { return nil }
             let address = info.baseUrl.replacingOccurrences(of: "http", with: "ws").replacingOccurrences(of: "127.0.0.1", with: "localhost")
-            return ServerCredentials(serverId: info.serverId, name: info.assistantName ?? "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint)
+            return ServerCredentials(serverId: info.serverId, name: info.assistantName ?? "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint, deviceId: info.phoneId)
         }
         #else
         return []

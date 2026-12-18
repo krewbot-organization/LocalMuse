@@ -89,11 +89,17 @@ for ownership and consent terms. For changes, follow the [verification process](
 
 ## 4. Connectivity and pairing
 
-On iPhone, Devices → Scan QR code opens the camera to join an assistant. The Mac or server supplies the code.
-If scanning is unavailable, paste the pairing link. Cancel keeps the current assistant paired, including
-when a permission request finishes late (see `verification/models/phone_pairing.py`). Present
-`PairingView` from `DevicesView` because Settings already occupies a sheet. The regression test is
-`PhoneAsDeviceUITests.testDevicesScansInsteadOfInviting`.
+On iPhone, use the sidebar + for one assistant or the switcher for several.
+Add an assistant → Connect your own opens the same PairingView as first setup.
+Scan or paste a link. Cancel retains the current pairing even after a late permission response.
+Settings uses the same active assistant. Devices lists clients and allows an authorized
+device to copy a short-lived invitation. This iPhone cannot remove itself there.
+Forgetting a self-hosted assistant in Settings retires its device record. An offline
+request stays in the device Keychain outside the active list until confirmed or reset.
+Account sign-out preserves independent Mac pairings. A cloud owner manages the plan
+through Account, including when a server is unavailable. Reset on this iPhone clears
+local data only. See verification/models/phone_{pairing,navigation,access}.py,
+PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
 
 **Connections:**
 

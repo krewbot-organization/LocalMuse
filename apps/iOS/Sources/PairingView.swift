@@ -11,7 +11,6 @@ import VisionKit
 struct PairingView: View {
     /// A link the person already said yes to (opened while paired with another assistant): paired at once.
     var startWith: String?
-    var scanImmediately = false
     /// Adding another assistant (the switcher's Add): the screen is a sheet over the app, with Cancel.
     var onCancel: (() -> Void)? = nil
     let onPaired: (ServerCredentials) -> Void
@@ -130,7 +129,6 @@ struct PairingView: View {
                 guard !didStart else { return }
                 didStart = true
                 if let startWith { pair(startWith) }
-                else if scanImmediately && DataScannerViewController.isSupported { scanning = true }
             }
             .onOpenURL { url in
                 // A friend invite waits for the main screen (LocalMuseIOSApp), once paired.

@@ -371,6 +371,35 @@ final class IntegrationTests: XCTestCase {
         session.stop()
     }
 
+    func testPhoneInvitesAnotherDeviceAndRetiresOnlyItsOwnPairing() async throws {
+        let host = Session(credentials: server.hostCredentials)
+        host.start()
+        defer { host.stop() }
+        try await eventually(15, "host connected") { host.isConnected }
+
+        func pair(_ issuer: Session, _ name: String) async throws -> ServerCredentials {
+            let code = try await issuer.createPairingCode()
+            var payload = try PairingPayload(link: code.link)
+            payload.addresses = [server.info.lanUrl]
+            var credentials = try await Pairing.pair(payload, deviceName: name, platform: .iphone)
+            credentials.addresses = [server.info.lanUrl]
+            return credentials
+        }
+
+        let old = try await pair(host, "First phone")
+        let phone = Session(credentials: old)
+        phone.start()
+        defer { phone.stop() }
+        try await eventually(15, "phone authorized") { phone.canInviteHere }
+        let other = try await pair(phone, "Second phone")
+        let replacement = try await pair(host, "First phone")
+        phone.stop()
+        do { try await Session.retire(old) } catch ConnectionError.deviceRemoved {}
+        try await eventually(10, "old device removed") { !host.devices.contains { $0.id == old.deviceId } }
+        XCTAssertTrue(host.devices.contains { $0.id == other.deviceId })
+        XCTAssertTrue(host.devices.contains { $0.id == replacement.deviceId })
+    }
+
     func testPhonePairsOverLanWithPinnedCertificateAndSeesLiveUpdates() async throws {
         let host = Session(credentials: server.hostCredentials)
         host.start()
