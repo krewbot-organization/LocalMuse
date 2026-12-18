@@ -1576,6 +1576,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing
   retains its history, but its result, tool list and notification cannot replace the new task's.
   Pause cancels queued work and lets an active worker report. Run Now remains available while paused.
+- **Skip dates (2026-12-18):** a recurring schedule can skip local dates or inclusive date ranges (a school
+  break, a holiday), kept with its timing (`when.skip`, e.g. `2026-12-21/2027-01-03`) and read in its time zone.
+  Its next runs and `upcoming` leave them out. Changing them is a timing change: shown, and the next run isn't quiet.
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device

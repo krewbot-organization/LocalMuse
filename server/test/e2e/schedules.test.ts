@@ -28,6 +28,23 @@ async function agentCreates(chatId: string, input: Record<string, unknown>): Pro
 }
 
 describe("schedules", () => {
+  test("the agent sets skip dates on a recurring task, and changes them without touching its timing", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Carpool" });
+    const s = await agentCreates(chat.id, { kind: "task", title: "Carpool text", prompt: "Text the carpool", cron: "0 7 * * 1" });
+    expect(local(s.nextRunAt!)).toBe("2026-11-09T07:00");
+    const update = { id: s.id, skip: ["2026-11-09/2026-11-20"] };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_schedule", input: update }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const reply = await t.ask(chat.id, "skip the next two weeks", { timeZone: NY });
+    expect(textOf(reply)).toContain("skips 2026-11-09/2026-11-20");
+    const after = t.app.services.schedules.get(s.id);
+    expect(after.when).toEqual({ cron: "0 7 * * 1", skip: ["2026-11-09/2026-11-20"] });
+    expect(local(after.nextRunAt!)).toBe("2026-11-23T07:00");
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_schedule", input: { id: s.id, skip: ["24 Dec"] } }] }, (req) => ({
+      text: req.toolResults[0]!.text,
+    }));
+    expect(textOf(await t.ask(chat.id, "skip christmas", { timeZone: NY }))).toContain("YYYY-MM-DD");
+  });
+
   test("the agent creates a recurring task in the user's time zone; missed runs catch up once and alert", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Standup" });
     const s = await agentCreates(chat.id, { kind: "task", title: "Morning brief", prompt: "Summarize my day", cron: "0 8 * * 1-5" });
