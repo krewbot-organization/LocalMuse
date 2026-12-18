@@ -2772,6 +2772,26 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
 
 ## 17. Data, backups and live migration
 
+### Hosted database maintenance
+
+At an ordinary idle handover, the assistant checks its own SQLite freelist at most weekly.
+It skips forced handovers, busy periods and imminent work. At least 64 MiB and a quarter
+of the database must be reusable. OpenCode session history has a separate lifecycle.
+An absent chat mapping alone does not establish that a session can be erased.
+
+The default disk budget covers a verified backup and two database sizes for the rebuild,
+plus a 64 MiB margin. On a smaller volume, Linux can hold the temporary rebuild in RAM
+for a WAL database up to 192 MiB with pages of at least 4096 bytes. The isolated worker
+requires 640 MiB of available RAM and caps SQLite allocations at 256 MiB. It keeps the
+backup on the private volume, measures free space again and requires one full database
+size plus 6.25% overhead and the 64 MiB margin for the write-ahead log. A failed
+preflight leaves the original intact. Insufficient RAM reports busy. The worker keeps
+SQLite in charge of committing or rolling back changes, avoiding file replacement
+under live connections. An interrupted rewrite leaves a recovery copy for inspection.
+
+See [the idle worker](../../server/src/db/compaction.ts), [admission model](../../verification/models/db_compaction.py),
+[WAL tests](../../server/test/unit/db-compaction.test.ts) and [hosted handover tests](../../server/test/e2e/hosted-gateway.test.ts).
+
 **Data locations:**
 
 - **Mac:**

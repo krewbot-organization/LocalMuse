@@ -383,26 +383,35 @@ describe("Add device on a hosted assistant", () => {
   }, 30_000);
 });
 
-test("hosted idle handover compacts SQLite and sends the measured savings in the signed request", async () => {
-  const { gw, files } = await machineFiles(1);
-  const t = await startTestServer({ onMac: false, ...files, idleMs: 2000 });
-  try {
-    const { db, clock } = t.app.services;
-    const release = clock.hold("fixture");
-    try {
-      db.run("CREATE TABLE scratch (x BLOB)");
-      for (let i = 0; i < 66; i++) db.run("INSERT INTO scratch VALUES(zeroblob(1048576))");
-      db.run("DROP TABLE scratch");
-    } finally {
-      release();
-    }
-    const [idle] = await until("signed maintenance result", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 30_000);
-    const report = idle!.compaction as { result: string; reclaimedBytes: number };
-    expect(report.result).toBe("compacted");
-    expect(report.reclaimedBytes).toBeGreaterThanOrEqual(64 * 1024 * 1024);
-    expect(t.app.services.chats.get(t.mainChatId).id).toBe(t.mainChatId);
-  } finally {
-    await t.stop();
-    gw.stop();
-  }
-}, 45_000);
+for (const provider of ["anthropic", "claude-subscription"] as const)
+  test(
+    provider + " hosted idle handover compacts SQLite and sends the measured savings in the signed request",
+    async () => {
+      const { gw, files } = await machineFiles(1);
+      const t = await startTestServer({ onMac: false, ...files, provider, idleMs: 2000 });
+      try {
+        const { db, clock } = t.app.services;
+        const release = clock.hold("fixture");
+        try {
+          t.fake.enqueue({ text: "Keep this reply across maintenance." });
+          await t.ask(t.mainChatId, "Save a test reply");
+          await t.app.services.turns.idle(t.mainChatId);
+          t.app.services.turns.forget(t.mainChatId);
+          db.run("CREATE TABLE scratch (x BLOB)");
+          for (let i = 0; i < 66; i++) db.run("INSERT INTO scratch VALUES(zeroblob(1048576))");
+          db.run("DROP TABLE scratch");
+        } finally {
+          release();
+        }
+        const [idle] = await until("signed maintenance result", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 30_000);
+        const report = idle!.compaction as { result: string; reclaimedBytes: number };
+        expect(report.result).toBe("compacted");
+        expect(report.reclaimedBytes).toBeGreaterThanOrEqual(64 * 1024 * 1024);
+        expect(JSON.stringify(t.app.services.chats.listMessages(t.mainChatId))).toContain("Keep this reply across maintenance.");
+      } finally {
+        await t.stop();
+        gw.stop();
+      }
+    },
+    45_000,
+  );
