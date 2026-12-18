@@ -263,6 +263,49 @@ export function mailCalendarTools(
       },
     }),
     defineTool({
+      name: "mail_flag",
+      title: "Flag or unflag emails",
+      description:
+        "Flag (`flagged`: true, the default) or unflag emails by message ID (from mail_search, never a thread ID). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
+      input: { ids: z.array(z.string().min(1).max(300)).min(1).max(50), flagged: z.boolean().default(true), account },
+      available: () => connections.usable(mailIds, "organize"),
+      handler: async (ctx, args) => {
+        const a = writeAccount("mail", args.account);
+        if (!isAccount(a)) return a;
+        const connection = connectionOf(a, "mail");
+        const refusal = connections.refusal(connection, "organize");
+        if (refusal) return refusal;
+        const ids = [...new Set(args.ids)];
+        const found = await api.mailSummaries(a.id, ids);
+        const missing = ids.filter((id) => !found.some((m) => m.id === id));
+        if (missing.length)
+          return { text: `No message ${missing.join(", ")} in ${a.email}. Use message IDs from mail_search.`, isError: true };
+        const verb = args.flagged ? "Flag" : "Unflag";
+        const action = `${verb} ${ids.length} email${ids.length > 1 ? "s" : ""} in ${a.email}: ${found
+          .map((m) => `“${oneLine(m.subject, 80)}” from ${oneLine(m.from, 60)}`)
+          .join("; ")}`;
+        const act = async () => {
+          const failed: string[] = [];
+          for (const id of ids)
+            await api.flagMail(a.id, id, args.flagged).catch((err: unknown) => {
+              failed.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
+            });
+          const done = `${args.flagged ? "Flagged" : "Unflagged"} ${ids.length - failed.length} of ${ids.length}`;
+          return {
+            text: failed.length ? `${done}; not changed:\n${failed.join("\n")}` : `${done}.`,
+            isError: failed.length === ids.length,
+          };
+        };
+        return connections.gate(
+          ctx,
+          connection,
+          "organize",
+          { tool: "mail_flag", args: { ids, flagged: args.flagged, account: a.email }, action },
+          act,
+        );
+      },
+    }),
+    defineTool({
       name: "calendar_list",
       core: true,
       untrusted: true,

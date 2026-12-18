@@ -1393,8 +1393,8 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
 > for anything new before it wakes the model. What follows about Google and Microsoft is history.
 
 - **One tool set:** search, read, draft, send (with approval), move mail to Archive, Trash, Junk, the inbox or a
-  folder (`mail_move`, the connection's "Archive, move and delete emails", Ask by default; the card names each
-  message), and calendar read/create/move/cancel (invites to others ask). Each tool takes an optional account and
+  folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
+  emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others ask). Each tool takes an optional account and
   defaults to all accounts.
 - **Supported accounts:**
   - Google (Gmail and Calendar);

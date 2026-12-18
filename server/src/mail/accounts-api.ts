@@ -39,6 +39,9 @@ export class AccountsApi {
   async moveMail(accountId: string, id: string, to: string): Promise<{ id: string }> {
     return (await this.of(accountId)).moveMail(id, to);
   }
+  async flagMail(accountId: string, id: string, flagged: boolean): Promise<void> {
+    return (await this.of(accountId)).flagMail(id, flagged);
+  }
   async mailHistoryId(accountId: string): Promise<string> {
     return (await this.of(accountId)).mailCursor();
   }

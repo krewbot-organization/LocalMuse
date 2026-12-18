@@ -147,6 +147,30 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     await expect(api.moveMail(id, moved.id, "No such folder")).rejects.toThrow("No folder");
   }, 60_000);
 
+  test("flagging sets and clears the message's \\Flagged on the server", async () => {
+    await servers.deliver(anna, { to: me.email, subject: "Overdue bill", text: "Please pay." });
+    const api = t.app.services.accountsApi;
+    const id = await accountId();
+    const [hit] = await api.searchMail(id, 'subject:"Overdue bill"', 5);
+    const flags = () =>
+      servers.imap(me, async (c) => {
+        const lock = await c.getMailboxLock("INBOX");
+        try {
+          return [
+            ...((await c.fetchAll("1:*", { envelope: true, flags: true })).find((m) => m.envelope?.subject === "Overdue bill")?.flags ??
+              []),
+          ];
+        } finally {
+          lock.release();
+        }
+      });
+    await api.flagMail(id, hit!.id, true);
+    expect(await flags()).toContain("\\Flagged");
+    await api.flagMail(id, hit!.id, false);
+    expect(await flags()).not.toContain("\\Flagged");
+    await expect(api.flagMail(id, "INBOX:99999", true)).rejects.toThrow("No message");
+  }, 60_000);
+
   test("sending waits for approval, then goes out over SMTP once", async () => {
     const send = { to: [anna.email], subject: "PO 4411", body: "Please proceed with the gripper order." };
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));

@@ -37,7 +37,7 @@ interface Capability {
 const MAIL: Capability[] = [
   { id: "read_email", title: "Search and read emails", kind: "read", default: "allow" },
   { id: "drafts", title: "Create drafts", kind: "write", default: "allow" },
-  { id: "organize", title: "Archive, move and delete emails", kind: "write", default: "ask" },
+  { id: "organize", title: "Archive, move, delete and flag emails", kind: "write", default: "ask" },
   {
     id: "send",
     title: "Send emails",

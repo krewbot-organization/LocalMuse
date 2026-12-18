@@ -61,6 +61,8 @@ export interface AccountProvider {
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
   /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */
   moveMail(id: string, to: string): Promise<{ id: string }>;
+  /** Sets or clears one message's flag (IMAP \Flagged: Mail's flag, Gmail's star). */
+  flagMail(id: string, flagged: boolean): Promise<void>;
   /** The cursor for `mailAddedSince`. */
   mailCursor(): Promise<string>;
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;

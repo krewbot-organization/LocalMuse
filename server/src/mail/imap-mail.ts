@@ -240,6 +240,21 @@ export class ImapMail {
     });
   }
 
+  /** Sets or clears \Flagged on one message. */
+  async flagMail(id: string, flagged: boolean): Promise<void> {
+    const { box, uid } = parseId(id);
+    await this.session(async (c) => {
+      const lock = await c.getMailboxLock(box);
+      try {
+        if (!(await c.fetchOne(String(uid), { uid: true }, { uid: true }))) throw new AccountApiError(404, `No message ${id}`);
+        const set = flagged ? c.messageFlagsAdd.bind(c) : c.messageFlagsRemove.bind(c);
+        await set(String(uid), ["\\Flagged"], { uid: true });
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
   /** "<uidValidity>:<uidNext>" of the inbox. */
   async mailCursor(): Promise<string> {
     return this.session(async (c) => {
