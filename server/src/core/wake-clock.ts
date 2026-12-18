@@ -3,6 +3,7 @@
 // machine awake. The default runs in-process: the server's own timers fire, and this only keeps the record.
 // A server behind a gateway reports the earliest due time and its busy state, and the gateway suspends the
 // machine when it's idle and wakes it in time.
+import type { Compaction } from "../db/compaction.ts";
 import type { Gateway } from "../relay/gateway.ts";
 import type { MethodName } from "../protocol/methods.ts";
 import { logger } from "./log.ts";
@@ -170,6 +171,7 @@ export interface GatewayClockOptions {
    * browser machine's logins come back, then it's asked to suspend). Its failure doesn't stop the hand-over.
    */
   beforeSleep?: () => Promise<void>;
+  maintenance?: () => Promise<Compaction | undefined>;
   /** Claims each heartbeat carries besides `busy` (the browser machine's session and whether it's in use). */
   heartbeatClaims?: () => Record<string, unknown>;
   /**
@@ -248,6 +250,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   private connected = 0;
   /** A hand-over on its way: a second one (another answer asking for it) waits for its outcome. */
   private handingOver = false;
+  private pendingCompaction?: Compaction;
 
   constructor(private readonly o: GatewayClockOptions) {
     super();
@@ -437,14 +440,30 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     if (this.stopped) return;
     await this.o.beforeSleep?.().catch((err) => log.warn("couldn't get ready to sleep", { error: String(err) }));
     if (this.stopped) return;
+    // Never delay an enforced handover or work due within the maintenance deadline.
+    const upcoming = this.nextDue();
+    const available = !upcoming || upcoming.at - (this.o.now ?? Date.now)() > DUE_SOON_MS;
+    if (!this.pendingCompaction && !now && available && !this.busy().length) {
+      this.pendingCompaction = await this.o.maintenance?.().catch(() => {
+        log.warn("database maintenance failed");
+        return undefined;
+      });
+    }
+    if (this.stopped) return;
     await (this.o.flush ?? flushAll)();
     if (this.stopped) return;
     const next = this.nextDue();
     const nextUser = this.nextDue({ user: true });
     const seconds = (d?: { at: number }) => (d ? Math.ceil(d.at / 1000) : null);
     const lastUseAt = this.o.lastUseAt?.() ?? null;
-    const r = await this.o.gateway.send("lm-idle", { nextDueAt: seconds(next), nextUserDueAt: seconds(nextUser), lastUseAt });
+    const r = await this.o.gateway.send("lm-idle", {
+      nextDueAt: seconds(next),
+      nextUserDueAt: seconds(nextUser),
+      lastUseAt,
+      ...(this.pendingCompaction ? { compaction: this.pendingCompaction } : {}),
+    });
     if (r.ok) {
+      this.pendingCompaction = undefined;
       this.o.idleAnswered?.(r.body);
       // Taken: the suspend is coming whatever starts now (work that started while asking freezes with the
       // machine and carries on after the resume, which the watcher notices).
