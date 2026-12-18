@@ -1060,8 +1060,9 @@ public final class Session {
             [weak self] _ in
             MainActor.assumeIsolated { self?.systemWillSleep() }
         }
-        // Launch may occur behind the lock screen or in an inactive fast user switching session.
-        screenLocked = Self.consoleUnavailable()
+        // Launch may occur behind the lock screen or in an inactive fast user switching session. Never clears a lock
+        // already known: one that came while the Mac was away is still said as it connects.
+        screenLocked = screenLocked || Self.consoleUnavailable()
         for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             consoleObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
                 [weak self] notification in
