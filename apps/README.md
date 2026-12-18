@@ -71,3 +71,12 @@ To try a hosted assistant in the Mac app you need a Release build signed by the 
 Apple capability (iPhone: `iOS/LocalMuse.entitlements`; Mac: added by `scripts/sign-mac-app.sh` from the Developer ID
 profile): its Apple ID's sign-in joins it. A Debug or ad hoc build can't sign in with Apple and pairs by code only.
 The Swift tests use stand-ins: `RelayAttestTests` takes Apple tokens from the relay harness's `appleToken`.
+
+### Testing push on a locally signed iPhone
+
+Check the installed build's signing entitlement before testing push. For a
+Release build signed for development by Xcode, add
+`'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) KREWBOT_APNS_SANDBOX'`
+to the local xcodebuild invocation. Verify that the app registers the
+sandbox environment for alerts and Live Activities. Leave this flag off
+for TestFlight and App Store archives. Debug builds already use sandbox.
