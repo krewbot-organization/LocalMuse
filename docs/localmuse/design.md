@@ -1639,7 +1639,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 **Mac tools** (exposed through our MCP endpoint, under the permission tiers):
 
 - Apple Calendar and Reminders (EventKit);
-- Contacts lookup;
+- Contacts lookup (with each contact's id and postal addresses), adding a contact and changing its main phone, email
+  or address (Apple Contacts' "Add and edit contacts", Ask by default; an edit names the contact and must still
+  match it);
 - Notes (read and create);
 - Spotlight search;
 - a window screenshot, on request;

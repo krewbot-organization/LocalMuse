@@ -93,7 +93,10 @@ export const CATALOG: Record<ConnectionId, Definition> = {
     name: "Apple Contacts",
     group: "device",
     summary: "The contacts on the Mac.",
-    capabilities: [{ id: "read_contacts", title: "Search contacts", kind: "read", default: "allow" }],
+    capabilities: [
+      { id: "read_contacts", title: "Search contacts", kind: "read", default: "allow" },
+      { id: "change_contacts", title: "Add and edit contacts", kind: "write", default: "ask" },
+    ],
   },
   imap: {
     name: "iCloud, Yahoo and other mail",
