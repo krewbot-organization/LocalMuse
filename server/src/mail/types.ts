@@ -59,6 +59,8 @@ export interface AccountProvider {
   threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
+  /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */
+  moveMail(id: string, to: string): Promise<{ id: string }>;
   /** The cursor for `mailAddedSince`. */
   mailCursor(): Promise<string>;
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;

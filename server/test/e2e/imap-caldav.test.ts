@@ -126,6 +126,27 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(raw).toContain("In-Reply-To: <q1@acme.com>");
   }, 60_000);
 
+  test("moving a message puts it in the named folder and out of the inbox", async () => {
+    await servers.deliver(anna, { to: me.email, subject: "Flash sale", text: "50% off today." });
+    await servers.imap(me, (c) => c.mailboxCreate("Promos"));
+    const api = t.app.services.accountsApi;
+    const id = await accountId();
+    const [hit] = await api.searchMail(id, 'subject:"Flash sale"', 5);
+    const moved = await api.moveMail(id, hit!.id, "Promos");
+    expect(moved.id).toMatch(/^Promos:\d+$/);
+    expect(await api.searchMail(id, 'subject:"Flash sale"', 5)).toEqual([]);
+    const subjects = await servers.imap(me, async (c) => {
+      const lock = await c.getMailboxLock("Promos");
+      try {
+        return (await c.fetchAll("1:*", { envelope: true })).map((m) => m.envelope?.subject);
+      } finally {
+        lock.release();
+      }
+    });
+    expect(subjects).toEqual(["Flash sale"]);
+    await expect(api.moveMail(id, moved.id, "No such folder")).rejects.toThrow("No folder");
+  }, 60_000);
+
   test("sending waits for approval, then goes out over SMTP once", async () => {
     const send = { to: [anna.email], subject: "PO 4411", body: "Please proceed with the gripper order." };
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));

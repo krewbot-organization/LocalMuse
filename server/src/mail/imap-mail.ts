@@ -213,6 +213,33 @@ export class ImapMail {
     return { id, threadId: mail.threadId ?? messageId };
   }
 
+  /**
+   * Moves one message (IMAP MOVE, or copy and delete where the server lacks it). Archive, Trash and Junk are the
+   * account's special-use folders, found by their flags, so a provider's own names ("Deleted Messages") work.
+   */
+  async moveMail(id: string, to: string): Promise<{ id: string }> {
+    const { box, uid } = parseId(id);
+    return this.session(async (c) => {
+      const boxes = await c.list();
+      const special = { archive: "\\Archive", trash: "\\Trash", junk: "\\Junk" }[to.toLowerCase()];
+      const target = special
+        ? boxes.find((b) => b.specialUse === special)?.path
+        : to.toLowerCase() === "inbox"
+          ? "INBOX"
+          : boxes.find((b) => b.path === to || b.name === to)?.path;
+      if (!target) throw new AccountApiError(404, `No ${special ? `${to} folder` : `folder “${to}”`} in this account`);
+      const lock = await c.getMailboxLock(box);
+      try {
+        const moved = await c.messageMove(String(uid), target, { uid: true });
+        const newUid = moved && typeof moved === "object" ? moved.uidMap?.get(uid) : undefined;
+        if (!moved) throw new AccountApiError(404, `No message ${id}`);
+        return { id: `${target}:${newUid ?? 0}` };
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
   /** "<uidValidity>:<uidNext>" of the inbox. */
   async mailCursor(): Promise<string> {
     return this.session(async (c) => {

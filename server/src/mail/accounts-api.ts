@@ -36,6 +36,9 @@ export class AccountsApi {
   async send(accountId: string, mail: OutgoingMail): Promise<{ id: string; threadId: string }> {
     return (await this.of(accountId)).send(mail);
   }
+  async moveMail(accountId: string, id: string, to: string): Promise<{ id: string }> {
+    return (await this.of(accountId)).moveMail(id, to);
+  }
   async mailHistoryId(accountId: string): Promise<string> {
     return (await this.of(accountId)).mailCursor();
   }

@@ -1392,8 +1392,10 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
 > reconnect. IMAP/SMTP + CalDAV accounts stay as below. The check-in asks Composio Gmail and Google Calendar
 > for anything new before it wakes the model. What follows about Google and Microsoft is history.
 
-- **One tool set:** search, read, draft, send (with approval), and calendar read/create/move/cancel
-  (invites to others ask). Each tool takes an optional account and defaults to all accounts.
+- **One tool set:** search, read, draft, send (with approval), move mail to Archive, Trash, Junk, the inbox or a
+  folder (`mail_move`, the connection's "Archive, move and delete emails", Ask by default; the card names each
+  message), and calendar read/create/move/cancel (invites to others ask). Each tool takes an optional account and
+  defaults to all accounts.
 - **Supported accounts:**
   - Google (Gmail and Calendar);
   - Microsoft 365 and Outlook.com (Graph);
