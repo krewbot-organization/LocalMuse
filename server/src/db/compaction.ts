@@ -15,6 +15,7 @@ import {
 import { join } from "node:path";
 import { RESERVE_BYTES } from "../core/disk-reserve.ts";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import { kvGet, kvSet, type Db } from "./database.ts";
 
 const log = logger("db-compaction");
@@ -134,7 +135,7 @@ if (import.meta.main) {
 }
 
 async function run(path: string): Promise<Outcome> {
-  const child = Bun.spawn([process.execPath, import.meta.path, path], {
+  const child = Bun.spawn(lowPriority([process.execPath, import.meta.path, path]), {
     env: { SQLITE_TMPDIR: path + ".maintenance", TMPDIR: path + ".maintenance" },
     stdout: "pipe",
     stderr: "ignore",
