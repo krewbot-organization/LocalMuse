@@ -572,6 +572,44 @@ test("a call that waited for the load: the model shows as loading until that cal
   }
 }, 30_000);
 
+// Seen with a GGUF whose own template had no [THINK]: its reasoning showed as the reply. The list's template fixes it, stable context or not.
+test("the list's chat template starts llama-server with or without the stable context", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-tmpl-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "t.gguf"), weights);
+  const sha256 = createHash("sha256").update(weights).digest("hex");
+  const model = { id: "t", name: "T", file: "t.gguf", sha256, sizeBytes: 12, minMemoryGB: 16, slots: 1, chatTemplate: "{{ messages }}[THINK]" };
+  for (const stable of [false, true]) {
+    const lm = new LocalModel({
+      builtIn: { models: [model], tiers: [] },
+      dataDir,
+      runsOn: () => "mac",
+      active: () => true,
+      modelId: () => "t",
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+      first: () => true,
+      activity() {},
+      stableStart: () => stable,
+      readStart: async () => true,
+    });
+    try {
+      await lm.ready();
+      const log = readFileSync(join(dataDir, "models", "fake-llama.jsonl"), "utf8").trim().split("\n");
+      const started = (JSON.parse(log.at(-1)!) as { started: string[] }).started;
+      const file = started[started.indexOf("--chat-template-file") + 1]!;
+      expect(started).toContain("--chat-template-file");
+      expect(readFileSync(file, "utf8")).toBe(model.chatTemplate);
+    } finally {
+      lm.stop();
+    }
+  }
+}, 30_000);
+
 test('a GPU failure ("Compute error") stops llama-server; the next call loads it again; a second one in a row says out of memory', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "lm-gpu-"));
   const weights = Buffer.from("tiny weights");
