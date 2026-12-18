@@ -36,6 +36,7 @@ public final class Session {
         didSet {
             guard state != oldValue else { return }
             Self.log.notice("state \(String(describing: oldValue), privacy: .public) -> \(String(describing: self.state), privacy: .public)")
+            if oldValue == .connected, state != .connected, desktopAllowed { macHost?.revokeDesktop(credentials.serverId) }
             stateChanged()
         }
     }
@@ -43,7 +44,13 @@ public final class Session {
     /// shown in the app (automatic recovery is invisible), and nothing private in it.
     nonisolated static let log = Logger(subsystem: "app.krewbot", category: "connection")
     public private(set) var info: ServerInfo? {
-        didSet { if info?.passcode != oldValue?.passcode { passcodeInfoChanged() } }
+        didSet {
+            if info?.passcode != oldValue?.passcode { passcodeInfoChanged() }
+            if macHost != nil, desktopOn != AlphaFeatures.isListedOn("cua", in: oldValue) {
+                if !desktopOn { macHost?.revokeDesktop(credentials.serverId) }
+                if state == .connected { Task { try? await conn().macRegister(tools: macTools) } }
+            }
+        }
     }
     public private(set) var chats: [Chat] = []
     public private(set) var messages: [String: [Message]] = [:]
@@ -355,6 +362,7 @@ public final class Session {
     #if os(macOS)
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
+    private var consoleObservers: [NSObjectProtocol] = []
     private var lockObservers: [NSObjectProtocol] = []
     #endif
     /// This Mac's screen is locked (com.apple.screenIsLocked, until com.apple.screenIsUnlocked); told to the
@@ -419,6 +427,8 @@ public final class Session {
         sleepObserver = nil
         for o in lockObservers { DistributedNotificationCenter.default().removeObserver(o) }
         lockObservers = []
+        for o in consoleObservers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        consoleObservers = []
         #endif
     }
 
@@ -1050,20 +1060,46 @@ public final class Session {
             [weak self] _ in
             MainActor.assumeIsolated { self?.systemWillSleep() }
         }
-        // The screen locking and unlocking (macOS's distributed notifications; no public API says it better).
+        // Launch may occur behind the lock screen or in an inactive fast user switching session.
+        screenLocked = Self.consoleUnavailable()
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            consoleObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] notification in
+                let inactive = notification.name == NSWorkspace.sessionDidResignActiveNotification
+                MainActor.assumeIsolated { self?.screenLockChanged(inactive || Self.consoleUnavailable()) }
+            })
+        }
         for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
             lockObservers.append(DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) {
                 [weak self] _ in
-                MainActor.assumeIsolated { self?.screenLockChanged(locked) }
+                MainActor.assumeIsolated { self?.screenLockChanged(locked || Self.consoleUnavailable()) }
             })
         }
         #endif
     }
 
+    /// A Mac tool result the connection refused to send (over the relay channel's 16 MB frame limit, as a full-screen
+    /// capture on a large display can be) goes back as a short error the model can act on.
+    nonisolated static func undeliverable(_ result: MacToolResult, _ error: Error) -> MacToolResult? {
+        guard case ConnectionError.rpc(code: -32600, _) = error else { return nil }
+        let images = (result.images?.count ?? 0) + (result.image == nil ? 0 : 1)
+        guard images > 0 else { return .error("The result was too large to send to this assistant.") }
+        return .error("The result was too large to send to this assistant (\(images) image\(images == 1 ? "" : "s")). "
+            + "Capture less: one window, or a smaller image (max_image_dimension on get_desktop_state).")
+    }
+
+    #if os(macOS)
+    nonisolated static func consoleUnavailable(_ session: [String: Any]? = CGSessionCopyCurrentDictionary() as? [String: Any]) -> Bool {
+        guard session?["kCGSSessionOnConsoleKey"] as? Bool == true else { return true }
+        return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+    #endif
+
     /// The screen locked or unlocked: the Mac app that runs the Mac tools tells the server, so the iPhone's
     /// cards that need someone here say "Unlock your Mac to continue" and carry on once it's unlocked.
     func screenLockChanged(_ locked: Bool) {
         screenLocked = locked
+        if desktopAllowed { macHost?.lockDesktop(locked) }
         guard macHost != nil, state == .connected, let connection else { return }
         Task { try? await connection.macSetLocked(locked) }
     }
@@ -1156,6 +1192,7 @@ public final class Session {
                     try await synchronize(c)
                 }
                 if macHost != nil, registersMac {
+                    if desktopAllowed { macHost?.lockDesktop(screenLocked) }
                     try await c.macRegister(tools: macTools)
                     if screenLocked { try? await c.macSetLocked(true) } // locked while it was away
                 }
@@ -1738,8 +1775,17 @@ public final class Session {
             let allowed = macTools.contains(tool)
             let refused = MacToolResult.error("This Mac hasn't allowed \(assistantName) to use it.")
             Task {
-                let result = allowed ? await macHost.run(tool: tool, args: args) : refused
-                try? await conn.macResult(result, callId: callId)
+                let result: MacToolResult
+                if tool == "mac_cua" {
+                    let needsScreen = ["run", "preview"].contains(args["op"]?.string ?? "")
+                    if allowed && desktopAllowed && self.connection === conn && !(needsScreen && screenLocked) {
+                        result = await macHost.desktop(owner: credentials.serverId, assistant: assistantName, args: args)
+                    } else { result = refused }
+                } else { result = allowed ? await macHost.run(tool: tool, args: args) : refused }
+                do { try await conn.macResult(result, callId: callId) } catch {
+                    // Never silence: the server would wait out the call's timeout (two minutes for desktop actions).
+                    if let fallback = Session.undeliverable(result, error) { try? await conn.macResult(fallback, callId: callId) }
+                }
             }
         case .connectorUpserted(let c):
             upsertConnector(c)
@@ -1877,7 +1923,30 @@ public final class Session {
     }
     private var macUseChanged = 0
     /// The Mac tools this assistant gets from this Mac.
-    var macTools: [String] { macHost.map { macUse.tools($0.availableTools) } ?? [] }
+    public var desktopGate: DesktopGate {
+        let local = thisDeviceIsHost && !onHostedAssistant
+        return DesktopGate(enabled: AlphaFeatures.isListedOn("cua", in: info), guest: isGuestHere,
+                           authorized: macHost != nil && macUse.allowed && (local || macUse.desktop))
+    }
+    public var desktopOn: Bool { desktopGate.shows(.setup) }
+    public var desktopAllowed: Bool { desktopGate.shows(.driver) }
+    var macTools: [String] {
+        let tools = macHost.map { macUse.tools($0.availableTools) } ?? []
+        return desktopAllowed ? tools + ["mac_cua"] : tools
+    }
+
+    public func setDesktopAllowed(_ allowed: Bool) async throws {
+        guard desktopOn, macHost != nil else { return }
+        if !thisDeviceIsHost || onHostedAssistant { macUse.desktop = allowed }
+        macUseChanged += 1
+        if !allowed { macHost?.revokeDesktop(credentials.serverId) }
+        else { macHost?.lockDesktop(screenLocked) }
+        if isConnected { try await conn().macRegister(tools: macTools) }
+    }
+
+    public func desktopControl(_ action: String, device: String? = nil, task: String? = nil) async throws -> DesktopState {
+        try await conn().call("cua.control", DesktopControl(action: action, deviceId: device, task: task), as: DesktopState.self)
+    }
     /// A guest's Mac registers only once it's let the assistant use it (UX review item 15); any other registers, with
     /// no tools while it isn't allowed, so the chat can say so.
     private var registersMac: Bool { !isGuestHere || macUse.allowed }
@@ -2767,6 +2836,7 @@ public final class Session {
     /// "Let <name> use this Mac" (security #27), from Settings → This Mac or the chat's card (`messageId`).
     public func setMacAllowed(_ on: Bool, answering messageId: String? = nil) async throws {
         guard macHost != nil else { return }
+        if !on { macHost?.revokeDesktop(credentials.serverId) }
         macUse.allowed = on
         macUseChanged += 1
         // Off: no tools from here on (a guest's Mac too, though it only registers once allowed). Offline: on connecting.

@@ -87,12 +87,14 @@ import {
   sandboxedProfile,
   type SandboxPaths,
 } from "./permissions/sandbox.ts";
+import { CuaDriver } from "./mac/cua.ts";
 import { HarnessGate } from "./browser/harness-gate.ts";
 import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
 import { callVoice } from "./protocol/models.ts";
 import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
+import { DesktopImages } from "./runtime/claude/desktop-images.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
@@ -525,6 +527,7 @@ export interface Services {
   siteLogins: SiteLogins;
   chromeSetup: ChromeSetup;
   mac: MacBridge;
+  cua: CuaDriver;
   /** macOS permissions a Mac tool needs, asked with a card (design §13). */
   macAccess: MacAccess;
   webSearch: WebSearch;
@@ -1427,7 +1430,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     plainRunDir(paths),
     engineUser ? { user: engineUser.name, curl: engineUser.curl ?? "/opt/krewbot/bin/vault-curl" } : undefined,
   );
+  const desktopImages = new DesktopImages(join(paths.engineState, "claude"));
   const claude = new ClaudeEngine({
+    desktopImages,
     plainRuns,
     skillsPlugin: skills.exposedDir,
     skillText: (name) => skills.text(name),
@@ -1524,7 +1529,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
         "retracted",
       ),
     );
+  const cua = new CuaDriver(mac, db, {
+    images: desktopImages,
+    owner: (id) => chats.exists(id) && chats.askerOf(id) === "",
+    known: (id) => devices.list().some((d) => d.id === id),
+    label: (id) => chats.get(id).title.slice(0, 100) || "Desktop task",
+    untrusted: (id) => approvals.readUntrusted(id),
+    signal: (id) => services.turns.desktopSignal(id),
+    resume: (id, text, done) => {
+      services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);
+    },
+    hold: (reason) => clock.hold(reason),
+  });
   const services: Services = {
+    cua,
     transcripts,
     onMac,
     standby: !!opts.standby,
@@ -1667,8 +1685,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   // A person doing something on a device (not an app reconnecting and syncing) keeps a hosted machine on its
   // usual idle window after a scheduled run (Cost 3).
-  const router = buildRouter(services).observe((method) => {
-    if (isUserAction(method)) clock.userAction();
+  const router = buildRouter(services).observe((method, params) => {
+    if (isUserAction(method, params)) clock.userAction();
     // What parking counts as use: a message the person sent, and an app coming to the front.
     if (method === "messages.send" || method === "devices.opened") parking.used();
   });
@@ -1854,6 +1872,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     )
       mcp.relist();
   });
+  const cuaOn = () => alphaOn(settingsFile.value, "cua");
+  const cuaStatus = (): "ready" | "unavailable" | undefined => {
+    if (!cuaOn()) return undefined;
+    return cua.list().length ? "ready" : "unavailable";
+  };
   /** The stable context's instructions: the same for every chat. */
   const stableInstructions = () =>
     buildStableInstructions({
@@ -1867,6 +1890,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       runsOn: runsOn(),
       paired: devices.list().map((d) => d.platform),
       harness: harnessGate.available,
+      cua: cuaStatus(),
       friends: !friendsOn()
         ? undefined
         : late.friends
@@ -1878,6 +1902,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     runtime,
     usage,
+    desktopEnd: (chat, signal) => cua.end(chat, signal),
     systemPrompt: (chatId) =>
       chatId && onStable(chatId)
         ? stableInstructions()
@@ -1894,6 +1919,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             // A model the person runs hears it at the end of each message instead (notesLast).
             writingFrom: local() ? undefined : lastPlatform(),
             harness: harnessGate.available,
+            cua: cuaStatus(),
             firstRun: !settings.setupDone && !local(),
             friends: !friendsOn()
               ? undefined
@@ -1979,6 +2005,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (friendsOn()) friendNotes.delete(chatId);
       if (fromFriends.length) approvals.readUntrusted(chatId); // other people's assistants: from outside
       return [
+        // Local models see the tool catalog before the conversation. Remind them where the hidden Mac tools live.
+        ...(local() && !asker && chats.askerOf(chatId) === "" && cuaStatus() === "ready"
+          ? [
+              {
+                heading: "Computer use on this Mac",
+                notes: [
+                  "Desktop tools are available via find_tools and run_tool. All previous capture IDs expired. For a window click, FIRST get a fresh image via cua_get_window_state with pid and window_id. Use cua_click once with its matching pixel center and capture_id. Inspect again and report success only if the requested change is visible.",
+                ],
+              },
+            ]
+          : []),
         { heading: "To-do updates", notes: services.tracking.takeAgentNotes(chatId) },
         { heading: "Browsers", notes: messages.flatMap((m) => m.handBacks), untrusted: true },
         { heading: "Cards", notes: messages.flatMap((m) => m.skipped) },
@@ -2452,6 +2489,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Moving away is from a Mac only for now (decisions of 2026-11-08).
   if (onMac) mcp.register(...transferTools(services.migration, approvals));
   mcp.addSource(connectors.toolSource);
+  mcp.addSource(cua);
+  settingsFile.onChange((next, prev) => {
+    if (alphaOn(next, "cua") !== alphaOn(prev, "cua")) {
+      if (cuaOn()) cua.start();
+      else void cua.stop(true);
+    }
+  });
+  if (cuaOn()) cua.start();
   // Lines a reply wrote to memory (the user asked it to remember, or corrected it: design §7) become facts from the
   // user's latest message, with no model call; lines it took out are superseded.
   const recordReplyFacts = async (commit: string, chatId: string) => {
@@ -2529,16 +2574,21 @@ export async function startApp(opts: AppOptions): Promise<App> {
   services.checkIn.onRun(() => publishInfo());
   services.macSleep = new MacSleep({
     pause: (note) => {
+      cua.sleep();
       services.turns.sleepWorkers();
       return services.turns.pause(note);
     },
     checkInStopped: () => services.checkIn.stopping(),
     tellDevices: async () => (await late.http?.sleeping(undefined, true)) ?? 0,
     awake: () => {
+      cua.wake();
       late.http?.awake();
       services.turns.awake();
     },
-    resume: (chatId) => void services.turns.sendSystem(chatId, RESUME_PROMPT, { hidden: true }),
+    resume: (chatId) => {
+      // A pinned desktop task resumes only once its own Mac is ready.
+      if (!cua.pending(chatId)) services.turns.sendSystem(chatId, RESUME_PROMPT, { hidden: true });
+    },
     keepAwake: () => !!settingsFile.value.power?.keepAwake,
     mainChatId: () => chats.mainChatId(),
     chatTitle: (chatId) => chats.get(chatId).title,
@@ -2872,6 +2922,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       throttle.stop();
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
+      await step("Cua Driver", () => cua.stop());
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
       await step("telemetry", () => telemetry.shutdown());

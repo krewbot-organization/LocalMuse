@@ -7,6 +7,9 @@ public protocol MacHost: AnyObject {
     /// The Mac tools this Mac can run now (Messages ones once Full Disk Access lets it read them). Which of them an
     /// assistant gets is that assistant's choice on this Mac (MacUse).
     var availableTools: [String] { get }
+    func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult
+    func revokeDesktop(_ owner: String)
+    func lockDesktop(_ locked: Bool)
     /// macOS lets KrewBot read Messages (Full Disk Access).
     var messagesReadable: Bool { get }
     func run(tool: String, args: [String: JSONValue]) async -> MacToolResult
@@ -20,6 +23,7 @@ public protocol MacHost: AnyObject {
     func requestAppleAccess(_ connection: String) async -> Bool
     /// Every macOS permission KrewBot may ask for, read without asking (Settings → Privacy & Security).
     func permissions() async -> [MacPermission]
+    func desktopPermissions() async -> [MacPermission]
     /// Shows macOS's own prompt for one (when it has `canRequest`), else opens where it's changed.
     func openPermission(_ id: String) async
     /// One KrewBot turns on and off itself (`canToggle`: Start at login).
@@ -42,6 +46,11 @@ public struct MacUse {
         self.serverId = serverId
         self.owned = owned
         self.defaults = defaults
+    }
+
+    public var desktop: Bool {
+        get { defaults.bool(forKey: "desktop.\(serverId)") }
+        nonmutating set { defaults.set(newValue, forKey: "desktop.\(serverId)") }
     }
 
     private var allowedKey: String { "macAllowed.\(serverId)" }
@@ -72,9 +81,13 @@ public enum AppleAccess: Sendable {
 }
 
 public extension MacHost {
+    func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult { .error("Desktop unavailable") }
+    func revokeDesktop(_ owner: String) {}
+    func lockDesktop(_ locked: Bool) {}
     func appleAccess(_ connection: String) -> AppleAccess { .notDetermined }
     func requestAppleAccess(_ connection: String) async -> Bool { false }
     func permissions() async -> [MacPermission] { [] }
+    func desktopPermissions() async -> [MacPermission] { [] }
     func openPermission(_ id: String) async {}
     func setPermission(_ id: String, on: Bool) async {}
 }

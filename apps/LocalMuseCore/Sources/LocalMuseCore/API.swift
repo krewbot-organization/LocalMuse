@@ -530,7 +530,7 @@ public extension Connection {
         _ = try await call("mac.register", MacRegister(tools: tools, messageId: messageId), as: OkResult.self)
     }
     func macResult(_ r: MacToolResult, callId: String) async throws {
-        _ = try await call("mac.result", MacResultParams(callId: callId, text: r.text, isError: r.isError ? true : nil, image: r.image, needs: r.needs), as: OkResult.self)
+        _ = try await call("mac.result", MacResultParams(callId: callId, text: r.text, isError: r.isError ? true : nil, image: r.image, needs: r.needs, images: r.images), as: OkResult.self)
     }
     func importCookies(_ p: ImportCookies) async throws -> ImportCookiesResult { try await call("browser.importCookies", p, as: ImportCookiesResult.self) }
     func connectors() async throws -> [Connector] { try await call("connectors.list", as: ConnectorsResult.self).connectors }
@@ -1106,11 +1106,16 @@ public struct BrowserLogin: Encodable, Sendable {
 }
 
 struct MacRegister: Encodable { let tools: [String]; let messageId: String? }
-struct MacResultParams: Encodable { let callId: String; let text: String; let isError: Bool?; let image: MacToolResult.Image?; var needs: String? = nil }
+struct MacResultParams: Encodable { let callId: String; let text: String; let isError: Bool?; let image: MacToolResult.Image?; var needs: String? = nil; var images: [MacToolResult.Image]? = nil }
 
 /// What a Mac tool returns to the agent.
 public struct MacToolResult: Sendable, Equatable {
-    public struct Image: Encodable, Sendable, Equatable { public let data: String; public let mimeType: String }
+    public struct Image: Encodable, Sendable, Equatable {
+        public let data: String
+        public let mimeType: String
+        public init(data: String, mimeType: String) { self.data = data; self.mimeType = mimeType }
+    }
+    public var images: [Image]?
     public var text: String
     public var isError: Bool
     public var image: Image?

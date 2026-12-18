@@ -600,6 +600,14 @@ describe("the gateway clock", () => {
   });
 });
 
+test("the desktop card's status and preview polling never keeps a hosted machine awake; its controls do", () => {
+  // Regression: an open chat polled cua.control status every 2 s, each poll a person's action, so the idle hand-over never came.
+  expect(isUserAction("cua.control", { action: "status" })).toBe(false);
+  expect(isUserAction("cua.control", { action: "preview", deviceId: "d", task: "t" })).toBe(false);
+  for (const action of ["stop", "resume", "choose", "focus"]) expect(isUserAction("cua.control", { action })).toBe(true);
+  expect(isUserAction("cua.control")).toBe(true);
+});
+
 test("user actions: everything but the apps' own reconnect, sync and screen reloads; reading a chat never counts by itself", () => {
   for (const m of ["server.info", "sync.since", "chats.list", "messages.list", "mac.register", "devices.setPushToken"]) {
     expect(isUserAction(m)).toBe(false);

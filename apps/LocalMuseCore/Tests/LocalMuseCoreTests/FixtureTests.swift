@@ -276,6 +276,7 @@ final class FixtureTests: XCTestCase {
             ("browser.importCookies", ImportCookies(messageId: M, browser: .chrome, site: "linkedin.com", cookies: [
                 Cookie(name: "li_at", value: "v", domain: ".linkedin.com", path: "/", expires: 1_800_000_000, httpOnly: true, secure: true, sameSite: .none),
             ])),
+            ("cua.control", DesktopControl(action: "status")),
             ("mac.register", MacRegister(tools: ["mac_contacts_search", "mac_messages_search", "mac_message_send"], messageId: M)),
             ("mac.result", MacResultParams(callId: "k3j2h1g0f9e8", text: "Lee Park <lee@example.com>", isError: nil, image: nil)),
             ("mac.access", ["messageId": M, "action": "remind"]),
@@ -471,6 +472,7 @@ final class FixtureTests: XCTestCase {
             "browser.answerSiteLogin": decode(MessageResult.self),
             "browser.access": decode(MessageResult.self),
             "browser.importCookies": decode(ImportCookiesResult.self),
+            "cua.control": decode(DesktopState.self),
             "mac.register": decode(OkResult.self),
             "mac.result": decode(OkResult.self),
             "mac.permissions": decode(MacPermissionsResult.self),

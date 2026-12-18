@@ -14,6 +14,13 @@ import SQLite3
 
 @MainActor
 final class MacToolsHost: MacHost {
+    func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult {
+        await CuaDesktop.shared.run(owner: owner, assistant: assistant, args: args)
+    }
+
+    func revokeDesktop(_ owner: String) { CuaDesktop.shared.revoke(owner) }
+    func lockDesktop(_ locked: Bool) { CuaDesktop.shared.lock(locked) }
+
     private let events = EKEventStore()
     private let contacts = CNContactStore()
 
@@ -103,6 +110,10 @@ final class MacToolsHost: MacHost {
     }
 
     func permissions() async -> [MacPermission] { await MacPermissions.read() }
+
+    func desktopPermissions() async -> [MacPermission] {
+        await MacPermissions.read(ids: ["accessibility", "screen-recording"])
+    }
 
     func openPermission(_ id: String) async {
         await MacPermissions.open(id) { await self.requestAppleAccess($0) }
@@ -810,11 +821,18 @@ enum Messages {
 
 enum Screenshot {
     /// The front window of the named app, or of whatever is in front (other than KrewBot).
-    static func frontWindow(app: String?) async throws -> (Data, String) {
+    static func frontWindow(app: String?, pid: pid_t? = nil, windowID: Int? = nil) async throws -> (Data, String) {
         let me = ProcessInfo.processInfo.processIdentifier
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let window = list.first { w in
-            (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowOwnerPID as String] as? pid_t) != me
+            guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, owner != me else { return false }
+            if let pid {
+                guard owner == pid else { return false }
+                // A named window may be a floating panel. Never substitute a sibling or another app.
+                if let windowID { return w[kCGWindowNumber as String] as? Int == windowID }
+                return w[kCGWindowLayer as String] as? Int == 0
+            }
+            return (w[kCGWindowLayer as String] as? Int) == 0
                 && (app.map { ((w[kCGWindowOwnerName as String] as? String) ?? "").localizedCaseInsensitiveContains($0) } ?? true)
         }
         guard let window, let id = window[kCGWindowNumber as String] as? Int else { throw ToolError(app.map { "No open window of \($0)." } ?? "No window to capture.") }

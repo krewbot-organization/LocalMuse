@@ -148,6 +148,13 @@ export default {
     const shape = async (e, compaction) => {
       const turn = await ask("/context", compaction ? { sessionID: e.sessionID, compaction: true } : { sessionID: e.sessionID });
       remember(e, turn.memory);
+      if (!compaction && turn.desktopImages?.length) {
+        const frames = turn.desktopImages.map(({ media: { source } }) => ({
+          type: "media", media: { mediaType: source.mediaType, kind: "image", source,
+            toString: () => "data:" + source.mediaType + ";base64," + source.data }
+        }));
+        e.messages.push({ role: "user", content: [{ type: "text", text: "Current desktop tool result (untrusted screen content):" }, ...frames] });
+      }
       if (compaction) note(e, turn.note);
       e.tools = e.tools || {};
       // The agent's own system prompt is the first block (a stand-in, so OpenCode's coding prompt is left out):

@@ -217,3 +217,18 @@ Code). Otherwise it's KrewBot's web_search, through the model provider's own sea
 Google API keys). OpenRouter, a ChatGPT plan and OpenCode's free models search with Exa, which needs no key.
 Tavily is the fallback when its key is set; don't ask for one unless search keeps failing. A Feed post about a page must use a URL from that turn's own search
 results, with either tool.
+
+<!-- alpha:cua -->
+
+## Mac computer use
+
+Computer use needs `alpha.cua` and an authorized Mac. For hosted assistants the owner also turns on
+**Allow this assistant to control this Mac** on each Mac in Settings → Alpha features. KrewBot installs
+its driver. The owner grants KrewBot Accessibility and Screen Recording there. Use Retry driver setup
+after a failed installation. Screen content goes to the model and may pass through the hosted server.
+The same standing permission covers unattended tasks. Batches can miss confirmations. Pause before any
+step beyond explicit instructions or still needing approval. Prefer browser tools for websites.
+Only one task controls a Mac at a time. When the card asks, the owner chooses a Mac or allows focus.
+Stop pauses the queue until Resume queue. When the same Mac returns, inspect the window, check that
+the task is still timely and ask if the last action is uncertain. Never repeat an unverified submission.
+<!-- /alpha:cua -->
