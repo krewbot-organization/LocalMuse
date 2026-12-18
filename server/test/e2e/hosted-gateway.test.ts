@@ -387,6 +387,8 @@ test("hosted idle handover compacts SQLite and sends the measured savings in the
   const { gw, files } = await machineFiles(1);
   const t = await startTestServer({ onMac: false, ...files, idleMs: 2000 });
   try {
+    // The check-in is due at once on a new assistant: work due soon holds off the hand-over.
+    await t.host.call("settings.setCheckIn", { enabled: false });
     const { db, clock } = t.app.services;
     const release = clock.hold("fixture");
     try {
