@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.4...v1.7.5) (2026-12-18)
+
+
+### Features
+
+* **ios:** keep the working assistant visible across background and reconnect cycles ([#233](https://github.com/krewbot-organization/LocalMuse/issues/233)) ([46790cf](https://github.com/krewbot-organization/LocalMuse/commit/46790cfaf468929e5e68f120f96a3b05f55c3ec7))
+
+
+### Bug Fixes
+
+* **ios:** separate assistant switching, pairing and device management ([#232](https://github.com/krewbot-organization/LocalMuse/issues/232)) ([ed3378c](https://github.com/krewbot-organization/LocalMuse/commit/ed3378c094c92676d1ac37742feac6b69ba01bd4))
+* **local:** queue overlapping oMLX calls under memory pressure on 32–47 GB Macs ([#225](https://github.com/krewbot-organization/LocalMuse/issues/225)) ([60ca7c8](https://github.com/krewbot-organization/LocalMuse/commit/60ca7c8d4302bc63206a16f571085d89e3f7b824))
+* **local:** tighten 32 GB oMLX guard and keep local summaries concise ([#228](https://github.com/krewbot-organization/LocalMuse/issues/228)) ([2fe8d41](https://github.com/krewbot-organization/LocalMuse/commit/2fe8d41083ba79a38e99ee62c2759005b936e132))
+
 ## [1.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.3...v1.7.4) (2026-12-17)
 
 
