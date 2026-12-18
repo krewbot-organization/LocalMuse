@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.5...v1.7.6) (2026-12-18)
+
+
+### Features
+
+* computer use on the Mac through Cua Driver (alpha) ([#239](https://github.com/krewbot-organization/LocalMuse/issues/239)) ([9586f13](https://github.com/krewbot-organization/LocalMuse/commit/9586f134d899727313e8ea53ab8f4a284f05fed2))
+* **hosted:** clear disposable browser caches and safely compact idle SQLite databases ([#234](https://github.com/krewbot-organization/LocalMuse/issues/234)) ([2a30ace](https://github.com/krewbot-organization/LocalMuse/commit/2a30acedc19392fdc3df96af7ec026066babd057))
+
 ## [1.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.4...v1.7.5) (2026-12-18)
 
 
