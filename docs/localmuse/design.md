@@ -13,6 +13,7 @@ for ownership and consent terms. For changes, follow the [verification process](
   - [permissions.md](permissions.md) covers policy and the lifetime of a decision.
   - [browser.md](browser.md) covers sign-in, permission cards and returning control.
   - [feed-design.md](feed-design.md): the Feed in detail, with the review's changes appended.
+  - [cua.md](cua.md) covers Mac desktop control through Cua Driver (alpha).
   - [ideas.md](ideas.md): Ideas, what the assistant offers to build or do for you.
 - **Status (2026-11-10):** phases 1–4 (§20) are built, except voice calls (paused, §16). Push
   notifications are built for self-built and TestFlight apps (direct APNs); the push relay isn't. Sections marked "not yet" or "deferred" describe planned work.

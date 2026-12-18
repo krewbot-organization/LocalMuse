@@ -69,6 +69,7 @@ const PERSIST_EVERY_MS = 750;
 
 /** Everything a turn needs from the environment, resolved fresh for each turn. */
 export interface TurnEnvironment {
+  desktopEnd?(chatId: string, signal: AbortSignal): void;
   runtime(): ModelRuntime | undefined;
   /** The chat's instructions (a chat on the stable context gets its own kind). */
   systemPrompt(chatId?: string): string;
@@ -339,7 +340,7 @@ export class TurnRunner {
   /** Keyed by engine and chat: after a switch, the old engine's process closing mustn't revoke the new one's token. */
   private open = new Map<string, { token: string; release: () => void }>();
   private hiddenStops = new Set<AbortController>();
-  /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
+  private desktopWorkers = new Map<string, AbortController>();
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
@@ -472,6 +473,7 @@ export class TurnRunner {
       ctl.abort();
     }
     for (const ctl of this.hiddenStops) ctl.abort();
+    for (const ctl of this.desktopWorkers.values()) ctl.abort();
     return chats;
   }
 
@@ -548,6 +550,10 @@ export class TurnRunner {
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
     return this.ownerTurns.get(chatId) === "";
+  }
+
+  desktopSignal(chatId: string): AbortSignal | undefined {
+    return this.running.get(chatId)?.signal ?? this.desktopWorkers.get(chatId)?.signal;
   }
 
   /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
@@ -714,6 +720,7 @@ export class TurnRunner {
     const stable = !!(t.asChat && t.stable);
     const mcpToken = this.mcp.issueToken({
       chatId: t.chatId,
+      desktopSignal: ctl.signal,
       timeZone: t.timeZone,
       ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
@@ -791,6 +798,7 @@ export class TurnRunner {
     } finally {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000, t.source);
       this.unwatch(watched);
+      this.env.desktopEnd?.(t.chatId, ctl.signal);
       this.hiddenStops.delete(ctl);
       t.signal?.removeEventListener("abort", onAbort);
       this.mcp.revokeToken(mcpToken);
@@ -1048,6 +1056,7 @@ export class TurnRunner {
         for (const i of items)
           if (i.kind === "system") i.onReply?.(reply);
           else i.watch?.finish(ctl.signal.aborted && reply?.status !== "error" ? undefined : reply);
+        this.env.desktopEnd?.(chatId, ctl.signal);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -1136,6 +1145,14 @@ export class TurnRunner {
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
     // Its brief may carry what its chat read from outside; its report carries what it read (end).
     this.approvals.inheritTurn(chatId, worker.id);
+    // Native engine workers share the parent's MCP token, but finish independently of its turn.
+    const desktop = new AbortController();
+    this.desktopWorkers.set(worker.id, desktop);
+    const finishDesktop = (cancel: boolean) => {
+      this.desktopWorkers.delete(worker.id);
+      if (cancel) desktop.abort();
+      this.env.desktopEnd?.(worker.id, desktop.signal);
+    };
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
     const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, this.mcp);
@@ -1160,10 +1177,12 @@ export class TurnRunner {
       }),
       guard: (g) => this.guard(g, stream),
       cutOff: () => {
+        finishDesktop(true);
         this.unwatch(watched);
         if (!this.slept.has(worker.id)) this.rerun([worker.id], "its process ended");
       },
       end: (status, summary) => {
+        finishDesktop(status !== "completed");
         this.unwatch(watched);
         if (this.chats.isClosing(chatId) || !this.chats.exists(worker.id)) return; // its chat is being deleted
         const note = this.stoppedNote(watched);

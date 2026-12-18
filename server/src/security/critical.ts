@@ -139,6 +139,10 @@ const CRITICAL: SettingsRule[] = [
  */
 const OWNER_ONLY: SettingsRule[] = [
   {
+    what: "alpha features granting device access",
+    changes: (p, n) => when(n.alpha?.cua === true && !p.alpha?.cua, () => "Computer use turned on"),
+  },
+  {
     what: "assistantName",
     changes: (p, n) => when(n.assistantName !== p.assistantName, () => `the assistant renamed ${JSON.stringify(n.assistantName ?? "")}`),
   },

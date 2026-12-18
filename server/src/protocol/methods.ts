@@ -778,6 +778,30 @@ export const Methods = {
     }),
     result: Type.Object({ imported: Type.Integer(), message: Type.Optional(Message) }),
   },
+  "cua.control": {
+    params: Type.Object({
+      action: Type.Union(["status", "choose", "stop", "resume", "preview", "focus"].map((x) => Type.Literal(x))),
+      deviceId: Type.Optional(Id),
+      task: Type.Optional(Id),
+    }),
+    result: Type.Object({
+      macs: Type.Array(
+        Type.Object({
+          id: Id,
+          name: Type.String(),
+          online: Type.Boolean(),
+          paused: Type.Boolean(),
+          task: Type.Optional(Id),
+          step: Type.String(),
+          app: Type.String(),
+          queue: Type.Array(Type.String()),
+          focus: Type.Boolean(),
+        }),
+      ),
+      choices: Type.Array(Type.Object({ task: Id, label: Type.String() })),
+      preview: Type.Optional(Type.String()),
+    }),
+  },
   "mac.register": {
     params: Type.Object(
       {
@@ -807,6 +831,9 @@ export const Methods = {
       text: Type.String({ maxLength: 1_000_000 }),
       isError: Type.Optional(Type.Boolean()),
       image: Type.Optional(Type.Object({ data: Type.String({ maxLength: 20_000_000 }), mimeType: Type.String({ maxLength: 50 }) })),
+      images: Type.Optional(
+        Type.Array(Type.Object({ data: Type.String({ maxLength: 20000000 }), mimeType: Type.String({ maxLength: 50 }) }), { maxItems: 32 }),
+      ),
       // The tool didn't run: macOS hasn't granted this yet, so the user is asked with a mac_access card first.
       needs: Type.Optional(MacAccessKind),
     }),

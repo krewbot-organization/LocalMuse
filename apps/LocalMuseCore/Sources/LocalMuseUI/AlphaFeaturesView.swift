@@ -26,13 +26,65 @@ struct AlphaFeaturesSection: View {
                         Text(f.description).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .disabled(!session.isConnected)
+                .disabled(!session.isConnected || (f.id == "cua" && session.isGuestHere))
                 .accessibilityIdentifier("alpha.\(f.id)")
+                if f.id == "cua", session.desktopOn {
+                    if let host = session.macHost {
+                        if !session.thisDeviceIsHost || session.onHostedAssistant {
+                            Toggle("Allow this assistant to control this Mac", isOn: Binding(
+                                get: { session.macUse.desktop },
+                                set: { value in Task {
+                                    do { try await session.setDesktopAllowed(value) } catch { self.error = error.localizedDescription }
+                                } }
+                            ))
+                        }
+                        if !session.macUse.allowed { Text("First allow the assistant in Settings → This Mac.") }
+                        if session.desktopAllowed {
+                            Text("KrewBot installs a verified Cua Driver on this Mac. Allow both permissions for KrewBot in System Settings, then reopen KrewBot if prompted.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            DesktopPermissions(host: host)
+                            Button("Retry driver setup") { Task {
+                                do { try await session.setDesktopAllowed(true) } catch { self.error = error.localizedDescription }
+                            } }
+                        }
+                    } else {
+                        Text("Open KrewBot on the Mac and allow this assistant in Alpha features.").font(.caption)
+                    }
+                }
             }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         } footer: {
             Text("Alpha features are still being built: they may change, break or go away. Off, a feature does nothing and isn't shown anywhere; what it kept waits until you turn it back on. This is for this assistant, on all its devices.")
         }
+    }
+}
+
+private struct DesktopPermissions: View {
+    let host: MacHost
+    @Environment(\.scenePhase) private var phase
+    @State private var permissions: [MacPermission] = []
+
+    var body: some View {
+        Group {
+            permission("accessibility", "Accessibility")
+            permission("screen-recording", "Screen Recording")
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            let current = await host.desktopPermissions()
+            if !Task.isCancelled { permissions = current }
+        }
+    }
+
+    private func permission(_ id: String, _ title: String) -> some View {
+        let granted = permissions.first { $0.id == id }?.state == .on
+        return Button {
+            Task { await host.openPermission(id) }
+        } label: {
+            if granted { Label("\(title) granted", systemImage: "checkmark.circle") }
+            else { Text("Allow \(title)") }
+        }
+        .accessibilityIdentifier("cua.permission.\(id)")
     }
 }
 

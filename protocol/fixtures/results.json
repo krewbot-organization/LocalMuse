@@ -2604,6 +2604,7 @@
   "browser.importCookies": {
     "imported": 12
   },
+  "cua.control": {"macs":[],"choices":[]},
   "mac.register": {
     "ok": true
   },

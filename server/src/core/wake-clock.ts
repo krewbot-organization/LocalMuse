@@ -98,8 +98,12 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   "feed.markSeen",
 ]);
 
+/** The desktop card's own polling (status every 2 s, preview frames while open): an open chat, not a person acting. */
+const PASSIVE_DESKTOP_ACTIONS = new Set(["status", "preview"]);
+
 /** Whether an RPC is a person's action. */
-export function isUserAction(method: string): boolean {
+export function isUserAction(method: string, params?: unknown): boolean {
+  if (method === "cua.control") return !PASSIVE_DESKTOP_ACTIONS.has(String((params as { action?: unknown } | undefined)?.action));
   return !BACKGROUND_METHODS.has(method as MethodName);
 }
 

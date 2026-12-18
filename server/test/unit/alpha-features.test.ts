@@ -20,6 +20,7 @@ describe("alpha features", () => {
     expect(alphaFeatures({ alpha: { friends: true, ideas: true, gone: true, smallMacLocalModels: true } })).toEqual([
       expect.objectContaining({ id: "friends", title: "Friends", enabled: true }),
       expect.objectContaining({ id: "voiceCalls", title: "Voice calls", enabled: false }),
+      expect.objectContaining({ id: "cua", title: "Computer use", enabled: false }),
     ]);
     expect(alphaOn({}, "voiceCalls")).toBe(false);
     expect(alphaOn({ alpha: { voiceCalls: true } }, "voiceCalls")).toBe(true);

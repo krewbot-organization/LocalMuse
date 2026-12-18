@@ -299,6 +299,16 @@ time it connects at home. Over Tailscale (optional) it pairs over the tailnet.
 
 Offer these, one at a time. Skip any the person doesn't want.
 
+- **Mac computer use (alpha).** Explain that this grants broad desktop access, including unattended tasks.
+  Screenshots reach the model and can pass through the hosted assistant. The model may miss a required
+  confirmation inside a batch. With the owner's agreement, turn on **Settings → Alpha features → Computer use**
+  or merge `{"alpha":{"cua":true}}` into `settings.json` and run `krewbot settings check`. On each paired Mac,
+  open that assistant's Alpha features and enable **Allow this assistant to control this Mac**. The Mac running
+  its own assistant already has that grant. KrewBot downloads and verifies its private driver automatically.
+  Use the Accessibility and Screen Recording buttons to grant KrewBot both permissions. Reopen KrewBot if
+  macOS asks. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
+  **Stop** interrupts the active desktop task and pauses the Mac's queue. **Resume queue** continues waiting
+  tasks. Turn off Computer use to revoke access for that assistant.
 - **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says
   it too). To keep it, do nothing. To rename it: `krewbot name <name>`; for another suggestion:
   `krewbot name --another`. It's `"assistantName"` in `settings.json`; a rename shows everywhere (the apps,
@@ -470,6 +480,7 @@ full JSON Schema with each key's description.
 | `cloud.url` | KrewBot's accounts service | The KrewBot cloud (`https://…`; `http://` only to localhost): the apps sign in with Apple there, and the assistant reads its account log from it before a device joins through the account. Staging sets its own |
 | `account.appleKeysUrl` / `audiences` / `tokenMaxAgeSeconds` / `pendingJoinMinutes` / `logMaxAgeSeconds` | Apple's keys / the published apps / 600 / 60 / 60 | How a device joining through the KrewBot account (Sign in with Apple) is checked; for staging and tests. Only a hosted assistant is on an account; its policy sets `account.ownerHash`, `root` and `adminKey` (`krewbot account status`) |
 | `tailscale.enabled` | `false` | The built-in Tailscale node, for the person's own tailnet (optional). Signing in turns it on; an install already signed in keeps it on. `TS_AUTHKEY` turns it on too |
+| `alpha.cua` | `false` | Computer use on an authorized Mac for local and hosted assistants, including unattended tasks |
 | `alpha` | `{}` | Enabled alpha features by ID (e.g. `{"friends": true}`). Disabled features keep their data. Ideas is stable and ignores `alpha.ideas`. |
 | `voice.voice` / `voice.cellularDownload` | `michael` / `false` | Voice calls (alpha `voiceCalls`): the voice (`michael`, `alba`, `george`, `mary`, `vera`), and whether the speech models (about 620 MB) may download over mobile data |
 | `friends.sharing` | nothing shared | Per friend (the id in `krewbot friends list`): what their assistant may learn |
@@ -506,6 +517,9 @@ What is **not** in `settings.json`:
   | `KrewBot.updateChannel` | decided before the first update check, by version | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
 
 ## Command reference
+
+For Computer use, use `krewbot settings path` and `krewbot settings check` for the assistant switch.
+The paired Mac's local consent and macOS permissions are granted on that Mac. No Cua CLI setup is needed.
 
 | Command                                                                                | What                                                                                                                        |
 | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |

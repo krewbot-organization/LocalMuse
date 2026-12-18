@@ -346,6 +346,7 @@
       }
     ]
   },
+  "cua.control": {"action":"status"},
   "mac.register": {
     "tools": ["mac_contacts_search", "mac_messages_search", "mac_message_send"],
     "messageId": "0mh8x2k1f0abcdefghijkl"
