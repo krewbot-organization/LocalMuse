@@ -73,3 +73,19 @@ the outcome might still need to be checked before retrying.
 - [RPC replay](../../server/test/e2e/approval-model.test.ts) checks sibling decisions before dispatch.
 - [Worker scenarios](../../server/test/e2e/worker-question.test.ts) exercise questions, resume and stop.
   See [verification limits](../../verification/README.md#what-a-green-result-means) for the assumptions.
+
+### Returning a result to the conversation
+
+When a delegated or queued worker owes a report to an open conversation,
+save the hidden report for the worker's original asker and end the worker in
+one transaction. Publish completion after commit. Otherwise an observer can
+see no work while the conversation still owes an answer. The most recent
+speaker can be someone else. A failed write rolls back both changes and a
+late duplicate cannot add another report. Scheduled runs keep their own
+acceptance step so a replaced schedule can discard an obsolete result.
+
+See ChatStore.finishWithReport and TurnRunner.runWaiting in the server,
+the worker-report, worker-handoff and queued-worker-correction tests, and
+[the bounded lifetime model](../../verification/models/work_lifetime.py).
+The model describes the intended request lifetime. It does not verify
+phone registration or notification delivery.

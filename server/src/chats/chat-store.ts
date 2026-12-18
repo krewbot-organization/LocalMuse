@@ -190,10 +190,31 @@ export class ChatStore {
   }
 
   endWorker(id: string): Worker {
-    this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.markEnded(id);
+    return this.publishEnd(id);
+  }
+
+  private markEnded(id: string) {
+    return this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id).changes;
+  }
+
+  private publishEnd(id: string) {
     this.waitingForBrowser.delete(id);
     this.questions.delete(id);
     return this.publishWorker(id);
+  }
+
+  /** Observers of the worker ending can already find its answer. */
+  finishWithReport(id: string, describe: (worker: Worker) => string) {
+    const saved = this.db.transaction(() => {
+      if (!this.markEnded(id)) return;
+      const worker = this.worker(id);
+      const asker = this.askerOf(id);
+      const message = this.addHiddenMessage(worker.chatId, "system", [{ type: "text", text: describe(worker) }], asker);
+      return { message, asker };
+    })();
+    if (saved) this.publishEnd(id);
+    return saved;
   }
 
   worker(id: string): Worker {

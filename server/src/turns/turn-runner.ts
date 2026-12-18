@@ -1170,30 +1170,10 @@ export class TurnRunner {
         this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
         if (status === "completed" && this.pauseForInput(worker.id)) return;
-        const ended = this.chats.endWorker(worker.id);
-        this.env.finishWorkerPages?.(worker.id);
-        const asker = this.chats.askerOf(worker.id);
-        // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
-        // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
-        // hidden note too, so a restart before the agent answered it resumes it (resumeQueued): a reply after it
-        // answers it (a running turn's started before it, so doesn't).
         const last = this.chats.workerRun(worker.id);
         const report = last ? textOf(last) || last.error || "" : "";
-        const kept = this.chats.addHiddenMessage(
-          chatId,
-          "system",
-          [
-            {
-              type: "text",
-              text:
-                ended.state === "done"
-                  ? `The worker "${ended.title}" finished. Its report:\n${report}`
-                  : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-            },
-          ],
-          asker,
-        );
-        this.keepResult(chatId, w.taskId, kept, asker);
+        const saved = this.finishWithReport(worker.id, report);
+        if (saved) this.keepResult(chatId, w.taskId, saved.message, saved.asker);
         this.fillSlots();
       },
     };
@@ -1422,14 +1402,20 @@ export class TurnRunner {
   }
 
   /** Scheduled and waiting workers own a session. Finish it even if the parent no longer needs the report. */
-  private async finishWorkerSession(id: string, reply: Message | undefined, interactive = false) {
+  private finishWithReport(id: string, report: string) {
+    const saved = this.chats.finishWithReport(id, (ended) =>
+      ended.state === "done"
+        ? `The worker "${ended.title}" finished. Its report:\n${report}`
+        : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+    );
+    this.env.finishWorkerPages?.(id);
+    return saved;
+  }
+
+  private async closeWorkerSession(id: string) {
     await this.idle(id);
     this.env.runtime()?.closeChat?.(id);
-    if (!this.chats.exists(id)) return;
-    if (interactive && reply?.status === "complete" && !reply.error && this.pauseForInput(id)) return;
-    const ended = this.chats.endWorker(id);
-    if (interactive) this.env.finishWorkerPages?.(id);
-    return { ended, text: reply ? textOf(reply) || reply.error || "" : "" };
+    return this.chats.exists(id);
   }
 
   private async runWaiting(id: string): Promise<void> {
@@ -1446,18 +1432,22 @@ export class TurnRunner {
     this.continuations.delete(id);
     const reply =
       brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
-    const run = await this.finishWorkerSession(id, reply, true);
-    this.fillSlots();
-    if (!run || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
-    const { ended, text: report } = run;
-    if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
-    this.sendSystem(
-      w.chatId,
-      ended.state === "done"
-        ? `The worker "${w.title}" finished. Its report:\n${report}`
-        : `The worker "${w.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-      { hidden: true, asker: this.chats.askerOf(id) },
-    );
+    try {
+      if (!(await this.closeWorkerSession(id))) return;
+      if (reply?.status === "complete" && !reply.error && this.pauseForInput(id)) {
+        return;
+      }
+      if (!this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) {
+        this.chats.endWorker(id);
+        this.env.finishWorkerPages?.(id);
+        return;
+      }
+      if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
+      const saved = this.finishWithReport(id, reply ? textOf(reply) || reply.error || "" : "");
+      if (saved) this.enqueue(w.chatId, { kind: "system", message: saved.message, asker: saved.asker });
+    } finally {
+      this.fillSlots();
+    }
   }
 
   /** Stop on a worker's row: that worker only. */
@@ -1510,9 +1500,10 @@ export class TurnRunner {
     const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker }).finally(() =>
       this.mcp.scheduleRunEnded(worker.id),
     );
-    const run = await this.finishWorkerSession(worker.id, reply);
-    if (!run || this.chats.isClosing(chatId)) return { result: "deleted" };
-    const { ended, text } = run;
+    if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
+    const ended = this.chats.endWorker(worker.id);
+    if (this.chats.isClosing(chatId)) return { result: "deleted" };
+    const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // The first run after setup or an edit always reports, even for a quiet success (#21).

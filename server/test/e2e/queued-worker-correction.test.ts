@@ -20,6 +20,11 @@ for (const [provider, shell] of [
           return { text: "List for four." };
         });
         t.fake.fallback = () => ({ text: "Done." });
+        let pendingAtCompletion = false;
+        t.app.services.events.subscribe((event) => {
+          if (event.type === "worker.upserted" && event.worker.id === w.id && event.worker.state === "done")
+            pendingAtCompletion = chats.unansweredMessages(t.mainChatId).some(({ message }) => message.author === "system");
+        });
         turns.fillSlots();
         await until("first worker request", () => t.fake.workerRequests.length > 0, 10000);
         expect(await turns.correctWorker(w.id, "Change servings to four.")).toBe(true);
@@ -27,6 +32,7 @@ for (const [provider, shell] of [
         expect(next).toContain("Change servings to four.");
         expect(t.fake.mainRequests.some((r) => r.lastUser.includes("Change servings to four."))).toBe(false);
         await until("worker finished", () => chats.worker(w.id).state === "done", 10000);
+        expect(pendingAtCompletion).toBe(true);
         expect(await turns.correctWorker(w.id, "Too late")).toBe(false);
         await turns.idle(t.mainChatId);
       } finally {
