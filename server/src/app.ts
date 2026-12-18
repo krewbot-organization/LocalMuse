@@ -1500,6 +1500,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const push = new Push({
     devices,
     events,
+    ongoingChat: (deviceId) => {
+      const asker = account.macAccount(devices.get(deviceId));
+      return services.turns.ongoingChat(asker) ?? services.schedules.activeChat(asker);
+    },
     assistantName: () => settings.assistantName,
     notifier: use.notifier({ settings, apnsHosts: opts.apnsHosts, relay: relayPush }),
   });

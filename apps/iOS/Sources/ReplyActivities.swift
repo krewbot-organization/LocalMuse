@@ -2,32 +2,46 @@ import ActivityKit
 import LocalMuseCore
 import UIKit
 
-/// A separate activity token for each accepted message. Never replace the device's alert token.
+/// One face for this assistant. Reconnects discover work even when no local activity survived.
 @MainActor
 final class ReplyActivities {
     typealias Live = Activity<ReplyAttributes>
     private weak var session: Session?
+    private var refresh: Task<Void, Never>?
     private var listeners: [String: Task<Void, Never>] = [:]
+    private var legacy = false
+    private var dismissed = false
+    private var observed: Live?
 
     init(session: Session) { self.session = session }
-    deinit { for task in listeners.values { task.cancel() } }
+    deinit {
+        refresh?.cancel()
+        for task in listeners.values { task.cancel() }
+    }
+
+    private var current: [Live] {
+        Live.activities.filter { $0.attributes.serverId == session?.credentials.serverId }
+    }
 
     func start(_ message: Message) {
-        // A lock during the first status lookup would prevent ActivityKit from starting.
+        dismissed = false
+        // Start synchronously so locking during the lookup doesn't prevent the request.
+        if legacy || current.isEmpty { request(chatId: message.chatId, messageId: message.id) }
+        reconcile(chat: nil)
+    }
+
+    private func request(chatId: String, messageId: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled, let session,
               UIApplication.shared.applicationState == .active,
-              !Live.activities.contains(where: { $0.attributes.messageId == message.id && $0.attributes.serverId == session.credentials.serverId })
-        else { return }
-        let attributes = ReplyAttributes(serverId: session.credentials.serverId, chatId: message.chatId,
-                                         messageId: message.id, started: Date(),
+              !current.contains(where: { $0.attributes.messageId == messageId }) else { return }
+        let attributes = ReplyAttributes(serverId: session.credentials.serverId, chatId: chatId,
+                                         messageId: messageId, started: Date(),
                                          assistantName: session.info?.assistantName ?? session.credentials.name,
                                          avatarColor: session.avatarColor)
-        let content = ActivityContent(state: ReplyAttributes.ContentState(phase: "working"), staleDate: Date().addingTimeInterval(120))
+        let content = ActivityContent(state: ReplyAttributes.ContentState(phase: "working"), staleDate: nil)
         do {
-            let live = try Live.request(attributes: attributes, content: content, pushType: session.pushAddress == nil ? nil : .token)
-            follow(live)
+            follow(try Live.request(attributes: attributes, content: content, pushType: session.pushAddress == nil ? nil : .token))
         } catch {
-            // Local progress still works when ActivityKit refuses a push token.
             if session.pushAddress != nil, let local = try? Live.request(attributes: attributes, content: content, pushType: nil) {
                 follow(local)
             }
@@ -35,44 +49,64 @@ final class ReplyActivities {
     }
 
     func reconcile(chat: String?) {
-        guard let session else { return }
-        let current = Live.activities
-        for id in Array(listeners.keys) where !current.contains(where: { $0.id == id }) {
-            listeners.removeValue(forKey: id)?.cancel()
-        }
-        for live in current where live.attributes.serverId == session.credentials.serverId &&
-            (chat == nil || live.attributes.chatId == chat) {
-            follow(live)
+        refresh?.cancel()
+        refresh = Task { [weak self] in
+            guard let self, let session else { return }
+            let lives = current
+            for id in Array(listeners.keys) where !lives.contains(where: { $0.id == id }) {
+                listeners.removeValue(forKey: id)?.cancel()
+            }
+            if observed?.activityState == .dismissed { dismissed = true; observed = nil }
+            do {
+                let work = try await session.ongoingWork(address: address(lives.first?.pushToken))
+                try Task.checkCancellation()
+                legacy = false
+                guard let chatId = work.chatId else {
+                    dismissed = false
+                    observed = nil
+                    for live in lives { await end(live) }
+                    return
+                }
+                if let live = lives.first {
+                    follow(live)
+                    for extra in lives.dropFirst() { await end(extra) }
+                } else if !dismissed {
+                    request(chatId: chatId, messageId: UUID().uuidString)
+                }
+            } catch ConnectionError.rpc(-32601, _) {
+                guard !Task.isCancelled else { return }
+                legacy = true
+                for live in lives where chat == nil || live.attributes.chatId == chat {
+                    follow(live)
+                    let a = live.attributes
+                    let phase = await session.replyPhase(a.messageId, chatId: a.chatId, address: address(live.pushToken))
+                    guard !Task.isCancelled else { return }
+                    if phase == "inactive" { await end(live) }
+                    else if let phase { await live.update(ActivityContent(state: .init(phase: phase), staleDate: nil)) }
+                }
+            } catch { /* Retry on the next session change. */ }
         }
     }
 
+    private func end(_ live: Live) async {
+        listeners.removeValue(forKey: live.id)?.cancel()
+        await live.end(nil, dismissalPolicy: .immediate)
+    }
+
     private func follow(_ live: Live) {
-        listeners[live.id]?.cancel()
+        observed = live
+        guard listeners[live.id] == nil else { return }
         listeners[live.id] = Task { [weak self] in
-            await self?.refresh(live, token: live.pushToken)
-            guard !Task.isCancelled, self?.session?.pushAddress != nil else { return }
-            for await token in live.pushTokenUpdates {
+            for await _ in live.pushTokenUpdates {
                 guard !Task.isCancelled else { return }
-                await self?.refresh(live, token: token)
+                self?.reconcile(chat: nil)
             }
         }
     }
 
-    private func refresh(_ live: Live, token: Data?) async {
-        guard let session else { return }
-        let address = token.flatMap { data -> PushTokenParams? in
-            guard let a = session.pushAddress else { return nil }
-            return PushTokenParams(token: data.map { String(format: "%02x", $0) }.joined(),
-                                   environment: a.environment, topic: a.topic)
-        }
-        let phase = await session.replyPhase(live.attributes.messageId, chatId: live.attributes.chatId, address: address)
-        guard !Task.isCancelled else { return }
-        if phase == "inactive" {
-            listeners.removeValue(forKey: live.id)?.cancel()
-            await live.end(nil, dismissalPolicy: .immediate)
-        } else if let phase {
-            // A confirmed unchanged phase also renews the stale deadline after resume.
-            await live.update(ActivityContent(state: .init(phase: phase), staleDate: Date().addingTimeInterval(120)))
-        }
+    private func address(_ token: Data?) -> PushTokenParams? {
+        guard let token, let a = session?.pushAddress else { return nil }
+        return PushTokenParams(token: token.map { String(format: "%02x", $0) }.joined(),
+                               environment: a.environment, topic: a.topic)
     }
 }

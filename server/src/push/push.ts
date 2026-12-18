@@ -23,7 +23,37 @@ type Progress = {
 export class Push {
   // Unlike an alert token, an activity address belongs to exactly one accepted message.
   private progress = new Map<string, Progress>();
+  // One ActivityKit token per paired device for the assistant-wide view. Work itself lives in the runner.
+  private activities = new Map<string, Progress>();
   private alerted = new WeakMap<Message, Set<string>>();
+
+  ongoingWork(deviceId: string, address?: PushAddress) {
+    const chatId = this.d.ongoingChat?.(deviceId);
+    const previous = this.activities.get(deviceId);
+    if (!chatId) {
+      if (previous) {
+        this.activities.delete(deviceId);
+        this.updateActivity(previous, "done");
+      }
+    } else if (address && previous?.address?.token !== address.token) {
+      if (previous) clearTimeout(previous.deferred);
+      const p: Progress = { deviceId, phase: "working", address };
+      this.activities.set(deviceId, p);
+      this.updateActivity(p, p.phase);
+    } else if (previous && address) previous.address = address;
+    return chatId;
+  }
+
+  private refreshQueued = false;
+  private refreshActivities() {
+    if (!this.activities.size || this.refreshQueued) return;
+    this.refreshQueued = true;
+    // Observe after synchronous transfers (worker to result, schedule to pending report).
+    queueMicrotask(() => {
+      this.refreshQueued = false;
+      for (const id of this.activities.keys()) this.ongoingWork(id);
+    });
+  }
 
   activity(deviceId: string, id: string, address?: PushAddress) {
     const p = this.progress.get(id);
@@ -119,6 +149,7 @@ export class Push {
       events: EventHub;
       /** How alerts are delivered. */
       notifier: Notifier;
+      ongoingChat?: (deviceId: string) => string | undefined;
       /** The assistant's name, the test notification's title. */
       assistantName?: () => string;
     },
@@ -126,7 +157,18 @@ export class Push {
 
   start(): () => void {
     return this.d.events.subscribe((e) => {
+      if (
+        e.type === "chat.upserted" ||
+        e.type === "chat.deleted" ||
+        e.type === "worker.upserted" ||
+        e.type === "worker.deleted" ||
+        e.type === "schedule.upserted" ||
+        e.type === "schedule.deleted"
+      )
+        this.refreshActivities();
       if (e.type === "device.removed") {
+        clearTimeout(this.activities.get(e.deviceId)?.deferred);
+        this.activities.delete(e.deviceId);
         for (const [id, p] of this.progress)
           if (p.deviceId === e.deviceId) {
             clearTimeout(p.deferred);

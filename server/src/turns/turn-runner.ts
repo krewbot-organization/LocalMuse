@@ -326,7 +326,7 @@ export class TurnRunner {
   private resultNotes = new Map<string, MessageItem>();
   /** Results to answer apart that came before their note (OpenCode may queue a worker's result before its end). */
   private apartEarly = new Set<string>();
-  private running = new Map<string, AbortController>();
+  private running = new Map<string, AbortController & { asker?: string }>();
   private idleWaiters = new Map<string, Array<() => void>>();
   /** Set during a migration's handoff (design §17): why new turns can't start right now. */
   private frozen: string | undefined;
@@ -528,6 +528,17 @@ export class TurnRunner {
   /** Chats with a turn running now (the owner's own work; friends' questions wait for it). */
   busyCount(): number {
     return this.running.size;
+  }
+
+  /** A conversation for this person's ongoing work. A worker's own turn belongs to its parent. */
+  ongoingChat(asker: string): string | undefined {
+    const worker = this.chats.activeWorkerChat(asker);
+    if (worker) return worker;
+    const visible = (id: string) => this.chats.exists(id) && !this.chats.parentOf(id);
+    for (const [id, turn] of this.running) if (turn.asker === asker && visible(id)) return id;
+    for (const [id, q] of this.queues) if (q.some((item) => personOf(item) === asker) && visible(id)) return id;
+    for (const note of this.resultNotes.values()) if (personOf(note) === asker && visible(note.message.chatId)) return note.message.chatId;
+    return this.chats.pendingReports().find((r) => r.asker === asker)?.chatId;
   }
 
   isBusy(chatId: string): boolean {
@@ -1017,7 +1028,7 @@ export class TurnRunner {
         else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
       }
       const ctl = new AbortController();
-      this.running.set(chatId, ctl);
+      this.running.set(chatId, Object.assign(ctl, { asker: gone ? undefined : asker }));
       this.chats.setBusy(chatId, true);
       let reply: Message | undefined;
       try {

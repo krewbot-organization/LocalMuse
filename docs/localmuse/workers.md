@@ -89,3 +89,19 @@ the worker-report, worker-handoff and queued-worker-correction tests, and
 [the bounded lifetime model](../../verification/models/work_lifetime.py).
 The model describes the intended request lifetime. It does not verify
 phone registration or notification delivery.
+
+### Live Activity recovery
+
+An iPhone asks session.ongoingWork for a conversation with work belonging to
+the paired account. The assistant is implicit in the session. A successful
+empty result means idle. Disconnects and failed reads cannot settle work.
+A device may register its ActivityKit address for that assistant. The
+server rechecks the same view before ending it. The sending phone's
+messages.activity lookup remains available to older clients.
+
+The runner checks the original asker on workers, queued and running turns,
+pending returns and scheduled reports. The scheduler covers the interval
+from starting a run until accepting or discarding its result. A future
+schedule or an open page alone does not count. See ongoing-work and
+phone-activity in server/test/e2e. A new activity needs a foreground
+opportunity. A registered activity can end through push while disconnected.

@@ -222,6 +222,15 @@ public final class Session {
         Task { try? await connection.setPushToken(params) }
     }
 
+    /// A successful empty snapshot means idle. A lost connection cannot settle work.
+    public func ongoingWork(address: PushTokenParams? = nil) async throws -> OngoingWork {
+        guard state == .connected, let c = connection else { throw CancellationError() }
+        let params = WorkParams(address: address.flatMap { pushParams(activity: $0) })
+        let work = try await c.call("session.ongoingWork", params, as: OngoingWork.self)
+        guard connection === c, state == .connected else { throw CancellationError() }
+        return work
+    }
+
     /// Only the sending iPhone can follow an accepted message. A missing reply means the connection
     /// changed or the lookup failed. Never queue this request or wake a sleeping server.
     public func replyPhase(_ id: String, chatId: String, address: PushTokenParams? = nil) async -> String? {
@@ -467,6 +476,7 @@ public final class Session {
         guard !stopped else { return }
         switch state {
         case .connected:
+            reconcileActivities?(nil)
             if let connection { Task { await Self.probe(connection) } }
         case .dozing:
             wake()
@@ -1613,7 +1623,7 @@ public final class Session {
         }
         switch env.event {
         case .chatUpserted(let chat):
-            if !chat.busy { reconcileActivities?(chat.id) }
+            if chats.first(where: { $0.id == chat.id })?.busy != chat.busy { reconcileActivities?(chat.id) }
             if let i = chats.firstIndex(where: { $0.id == chat.id }) { chats[i] = chat } else { chats.append(chat) }
             chats = sortChats(chats)
         case .chatDeleted(let id):
@@ -1621,8 +1631,10 @@ public final class Session {
             chats.removeAll { $0.id == id }
             forgetMessages(id)
         case .workerUpserted(let w):
+            reconcileActivities?(nil)
             workers = sortWorkers(workers.filter { $0.id != w.id } + [w])
         case .workerDeleted(let id):
+            reconcileActivities?(nil)
             forgetMessages(id)
             workers.removeAll { $0.id == id }
         case .messageUpserted(let m):
@@ -1659,8 +1671,10 @@ public final class Session {
             if friendsGate.on, !friendsWereOn { Task { try? await reloadFriends() } }
             refreshAddresses(from: info)  // e.g. the Tailscale address once the host signs in
         case .scheduleUpserted(let x):
+            reconcileActivities?(nil)
             if let i = schedules.firstIndex(where: { $0.id == x.id }) { schedules[i] = x } else { schedules.append(x) }
         case .scheduleDeleted(let id):
+            reconcileActivities?(nil)
             schedules.removeAll { $0.id == id }
         case .trackingUpserted(let x):
             upsertTracking(x)

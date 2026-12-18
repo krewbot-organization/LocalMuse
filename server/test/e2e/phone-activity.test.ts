@@ -109,3 +109,44 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
     },
     60000,
   );
+
+test("one assistant activity stays registered until its last worker settles offline", async () => {
+  const provider = "anthropic";
+  const apns = new FakeApns();
+  await apns.start();
+  const t = await startTestServer({ provider, apnsHosts: { sandbox: apns.url, production: apns.url } });
+  try {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    await t.host.call("push.setKey", {
+      keyId: "KEY1234567",
+      teamId: "TEAM123456",
+      key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    });
+    const { link } = await t.host.call("pairing.create", {});
+    const paired = await pairDevice(t.baseUrl, decodePairingLink(link).code, "Test iPhone", "iphone");
+    const phone = await t.connect(t.baseUrl, paired.token);
+    await phone.sync();
+    const address = { token: "cd".repeat(32), environment: "sandbox" as const, topic: "com.example.krewbot" };
+    await phone.call("devices.setPushToken", { ...address, token: "ab".repeat(32) });
+    const chatId = t.mainChatId;
+
+    const { chats, push } = t.app.services;
+    const first = chats.createWorker(chatId, "One", { asker: "" });
+    const second = chats.createWorker(chatId, "Two", { asker: "" });
+    await phone.call("session.ongoingWork", { address });
+    await phone.call("session.ongoingWork", { address });
+    phone.close();
+    await until("offline", () => !t.app.services.devices.pushTargets()[0]?.connected);
+    chats.endStopped(first.id);
+    await push.settled();
+    const events = () => apns.received.filter((r) => r.pushType === "liveactivity").map((r) => r.body.aps.event);
+    expect(events()).toEqual(["update"]);
+    chats.endStopped(second.id);
+    await until("activity ended", () => events().includes("end"));
+    await push.settled();
+    expect(events()).toEqual(["update", "end"]);
+  } finally {
+    await t.stop();
+    apns.stop();
+  }
+}, 20000);

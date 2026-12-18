@@ -12,7 +12,7 @@ import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { COMPILED, NO_CHROMIUM_MAC } from "../browser/browsers.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
-import { ErrorCodes } from "../protocol/methods.ts";
+import { ErrorCodes, type ParamsOf } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
@@ -176,10 +176,10 @@ export function buildRouter(s: Services): RpcRouter {
     s.macAccess.userMessageSent(chatId);
     return { message };
   });
-  r.on("messages.activity", async ({ messageId, address }, { device }) => {
-    if (!address) return { phase: s.push.activity(device.id, messageId) };
+  async function activityAddress(deviceId: string, address: ParamsOf<"messages.activity">["address"]) {
+    if (!address) return;
     const { token, topic, environment, grant } = address;
-    const did = s.devices.didOf(device.id);
+    const did = s.devices.didOf(deviceId);
     const relay = grant
       ? {
           grant,
@@ -194,8 +194,15 @@ export function buildRouter(s: Services): RpcRouter {
           })),
         }
       : undefined;
-    return { phase: s.push.activity(device.id, messageId, { token, topic, environment, relay }) };
+    return { token, topic, environment, relay };
+  }
+  r.on("session.ongoingWork", async ({ address }, { device }) => {
+    const chatId = s.push.ongoingWork(device.id, await activityAddress(device.id, address));
+    return chatId ? { chatId } : {};
   });
+  r.on("messages.activity", async ({ messageId, address }, { device }) => ({
+    phase: s.push.activity(device.id, messageId, await activityAddress(device.id, address)),
+  }));
   r.on("turn.cancel", ({ chatId }) => ({ cancelled: s.turns.cancel(chatId) }));
 
   r.on("search.query", ({ q }) => ({
