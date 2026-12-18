@@ -244,6 +244,34 @@ describe("Run on this Mac", () => {
     expect(t.app.services.localModel.info().contextError).toBeUndefined();
   }, 120_000);
 
+  // Seen with a model whose every summary reasoned until the output limit: the compaction failed, again and again.
+  test("a summary that reaches the output limit: asked again thinking least, then KrewBot's checkpoint, and the chat goes on", async () => {
+    await t.host.call("localModel.setContext", { tokens: 131_072 });
+    await t.ask(t.mainChatId, "a long chat again");
+    t.app.services.usage.generation(
+      "opencode",
+      { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
+      t.mainChatId,
+    );
+    await Bun.write(join(modelsDir(), "summary-overflow"), "");
+    const calls = llamaLog().length;
+    await t.host.call("localModel.setContext", { tokens: 65_536 });
+    await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(t.app.services.localModel.info().contextError).toBeUndefined();
+    const summaries = llamaLog()
+      .slice(calls)
+      .filter((e) => e.body && JSON.stringify(e.body.messages.at(-1)).includes("structured summary"))
+      .map((e) => e.body);
+    expect(summaries.map((b) => [b.stream, b.max_tokens, b.chat_template_kwargs?.enable_thinking])).toEqual([
+      [true, undefined, undefined],
+      [true, 16_384, false],
+    ]);
+    rmSync(join(modelsDir(), "summary-overflow"));
+    // The next reply reads KrewBot's checkpoint in place of a summary.
+    expect(textOf(await t.ask(t.mainChatId, "after the checkpoint"))).toBe("Hello from the Mac.");
+    expect(JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages)).toContain("too long to summarize");
+  }, 180_000);
+
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
     const auth: Array<string | null> = [];
     const server = Bun.serve({

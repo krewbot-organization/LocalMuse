@@ -1,0 +1,105 @@
+// A summary on a model on this Mac that reaches the output limit: asked again thinking least, then KrewBot's own
+// checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
+import { expect, test } from "bun:test";
+import { SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, summarize } from "../../src/runtime/local/summary.ts";
+
+const messages = [
+  { role: "system", content: "You are KrewBot." },
+  { role: "user", content: "Remember CITRUS-7279." },
+  { role: "assistant", content: "OK", tool_calls: [{ function: { name: "memory_read", arguments: "{}" } }] },
+  { role: "tool", content: [{ type: "text", text: "nothing saved" }] },
+  { role: "user", content: "x".repeat(400) },
+  { role: "user", content: "Summarize the conversation above." },
+];
+const request = (stream: boolean) =>
+  new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({ model: "m", stream, messages }),
+  });
+// As an engine streams it: text, then how it ended.
+const streamed = (finish: string, content: string) =>
+  new Response(
+    [{ choices: [{ index: 0, delta: { content }, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }]
+      .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+      .join("") + "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+const whole = (finish: string, content: string) =>
+  Response.json({ choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content } }] });
+const engine = (answers: Response[]) => {
+  const sent: Record<string, any>[] = [];
+  const handle = async (req: Request, path: string) => {
+    expect(path).toBe("/v1/chat/completions");
+    expect(req.headers.get("x-opencode-session")).toBe("s1");
+    sent.push((await req.json()) as Record<string, any>);
+    return answers.shift()!;
+  };
+  return { sent, handle };
+};
+const content = async (res: Response) => {
+  const text = await res.text();
+  return text.startsWith("data:")
+    ? text
+        .split("\n\n")
+        .filter((e) => e.startsWith("data: {"))
+        .map((e) => JSON.parse(e.slice(6)).choices[0].delta.content ?? "")
+        .join("")
+    : JSON.parse(text).choices[0].message.content;
+};
+
+test("a summary that ends as usual: sent once as it was asked, and its answer passed on as it came", async () => {
+  const e = engine([streamed("stop", "The summary.")]);
+  const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
+  expect(e.sent).toEqual([{ model: "m", stream: true, messages }]);
+  expect(await res.text()).toBe(await streamed("stop", "The summary.").text());
+});
+
+test("one at the output limit is asked again, thinking least with twice the room; its answer is the summary", async () => {
+  const e = engine([streamed("length", "I need to"), streamed("stop", "Short summary.")]);
+  const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
+  expect(e.sent[1]).toMatchObject({
+    stream: true,
+    max_tokens: SUMMARY_RETRY_TOKENS,
+    reasoning_effort: "low",
+    think: false,
+    chat_template_kwargs: { enable_thinking: false, reasoning_effort: "low" },
+  });
+  // Nothing of the first answer reaches the caller.
+  expect(await content(res)).toBe("Short summary.");
+});
+
+test("twice at the limit: KrewBot's checkpoint, the latest turns within about a quarter of the context, and the chat goes on", async () => {
+  const e = engine([streamed("length", ""), streamed("length", "")]);
+  const text = await content(await summarize(request(true), "/v1/chat/completions", e.handle, 65_536));
+  // OpenCode's summary headings, the turns as the important context.
+  expect(text).toStartWith("## Objective\n");
+  expect(text.slice(text.indexOf("## Important Context"))).toBe(
+    [
+      "## Important Context",
+      TRIMMED_NOTE,
+      "User: Remember CITRUS-7279.",
+      "Assistant: OK\n[called memory_read({})]",
+      "Tool result: nothing saved",
+      `User: ${"x".repeat(400)}`,
+    ].join("\n\n"),
+  );
+  // A small context: only the latest turns that fit, the newest cut to the room when it alone is too long.
+  const small = await summarize(request(false), "/v1/chat/completions", engine([whole("length", ""), whole("length", "")]).handle, 100);
+  expect(await content(small)).toEndWith(`${TRIMMED_NOTE}\n\n${"x".repeat(100)}`);
+  // The retry failing outright ends the same way.
+  const failed = await summarize(
+    request(false),
+    "/v1/chat/completions",
+    engine([whole("length", ""), new Response("no", { status: 500 })]).handle,
+    65_536,
+  );
+  expect(await content(failed)).toContain(TRIMMED_NOTE);
+});
+
+test("an error from the first ask reaches the caller as it was", async () => {
+  const e = engine([Response.json({ error: { message: "The model on this Mac stopped again." } }, { status: 400 })]);
+  const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
+  expect(res.status).toBe(400);
+  expect(e.sent).toHaveLength(1);
+});

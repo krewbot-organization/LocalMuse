@@ -51,6 +51,7 @@ import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { IdleCompaction, macPowerOk } from "./turns/idle-compaction.ts";
+import { summarize } from "./runtime/local/summary.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
 import { flushAll } from "./core/flush.ts";
@@ -1282,7 +1283,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     settings,
     internalBase: internalBaseUrl,
     upstream: scriptedModel?.url ?? opts.modelUpstream,
-    local: (req, path) => localModel.gate.handle(req, path),
+    local: (req, path) => {
+      const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
+      // A summary (OpenCode's compaction) that reaches the output limit is retried, then trimmed: the chat goes on.
+      return session && opencode.isCompacting(session) && path === "/v1/chat/completions"
+        ? summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context)
+        : localModel.gate.handle(req, path);
+    },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get

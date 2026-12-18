@@ -122,11 +122,18 @@ Bun.serve({
             : last.includes("paste-skill")
               ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
               : "Hello from the Mac.";
+      // A "summary-overflow" file next to the model: a summary reasons until the output limit and never writes one.
+      const asksSummary = last.includes("structured summary") || last.includes("summary template");
+      const overflow = asksSummary && existsSync(join(dirname(model), "summary-overflow"));
       if (!body.stream)
         return Response.json({
           ...base,
           object: "chat.completion",
-          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text } }],
+          choices: [
+            overflow
+              ? { index: 0, finish_reason: "length", message: { role: "assistant", content: "", reasoning_content: "I need to think" } }
+              : { index: 0, finish_reason: "stop", message: { role: "assistant", content: text } },
+          ],
         });
       return new Response(
         new ReadableStream({
@@ -139,8 +146,15 @@ Bun.serve({
               }),
             );
             await Bun.sleep(last.includes("slow-reply") ? 1500 : 20);
-            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: null, delta: { content: text } }] }));
-            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: "stop", delta: {} }] }));
+            c.enqueue(
+              chunk({
+                ...base,
+                choices: [
+                  { index: 0, finish_reason: null, delta: overflow ? { reasoning_content: "I need to think" } : { content: text } },
+                ],
+              }),
+            );
+            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: overflow ? "length" : "stop", delta: {} }] }));
             c.enqueue(chunk({ ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } }));
             c.enqueue(enc.encode("data: [DONE]\n\n"));
             c.close();
