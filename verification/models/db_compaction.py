@@ -34,7 +34,15 @@ def explore(recheck):
     return outcomes
 
 
+def checkpoint(reader_ms, wait_ms):
+    # Once VACUUM commits, a concurrent snapshot can still pin the WAL.
+    return "verified" if reader_ms <= wait_ms else "retain"
+
+
 if __name__ == "__main__":
+    assert checkpoint(200, 1500) == "verified"
+    assert checkpoint(1600, 1500) == "retain"
+    assert checkpoint(200, 0) != "verified"
     assert explore(True) == {"skip", "run"}
     try:
         explore(False)

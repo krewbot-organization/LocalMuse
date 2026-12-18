@@ -1,6 +1,7 @@
+import { until, stays } from "../support/wait.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, statSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactionPlan, maintainDatabase } from "../../src/db/compaction.ts";
@@ -83,6 +84,23 @@ test.skipIf(process.platform !== "linux")(
         stdout: "pipe",
         stderr: "inherit",
       });
+      // Pin the pre-VACUUM snapshot through the WAL write, then release it.
+      try {
+        await until("backup started", () => existsSync(path + ".maintenance/pending.sqlite"), 10000);
+        db.run("BEGIN");
+        expect(kvGet(db, "marker")).toBe("kept");
+        await until("WAL rewrite", () => statSync(path + "-wal").size > 1048576, 10000);
+        const observer = new Database(path, { readonly: true });
+        try {
+          await until("VACUUM commit", () => observer.query("PRAGMA freelist_count").values()[0]?.[0] === 0, 10000);
+          await stays("worker exits while checkpoint is pinned", () => p.exitCode !== null, 150);
+        } finally {
+          observer.close();
+        }
+      } finally {
+        if (db.inTransaction) db.run("ROLLBACK");
+        await p.exited;
+      }
       expect(await p.exited).toBe(0);
       expect(await new Response(p.stdout).text()).toBe("compacted");
       expect(db.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);

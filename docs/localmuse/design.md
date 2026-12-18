@@ -2787,7 +2787,8 @@ backup on the private volume, measures free space again and requires one full da
 size plus 6.25% overhead and the 64 MiB margin for the write-ahead log. A failed
 preflight leaves the original intact. Insufficient RAM reports busy. The worker keeps
 SQLite in charge of committing or rolling back changes, avoiding file replacement
-under live connections. An interrupted rewrite leaves a recovery copy for inspection.
+under live connections. After commit the checkpoint waits up to 1.5 seconds for readers.
+A blocked checkpoint or interrupted rewrite leaves a recovery copy for inspection.
 
 See [the idle worker](../../server/src/db/compaction.ts), [admission model](../../verification/models/db_compaction.py),
 [WAL tests](../../server/test/unit/db-compaction.test.ts) and [hosted handover tests](../../server/test/e2e/hosted-gateway.test.ts).

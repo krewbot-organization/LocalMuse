@@ -139,6 +139,9 @@ function compact(path: string, memory: boolean): Outcome {
     else {
       stage = "vacuum";
       db.run("VACUUM");
+      // A short read started during the backup may still pin the old snapshot.
+      // Only wait after commit, within the worker deadline. Keep the copy on failure.
+      db.run("PRAGMA busy_timeout=1500");
       if (!checkpoint(db)) return "vacuum";
       stage = "verify";
       if (!healthy(db)) return "verify";
