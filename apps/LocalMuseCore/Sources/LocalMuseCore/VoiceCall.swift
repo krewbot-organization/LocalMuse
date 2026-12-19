@@ -1,8 +1,7 @@
 // Voice calls (design §16, decisions of 2026-12-01): a turn-based call with your assistant. What you say is
 // recognised on the device and sent to the chat like a typed message; the assistant's reply is spoken sentence by
 // sentence as it streams; the assistant says what it's doing in its own words, and the call checks in when a task runs
-// long; approvals are read aloud and answered by
-// voice, except Ask-only ones, which wait on screen. This file is the part with no audio in it, so it can be tested:
+// long; an approval is announced once and decided only by a tap on the call screen. This file is the part with no audio in it, so it can be tested:
 // the audio engine (LocalMuseUI/VoiceEngine.swift) only listens and speaks what these types decide.
 import Foundation
 
@@ -136,7 +135,7 @@ public enum BargeIn {
         // A short stop command can follow a fragment of our own playback.
         if words.last == "stop", !said.contains("stop") { return true }
         guard words.count >= 2 else { return false }
-        let echoed = words.filter(said.contains).count
+        let echoed = words.filter { Self.echoes($0, said: said, saying: sentences) }.count
         if echoed * 2 < words.count { return true }
 
         // A microphone can catch the start of playback and then the user's words in
@@ -151,31 +150,22 @@ public enum BargeIn {
         }
     }
 
+    /// Whether what's heard is mostly the assistant's own words (its echo), not something the user said over it.
+    public static func isEcho(_ heard: String, saying: [String]) -> Bool {
+        let words = Self.words(heard)
+        let sentences = saying.map(Self.words)
+        let said = Set(sentences.joined())
+        return words.filter { Self.echoes($0, said: said, saying: sentences) }.count * 2 >= words.count
+    }
+
+    /// A word of the assistant's own, or a piece of one: recognition can split its echo ("tomorrow" heard as "to
+    /// morrow"), and the pieces mustn't count as the user's words.
+    private static func echoes(_ word: String, said: Set<String>, saying: [[String]]) -> Bool {
+        said.contains(word) || saying.contains { $0.joined().contains(word) }
+    }
+
     private static func words(_ s: String) -> [String] {
         s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
-    }
-}
-
-// MARK: - Yes or no by voice
-
-public enum VoiceAnswer: Equatable, Sendable {
-    case yes, no
-
-    /// "Yes", "yeah, go ahead", "no", "don't", "not now": a short answer. Anything longer, or neither, is a new
-    /// message instead (nil). A no anywhere wins ("yes, no wait" is no).
-    public static func parse(_ transcript: String) -> VoiceAnswer? {
-        let words = transcript.lowercased()
-            .replacingOccurrences(of: "’", with: "'")
-            .split(whereSeparator: { !$0.isLetter && $0 != "'" })
-            .map(String.init)
-        guard !words.isEmpty, words.count <= 6 else { return nil }
-        let joined = " " + words.joined(separator: " ") + " "
-        let noPhrases = [" no ", " nope ", " nah ", " don't ", " do not ", " not now ", " stop ", " cancel ", " wait ", " deny ", " never "]
-        if noPhrases.contains(where: joined.contains) { return .no }
-        let yesPhrases = [" yes ", " yeah ", " yep ", " yup ", " sure ", " ok ", " okay ", " go ahead ", " do it ", " approve ",
-                          " send it ", " sounds good ", " please do ", " correct ", " right ", " absolutely ", " of course "]
-        if yesPhrases.contains(where: joined.contains) { return .yes }
-        return nil
     }
 }
 
@@ -187,8 +177,8 @@ public enum CallCue: Equatable, Sendable {
     case say(String)
     /// Check in while the assistant works quietly, over the working sound.
     case status(String)
-    /// Read an approval aloud. `byVoice`: a spoken yes or no answers it; otherwise it waits on screen (Ask-only).
-    case approval(id: Int, prompt: String, byVoice: Bool)
+    /// Say that an approval waits on screen: only a tap decides it, never what's said on the call.
+    case approval(id: Int, prompt: String)
     /// The assistant finished its turn: listen again.
     case turnDone
 }
@@ -243,9 +233,9 @@ public struct CallFollower: Sendable {
             for s in said { cues.append(.say(s)); lastSpoke = now }
             if m.status != .streaming { finished.insert(m.id) }
         }
-        for a in approvals where a.status == .pending && (a.chatId == chatId || a.parentChatId == chatId) && !announcedApprovals.contains(a.id) {
+        for a in approvals.sorted(by: { $0.id < $1.id }) where a.status == .pending && (a.chatId == chatId || a.parentChatId == chatId) && !announcedApprovals.contains(a.id) {
             announcedApprovals.insert(a.id)
-            cues.append(.approval(id: a.id, prompt: Self.prompt(for: a), byVoice: a.critical != true))
+            cues.append(.approval(id: a.id, prompt: Self.prompt(for: a)))
         }
         let pending = approvals.contains { $0.status == .pending && ($0.chatId == chatId || $0.parentChatId == chatId) }
         if waitingForReply, !mine.isEmpty, mine.allSatisfy({ $0.status != .streaming }), !pending {
@@ -274,11 +264,68 @@ public struct CallFollower: Sendable {
         return inChat[start...].filter { $0.author == .agent }
     }
 
-    /// "Okay to send the report to Ana?" Ask-only: the same, then that it needs a tap.
+    /// "I need your OK on screen to send the report to Ana." Every approval, Ask-only or not: calls never take a
+    /// spoken yes ("I'm not sure" or "is that right?" mustn't approve anything).
     public static func prompt(for a: Approval) -> String {
         let what = a.action.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".?"))
         let lowered = what.isEmpty ? "go ahead" : what.prefix(1).lowercased() + what.dropFirst()
-        if a.critical == true { return "I need your OK to \(lowered). That one needs a tap on your screen." }
-        return "Okay to \(lowered)?"
+        return "I need your OK on screen to \(lowered)."
     }
+
+    /// The approval the call screen shows: the oldest one still pending in this chat or its workers.
+    public static func onScreen(_ approvals: [Approval], chatId: String) -> Approval? {
+        approvals.filter { $0.status == .pending && ($0.chatId == chatId || $0.parentChatId == chatId) }.min { $0.id < $1.id }
+    }
+}
+
+// MARK: - How long a turn took
+
+/// Durations of one call turn, for the device log (never words or audio): how long the last words took to become a
+/// final transcript, from sending it to the first sentence playing, the gaps between sentences, and from the caller's
+/// voice over the reply to the reply stopping (the player's stop, not the speaker going quiet).
+public struct CallTimings: Equatable, Sendable {
+    private var lastPartial: Date?
+    private var finalMs: Int?
+    private var sentAt: Date?
+    private var replyMs: Int?
+    private var gaps: [Int] = []
+    private var voiceAt: Date?
+    private var stopMs: Int?
+    private var ratio: Float?
+
+    public init() {}
+    private init(lastPartial: Date?) { self.lastPartial = lastPartial }
+
+    public mutating func partial(at t: Date) { lastPartial = t }
+    public mutating func turn(at t: Date) {
+        finalMs = lastPartial.map { Self.ms(t, since: $0) }
+        lastPartial = nil
+    }
+    public mutating func sent(at t: Date) { sentAt = t }
+    public mutating func playbackStarted(gap: TimeInterval?, at t: Date) {
+        if let sentAt, replyMs == nil { replyMs = Self.ms(t, since: sentAt) }
+        if let gap { gaps.append(Int((gap * 1000).rounded())) }
+    }
+    /// The caller's voice heard over the reply (the first time this turn).
+    public mutating func voice(at t: Date) { if voiceAt == nil { voiceAt = t } }
+    public mutating func stopped(at t: Date) { if stopMs == nil { stopMs = voiceAt.map { Self.ms(t, since: $0) } } }
+    /// The loudest the microphone was against the assistant's playback while it spoke (DoubleTalk's measure), to
+    /// tune its threshold on real devices.
+    public mutating func loudest(_ r: Float?) { if let r { ratio = max(ratio ?? 0, r) } }
+    /// The reply went on: the voice wasn't the caller cutting in.
+    public mutating func voiceIgnored() { voiceAt = nil }
+
+    /// The turn's line, then a fresh count. Nil when nothing was measured.
+    public mutating func line() -> String? {
+        var parts: [String] = []
+        if let finalMs { parts.append("final=\(finalMs)ms") }
+        if let replyMs { parts.append("reply=\(replyMs)ms") }
+        if let max = gaps.max() { parts.append("gaps=\(gaps.count) maxGap=\(max)ms") }
+        if let stopMs { parts.append("voiceToStop=\(stopMs)ms") }
+        if let ratio { parts.append(String(format: "micOverPlayback=%.2f", ratio)) }
+        self = CallTimings(lastPartial: lastPartial) // the next words may already be coming in
+        return parts.isEmpty ? nil : "call turn: " + parts.joined(separator: " ")
+    }
+
+    private static func ms(_ t: Date, since s: Date) -> Int { Int((t.timeIntervalSince(s) * 1000).rounded()) }
 }
