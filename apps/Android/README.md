@@ -40,7 +40,12 @@ checkout use an instrumentation-only store. Production builds omit hosted acquis
 until an account and payment service is configured. Local model tests pair with the same signed test catalogs and stand-in model server
 as iPhone. They exercise 24 GB and 64 GB simulated Macs and supplement the isolated UI test. The call test needs API 33+ with installed offline US English recognition and speech synthesis.
 It routes synthesized speech into the local recognizer, plays the reply through Android TTS
-and switches back to the emulator microphone. The file test supplies real MediaStore documents in place
+and switches back to the emulator microphone. For full voice coverage use a dedicated emulator
+with the v2 AudioService and Node installed. Set KREWBOT_EMULATOR_AUDIO_PORT to that
+emulator’s local gRPC port before running smoke.ts. The harness sends synthesized audio
+through the virtual microphone while the unmodified app listens. Without this variable,
+the recognition test supplies the PCM through Android’s audio source descriptor and
+only verifies microphone readiness on the following turn. The file test supplies real MediaStore documents in place
 of user interaction with the system picker. The alert test checks generic content in the system shade and taps the notification. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
 
 On a Mac runner where nested sandbox-exec fails with sandbox_apply, set

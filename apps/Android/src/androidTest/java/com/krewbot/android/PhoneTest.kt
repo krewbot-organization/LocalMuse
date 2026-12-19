@@ -20,8 +20,9 @@ class PhoneTest {
     private fun connectPairingLink() {
         // The keyboard can move Connect between scroll completion and touch up.
         // Invoke its accessible click action after checking visibility and validity.
-        find("Connect").performScrollTo().assertIsDisplayed().assertIsEnabled()
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        val connect = find("Connect")
+        ui.waitUntil(5000) { connect.performScrollTo().isDisplayed() }
+        connect.assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
     }
 
     private fun enterCode(code: String) {
@@ -529,6 +530,7 @@ class PhoneTest {
         enterCode("2468")
         find("You said: Locked question")
         menu("Chats")
+        ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Test conversation"))
         find("Test conversation").performClick()
         find("Locked share")
         menu("Forget device")
@@ -688,11 +690,10 @@ class PhoneTest {
         enterCode("2468")
         menu("Chats")
         find("Voice test").performClick()
-        // Feed actual PCM through Android's offline recognizer. Only the sound
-        // source is substituted. The second listening cycle uses the device mic.
+        val virtualMic = InstrumentationRegistry.getArguments().getString("virtualMic") == "yes"
         val audio = voiceSample(ui.activity)
         var first = true
-        ui.runOnUiThread {
+        if (!virtualMic) ui.runOnUiThread {
             ui.activity.speech = Speech(ui.activity, {
                 if (first) { first = false; speechPipe(audio) } else null
             }) { error("Voice pipeline failed: $it") }
@@ -700,13 +701,21 @@ class PhoneTest {
         find("Voice").performClick()
         find("Confirm").performClick()
         find("Listening")
+        if (virtualMic) {
+            val speech = ui.activity.speech as Speech
+            ui.waitUntil(5000) { speech.microphoneReady }
+            val dir = ui.activity.cacheDir
+            val sample = java.io.File(dir,"sample.tmp")
+            sample.writeBytes(audio)
+            check(sample.renameTo(java.io.File(dir,"sample.pcm")))
+        }
         find("Thinking…")
         find("Speaking")
         find("You said: Testing voice")
         find("Listening")
         val microphone = ui.activity.speech as Speech
         ui.waitUntil(5000) { microphone.microphoneReady }
-        check(!first && microphone.listening)
+        check((virtualMic || !first) && microphone.listening)
         ui.onNodeWithTag("assistant").performClick()
         find("End the voice call to open the assistant panel?")
         find("Cancel").performClick()

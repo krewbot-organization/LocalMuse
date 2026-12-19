@@ -525,6 +525,10 @@ try {
       ).exited)
     )
       throw Error("Camera permission unavailable");
+    const micPort =
+      method === "voiceCall"
+        ? process.env.KREWBOT_EMULATOR_AUDIO_PORT
+        : undefined;
     const checkpoint = (command: string, ...args: string[]) =>
       adb(
         "shell",
@@ -536,6 +540,18 @@ try {
       ).exited;
     if (method === "lockAndShare" && (await checkpoint("rm", "-f")))
       throw Error("Could not prepare locked Ask check");
+    if (
+      micPort &&
+      (await adb(
+        "shell",
+        "run-as",
+        "com.krewbot.android",
+        "rm",
+        "-f",
+        "cache/sample.pcm",
+      ).exited)
+    )
+      throw Error("Unable to prepare emulator microphone");
     const test = adb(
       "shell",
       "am",
@@ -544,6 +560,9 @@ try {
       "-e",
       "class",
       "com.krewbot.android.PhoneTest#" + method,
+      "-e",
+      "virtualMic",
+      micPort ? "yes" : "no",
       "-e",
       "renderer",
       String(renderer?.port ?? 0),
@@ -556,6 +575,38 @@ try {
       "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
     );
     const result = new Response(test.stdout).text();
+    if (micPort) {
+      const deadline = Date.now() + 45000;
+      while (
+        await adb(
+          "shell",
+          "run-as",
+          "com.krewbot.android",
+          "test",
+          "-f",
+          "cache/sample.pcm",
+        ).exited
+      ) {
+        if (test.exitCode !== null || Date.now() > deadline)
+          throw Error("No microphone sample");
+        await Bun.sleep(150);
+      }
+      const sample = adb(
+        "exec-out",
+        "run-as",
+        "com.krewbot.android",
+        "cat",
+        "cache/sample.pcm",
+      );
+      const play = Bun.spawn(["node", "emulator-mic.mjs", micPort], {
+        stdin: sample.stdout,
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      if ((await play.exited) || (await sample.exited))
+        throw Error("Emulator microphone failed");
+      console.log("Injected synthesized phrase into emulator microphone");
+    }
     if (method === "lockAndShare") {
       const deadline = Date.now() + 60000;
       while (await checkpoint("test", "-f")) {
