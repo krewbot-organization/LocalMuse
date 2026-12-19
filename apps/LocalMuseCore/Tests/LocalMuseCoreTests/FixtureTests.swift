@@ -190,6 +190,13 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(file.source, .workspace)
         XCTAssertTrue(item.urgent)
 
+        // A recurring schedule's skip dates (school breaks, holidays) reach the app; the Schedules row shows them.
+        let rawResults = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let paused = try JSONDecoder().decode(ScheduleResult.self, from: JSONSerialization.data(withJSONObject: rawResults["schedules.setPaused"]!)).schedule
+        XCTAssertEqual(paused.when, .cron("0 8 * * 1-5", skip: ["2026-12-24", "2026-12-28/2027-01-01"]))
+        let reencoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(paused.when)) as! [String: Any]
+        XCTAssertEqual(reencoded["skip"] as? [String], ["2026-12-24", "2026-12-28/2027-01-01"])
+
         let schedules = try JSONDecoder().decode([Schedule].self, from: load("schedules.json"))
         XCTAssertEqual(schedules.map(\.when), [.at("2026-11-08T09:30"), .cron("0 8 * * 1-5")])
         XCTAssertEqual(schedules[1].kind, .task)
