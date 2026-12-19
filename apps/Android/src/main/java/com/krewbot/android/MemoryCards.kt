@@ -53,7 +53,7 @@ fun MemoryCards(connection: Connection) {
             }.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(40.dp).background(scheme.primary.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
-                    if (key == "soul") Text("♥", color = scheme.primary, fontSize = 23.sp)
+                    if (key == "soul") Text("♥︎", color = scheme.primary, fontSize = 23.sp)
                     else Glyph("Chat", scheme.primary)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

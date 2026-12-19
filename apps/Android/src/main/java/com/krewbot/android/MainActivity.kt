@@ -801,7 +801,7 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.padding(end=16.dp)) { IconAction("More","Refresh",true) { refreshPreview(); refresh() } }
                         }
                     } else if (origin != null) {
-                        AssistantHeader(name,palette,page,::closePanel,::show)
+                        AssistantHeader(name,palette,page,waiting,::closePanel,::show)
                     } else if (primary) PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
                         { focus.clearFocus(); menu=true },{
                             focus.clearFocus()
@@ -1038,6 +1038,10 @@ class MainActivity : ComponentActivity() {
                                     AssistantNames(name,null,busy) { method,value -> act(method,obj("name" to value)) }
                                 }
                                 item { connection?.let { MemoryCards(it) } }
+                                if (origin!=null) item {
+                                    Text("SOUL.md is who your assistant is. MEMORY.md is what it knows about you. Open one to read or edit it.",
+                                        color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                                }
                             } else if (origin!=null && page==Page.Schedules && !loading && rows.isEmpty()) item {
                                 Column(Modifier.fillMaxWidth().padding(top=80.dp),horizontalAlignment=Alignment.CenterHorizontally,
                                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -1088,11 +1092,19 @@ class MainActivity : ComponentActivity() {
                             if(expanded) items(snoozed,key={it.getString("id")}) { RowCard(it) }
                             items(when (page) {
                                 Page.Tasks, Page.Feed -> emptyList()
+                                Page.Schedules -> rows.sortedWith(compareBy<JSONObject> { it.optBoolean("paused") }
+                                    .thenBy { it.optLong("nextRunAt",Long.MAX_VALUE) })
                                 Page.Thread -> rows.asReversed()
                                 Page.Library -> rows.filter { librarySection(it)==section }
                                 else -> rows
                             }) { row ->
                                 key(row.optString("id", row.optString("name"))) { RowCard(row) }
+                            }
+                            if (page==Page.Schedules && rows.isNotEmpty()) item {
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Glyph("Chat",scheme.onSurfaceVariant,14)
+                                    Text("To change a schedule, ask in its chat.",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                                }
                             }
                             if (page == Page.Thread && older) item {
                                 TextButton(enabled = !loading, onClick = { olderMessages() }) { Text("Earlier messages") }
@@ -1306,6 +1318,16 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun RowCard(row: JSONObject) {
         if(page==Page.Library) { More(row); return }
+        if (page==Page.Schedules) {
+            val id = row.getString("id")
+            ScheduleCard(row,busy,
+                toggle={act("schedules.setPaused",obj("id" to id,"paused" to !row.optBoolean("paused")))},
+                run={prompt("Run now?") {act("schedules.runNow",obj("id" to id))}},
+                open={openChat(row.getString("chatId"))},
+                delete={prompt("Delete this schedule?") {act("schedules.delete",obj("id" to id))}},
+                seen={act("schedules.markSeen",obj("id" to id))})
+            return
+        }
         val thread = page == Page.Thread
         Box(Modifier.fillMaxWidth().then(if(thread) Modifier.padding(horizontal=4.dp) else Modifier.raised())) {
             Column(Modifier.padding(if(thread) 0.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1672,15 +1694,6 @@ class MainActivity : ComponentActivity() {
                         close()
                         prompt("Delete $name?") { act("library.delete",params) }
                     })
-                }
-            }
-            Page.Schedules -> {
-                val paused = row.optBoolean("paused")
-                if (row.has("nextRunAt")) Text(java.util.Date(row.getLong("nextRunAt")).toString())
-                Row {
-                    Command(if (paused) "Resume" else "Pause", "schedules.setPaused", obj("id" to id, "paused" to !paused))
-                    Command("Run now", "schedules.runNow", params, true)
-                    Command("Delete", "schedules.delete", params, true)
                 }
             }
             Page.Ideas -> {

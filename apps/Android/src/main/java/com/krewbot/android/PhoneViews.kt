@@ -114,6 +114,20 @@ fun AssistantNames(assistant: String?, user: String?, busy: Boolean, save: (Stri
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         for ((key,initial) in listOf("Assistant" to assistant, "User" to user)) {
             if (initial == null) continue
+            if (key == "Assistant" && user == null) {
+                var entry by remember(initial) { mutableStateOf(initial) }
+                Text("Name",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    BasicTextField(entry,{entry=it},Modifier.weight(1f).border(1.dp,scheme.outlineVariant,RoundedCornerShape(10.dp))
+                        .padding(10.dp).semantics { contentDescription="Assistant name" },singleLine=true,
+                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface))
+                    val trimmed=entry.trim()
+                    Button(enabled=!busy && trimmed!=initial && trimmed.length in 1..60,
+                        onClick={save("settings.setAssistantName",trimmed)},colors=ButtonDefaults.buttonColors(
+                            disabledContainerColor=scheme.primary.copy(alpha=.35f),disabledContentColor=scheme.onPrimary)) { Text("Save") }
+                }
+                continue
+            }
             if (key == "User" && assistant != null) HorizontalDivider(color=scheme.outlineVariant)
             var draft by remember(key,initial) { mutableStateOf(initial) }
             val label = if (key=="Assistant") "Assistant name" else "What should I call you?"
@@ -160,15 +174,15 @@ fun AppearanceChoices(palette: String, theme: String, enabled: Boolean, update: 
     }
 }
 
-val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Requests to "Approvals",
+val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Workers to "Background", Page.Requests to "Approvals",
     Page.Browsers to "Browser", Page.Memory to "Identity")
 
 @Composable
-fun AssistantHeader(name: String, palette: String, active: Page, close: () -> Unit, select: (Page) -> Unit) {
+fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, close: () -> Unit, select: (Page) -> Unit) {
     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Box(Modifier.align(Alignment.Start)) { IconAction("Close","Close assistant",true,close) }
-        Box(Modifier.raised(capsule).padding(6.dp)) { MuseFace(palette,88) }
+        Box(Modifier.raised(capsule).padding(6.dp)) { MuseFace(palette,88,smiling=true) }
         Text(name,style=MaterialTheme.typography.titleLarge)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(8.dp).background(Color(0xff4f8a6b),capsule))
@@ -180,6 +194,7 @@ fun AssistantHeader(name: String, palette: String, active: Page, close: () -> Un
                     .clickable(role=Role.Tab) { if(target!=active) select(target) }
                     .semantics { contentDescription=label; selected=active==target },contentAlignment=Alignment.Center) {
                     Glyph(label,if(active==target) scheme.onSurface else scheme.onSurfaceVariant,20)
+                    if(target==Page.Requests) BadgeNumber(waiting,Modifier.offset(11.dp,(-9).dp))
                 }
             }
         }

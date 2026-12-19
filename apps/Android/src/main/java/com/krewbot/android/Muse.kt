@@ -85,6 +85,18 @@ val capsule = RoundedCornerShape(50)
         fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
         scale(size.width/24f,Offset.Zero) {
             when(icon) {
+                "Down" -> {line(5,9,12,16);line(12,16,19,9)}
+                "Background" -> {rect(3,8,13,10);rect(8,4,13,10);line(5,21,12,21)}
+                "Pause" -> for(x in listOf(5,14)) drawRoundRect(color,Offset(x.toFloat(),3f),Size(5f,18f),CornerRadius(1f))
+                "Resume" -> drawPath(Path().apply { moveTo(5f,2f);lineTo(21f,12f);lineTo(5f,22f);close() },color)
+                "Bell" -> {
+                    drawPath(Path().apply {
+                        moveTo(2f,18f);lineTo(5f,14f);lineTo(5f,10f)
+                        cubicTo(5f,0f,19f,0f,19f,10f);lineTo(19f,14f);lineTo(22f,18f);close()
+                    },color)
+                    drawCircle(color,2f,Offset(12f,20f))
+                }
+                "Sparkle" -> { line(10,4,10,21);line(2,13,18,13);line(17,2,17,8);line(14,5,20,5);drawCircle(color,3f,Offset(10f,13f)) }
                 "Forward" -> { line(9,5,16,12); line(16,12,9,19) }
                 "Close" -> { line(5,5,19,19);line(19,5,5,19) }
                 "Search" -> { drawCircle(color,7f,Offset(10f,10f),style=stroke);line(15,15,21,21) }
