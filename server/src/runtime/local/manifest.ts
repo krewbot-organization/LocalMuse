@@ -258,8 +258,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   }
   if (o.treeSha256 !== undefined && (!omlx || typeof o.treeSha256 !== "string" || !SHA256.test(o.treeSha256)))
     return { problem: "treeSha256: oMLX SHA-256 only" };
-  if (o.maxContext !== undefined && (!omlx || !CONTEXTS.includes(o.maxContext)))
-    return { problem: "maxContext: a supported oMLX context length" };
+  if (o.maxContext !== undefined && !CONTEXTS.includes(o.maxContext)) return { problem: "maxContext: one of the context choices" };
   const archive = o.engine === "lamq" || omlx;
   if (typeof o.file !== "string" || !(archive ? TAR : FILE).test(o.file))
     return { problem: archive ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
@@ -345,7 +344,8 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
       ...(o.engine === "ds4" || archive ? { engine: o.engine as "ds4" | "lamq" | "omlx" } : {}),
       ...(o.trustRemoteCode === true ? { trustRemoteCode: true } : {}),
-      ...(omlx ? { maxContext: (o.maxContext as number | undefined) ?? 65536 } : {}),
+      // oMLX's is 64K unless the list says; another engine's, the list's or none (memory alone bounds it).
+      ...(omlx || o.maxContext !== undefined ? { maxContext: (o.maxContext as number | undefined) ?? 65536 } : {}),
       ...(o.pleOffload === true ? { pleOffload: true } : {}),
       ...(typeof o.treeSha256 === "string" ? { treeSha256: o.treeSha256 } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),

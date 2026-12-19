@@ -566,6 +566,22 @@ test("a model's chat template: text up to 64 KiB, for llama-server models only",
     expect(read(bad).problems).toContain("models[0] (a): chatTemplate: a llama-server model's template, up to 64 KiB of text");
 });
 
+test("a model's maxContext: one of the context choices, on every engine; a longer context doesn't fit", () => {
+  const read = (more: Record<string, unknown>) =>
+    parseManifest({ schema: 1, models: [model("a", { bytesPerToken: 1000, ...more })], tiers: [{ minMemoryGB: 32, model: "a" }] }, "1.2.0");
+  const hw = { appleSilicon: true, macOS: "26.2", memoryGB: 96, gpuLimitBytes: 64 * GB };
+  for (const engine of [{}, { engine: "ds4" }, { engine: "lamq", file: "a.tar", slots: 1 }]) {
+    const m = read({ maxContext: 65536, ...engine }).list!.models[0]!;
+    expect(m.maxContext).toBe(65536);
+    expect(fits(m, hw, 65536)).toBe(true);
+    expect(fits(m, hw, 131072)).toBe(false);
+  }
+  // Without one, a llama-server model's context is bounded by memory alone.
+  expect(fits(read({}).list!.models[0]!, hw, 131072)).toBe(true);
+  for (const bad of [{ maxContext: 70000 }, { maxContext: "65536" }])
+    expect(read(bad).problems).toContain("models[0] (a): maxContext: one of the context choices");
+});
+
 describe("the list on a Mac", () => {
   // What the update server serves, changed by each test.
   let served = { text: "", sig: "" };
