@@ -217,7 +217,7 @@ class MainActivity : ComponentActivity() {
         popup = null
         section = "Files"
         librarySpaces = emptyList()
-        liveTab = null
+        liveTabs = emptyList()
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
@@ -343,10 +343,14 @@ class MainActivity : ComponentActivity() {
         if (status == "Ready") route()
     }
 
-    private var incoming: android.content.Intent? = null
+    private var incoming by mutableStateOf<android.content.Intent?>(null)
 
     private fun route() {
         val intent = incoming ?: this.intent
+        if (busy && !intent.getStringExtra("activityBrowser").isNullOrBlank()) {
+            incoming = intent
+            return
+        }
         incoming = null
         if (intent.action == android.content.Intent.ACTION_SEND && intent.type == "text/plain") {
             sharedText = intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()?.take(100000).orEmpty()
@@ -394,7 +398,7 @@ class MainActivity : ComponentActivity() {
         if (page == Page.Feed && target != page && rows.isNotEmpty()) connection?.call("feed.markSeen")
         section = "Files"
         librarySpaces = emptyList()
-        liveTab = null
+        liveTabs = emptyList()
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
@@ -479,7 +483,7 @@ class MainActivity : ComponentActivity() {
         if (page == Page.Thread && !worker) {
             connection?.call("browsers.list", obj()) { result ->
                 if (ticket == revision) {
-                    liveTab = result.rows("browsers").firstOrNull { it.optString("chatId") == chat }
+                    liveTabs = result.rows("browsers").filter { it.optString("chatId") == chat }
                     val id = liveTab?.getString("id").orEmpty()
                     if (watched != id) watch(id)
                 }
@@ -695,6 +699,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 "Ready" -> {
+                    if (!busy && incoming != null) LaunchedEffect(incoming) { route() }
                     popup?.invoke()
                     subscription?.let { session ->
                         connection?.let { SignInDialog(session, it) { subscription = null; refresh() } }
@@ -1086,28 +1091,58 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Setup() {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val center = androidx.compose.ui.text.style.TextAlign.Center
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically)) {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
+                var suggestion by remember(original) { mutableStateOf(original) }
                 var name by remember(original) { mutableStateOf(original) }
-                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) { MuseFace(sizeDp=72) }
-                Text("Name your assistant", style = MaterialTheme.typography.headlineMedium)
-                OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Assistant name") })
+                MuseFace(sizeDp=84,smiling=true)
+                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text("Meet your assistant", style=MaterialTheme.typography.headlineMedium,textAlign=center)
+                    Text("This is its name: keep it, type another, or draw again. You can rename it any time in Settings.",
+                        color=scheme.onSurfaceVariant,textAlign=center)
+                }
+                OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
+                    modifier=Modifier.fillMaxWidth().semantics { contentDescription="Assistant name" },
+                    textStyle=MaterialTheme.typography.titleLarge.copy(textAlign=center),
+                    shape=RoundedCornerShape(16.dp),placeholder={ Text("Name") })
                 TextButton(enabled = !busy, onClick = {
                     act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray().put(name).put(original))) {
-                        name = it.getString("name")
+                        suggestion = it.getString("name")
+                        name = suggestion
                     }
                 }) { Text("Another name") }
-                Button(enabled = name.isNotBlank() && !busy, onClick = {
-                    act("settings.setAssistantName", obj("name" to name.trim())) {
+                fun keepName(chosen: String) {
+                    if (chosen == original) setupStep = 2
+                    else act("settings.setAssistantName", obj("name" to chosen)) {
                         info = it.getJSONObject("info")
                         setupStep = 2
                     }
-                }) { Text("Next") }
-                TextButton(enabled = !busy, onClick = { setupStep = 2 }) { Text("Keep original name") }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    FilledTonalButton(enabled = !busy && suggestion.isNotBlank(), onClick = { keepName(suggestion) }) { Text("Skip") }
+                    Button(enabled = name.isNotBlank() && !busy, onClick = { keepName(name.trim()) }) { Text("Continue") }
+                }
             } else {
-                Text("Privacy", style = MaterialTheme.typography.headlineSmall)
-                Text("This Android build does not send app usage analytics. Your assistant sends requests to the model you choose.")
+                Text("Choose your AI", style=MaterialTheme.typography.headlineMedium,textAlign=center)
+                Text("Your assistant thinks with the AI you choose. You can change it any time in Settings.",
+                    color=scheme.onSurfaceVariant,textAlign=center)
+                Column(Modifier.fillMaxWidth().raised().padding(4.dp)) {
+                    DrawerRow("Use free models",detail="No account or subscription needed.") {
+                        prompt("Use OpenCode free?") {
+                            act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
+                        }
+                    }
+                    HorizontalDivider()
+                    DrawerRow("Connect my AI provider",detail="Claude, ChatGPT, Gemini and more") {
+                        if (!busy) { setupStep = 0; show(Page.Settings); category = "Model" }
+                    }
+                }
+                Text("This Android build does not send app usage analytics. Your assistant sends requests to the model you choose.",
+                    color=scheme.onSurfaceVariant,textAlign=center,style=MaterialTheme.typography.bodySmall)
                 UsagePreference()
                 val shared = info.optBoolean("shareConversations")
                 Text(if (shared) "Conversation sharing is on." else "Conversation sharing is off.")
@@ -1117,10 +1152,6 @@ class MainActivity : ComponentActivity() {
                         act("settings.setShareConversations", obj("enabled" to !shared)) { info = it.getJSONObject("info") }
                     }
                 }) { Text(if (shared) "Stop sharing" else "Share conversations") }
-                TextButton(onClick = { prompt("Use OpenCode free?") {
-                    act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
-                } }) { Text("Use OpenCode free") }
-                Button(enabled = !busy, onClick = { setupStep = 0; show(Page.Settings); category = "Model" }) { Text("Choose a model") }
                 TextButton(onClick = { setupStep = 1 }) { Text("Back") }
             }
             TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
@@ -1762,7 +1793,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var liveTab by mutableStateOf<JSONObject?>(null)
+    private var liveTabs by mutableStateOf<List<JSONObject>>(emptyList())
+    private val liveTab get() = liveTabs.firstOrNull { it.optBoolean("takenOver") } ?: liveTabs.firstOrNull()
     private var watched by mutableStateOf("")
     private var frame by mutableStateOf<JSONObject?>(null)
 
@@ -1915,7 +1947,7 @@ class MainActivity : ComponentActivity() {
             "stuck" -> Command("Retry", "cards.retry", params, true)
             "browser" -> part.optJSONObject("browser")?.let {
                 val id=it.getString("id")
-                val mine=liveTab?.let { tab -> tab.optString("id")==id && tab.optBoolean("takenOver") } == true
+                val mine = liveTabs.any { tab -> tab.optString("id") == id && tab.optBoolean("takenOver") }
                 Text(if (mine) "The browser is yours" else "I need you in the browser",style=MaterialTheme.typography.titleMedium)
                 Text(it.optString("reason"),color=scheme.onSurfaceVariant)
                 Row {

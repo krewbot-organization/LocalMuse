@@ -135,6 +135,7 @@ class PhoneTest {
         ui.onNodeWithText("Reset this device").assertDoesNotExist()
         find("Use it with your Mac").performClick()
         find("Scan QR code")
+        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
         captureSetup("Pairing")
         find("Cancel").performClick()
         find("Already have an account? Sign in").performClick()
@@ -147,6 +148,7 @@ class PhoneTest {
         find("Privacy")
         find("Get a private, secure server").performClick()
         find("Select Base").assertIsSelected()
+        find("Select Pro")
         find("Select Plus").performClick()
         find("100 GB storage")
         find("Select Base").performClick()
@@ -164,6 +166,7 @@ class PhoneTest {
         ui.onNodeWithText("Reset this device").assertDoesNotExist()
         find("Plan").performClick()
         find("Upgrade to Pro")
+        find("Plus · $19.99/month").performTouchInput { click() }
         find("100 GB storage").performTouchInput { click() }
         check(store.purchases == listOf("base"))
         find("Upgrade to Plus").performClick()
@@ -255,6 +258,8 @@ class PhoneTest {
             find("Browser input").performTextInput(" and typed")
             find("pasted and typed")
             live().performTouchInput { longClick(androidx.compose.ui.geometry.Offset(width*.05f,height*.045f)) }
+            find("Copy")
+            find("Browser input").assertIsFocused()
             find("Copy").performClick()
             ui.waitUntil(5000) { board.primaryClip?.getItemAt(0)?.text?.toString()?.trim() == "Copyme" }
             live().performTouchInput { click(center) }
@@ -626,6 +631,16 @@ class PhoneTest {
 
     @Test fun invalidLink() {
         find("Use it with your Mac").performClick()
+        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val scanner = instrumentation.addMonitor("com.journeyapps.barcodescanner.CaptureActivity", null, false)
+        try {
+            find("Scan QR code").performScrollTo().performClick()
+            val activity = checkNotNull(instrumentation.waitForMonitorWithTimeout(scanner, 10000))
+            ui.waitUntil(5000) { ui.runOnUiThread { activity.hasWindowFocus() } }
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        } finally { instrumentation.removeMonitor(scanner) }
+        ui.waitUntil(5000) { ui.runOnUiThread { ui.activity.hasWindowFocus() } }
         find("Pairing link").performTextInput("https://example.org")
         find("Use a direct KrewBot pairing link. Relay-only links aren't supported.").performScrollTo().assertIsDisplayed()
         find("Connect").assertIsNotEnabled()
@@ -949,18 +964,25 @@ class PhoneTest {
         find("Get a private, secure server").performClick()
         find("Continue with Base").performClick()
         enterCode("2468")
-        find("Name your assistant")
+        find("Meet your assistant")
+        captureSetup("Name")
         fun name() = find("Assistant name").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         val initial = name()
-        check(initial.isNotEmpty())
+        check(initial.isNotEmpty() && initial != "KrewBot")
         find("Another name").performClick()
         ui.waitUntil(5000) { name() != initial }
+        val suggestion = name()
+        find("Assistant name").performTextReplacement("Unsaved")
+        find("Skip").performClick()
+        find("Use free models")
+        find("Back").performScrollTo().performClick()
+        check(name() == suggestion)
         find("Assistant name").performTextReplacement("Android setup")
-        find("Next").performClick()
+        find("Continue").performClick()
         find("Conversation sharing is off.")
         find("Local usage count on").performClick()
         find("Local usage count off")
-        find("Use OpenCode free")
+        find("Use free models")
         find("Share conversations").performScrollTo().performClick()
         find("Confirm").performClick()
         find("Conversation sharing is on.")
@@ -968,11 +990,11 @@ class PhoneTest {
         find("Stop sharing").performScrollTo().performClick()
         find("Confirm").performClick()
         find("Conversation sharing is off.")
-        find("Back").performClick()
+        find("Back").performScrollTo().performClick()
         check(name() == "Android setup")
-        find("Keep original name").performClick()
+        find("Skip").performClick()
         find("Local usage count off").performClick()
-        find("Choose a model").performClick()
+        find("Connect my AI provider").performClick()
         find("Gemini")
         ui.onNodeWithText("Use anthropic").assertDoesNotExist()
         find("More providers").performScrollTo().performClick()

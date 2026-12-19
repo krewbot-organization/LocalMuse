@@ -7,8 +7,8 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | iPhone test | Status | Android journey | Evidence or gap |
 | --- | --- | --- | --- |
 | `CloudSetupUITests.testGetAPrivateServer` | Partial | cloudAndPlan | Welcome, Mac first, simulated Base checkout, provisioning state, direct pairing and chat. No live cloud |
-| `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Partial | subscriptionReturn | Test store returns an unconfigured assistant. Draw a new name, keep it and return from provider choice |
-| `CloudSetupUITests.testYourMacPairsWithACode` | Partial | cloudAndPlan | Mac option opens the scanner entry. Direct TLS link tested separately. Physical scan unverified |
+| `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Covered | subscriptionReturn | Test store returns an unconfigured assistant. Another name generates a different suggestion. Skip preserves it over unsaved text, Continue saves an edited name and Back restores it |
+| `CloudSetupUITests.testYourMacPairsWithACode` | Covered | cloudAndPlan | Mac option shows Scan QR code without account sign-in. invalidLink launches and cancels the scanner. Direct TLS link tested separately. Physical scan unverified |
 | `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |
 | `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Covered | subscriptionReturn | Search More providers, inspect OpenRouter key form, validate manual Claude token and complete scripted code sign-in across recreation |
 | `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | lockAndShare | Settings disappears behind the lock. A shared request stays hidden until unlock and awaits explicit insertion. Android never auto-sends shared text |
@@ -50,7 +50,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Covered | liveBrowser | Open-session count and page title in the assistant panel. Empty state covered by pairedJourney |
 | `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Covered | liveBrowser | In-chat live frames from a local Chromium WebView with a simulated desktop browser bridge |
 | `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Covered | liveBrowser | Take control, focus a field, enter text and hand back on a fixture page. Desktop Chrome unverified |
-| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Partial | cloudAndPlan | Verify selection alone never purchases and only Plus upgrades. Instrumentation store only |
+| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Covered | cloudAndPlan | Tap the name and storage text without purchasing. Verify only Upgrade to Plus buys Plus once. Instrumentation store only |
 | `ResetThisDeviceUITests.testNotInTheAppStoresBuild` | Covered | cloudAndPlan | Check reset hidden in distribution mode and locally test a release build signed with the test key |
 | `ResetThisDeviceUITests.testResetGoesBackToTheFirstScreen` | Covered | cloudAndPlan | Typed RESET clears local credentials and returns to welcome |
 | `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Covered | liveBrowser | Verify both ownership cards, keyboard visibility, frame size, handback by message and receipt on the fixture |

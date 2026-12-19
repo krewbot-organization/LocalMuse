@@ -427,6 +427,8 @@ try {
             });
           }, 750)
         : undefined;
+    if (method === "invalidLink" && await adb("shell", "pm", "grant", "com.krewbot.android", "android.permission.CAMERA").exited)
+      throw Error("Camera permission unavailable");
     const test = adb(
       "shell",
       "am",

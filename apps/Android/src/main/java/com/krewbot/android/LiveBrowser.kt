@@ -87,7 +87,9 @@ fun LiveBrowser(row: JSONObject, frame: JSONObject?, connection: Connection, bus
             if (!active.value) return@call
             if (kind == "word" || kind == "click") {
                 selection = result.optBoolean("selected")
-                editing = result.optBoolean("typing")
+            }
+            if (result.has("typing")) {
+                editing = result.getBoolean("typing")
                 if (editing) { focus.requestFocus(); keyboard?.show() } else manager.clearFocus()
             }
             if (kind == "copy" && result.has("copied")) {

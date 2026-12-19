@@ -18,7 +18,7 @@ Alerts require an active connection and notification permission. Instrumentation
 
 Install the server dependencies with `(cd ../../server && bun install --frozen-lockfile)`.
 Use a fresh dedicated API 35 Google APIs emulator with WebView. Set ANDROID_SERIAL to its
-adb identifier. Enable the soft keyboard for hardware input on that emulator. The tests add sample files, pair test assistants, change notification
+adb identifier. Enable the soft keyboard for hardware input on that emulator. The tests add sample files, pair test assistants, change camera and notification
 permission and forget their own pairings. Never run these on a personal device.
 
 ```sh
