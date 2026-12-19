@@ -625,6 +625,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN watch_ends INTEGER NOT NULL DEFAULT 0;
   `,
+  // An ongoing watch's last reports (JSON list), shown to its next runs so they don't report the same thing again.
+  `
+  ALTER TABLE schedules ADD COLUMN reported TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;
