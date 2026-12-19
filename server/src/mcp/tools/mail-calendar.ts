@@ -208,6 +208,8 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "mail_move",
+      core: true,
+      inUse: () => accountsWith("mail").length > 0,
       title: "Archive, move or delete emails",
       description:
         "Move emails by message ID (from mail_search, never a thread ID) to `archive`, `trash`, `junk`, `inbox` or a folder by its exact name. Usually needs the user's approval: the first call queues it; after approval call again with the same arguments. Move only what the user asked for; keep receipts and anything uncertain, and ask first.",
@@ -264,6 +266,8 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "mail_flag",
+      core: true,
+      inUse: () => accountsWith("mail").length > 0,
       title: "Flag or unflag emails",
       description:
         "Flag (`flagged`: true, the default) or unflag emails by message ID (from mail_search, never a thread ID). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
