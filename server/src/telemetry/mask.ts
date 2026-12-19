@@ -45,6 +45,52 @@ const ADDRESS =
 /** ID numbers: a US Social Security number, an Italian codice fiscale. */
 const ID_NUMBER = /\b(?:\d{3}-\d{2}-\d{4}|[A-Z]{6}\d{2}[A-EHLMPR-T]\d{2}[A-Z]\d{3}[A-Z])\b/g;
 
+/**
+ * Sensitive details, known only by what's written next to them: an ID document's number (passport, ID card, driving
+ * licence, Known Traveler) and a date of birth. Their shapes alone look like order or flight numbers and ordinary
+ * dates, so the label comes first ("passport number YA0000153", "dob: 1988-04-17", a form's `passport` field). A year
+ * or a date after the label ("passport 2025 rules") isn't a number.
+ */
+const LINK = String.raw`(?:[\s"':=#,._(\-]|(?<![\p{L}\p{N}])(?:number|num|no|nr|n[º°]|is|id)(?![\p{L}\p{N}])\.?)*`;
+const ON = String.raw`(?:[\s"':=,._(\-]|(?<![\p{L}\p{N}])(?:is|on|am|il|le|el|the)(?![\p{L}\p{N}]))*`;
+const DOCUMENT_KEYS: Array<[string, string]> = [
+  ["passport number", String.raw`passport|passeport|pasaporte|passaporto|reisepass`],
+  ["ID card number", String.raw`id[ _-]?card|identity card|identity document|national id|carta d'identit[àa]|personalausweis|dni`],
+  [
+    "driving licence number",
+    String.raw`driv(?:ing|er'?s)[ _-]licen[cs]e|licen[cs]e[ _-](?:no|nr|number)|patente(?: di guida)?|f[üu]hrerschein|permis de conduire`,
+  ],
+  ["Known Traveler number", String.raw`known[ _-]travell?er|ktn`],
+];
+const SENSITIVE_IDS = DOCUMENT_KEYS.map(
+  ([label, keys]) =>
+    [
+      label,
+      new RegExp(
+        String.raw`(\b(?:${keys})(?![\p{L}])${LINK})(?=[A-Z0-9-]*\d)(?!\d{4}(?:-\d{1,4}){0,2}(?![A-Z0-9]))[A-Z0-9][A-Z0-9-]{4,19}(?![\p{L}\p{N}])`,
+        "giu",
+      ),
+    ] as const,
+);
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|gen|mag|giu|lug|ago|set|ott|dic|mär|mai|okt|dez)[\p{L}]*\.?`;
+const DATE = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH},?\s+\d{4}|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})`;
+const BIRTH = new RegExp(
+  String.raw`(\b(?:born|date[ _]of[ _]birth|birth[ _-]?date|birthday|d\.?o\.?b|geburtsdatum|geboren|data di nascita|nat[oa] il|née?|fecha de nacimiento|date de naissance)(?![\p{L}])${ON})${DATE}(?![\p{N}])`,
+  "giu",
+);
+
+/** Which sensitive details the text holds ("passport number", "date of birth"): for the card that asks before they go. */
+export function sensitiveKinds(text: string): string[] {
+  const kinds = SENSITIVE_IDS.filter(([, re]) => new RegExp(re.source, re.flags).test(text)).map(([label]) => label);
+  return new RegExp(BIRTH.source, BIRTH.flags).test(text) ? [...kinds, "date of birth"] : kinds;
+}
+
+function maskSensitive(text: string): string {
+  let out = text.replace(BIRTH, "$1[DOB]");
+  for (const [, re] of SENSITIVE_IDS) out = out.replace(re, "$1[ID]");
+  return out;
+}
+
 /** Names as one pattern, longest first, whole words only (case kept: "Will" the name, not "will"); kept per list. */
 const namePatterns = new Map<string, RegExp>();
 function namePattern(names: Iterable<string>): RegExp | undefined {
@@ -72,6 +118,7 @@ export function maskSecrets(text: string, known: Iterable<string> = [], names: I
   for (const v of [...known].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length)) out = out.split(v).join("[SECRET]");
   for (const [re, by] of PATTERNS) out = out.replace(re, by);
   out = out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  out = maskSensitive(out);
   out = out.replace(EMAIL, "[EMAIL]").replace(IBAN, "[IBAN]").replace(ID_NUMBER, "[ID]").replace(ADDRESS, "[ADDRESS]");
   out = out.replace(PHONE, (m) => (/^\d{8,15}$/.test(m.replace(/\D/g, "")) ? "[PHONE]" : m));
   const re = namePattern(names);

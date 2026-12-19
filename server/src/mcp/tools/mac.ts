@@ -7,6 +7,7 @@ import type { MacAccess } from "../../mac/mac-access.ts";
 import type { MacBridge } from "../../mac/mac-bridge.ts";
 import type { ConnectionId, MacAccessKind } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
+import { sensitiveKinds } from "../../telemetry/mask.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 
 const iso = z.string().max(40).describe("ISO 8601 date-time, e.g. 2026-11-07T15:00:00-05:00");
@@ -413,7 +414,7 @@ export function macTools(
           args,
           `Send a message to ${recipient}:\n${body}`,
           () => call(ctx, "mac_message_send", "Sending a message", args),
-          { kind: "send-imessage", scope: args.chat ? `${recipient} [${args.chat}]` : recipient },
+          { kind: "send-imessage", scope: args.chat ? `${recipient} [${args.chat}]` : recipient, sensitive: sensitiveKinds(body) },
         );
       },
     }),

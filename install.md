@@ -460,7 +460,7 @@ full JSON Schema with each key's description.
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: no conversation traces are sent |
 | `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
-| `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
+| `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, dates of birth, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
 | `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
 | `telemetry.metrics.url` | off | Push usage metrics over OTLP/HTTP every minute (e.g. Prometheus's OTLP receiver); its token: `krewbot secret set metrics-token` |
 | `appLock.afterMinutes` | `5` | Lock the apps after this long in the background; `0`: every time |

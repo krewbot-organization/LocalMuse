@@ -2043,8 +2043,12 @@ from the default Mac browser.
   - logins are filled by the server;
   - `{{vault:name}}` placeholders in commands are replaced by the guard just before running, and the output
     is masked; typed into a page (browser_type, or browser-harness through its gate), KrewBot types the
-    value and masks it in everything the browser returns (2026-11-19). Identifying numbers (passport, ID
-    card, loyalty numbers) go this way, never in the chat or memory;
+    value and masks it in everything the browser returns (2026-11-19). Social security and tax numbers go
+    this way, never in the chat or memory. A date of birth and ID document numbers (passport, ID card,
+    driving licence, Known Traveler) are sensitive, not secret (2026-12-19): they're kept in memory like
+    other facts, masked in logs, telemetry and bug reports, and a mail, an iMessage or a form that sends one
+    always shows a card naming it, even where Always (a connection set to Always, a site's Always, details saved
+    for any site) would let it go; that card offers no Always;
   - connector OAuth tokens live in the vault.
 - **Adding entries:** in Settings, or through an agent request card with a field.
 
@@ -3269,7 +3273,8 @@ ingestor. The cloud and relay parts are in their own design records.
   local PII redaction before anything is uploaded.
 - **Redaction, before upload, on the user's machine** (built 2026-12-05, `server/src/telemetry/mask.ts`,
   `telemetry.ts`, `ner.ts`): secrets, patterns (emails, phone numbers, IBANs, street addresses, ID numbers: SSN and
-  codice fiscale) and every name KrewBot already knows (the user, friends; each whole and by part) become
+  codice fiscale; passport, ID card, driving licence and Known Traveler numbers and dates of birth next to their
+  label, 2026-12-19) and every name KrewBot already knows (the user, friends; each whole and by part) become
   `[EMAIL]`, `[NAME]` and so on. Then the names still in the text are looked for:
   - On the Mac, by the Mac app running the server (`mac_find_names`, not an agent tool): Apple's NaturalLanguage
     `NLTagger` (names, places, organisations; built in, no download), plus every Contacts name that appears, when

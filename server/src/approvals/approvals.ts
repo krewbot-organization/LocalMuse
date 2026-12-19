@@ -16,6 +16,8 @@ export interface Asks {
   asks?: Array<{ kind: string; scope: string }>;
   /** Ask-only: one tap from any device, never Always (decision 12). */
   askOnly?: boolean;
+  /** Sensitive details it sends ("passport number", "date of birth"): it asks whatever Always says, and the card names them. */
+  sensitive?: string[];
   /** JSON-able: kept with the card, read back by the service that acts on it (never shown, never edited). */
   data?: unknown;
   /** An editable card (friends.md): the text approving sends; the device may change it when deciding. */

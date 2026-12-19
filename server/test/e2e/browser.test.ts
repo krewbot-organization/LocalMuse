@@ -12,6 +12,8 @@ const site = {
   deleted: [] as string[],
   /** What the passport field held, each time it changed. */
   typed: [] as string[],
+  /** The applications /visa received. */
+  visas: [] as string[],
   /** The password /change checks and sets. */
   password: "old-pass-1",
   server: Bun.serve({
@@ -134,6 +136,13 @@ const site = {
           return html(`<h1>Traveller details</h1><label>Passport number <input name="passport"
             oninput="document.getElementById('echo').textContent = 'You entered ' + this.value; fetch('/typed', { method: 'POST', body: this.value })"></label>
             <p id="echo"></p>`);
+        case "/visa":
+          if (req.method === "POST") {
+            site.visas.push(await req.text());
+            return html(`<h1>Application received</h1>`);
+          }
+          return html(`<h1>Visa application</h1><form method="post" action="/visa"><label>Surname <input name="surname"></label>
+            <label>Passport number <input name="passport"></label><button>Apply</button></form>`);
         case "/typed":
           site.typed.push(await req.text());
           return new Response("ok");
@@ -593,6 +602,47 @@ describe("browser", () => {
 });
 
 describe("browser safety", () => {
+  test("a form with a passport number asks even under Always for the site; without one, Always still holds", async () => {
+    // As if the user had chosen Always for this site's forms before.
+    const db = (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db;
+    db.query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)").run("browser-act", "127.0.0.1", Date.now());
+    const apply = (fields: Array<[string, string]>) =>
+      t.fake.enqueue(
+        { tools: [tool("browser_open", { url: at("/visa") })] },
+        (req) => {
+          const snap = lastResult(req);
+          const id = browserIn(snap);
+          return {
+            tools: [
+              ...fields.map(([name, text]) => tool("browser_type", { browser: id, ref: refOf(snap, "textbox", name), text })),
+              tool("browser_click", { browser: id, ref: refOf(snap, "button", "Apply") }),
+            ],
+          };
+        },
+        (req) => ({ text: lastResult(req).split("\n")[0]! }),
+      );
+    try {
+      apply([["Surname", "Bassi"]]);
+      expect(textOf(await t.ask(t.mainChatId, "apply"))).not.toMatch(/queued as #/);
+      expect(site.visas).toEqual(["surname=Bassi&passport="]);
+
+      apply([
+        ["Surname", "Bassi"],
+        ["Passport number", "YA0000153"],
+      ]);
+      const text = textOf(await t.ask(t.mainChatId, "apply with my passport"));
+      const id = Number(/queued as #(\d+)/.exec(text)![1]);
+      const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
+      expect(card.action).toContain("Click “Apply” on");
+      expect(card.action).toContain("It includes your passport number.");
+      expect(card.critical).toBe(true);
+      expect(card.offersAlways).toBeFalsy();
+      expect(site.visas).toHaveLength(1);
+    } finally {
+      db.query("DELETE FROM always_allowed WHERE kind = ? AND scope = ?").run("browser-act", "127.0.0.1");
+    }
+  }, 90_000);
+
   test("only web pages open, and never this server's own ports", async () => {
     t.fake.enqueue(
       {

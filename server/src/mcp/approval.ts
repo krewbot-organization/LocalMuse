@@ -24,6 +24,13 @@ export async function withApproval(
   what: Asks = {},
 ): Promise<ToolResult> {
   const key = JSON.stringify({ kind: "krewbot", tool, args });
+  // A date of birth or an ID document's number going out always asks, even where an Always covers the rest: the card
+  // says which, and offers no Always (nor the "any site" details choice).
+  const sensitive = what.sensitive ?? [];
+  if (sensitive.length) {
+    action = `${action}\nIt includes your ${sensitive.join(" and ")}.`;
+    what = { ...what, askOnly: true, details: undefined };
+  }
   if (!what.askOnly && what.kind && approvals.isAlways([{ kind: what.kind, scope: what.scope ?? "" }])) return act();
   // A form of the user's details, all saved to go to any site.
   if (!what.askOnly && what.kind === "browser-act" && what.details && approvals.detailsSaved(what.details)) return act();

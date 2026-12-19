@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { formDetails } from "./details.ts";
 import type { Tab } from "./tab.ts";
+import { sensitiveKinds } from "../telemetry/mask.ts";
 
 /** The full snapshot (browser_snapshot) and the shorter one each action returns. */
 export const SNAPSHOT_MAX = 30_000;
@@ -83,6 +84,20 @@ const MESSAGING = /\b(post|publish|send|message|reply|comment|tweet|share)\b/i;
  * that site (messages with a warning).
  */
 export function actionKind(
+  page: Tab,
+  info: ElementInfo,
+): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[]; sensitive?: string[] } {
+  const sensitive = sensitiveSent(info);
+  const kind = actionKindOf(page, info);
+  return sensitive.length ? { ...kind, sensitive } : kind;
+}
+
+/** A date of birth or an ID document's number the form or the box would send, by field name or in the text. */
+export function sensitiveSent(info: ElementInfo): string[] {
+  return sensitiveKinds((info.fields ?? []).map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")}: ${f.value}`).join("\n"));
+}
+
+function actionKindOf(
   page: Tab,
   info: ElementInfo,
 ): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[] } {
@@ -421,6 +436,7 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
 
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
+  if (info.submits && sensitiveSent(info).length) return "sends a date of birth or an ID document's number";
   // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
   const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
   if (commitsAtCheckout(info)) return "may place the order";
@@ -448,6 +464,7 @@ export function keyNeedsApproval(key: string, info: ElementInfo | undefined): st
     if (info.tag === "textarea" && parts.includes("shift")) return undefined;
     return "may send what's in the box";
   }
+  if (info.tag === "input" && info.submits && sensitiveSent(info).length) return "sends a date of birth or an ID document's number";
   if (info.tag === "input") return info.submits && !info.search && !info.loginStep && !reversibleStep(info) ? "submits a form" : undefined;
   return clickNeedsApproval(info);
 }

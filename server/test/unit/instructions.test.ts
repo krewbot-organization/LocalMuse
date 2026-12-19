@@ -73,13 +73,16 @@ test("the instructions say where the assistant runs: the Mac, a hosted machine o
   expect(build(wiki, dir, { runsOn: "server" })).toContain("You run on the user's own server");
 });
 
-test("numbers that identify the user go through the vault, never the chat, on both browser paths (2026-11-19)", async () => {
+test("secrets go to the vault; a date of birth and ID document numbers are sensitive, kept in memory, on both browser paths", async () => {
   const { dir, wiki } = await memory();
   for (const harness of [false, true]) {
     const text = build(wiki, dir, { harness });
-    expect(text).toContain("numbers that identify the user (passport, ID, loyalty) in the chat");
+    expect(text).toContain("Never ask for passwords, keys, tokens, social security or tax numbers in the chat");
     // How to use them ({{vault:name}}) is in vault_list's description.
     expect(text).toContain("They live in the vault: vault_list, vault_request.");
+    expect(text).not.toContain("numbers that identify the user (passport, ID, loyalty)");
+    expect(text).toContain("keep them in memory like other facts");
+    expect(text).toContain("shows the user a card first, even when they asked you to send it.");
   }
 });
 
