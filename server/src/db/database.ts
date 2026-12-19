@@ -621,6 +621,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN watch INTEGER NOT NULL DEFAULT 0;
   `,
+  // A watch that ends once it reports what it waits for ("tell me when they answer"). Watches made before stay ongoing.
+  `
+  ALTER TABLE schedules ADD COLUMN watch_ends INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

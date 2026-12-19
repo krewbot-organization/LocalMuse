@@ -17,6 +17,11 @@ const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
 /** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
 const LOOK_AHEAD_MS = 8 * 86_400_000;
+/**
+ * The shortest a repeating task the agent sets up may repeat, on every host and engine, unless the user gave that
+ * exact cadence (`exact` on its tools). Each run is a worker: a watch every few minutes wakes it hundreds of times.
+ */
+export const AGENT_MIN_REPEAT_MS = 15 * 60_000;
 
 /** A schedule's fire times over the next 8 days (at most 2,000). */
 function fireTimes(when: ScheduleWhen, tz: string, afterMs: number): number[] {
@@ -66,6 +71,8 @@ interface Row {
   first_run: number;
   /** A watch ("tell me only if …"): its first run may be quiet too when nothing matches. */
   watch: number;
+  /** A watch that ends (is removed) once a run reports what it waits for; else ongoing ("tell me whenever …"). */
+  watch_ends: number;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -82,7 +89,9 @@ export interface TaskTurns {
     /** ...unless it's a watch the user asked to hear from only when something matches: then a success with nothing
      *  to tell stays quiet on the first run too. A failure is always told. */
     watch?: boolean,
-  ): Promise<{ result: string; accept?: () => Promise<void> | void }>;
+    /** A watch that ends once it reports what it waits for: the run says whether it found it (`found`). */
+    ends?: boolean,
+  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean }>;
 }
 
 export interface NewSchedule {
@@ -93,9 +102,13 @@ export interface NewSchedule {
   timeZone: string;
   when: ScheduleWhen;
   watch?: boolean;
+  /** A watch that keeps running after it reports; otherwise a watch ends after its report. */
+  ongoing?: boolean;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch">> & { paused?: boolean };
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "ongoing">> & {
+  paused?: boolean;
+};
 
 /**
  * Schedules and reminders (design §12). Reminders are notification-only: the server keeps their next
@@ -206,6 +219,20 @@ export class Schedules {
     return this.row(id).watch === 1;
   }
 
+  /** A watch that ends after its report. */
+  watchEnds(id: string): boolean {
+    const r = this.row(id);
+    return r.watch === 1 && r.watch_ends === 1;
+  }
+
+  /** Why a repeating task the agent sets up runs too often (AGENT_MIN_REPEAT_MS), or undefined when it doesn't. */
+  tooFrequent(when: ScheduleWhen, timeZone: string): string | undefined {
+    const gap = shortestGapMs(when, timeZone, this.now());
+    if (gap === undefined || gap >= AGENT_MIN_REPEAT_MS) return;
+    const min = AGENT_MIN_REPEAT_MS / 60_000;
+    return `This task would run ${Math.max(1, Math.round(gap / 60_000))} minutes apart. Tasks you set up repeat at most every ${min} minutes (a mail check: hourly). Choose ${min} minutes or longer, or set \`exact: true\` if the user asked for this cadence.`;
+  }
+
   create(s: NewSchedule): Schedule {
     const error = validateWhen(s.when, s.timeZone);
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
@@ -216,8 +243,8 @@ export class Schedules {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch, watch_ends)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -233,12 +260,14 @@ export class Schedules {
         this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
         s.kind === "task" ? 1 : 0,
         s.kind === "task" && s.watch ? 1 : 0,
+        s.kind === "task" && s.watch && !s.ongoing ? 1 : 0,
       );
     return this.publish(id);
   }
 
   update(id: string, change: ScheduleChange): Schedule {
     const current = this.get(id);
+    const wasWatch = this.isWatch(id);
     const when = change.when ?? current.when;
     const timeZone = change.timeZone ?? current.timeZone;
     const error = validateWhen(when, timeZone);
@@ -263,6 +292,10 @@ export class Schedules {
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
     if (change.watch !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
+    // Made a watch now, it ends after its report unless ongoing; a watch kept keeps its kind unless told.
+    const ends = change.ongoing !== undefined ? !change.ongoing : change.watch && !wasWatch ? true : undefined;
+    if (ends !== undefined && current.kind === "task")
+      this.db.query("UPDATE schedules SET watch_ends = ? WHERE id = ?").run(ends ? 1 : 0, id);
     if (cancel) this.running.delete(id);
     const s = this.publish(id);
     this.reschedule();
@@ -403,13 +436,15 @@ export class Schedules {
         const resumed = opts.resumed
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
-        const { result, accept } = await this.turns.runScheduled(
+        const ends = this.watchEnds(s.id);
+        const { result, accept, found } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
           `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
+          ends,
         );
         if (!current()) return;
         if (this.stopped) return;
@@ -418,7 +453,9 @@ export class Schedules {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
           const told = accept?.();
           this.publish(s.id);
-          this.finishRun(s.id);
+          // A watch for one thing ends once it reported it ("tell me when they answer").
+          if (ends && found) this.delete(s.id);
+          else this.finishRun(s.id);
           return { told };
         })();
         this.running.delete(s.id);

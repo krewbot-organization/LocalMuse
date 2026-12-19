@@ -589,3 +589,95 @@ test("pausing or editing queued tasks leaves their run history untouched", async
   await firing;
   expect(t.fake.workerRequests).toHaveLength(1);
 }, 30_000);
+
+describe("watches end after their report; agent-made tasks repeat at most every 15 minutes", () => {
+  /** The agent calls a schedule tool from a chat; returns its tool result. */
+  async function agentCalls(chatId: string, tool: string, input: Record<string, unknown>): Promise<string> {
+    let out = "";
+    t.fake.enqueue({ tools: [{ name: `mcp__krewbot__${tool}`, input }] }, (req) => {
+      out = req.toolResults[0]?.text ?? "";
+      return { text: "Ok." };
+    });
+    await t.ask(chatId, "please", { timeZone: NY });
+    return out;
+  }
+  const found = "They answered: delivery Friday.\nResult: answer came\nTell the user: yes\nFound: yes";
+
+  test("a watch for one thing ends once it reported it, and the chat's agent is told", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Order" });
+    const input = { kind: "task", title: "Supplier answer", prompt: "Check mail for their answer", cron: "0 * * * *", watch: true };
+    expect(await agentCalls(chat.id, "create_schedule", input)).toContain("ends after its report");
+    const s = t.app.services.schedules.list().find((x) => x.title === "Supplier answer")!;
+    let brief = "";
+    t.fake.enqueueWorker((req) => {
+      brief = req.lastUser;
+      return { text: found };
+    });
+    let note = "";
+    t.fake.enqueue((req) => {
+      note = req.lastUser;
+      return { text: "They answered." };
+    });
+    const gone = t.host.waitFor((e) => e.type === "schedule.deleted" && e.scheduleId === s.id, 30_000);
+    await t.host.call("schedules.runNow", { id: s.id });
+    await gone;
+    expect(brief).toContain("`Found: yes`");
+    await until("the chat's agent told", () => note !== "");
+    expect(note).toContain("the watch ended");
+    expect(note).not.toContain("Found: yes");
+    expect(t.app.services.schedules.list().some((x) => x.id === s.id)).toBe(false);
+    await t.app.services.turns.idle(chat.id);
+  }, 60_000);
+
+  test("an ongoing watch keeps running after it reports", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Prices" });
+    const input = {
+      kind: "task",
+      title: "Lamp sales",
+      prompt: "Tell me whenever the lamp is on sale",
+      cron: "0 * * * *",
+      watch: true,
+      ongoing: true,
+    };
+    expect(await agentCalls(chat.id, "create_schedule", input)).toContain("watch: tells only when something matches, ongoing");
+    const s = t.app.services.schedules.list().find((x) => x.title === "Lamp sales")!;
+    let brief = "";
+    t.fake.enqueueWorker((req) => {
+      brief = req.lastUser;
+      return { text: found };
+    });
+    let note = "";
+    t.fake.enqueue((req) => {
+      note = req.lastUser;
+      return { text: "It's on sale." };
+    });
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the chat's agent told", () => note !== "");
+    expect(brief).not.toContain("Found:");
+    expect(note).not.toContain("the watch ended");
+    expect(t.app.services.schedules.get(s.id)).toMatchObject({ paused: false, when: { cron: "0 * * * *" } });
+    await t.app.services.turns.idle(chat.id);
+  }, 60_000);
+
+  test("a watch or task repeating more often than every 15 minutes is refused, on create and on change", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Often" });
+    const watch = { kind: "task", title: "Mail answer", prompt: "Check mail", cron: "*/5 * * * *", watch: true };
+    const refused = await agentCalls(chat.id, "create_schedule", watch);
+    expect(refused).toContain("5 minutes apart");
+    expect(refused).toContain("at most every 15 minutes");
+    expect(refused).toContain("`exact: true`");
+    expect(t.app.services.schedules.list()).toHaveLength(0);
+    expect(await agentCalls(chat.id, "create_schedule", { ...watch, cron: "*/15 * * * *" })).toContain("Created");
+    const s = t.app.services.schedules.list()[0]!;
+    expect(await agentCalls(chat.id, "update_schedule", { id: s.id, cron: "*/10 * * * *" })).toContain("10 minutes apart");
+    expect(t.app.services.schedules.get(s.id).when).toEqual({ cron: "*/15 * * * *" });
+  }, 60_000);
+
+  test("a cadence the user gave exactly is honoured", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Exact" });
+    const input = { kind: "task", title: "Stock", prompt: "Check the stock page", cron: "*/5 * * * *" };
+    expect(await agentCalls(chat.id, "create_schedule", input)).toContain("at most every 15 minutes");
+    expect(await agentCalls(chat.id, "create_schedule", { ...input, exact: true })).toContain("Created");
+    expect(t.app.services.schedules.list().map((x) => x.when)).toEqual([{ cron: "*/5 * * * *" }]);
+  }, 60_000);
+});
