@@ -11,6 +11,9 @@ const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
 const base = { id: "chatcmpl-fake", object: "chat.completion.chunk", created: 1, model: "slow" };
 let reads = 0;
 let retried = false;
+/** The conversation summaries asked for, and the last call's messages. */
+let summaries = 0;
+let lastMessages = "";
 const server = Bun.serve({
   port: 0,
   idleTimeout: 60,
@@ -19,7 +22,12 @@ const server = Bun.serve({
     if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "slow" }] });
     if (url.pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
     const body = (await req.json()) as { messages: Array<{ content: unknown }>; stream?: boolean };
-    const text = "Read it all.";
+    const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
+    const asksSummary = last.includes("structured summary") || last.includes("summary template");
+    if (asksSummary) summaries++;
+    else lastMessages = JSON.stringify(body.messages);
+    // A summary in the model's own words, without OpenCode's template headings (seen with a cloud model).
+    const text = asksSummary ? "Elena wants the cover letter in English; the agreed fee is 680." : "Read it all.";
     if (JSON.stringify(body.messages).includes(SILENT_CONTINUE.slice(0, 40))) retried = true;
     if (JSON.stringify(body.messages.at(-1)?.content ?? "").includes("long-read")) {
       reads++;
@@ -64,4 +72,17 @@ test("a model server reading a long prompt in silence isn't cut off: the turn en
   expect(reply.status).toBe("complete");
   expect(textOf(reply)).toBe("Read it all.");
   expect([reads, retried]).toEqual([1, false]);
+}, 90_000);
+
+// Seen behind a model server: a summary without the template's headings failed the compaction ("Compaction summary did
+// not match the required template") and the chat's reply was empty. It's put under one, as on this Mac.
+test("a model server's summary without the template's headings: put under one, and the chat goes on with it", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Summary" });
+  await t.ask(chat.id, "remember the fee");
+  await t.app.services.turns.compact(chat.id);
+  expect(summaries).toBe(1);
+  const reply = await t.ask(chat.id, "after the summary");
+  expect(textOf(reply)).toBe("Read it all.");
+  expect(lastMessages).toContain("## Important Context");
+  expect(lastMessages).toContain("the agreed fee is 680");
 }, 90_000);
