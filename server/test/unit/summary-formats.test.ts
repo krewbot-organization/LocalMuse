@@ -1,8 +1,9 @@
 // A summary's check in each provider API's format, streamed and whole: one without the template's headings is put under
-// one, an empty one becomes KrewBot's checkpoint of the latest turns, and any other is kept as it came. The end to end
+// one, an empty one becomes KrewBot's checkpoint of the latest turns, one cut off at the output limit is asked again in
+// the API's own form (then used, put right, or replaced by the checkpoint), and any other is kept as it came. The end to end
 // path (OpenCode, its plugin, a stand-in provider) is test/e2e/provider-summary.test.ts.
 import { describe, expect, test } from "bun:test";
-import { checkedSummary, TRIMMED_NOTE } from "../../src/runtime/local/summary.ts";
+import { checkedSummary, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE } from "../../src/runtime/local/summary.ts";
 import { ANTHROPIC_MESSAGES, CHAT_COMPLETIONS, formatOf, GOOGLE_GENERATE, OPENAI_RESPONSES } from "../../src/runtime/summary-formats.ts";
 
 const NO_HEADINGS = "Elena wants the cover letter in English; the agreed fee is 680.";
@@ -14,8 +15,12 @@ const formats = [
     name: "chat completions",
     path: "/v1/chat/completions",
     format: CHAT_COMPLETIONS,
+    cut: JSON.stringify({ choices: [{ index: 0, finish_reason: "length", message: { content: "I need" } }] }),
+    retried: { max_tokens: SUMMARY_RETRY_TOKENS, reasoning_effort: "low" },
     request: {
       model: "m",
+      max_tokens: 4096,
+      reasoning_effort: "high",
       messages: [
         { role: "system", content: "You are KrewBot." },
         { role: "user", content: "Remember CITRUS-7279." },
@@ -29,8 +34,12 @@ const formats = [
     name: "Anthropic messages",
     path: "/v1/messages",
     format: ANTHROPIC_MESSAGES,
+    cut: JSON.stringify({ content: [{ type: "text", text: "I need" }], stop_reason: "max_tokens" }),
+    retried: { max_tokens: 32_000, thinking: { type: "enabled", budget_tokens: 1024 } },
     request: {
       model: "m",
+      max_tokens: 32_000,
+      thinking: { type: "enabled", budget_tokens: 16_000 },
       system: [{ type: "text", text: "You are KrewBot." }],
       messages: [
         { role: "user", content: "Remember CITRUS-7279." },
@@ -50,8 +59,12 @@ const formats = [
     name: "OpenAI responses",
     path: "/v1/responses",
     format: OPENAI_RESPONSES,
+    cut: JSON.stringify({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }),
+    retried: { max_output_tokens: SUMMARY_RETRY_TOKENS, reasoning: { effort: "low", summary: "auto" } },
     request: {
       model: "m",
+      max_output_tokens: 4096,
+      reasoning: { effort: "high", summary: "auto" },
       instructions: "You are KrewBot.",
       input: [
         { role: "system", content: "You are KrewBot." },
@@ -67,7 +80,10 @@ const formats = [
     name: "Google generateContent",
     path: "/v1beta/models/gemini-x:streamGenerateContent",
     format: GOOGLE_GENERATE,
+    cut: JSON.stringify({ candidates: [{ content: { parts: [{ text: "I need" }] }, finishReason: "MAX_TOKENS" }] }),
+    retried: { generationConfig: { maxOutputTokens: SUMMARY_RETRY_TOKENS, thinkingConfig: { thinkingBudget: 1024 } } },
     request: {
+      generationConfig: { maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 8000 } },
       systemInstruction: { parts: [{ text: "You are KrewBot." }] },
       contents: [
         { role: "user", parts: [{ text: "Remember CITRUS-7279." }] },
@@ -79,18 +95,48 @@ const formats = [
   },
 ];
 
-describe.each(formats)("$name", ({ path, format, request }) => {
+describe.each(formats)("$name", ({ path, format, request: asked, cut, retried }) => {
   test("is found by its path", () => {
     expect(formatOf(path)).toBe(format);
     expect(formatOf(`${path}?alt=sse`)).toBe(format);
   });
 
   for (const stream of [true, false]) {
+    // Streamed as asked: Google by its path, the others in the body.
+    const at = format === GOOGLE_GENERATE && !stream ? path.replace(":streamGenerateContent", ":generateContent") : path;
+    const request = format === GOOGLE_GENERATE ? asked : { ...asked, stream };
     const answer = async (text: string) => format.reply(request, text, stream).text();
-    const checked = async (text: string) => {
-      const fixed = checkedSummary(path, JSON.stringify(request), await answer(text), 200_000);
-      return fixed && { raw: await fixed.text(), type: fixed.headers.get("content-type") };
+    const use = async (check: ReturnType<typeof checkedSummary>) => {
+      if (!check) return undefined;
+      if (!("use" in check)) throw new Error("expected an answer to use");
+      return { raw: await check.use.text(), type: check.use.headers.get("content-type") };
     };
+    const checked = async (text: string) => use(checkedSummary(at, JSON.stringify(request), await answer(text), 200_000));
+
+    test(`${stream ? "streamed" : "whole"}: one cut off at the output limit is asked again, thinking least with more room`, async () => {
+      const check = checkedSummary(at, JSON.stringify(request), cut, 200_000);
+      expect(check && "retry" in check).toBe(true);
+      expect(JSON.parse((check as { retry: string }).retry)).toEqual({ ...request, ...retried });
+    });
+
+    test(`${stream ? "streamed" : "whole"}: the retry's answer is used, put under a heading when it has none`, async () => {
+      const again = (text: string) => answer(text).then((raw) => use(checkedSummary(at, JSON.stringify(request), raw, 200_000, {})));
+      const kept = (await again(WITH_HEADING))!;
+      expect(format.text(kept.raw)).toBe(WITH_HEADING);
+      expect(kept.type).toBe(stream ? "text/event-stream" : "application/json");
+      expect(format.text((await again(NO_HEADINGS))!.raw)).toBe(`## Important Context\n\n${NO_HEADINGS}`);
+    });
+
+    test(`${stream ? "streamed" : "whole"}: a retry cut off again, or failed, becomes the checkpoint, in the form asked`, async () => {
+      for (const [raw, failed] of [
+        [cut, false],
+        ["", true],
+      ] as const) {
+        const fixed = (await use(checkedSummary(at, JSON.stringify(request), raw, 200_000, { failed })))!;
+        expect(format.text(fixed.raw)).toContain(TRIMMED_NOTE);
+        expect(fixed.type).toStartWith(stream ? "text/event-stream" : "application/json");
+      }
+    });
 
     test(`${stream ? "streamed" : "whole"}: an answer reads back as its text, ended as usual`, async () => {
       const raw = await answer(NO_HEADINGS);
@@ -126,9 +172,7 @@ describe.each(formats)("$name", ({ path, format, request }) => {
   }
 });
 
-test("a summary at the output limit, an error, or a call of another kind is kept as it came", () => {
-  const cut = JSON.stringify({ choices: [{ index: 0, finish_reason: "length", message: { content: "I need" } }] });
-  expect(checkedSummary("/v1/chat/completions", "{}", cut, 1000)).toBeUndefined();
+test("an error, or a call of another kind, is kept as it came", () => {
   expect(
     checkedSummary("/v1/messages", "{}", JSON.stringify({ type: "error", error: { type: "overloaded_error" } }), 1000),
   ).toBeUndefined();

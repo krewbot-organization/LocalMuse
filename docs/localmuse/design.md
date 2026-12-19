@@ -960,16 +960,20 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     - Claude: the `PostCompact` hook's `compact_summary`.
   - **A summary that would fail the compaction** (2026-12-18, 2026-12-19), on every OpenCode provider: one that ends
     as usual without any of OpenCode's template headings is put under its "Important Context" heading; an empty one
-    becomes KrewBot's own checkpoint (the template's headings, then the latest turns verbatim). Otherwise OpenCode
-    fails the compaction and the chat's reply is empty. The person sees none of this.
-    - On a model on this Mac or the person's model server, the model proxy checks it (their calls pass it), and one
-      that ends at the output limit is also asked again thinking least, then replaced by the checkpoint.
+    becomes KrewBot's own checkpoint (the template's headings, then the latest turns verbatim). One that ends at the
+    output limit is asked again thinking least, with at least 16K of room (more if the call had more); if that one is
+    cut off too, or fails, the checkpoint takes its place. Otherwise OpenCode fails the compaction and the chat's
+    reply is empty. The person sees none of this.
+    - On a model on this Mac or the person's model server, the model proxy checks it (their calls pass it) and sends
+      the retry.
     - On every other provider (API keys, the ChatGPT plan, OpenCode's free models) the guard plugin hands KrewBot
       each summary OpenCode receives (OpenCode's `http.response` hook, compaction calls only), whatever its API's
       format: chat completions, Anthropic Messages, OpenAI Responses or Google's generateContent, streamed or whole.
-      KrewBot answers with what to use in its place, in the same format. Other calls pass untouched, and none goes
-      through KrewBot on the way: no credential of OpenCode's own sign-ins reaches it. A summary at the output limit
-      is left to OpenCode.
+      KrewBot answers with what to use in its place, in the same format, or with the retry's body in the API's own
+      fields (its output limit and reasoning setting). The plugin sends the retry itself, to the same address with
+      the same headers, so it goes as the first call went: for an API key through the model proxy, which swaps in
+      the key; for the ChatGPT plan and the free models with OpenCode's own sign-in, which never reaches KrewBot.
+      It then hands KrewBot the retry's answer. Other calls pass untouched.
   - **Switching engines** builds the new session from the instructions, the wiki, the latest checkpoint and
     the messages since (trimmed). If there's no checkpoint and the history is too long, the server runs a
     one-time summary.

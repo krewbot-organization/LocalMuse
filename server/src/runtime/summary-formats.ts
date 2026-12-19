@@ -15,7 +15,17 @@ export interface SummaryFormat {
   turns(body: Body): Turn[];
   /** An answer of `content` as the caller asked for it: streamed, or whole. */
   reply(body: Body, content: string, stream: boolean): Response;
+  /**
+   * The same request asked again after an answer cut off at the output limit: thinking least, with at least
+   * `tokens` of room (more if it had more). Only the fields the request already uses are changed, so no API sees a
+   * field it doesn't take.
+   */
+  retry(body: Body, tokens: number): Body;
 }
+
+/** At least `tokens`: a limit the request already had, if bigger. */
+const room = (had: unknown, tokens: number) => Math.max(typeof had === "number" ? had : 0, tokens);
+const obj = (v: unknown): Body | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Body) : undefined);
 
 /** A response streamed as server-sent events (rather than one JSON body). */
 export const isStream = (raw: string): boolean => /^\s*(data|event):/.test(raw);
@@ -92,6 +102,16 @@ export const CHAT_COMPLETIONS: SummaryFormat = {
     });
     return sse([chunk({ role: "assistant", content }, null), chunk({}, "stop")], true);
   },
+  retry(body, tokens) {
+    const out: Body = { ...body };
+    if (out.max_completion_tokens !== undefined) out.max_completion_tokens = room(out.max_completion_tokens, tokens);
+    else out.max_tokens = room(out.max_tokens, tokens);
+    if (out.reasoning_effort !== undefined) out.reasoning_effort = "low";
+    // OpenRouter's own field.
+    const reasoning = obj(out.reasoning);
+    if (reasoning) out.reasoning = { ...reasoning, effort: "low", ...(reasoning.max_tokens !== undefined ? { max_tokens: 1024 } : {}) };
+    return out;
+  },
 };
 
 /** Text of a chat-completions or Anthropic content: a string, or its text parts (an image as "[image]"). */
@@ -157,7 +177,18 @@ export const ANTHROPIC_MESSAGES: SummaryFormat = {
       e("message_stop", {}),
     ]);
   },
+  retry: anthropicRetry,
 };
+
+/** Anthropic's retry: thinking at its least (a budget of 1,024, the smallest; or low effort). */
+function anthropicRetry(body: Body, tokens: number): Body {
+  const out: Body = { ...body, max_tokens: room(body.max_tokens, tokens) };
+  const thinking = obj(body.thinking);
+  if (thinking?.type === "enabled") out.thinking = { ...thinking, budget_tokens: 1024 };
+  const config = obj(body.output_config);
+  if (config?.effort !== undefined) out.output_config = { ...config, effort: "low" };
+  return out;
+}
 
 /** OpenAI's Responses API: OpenAI, and the ChatGPT plan. */
 export const OPENAI_RESPONSES: SummaryFormat = {
@@ -229,6 +260,12 @@ export const OPENAI_RESPONSES: SummaryFormat = {
       e("response.completed", { response }),
     ]);
   },
+  retry(body, tokens) {
+    const out: Body = { ...body, max_output_tokens: room(body.max_output_tokens, tokens) };
+    const reasoning = obj(body.reasoning);
+    if (reasoning?.effort !== undefined) out.reasoning = { ...reasoning, effort: "low" };
+    return out;
+  },
 };
 
 /** Google's Gemini API (generateContent, streamed or whole). */
@@ -276,7 +313,30 @@ export const GOOGLE_GENERATE: SummaryFormat = {
     };
     return stream ? sse([{ data: answer }]) : Response.json(answer);
   },
+  retry(body, tokens) {
+    const config = obj(body.generationConfig) ?? {};
+    const thinking = obj(config.thinkingConfig);
+    return {
+      ...body,
+      generationConfig: {
+        ...config,
+        maxOutputTokens: room(config.maxOutputTokens, tokens),
+        ...(thinking
+          ? {
+              thinkingConfig: {
+                ...thinking,
+                ...(thinking.thinkingLevel !== undefined ? { thinkingLevel: "low" } : {}),
+                ...(typeof thinking.thinkingBudget === "number" && thinking.thinkingBudget > 1024 ? { thinkingBudget: 1024 } : {}),
+              },
+            }
+          : {}),
+      },
+    };
+  },
 };
+
+/** Whether a call asks for its answer streamed: Google says so in its path, the others in the body. */
+export const streamed = (path: string, body: Body): boolean => /:streamGenerateContent/.test(path) || body.stream === true;
 
 /** The format of a model call, by its path (whatever the provider's address); undefined for any other call. */
 export function formatOf(path: string): SummaryFormat | undefined {

@@ -6,7 +6,7 @@
 // more, then gives up, and the chat's reply is empty): on every provider, whatever its API's format, KrewBot puts it
 // under one, or, with no text at all, writes the checkpoint. The person sees none of it.
 import { logger } from "../../core/log.ts";
-import { CHAT_COMPLETIONS, formatOf, isStream, type SummaryFormat } from "../summary-formats.ts";
+import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryFormat } from "../summary-formats.ts";
 
 const log = logger("local-model");
 
@@ -78,12 +78,17 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
   return format.reply(body, trimmed(format, body, context), stream);
 }
 
+/** What to do with a summary OpenCode received: use another answer in its place, or ask again with this body. */
+export type SummaryCheck = { use: Response } | { retry: string } | undefined;
+
 /**
  * A summary from any provider, in its API's format, read whole (OpenCode's own call, which KrewBot doesn't send:
- * the guard plugin hands it over). The answer to pass on in its place, or undefined to keep it as it came. One at
- * the output limit is kept: OpenCode goes on with it, or fails it, itself.
+ * the guard plugin hands it over, and sends the retry itself with OpenCode's own credentials). Undefined keeps it as
+ * it came. One at the output limit is asked again (`retry`, in the provider's format: thinking least, with at least
+ * SUMMARY_RETRY_TOKENS of room); the plugin then hands over that answer (`retried`), or that it failed: it's used as
+ * it came, put under a heading, or, cut off or failed too, replaced by the checkpoint.
  */
-export function checkedSummary(path: string, request: string, raw: string, context: number): Response | undefined {
+export function checkedSummary(path: string, request: string, raw: string, context: number, retried?: { failed?: boolean }): SummaryCheck {
   const format = formatOf(path);
   if (!format) return undefined;
   let body: Body;
@@ -92,8 +97,24 @@ export function checkedSummary(path: string, request: string, raw: string, conte
   } catch {
     body = {};
   }
-  if (format.end(raw) !== "stop") return undefined;
-  return settled(format, body, { res: new Response(raw), length: false, text: format.text(raw) }, context, isStream(raw));
+  const stream = streamed(path, body);
+  const end = retried?.failed ? undefined : format.end(raw);
+  if (!retried) {
+    if (end === "length") {
+      log.warn("a summary reached the output limit: asked again, thinking least");
+      return { retry: JSON.stringify(format.retry(body, SUMMARY_RETRY_TOKENS)) };
+    }
+    if (end !== "stop") return undefined;
+  } else if (end !== "stop") {
+    log.warn("a summary failed twice: the latest turns kept in its place");
+    return { use: format.reply(body, trimmed(format, body, context), stream) };
+  }
+  const fixed = settled(format, body, { res: new Response(raw), length: false, text: format.text(raw) }, context, stream);
+  if (fixed) return { use: fixed };
+  // The retry's own answer, as it came, in place of the first.
+  return retried
+    ? { use: new Response(raw, { headers: { "content-type": stream ? "text/event-stream" : "application/json" } }) }
+    : undefined;
 }
 
 type Whole = { res: Response; length: boolean; text?: string };
