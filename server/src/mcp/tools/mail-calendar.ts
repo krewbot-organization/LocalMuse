@@ -207,6 +207,109 @@ export function mailCalendarTools(
       },
     }),
     defineTool({
+      name: "mail_move",
+      core: true,
+      inUse: () => accountsWith("mail").length > 0,
+      title: "Archive, move or delete emails",
+      description:
+        "Move emails by message ID (from mail_search, never a thread ID) to `archive`, `trash`, `junk`, `inbox` or a folder by its exact name. Usually needs the user's approval: the first call queues it; after approval call again with the same arguments. Move only what the user asked for; keep receipts and anything uncertain, and ask first.",
+      input: {
+        ids: z.array(z.string().min(1).max(300)).min(1).max(50),
+        to: z
+          .string()
+          .min(1)
+          .max(100)
+          // eslint-disable-next-line no-control-regex -- a folder name never holds control characters
+          .refine((s) => !/[\x00-\x1f\x7f*%]|\.\./.test(s), "Give a folder name, or archive, trash, junk or inbox"),
+        account,
+      },
+      available: () => connections.usable(mailIds, "organize"),
+      handler: async (ctx, args) => {
+        const a = writeAccount("mail", args.account);
+        if (!isAccount(a)) return a;
+        const connection = connectionOf(a, "mail");
+        const refusal = connections.refusal(connection, "organize");
+        if (refusal) return refusal;
+        const ids = [...new Set(args.ids)];
+        // The card names each message, so the person sees what goes, not ids.
+        const found = await api.mailSummaries(a.id, ids);
+        const missing = ids.filter((id) => !found.some((m) => m.id === id));
+        if (missing.length)
+          return { text: `No message ${missing.join(", ")} in ${a.email}. Use message IDs from mail_search.`, isError: true };
+        const folder = { archive: "Archive", trash: "Trash", junk: "Junk", inbox: "the inbox" }[args.to.toLowerCase()] ?? `“${args.to}”`;
+        const action = `Move ${ids.length} email${ids.length > 1 ? "s" : ""} in ${a.email} to ${folder}: ${found
+          .map((m) => `“${oneLine(m.subject, 80)}” from ${oneLine(m.from, 60)}`)
+          .join("; ")}`;
+        const act = async () => {
+          const lines: string[] = [];
+          for (const id of ids) {
+            try {
+              lines.push(`${id} → ${(await api.moveMail(a.id, id, args.to)).id}`);
+            } catch (err) {
+              lines.push(`${id}: not moved (${err instanceof Error ? err.message : String(err)})`);
+            }
+          }
+          const failed = lines.filter((l) => l.includes("not moved")).length;
+          return {
+            text: `Moved ${ids.length - failed} of ${ids.length} to ${folder}:\n${lines.join("\n")}`,
+            isError: failed === ids.length,
+          };
+        };
+        return connections.gate(
+          ctx,
+          connection,
+          "organize",
+          { tool: "mail_move", args: { ids, to: args.to, account: a.email }, action },
+          act,
+        );
+      },
+    }),
+    defineTool({
+      name: "mail_flag",
+      core: true,
+      inUse: () => accountsWith("mail").length > 0,
+      title: "Flag or unflag emails",
+      description:
+        "Flag (`flagged`: true, the default) or unflag emails by message ID (from mail_search, never a thread ID). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
+      input: { ids: z.array(z.string().min(1).max(300)).min(1).max(50), flagged: z.boolean().default(true), account },
+      available: () => connections.usable(mailIds, "organize"),
+      handler: async (ctx, args) => {
+        const a = writeAccount("mail", args.account);
+        if (!isAccount(a)) return a;
+        const connection = connectionOf(a, "mail");
+        const refusal = connections.refusal(connection, "organize");
+        if (refusal) return refusal;
+        const ids = [...new Set(args.ids)];
+        const found = await api.mailSummaries(a.id, ids);
+        const missing = ids.filter((id) => !found.some((m) => m.id === id));
+        if (missing.length)
+          return { text: `No message ${missing.join(", ")} in ${a.email}. Use message IDs from mail_search.`, isError: true };
+        const verb = args.flagged ? "Flag" : "Unflag";
+        const action = `${verb} ${ids.length} email${ids.length > 1 ? "s" : ""} in ${a.email}: ${found
+          .map((m) => `“${oneLine(m.subject, 80)}” from ${oneLine(m.from, 60)}`)
+          .join("; ")}`;
+        const act = async () => {
+          const failed: string[] = [];
+          for (const id of ids)
+            await api.flagMail(a.id, id, args.flagged).catch((err: unknown) => {
+              failed.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
+            });
+          const done = `${args.flagged ? "Flagged" : "Unflagged"} ${ids.length - failed.length} of ${ids.length}`;
+          return {
+            text: failed.length ? `${done}; not changed:\n${failed.join("\n")}` : `${done}.`,
+            isError: failed.length === ids.length,
+          };
+        };
+        return connections.gate(
+          ctx,
+          connection,
+          "organize",
+          { tool: "mail_flag", args: { ids, flagged: args.flagged, account: a.email }, action },
+          act,
+        );
+      },
+    }),
+    defineTool({
       name: "calendar_list",
       core: true,
       untrusted: true,

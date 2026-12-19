@@ -210,6 +210,14 @@ final class UILogicTests: XCTestCase {
                  upcoming: upcoming.map { Int64($0.timeIntervalSince1970 * 1000) }, createdAt: 0)
     }
 
+    /// A recurring schedule's skip dates show on its row, as days and ranges in the person's words; bad ones stay as given.
+    func testScheduleRowNamesItsSkipDates() {
+        XCTAssertEqual(SchedulesView.skips(["2026-12-24", "2026-12-28/2027-01-01"], locale: Locale(identifier: "en_US")),
+                       "Skips Dec 24, Dec 28 – Jan 1")
+        XCTAssertNil(SchedulesView.skips([], locale: Locale(identifier: "en_US")))
+        XCTAssertEqual(SchedulesView.skips(["someday"], locale: Locale(identifier: "en_US")), "Skips someday")
+    }
+
     /// The main chat's divider after Start fresh says so, with the day it happened.
     func testStartedFreshDividerSaysWhen() {
         let day = Date(timeIntervalSince1970: 1_796_644_800) // 2026-12-07

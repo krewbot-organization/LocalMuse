@@ -24,6 +24,10 @@ export class FakeMailbox {
   readonly mail: Array<FakeMail & { seq: number }> = [];
   readonly events: Array<CalendarEvent & { seq: number }> = [];
   readonly sent: FakeMail[] = [];
+  /** Messages moved to another folder, in order (they leave the inbox). */
+  readonly moved: Array<{ id: string; to: string }> = [];
+  /** Flags set or cleared, in order. */
+  readonly flagged: Array<{ id: string; flagged: boolean }> = [];
   /** The next cursor read says the history is gone (as after a long gap). */
   expire = { mail: false, calendar: false };
   private seq = 0;
@@ -93,6 +97,17 @@ export class FakeMailbox {
         body: m.body,
       });
       return { id: this.sent.at(-1)!.id, threadId: this.sent.at(-1)!.threadId };
+    },
+    moveMail: async (id, to) => {
+      const i = this.mail.findIndex((m) => m.id === id);
+      if (i < 0) throw new AccountApiError(404, `No message ${id}`);
+      this.mail.splice(i, 1);
+      this.moved.push({ id, to });
+      return { id: `${to}:${i + 1}` };
+    },
+    flagMail: async (id, flagged) => {
+      if (!this.mail.some((m) => m.id === id)) throw new AccountApiError(404, `No message ${id}`);
+      this.flagged.push({ id, flagged });
     },
     mailCursor: async () => String(this.seq),
     mailAddedSince: async (cursor) => {

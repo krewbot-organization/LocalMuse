@@ -137,6 +137,8 @@ export class MailAccounts {
       threadInfo: (t) => mail.threadInfo(t),
       createDraft: (m) => mail.createDraft(m),
       send: (m) => mail.send(m),
+      moveMail: (id, to) => mail.moveMail(id, to),
+      flagMail: (id, flagged) => mail.flagMail(id, flagged),
       mailCursor: () => mail.mailCursor(),
       mailAddedSince: (c) => mail.mailAddedSince(c),
       mailSummaries: (ids) => mail.mailSummaries(ids),

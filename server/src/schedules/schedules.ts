@@ -64,6 +64,8 @@ interface Row {
   agent_change: "created" | "changed" | null;
   /** A task not run since it was made or its instructions or timing changed: that run is never quiet (#21). */
   first_run: number;
+  /** A watch ("tell me only if …"): its first run may be quiet too when nothing matches. */
+  watch: number;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -75,8 +77,11 @@ export interface TaskTurns {
     scheduleId: string,
     title: string,
     brief: string,
-    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet. */
+    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet... */
     first: boolean,
+    /** ...unless it's a watch the user asked to hear from only when something matches: then a success with nothing
+     *  to tell stays quiet on the first run too. A failure is always told. */
+    watch?: boolean,
   ): Promise<{ result: string; accept?: () => Promise<void> | void }>;
 }
 
@@ -87,9 +92,10 @@ export interface NewSchedule {
   chatId: string;
   timeZone: string;
   when: ScheduleWhen;
+  watch?: boolean;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone">> & { paused?: boolean };
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch">> & { paused?: boolean };
 
 /**
  * Schedules and reminders (design §12). Reminders are notification-only: the server keeps their next
@@ -195,6 +201,11 @@ export class Schedules {
     return this.toSchedule(this.row(id));
   }
 
+  /** Set up as a watch ("tell me only if …"). */
+  isWatch(id: string): boolean {
+    return this.row(id).watch === 1;
+  }
+
   create(s: NewSchedule): Schedule {
     const error = validateWhen(s.when, s.timeZone);
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
@@ -205,8 +216,8 @@ export class Schedules {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -221,6 +232,7 @@ export class Schedules {
         // Its runs use the Mac of whoever asked for it (security #15).
         this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
         s.kind === "task" ? 1 : 0,
+        s.kind === "task" && s.watch ? 1 : 0,
       );
     return this.publish(id);
   }
@@ -249,6 +261,8 @@ export class Schedules {
         ${rerun ? ", first_run = 1" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
+    if (change.watch !== undefined && current.kind === "task")
+      this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
     if (cancel) this.running.delete(id);
     const s = this.publish(id);
     this.reschedule();
@@ -395,6 +409,7 @@ export class Schedules {
           s.title,
           `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
           this.row(s.id).first_run === 1,
+          this.row(s.id).watch === 1,
         );
         if (!current()) return;
         if (this.stopped) return;

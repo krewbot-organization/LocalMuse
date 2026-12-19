@@ -1418,21 +1418,26 @@ public struct WebSearchInfo: Codable, Hashable, Sendable {
 /// When a schedule fires: once at a local date-time, or on a 5-field cron, in the schedule's time zone.
 public enum ScheduleWhen: Codable, Hashable, Sendable {
     case at(String)
-    case cron(String)
+    /// `skip`: local dates it doesn't run on, each a day ("2026-12-24") or an inclusive range ("2026-12-21/2027-01-03").
+    case cron(String, skip: [String] = [])
 
-    private enum Keys: String, CodingKey { case at, cron }
+    private enum Keys: String, CodingKey { case at, cron, skip }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         if let at = try c.decodeIfPresent(String.self, forKey: .at) { self = .at(at) }
-        else { self = .cron(try c.decode(String.self, forKey: .cron)) }
+        else {
+            self = .cron(try c.decode(String.self, forKey: .cron), skip: try c.decodeIfPresent([String].self, forKey: .skip) ?? [])
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
         case .at(let v): try c.encode(v, forKey: .at)
-        case .cron(let v): try c.encode(v, forKey: .cron)
+        case .cron(let v, let skip):
+            try c.encode(v, forKey: .cron)
+            if !skip.isEmpty { try c.encode(skip, forKey: .skip) }
         }
     }
 }

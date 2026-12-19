@@ -817,7 +817,15 @@ export type AlwaysChoice = Static<typeof AlwaysChoice>;
 
 export const ScheduleWhen = Type.Union([
   Type.Object({ at: Type.String({ description: "One time, local date-time like 2026-11-08T09:30" }) }),
-  Type.Object({ cron: Type.String({ description: "Recurring, 5-field cron in the schedule's time zone" }) }),
+  Type.Object({
+    cron: Type.String({ description: "Recurring, 5-field cron in the schedule's time zone" }),
+    skip: Type.Optional(
+      Type.Array(Type.String(), {
+        maxItems: 100,
+        description: "Local dates it doesn't run on: a day (2026-12-24) or an inclusive range (2026-12-21/2027-01-03)",
+      }),
+    ),
+  }),
 ]);
 export type ScheduleWhen = Static<typeof ScheduleWhen>;
 

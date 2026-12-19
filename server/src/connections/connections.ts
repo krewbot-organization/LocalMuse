@@ -37,6 +37,7 @@ interface Capability {
 const MAIL: Capability[] = [
   { id: "read_email", title: "Search and read emails", kind: "read", default: "allow" },
   { id: "drafts", title: "Create drafts", kind: "write", default: "allow" },
+  { id: "organize", title: "Archive, move, delete and flag emails", kind: "write", default: "ask" },
   {
     id: "send",
     title: "Send emails",
@@ -92,7 +93,10 @@ export const CATALOG: Record<ConnectionId, Definition> = {
     name: "Apple Contacts",
     group: "device",
     summary: "The contacts on the Mac.",
-    capabilities: [{ id: "read_contacts", title: "Search contacts", kind: "read", default: "allow" }],
+    capabilities: [
+      { id: "read_contacts", title: "Search contacts", kind: "read", default: "allow" },
+      { id: "change_contacts", title: "Add and edit contacts", kind: "write", default: "ask" },
+    ],
   },
   imap: {
     name: "iCloud, Yahoo and other mail",

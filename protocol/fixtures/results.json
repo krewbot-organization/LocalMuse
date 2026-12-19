@@ -490,7 +490,8 @@
       "chatId": "0mh8x2k1a0abcdefghijkl",
       "timeZone": "America/New_York",
       "when": {
-        "cron": "0 8 * * 1-5"
+        "cron": "0 8 * * 1-5",
+        "skip": ["2026-12-24", "2026-12-28/2027-01-01"]
       },
       "paused": true,
       "nextRunAt": 1794142800000,

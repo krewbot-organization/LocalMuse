@@ -617,6 +617,10 @@ export const MIGRATIONS: string[] = [
     untrusted INTEGER NOT NULL
   );
   `,
+  // 2026-12-18: a watch ("tell me only if …") may stay quiet on its first run when nothing matches.
+  `
+  ALTER TABLE schedules ADD COLUMN watch INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;
