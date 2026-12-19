@@ -29,6 +29,8 @@ export interface CalendarEvent {
   description?: string;
   attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
   organizer?: string;
+  /** The organizer is this account (under any of its addresses). */
+  organizerIsSelf?: boolean;
   status: string;
   /** Repeats: an answer to it covers every occurrence. */
   recurring?: boolean;

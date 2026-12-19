@@ -49,6 +49,39 @@ END:VCALENDAR
 let t: TestServer;
 let servers: MailServers;
 
+/**
+ * Radicale behind a proxy that says it schedules (calendar-auto-schedule, as iCloud does) and, given addresses,
+ * answers the principal's calendar-user-address-set with them (Radicale has none). `asked` counts those requests.
+ */
+function schedulingProxy(addresses?: string[]) {
+  const tls = join(import.meta.dir, "..", "fixtures", "mail-tls");
+  let asked = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { cert: Bun.file(join(tls, "cert.pem")), key: Bun.file(join(tls, "key.pem")) },
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      if (addresses && req.method === "PROPFIND" && new TextDecoder().decode(body).includes("calendar-user-address-set")) {
+        asked++;
+        const hrefs = addresses.map((a) => `<d:href>mailto:${a}</d:href>`).join("");
+        return new Response(
+          `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${url.pathname}</d:href><d:propstat><d:prop><c:calendar-user-address-set>${hrefs}</c:calendar-user-address-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+          { status: 207, headers: { "content-type": "application/xml; charset=utf-8" } },
+        );
+      }
+      const res = await fetch(`${servers.caldavUrl}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body });
+      const headers = new Headers(res.headers);
+      headers.delete("content-encoding");
+      headers.delete("content-length");
+      if (req.method === "OPTIONS") headers.set("dav", `${res.headers.get("dav") ?? "1"}, calendar-auto-schedule`);
+      return new Response(await res.arrayBuffer(), { status: res.status, headers });
+    },
+  });
+  return { port: server.port, stop: (force: boolean) => server.stop(force), asked: () => asked };
+}
+
 describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
   beforeAll(async () => {
     servers = await MailServers.start([me, anna]);
@@ -310,25 +343,7 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(await review()).toContain("PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com");
 
     // The same server behind one that says it schedules (as iCloud does).
-    const tls = join(import.meta.dir, "..", "fixtures", "mail-tls");
-    const proxy = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      tls: { cert: Bun.file(join(tls, "cert.pem")), key: Bun.file(join(tls, "key.pem")) },
-      async fetch(req) {
-        const url = new URL(req.url);
-        const res = await fetch(`${servers.caldavUrl}${url.pathname}${url.search}`, {
-          method: req.method,
-          headers: req.headers,
-          body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-        });
-        const headers = new Headers(res.headers);
-        headers.delete("content-encoding");
-        headers.delete("content-length");
-        if (req.method === "OPTIONS") headers.set("dav", `${res.headers.get("dav") ?? "1"}, calendar-auto-schedule`);
-        return new Response(await res.arrayBuffer(), { status: res.status, headers });
-      },
-    });
+    const proxy = schedulingProxy();
     try {
       const cal = new CalDavCalendar({
         serverUrl: `https://127.0.0.1:${proxy.port}`,
@@ -344,6 +359,36 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
       expect(data).not.toContain("RSVP=TRUE");
       expect(data).toContain("PARTSTAT=ACCEPTED:mailto:anna@acme.com");
       expect(data).toContain("SEQUENCE:3");
+    } finally {
+      await proxy.stop(true);
+    }
+  }, 60_000);
+
+  test("an invite to another of my addresses (the server's calendar-user-address-set) is mine to answer", async () => {
+    const auth = `Basic ${btoa(`${me.email}:${me.password}`)}`;
+    const put = await fetch(`${servers.caldavUrl}/${encodeURIComponent(me.email)}/calendar/offsite.ics`, {
+      method: "PUT",
+      headers: { authorization: auth, "content-type": "text/calendar" },
+      body: REVIEW.replace("review@test", "offsite@test")
+        .replace("Design review", "Offsite")
+        .replace("mailto:me@example.com", "mailto:Work@Acme.com"),
+    });
+    expect(put.ok).toBe(true);
+    const proxy = schedulingProxy([me.email, "work@acme.com"]);
+    try {
+      const cal = new CalDavCalendar({
+        serverUrl: `https://127.0.0.1:${proxy.port}`,
+        username: me.email,
+        password: me.password,
+        email: me.email,
+      });
+      const [ev] = await cal.listEvents({ from: "2026-11-10T00:00:00Z", to: "2026-11-11T00:00:00Z", query: "Offsite" });
+      expect(ev!.attendees.find((a) => a.self)).toEqual({ email: "Work@Acme.com", self: true, responseStatus: "needs-action" });
+      await cal.respondEvent(ev!.id, "accept");
+      const data = (await servers.events(me)).find((e) => e.includes("Offsite"))!.replace(/\n /g, "");
+      expect(data).toContain("PARTSTAT=ACCEPTED:mailto:Work@Acme.com");
+      // Asked once for this server and login, then kept.
+      expect(proxy.asked()).toBe(1);
     } finally {
       await proxy.stop(true);
     }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { invitationReply, toEvents } from "../../src/mail/caldav-calendar.ts";
+import { invitationReply, ownAddresses, toEvents } from "../../src/mail/caldav-calendar.ts";
 import { canAlways, describeKind } from "../../src/permissions/kinds.ts";
 
 const invite = (...extra: string[]) =>
@@ -74,4 +74,25 @@ test("the card's kind names the answer and the account, and offers Always", () =
   expect(describeKind("calendar-reply", "")).toBe("Answer calendar invites");
   expect(canAlways("calendar-reply", "me@icloud.com/decline")).toBe(true);
   expect(canAlways("calendar-reply", "")).toBe(false);
+});
+
+test("an iCloud address is the same account at me.com and mac.com, and at any address the server lists", () => {
+  const aliased = invite().replace("mailto:me@example.com", "mailto:Me@me.com");
+  const data = invitationReply(aliased, "me@icloud.com", "decline");
+  expect(data).toContain("PARTSTAT=DECLINED:mailto:Me@me.com");
+  expect(toEvents({ url: "/e", data }, "me@icloud.com")[0]!.attendees[0]).toEqual({
+    email: "Me@me.com",
+    self: true,
+    responseStatus: "declined",
+  });
+  // Organized under an alias: not an invite.
+  expect(() => invitationReply(invite().replace("owner@example.com", "me@mac.com"), "me@icloud.com", "accept")).toThrow("Not an invite");
+  expect(toEvents({ url: "/e", data: invite().replace("owner@example.com", "me@mac.com") }, "me@icloud.com")[0]!.organizerIsSelf).toBe(
+    true,
+  );
+  // Other domains have no aliases of their own; the server's calendar-user-address-set adds them.
+  expect(() => invitationReply(aliased, "me@example.org", "accept")).toThrow("isn't invited");
+  const selves = ownAddresses("me@example.org", ["mailto:Me@Me.com"]);
+  expect([...selves]).toEqual(["me@example.org", "me@me.com"]);
+  expect(invitationReply(aliased, selves, "maybe")).toContain("PARTSTAT=TENTATIVE:mailto:Me@me.com");
 });
