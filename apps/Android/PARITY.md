@@ -6,7 +6,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 
 | iPhone test | Status | Android journey | Evidence or gap |
 | --- | --- | --- | --- |
-| `CloudSetupUITests.testGetAPrivateServer` | Covered | privateServer | Choose Plus, authenticate with the test provider, verify one simulated purchase, provision the fixture and chat. No live checkout |
+| `CloudSetupUITests.testGetAPrivateServer` | Covered | privateServer | Choose Plus, authenticate with the test provider, verify one simulated purchase, provision the fixture and open chat. No live checkout |
 | `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Covered | subscriptionReturn | Test store returns an unconfigured assistant. Another name generates a different suggestion. Skip preserves it over unsaved text, Continue saves an edited name and Back restores it |
 | `CloudSetupUITests.testYourMacPairsWithACode` | Covered | cloudAndPlan | Mac option shows Scan QR code without account sign-in. invalidLink launches and cancels the scanner. Direct TLS link tested separately. Physical scan unverified |
 | `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |

@@ -525,6 +525,17 @@ try {
       ).exited)
     )
       throw Error("Camera permission unavailable");
+    const checkpoint = (command: string, ...args: string[]) =>
+      adb(
+        "shell",
+        "run-as",
+        "com.krewbot.android",
+        command,
+        ...args,
+        "cache/ask-locked",
+      ).exited;
+    if (method === "lockAndShare" && (await checkpoint("rm", "-f")))
+      throw Error("Could not prepare locked Ask check");
     const test = adb(
       "shell",
       "am",
@@ -544,7 +555,35 @@ try {
       encodePairingLink(payload),
       "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
     );
-    const output = await new Response(test.stdout).text();
+    const result = new Response(test.stdout).text();
+    if (method === "lockAndShare") {
+      const deadline = Date.now() + 60000;
+      while (await checkpoint("test", "-f")) {
+        if (test.exitCode !== null || Date.now() > deadline)
+          throw Error("Did not reach locked Ask checkpoint");
+        await Bun.sleep(350);
+      }
+      await Bun.sleep(8000);
+      const before = (
+        await t.host.call("messages.list", { chatId: t.mainChatId })
+      ).messages;
+      if (
+        before.some(
+          (m) =>
+            m.author === "user" &&
+            m.parts.some(
+              (p) =>
+                p.type === "text" &&
+                ["Untrusted text", "Locked question"].includes(p.text),
+            ),
+        )
+      )
+        throw Error("Question was delivered before unlock");
+      if (await checkpoint("rm"))
+        throw Error("Could not release Ask checkpoint");
+      console.log("Server verified no Ask delivery while locked");
+    }
+    const output = await result;
     clearInterval(alerts);
     if (renderer) {
       renderer.close();

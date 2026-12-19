@@ -126,7 +126,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                 Text(if(settings) "Plan" else "Choose your plan",style=MaterialTheme.typography.titleMedium)
             }
             if (!settings) Text("No Mac needed. We run your assistant for you, 24/7. Change plans any time.",
-                textAlign=TextAlign.Center, color=scheme.onSurfaceVariant,modifier=Modifier.padding(16.dp))
+                textAlign=TextAlign.Center, color=scheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=8.dp,vertical=12.dp))
             for (offer in host.offers) {
                 val current = offer.id == host.currentPlan && settings
                 val chosen = if(settings) current else selected == offer.id
@@ -142,11 +142,11 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                             if(current) Text("Current",Modifier.background(scheme.primary,CircleShape).padding(7.dp,2.dp),
                                 color=scheme.onPrimary,fontSize=12.sp)
                         }
-                        Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=16.sp)
-                        Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=16.sp)
+                        Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp)
+                        Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp)
                     }
                     Column(horizontalAlignment=Alignment.End) {
-                        Text(offer.price,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+                        Text(offer.price,fontSize=17.sp,letterSpacing=0.25.sp,fontWeight=FontWeight.SemiBold)
                         if (settings && !current) TextButton(onClick = { pending=offer.id }) { Text("Upgrade to " + offer.name) }
                     }
                 }
