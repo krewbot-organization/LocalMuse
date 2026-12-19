@@ -2656,10 +2656,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **iPhone and Mac; on the iPhone a real call.** A call button in chat on both. The iPhone uses CallKit:
     it keeps going with the screen locked, shows in the Dynamic Island, works with AirPods and CarPlay, and Siri
     can start it ("Call KrewBot"). The Mac has an in-app call screen.
-  - **Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
-    card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
-    approved by voice: they wait on screen and the call says so.
-  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (spoken or tapped) may take 15 s
+  - **Approvals by voice, except Ask-only.** Replaced (owner, 2026-12-19) by tap-only approvals on calls,
+    below.
+  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (tapped; spoken until 2026-12-19) may take 15 s
     once connected, and the wait for the connection (a dozing assistant woken) 15 s too; past the wait nothing
     is sent, and the call says the assistant is still waking up. Past the answer's 15 s, or when the connection
     drops while it's on its way, the app withdraws it (`approvals.decide` carries an `answerId`;
@@ -2697,7 +2696,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     `via: "call"` (ignored while calls are off); that turn's context says the user is on a call and the reply is
     read aloud (one to three short spoken sentences, no Markdown, long things in the chat). The built-in
     `voice-call` skill (server/src/skills/builtin/voice-call) has the rest: how to sound, reading a transcript,
-    approvals by voice, one question at a time. It's exposed to the engines only while calls are on.
+    approvals on screen, one question at a time. It's exposed to the engines only while calls are on.
 - **Decisions after the first real calls (owner, 2026-12-02):** the owner found the voice robotic, the working
   beep thin ("a person on their deathbed"), the status lines mechanical ("Searching the web", "Clicking") and the
   first seconds of a call cutting itself off.
@@ -2735,6 +2734,40 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     switches a session's model each turn. The Claude engine starts a new process on the same session when the
     model changes (the model is fixed for a process's life), so the first turn after switching between calling
     and typing starts cold. A process with workers running keeps its model until they end.
+- **Decisions (owner, 2026-12-19):**
+  - **Approvals only by tap.** A call never takes a spoken answer to an approval: a word list read "I'm not
+    sure" and "That's not correct" as yes, and matching the card on screen to the one a yes decides got too
+    complex. When an approval arrives the call says once "I need your OK on screen to …" and the call screen
+    shows its card; a tap decides it. With several waiting, the screen shows the oldest (in this chat or its
+    workers) and the next once that one is decided. Everything said on a call, "yes" included, is a message to
+    the assistant: a word or two said over its voice, too short to cut in and not its own echo, is sent once it
+    finishes speaking.
+  - **A call's results stay with that call.** A message still sending, a slow start or a tapped answer from a
+    call that has ended (or been replaced by a new one) changes nothing on the call going on. Muting drops what
+    was heard but not yet recognized, so nothing said before muting is sent. On the iPhone the app's mute button
+    mutes the system call too (lock screen, Control Center), and the system's mute the app; CallKit actions for
+    an earlier call are ignored.
+  - **Cutting in, faster.** While the assistant speaks, a voice clearly louder than the loudest of its own
+    recent playback (over 50% of it for 120 ms, above room level; its echo is always quieter) lowers the
+    assistant's voice to a quarter at once, so the recognizer hears the caller's words. Words then stop it (the
+    rule above); with no words within a second of the first voice, the voice comes back up, however long the
+    noise lasts. A cough or a television only dips it. A word heard over the reply counts as its echo when it's
+    one of the reply's words or a piece of one (recognition heard a loud "tomorrow" as "to morrow" and cut in).
+    In the synthetic check a lone "stop" over the reply is still often not recognized, with the dip or without:
+    longer phrases stop it every time. Real calls' timings decide what comes next.
+  - **The next sentence is ready.** The call synthesizes the next sentence while the one before it plays, so
+    the gap between sentences is the player's, not the synthesis time.
+  - **Timings in the device log.** When the caller next speaks (or hangs up) the call logs one line for the turn
+    before (`com.krewbot` / `voice`): last words to final transcript, send to first sentence playing, the gaps
+    between sentences, when the caller cut in from their voice to the player stopping, and the loudest the
+    microphone was against the playback (to tune the threshold on real devices). No words or audio. Nothing is
+    uploaded.
+  - **A synthetic check for echo and cutting in.** `apps/scripts/voice-synthetic-test.sh` runs the real
+    recognition and voice models on a Mac with scripted speech (`say`), feeds the replies back at echo levels
+    and checks the call's rules: a ten-turn conversation transcribed exactly, no cut-in or dip from echo alone
+    (up to 45% loud), every "please stop talking now" stopping it, and the dip whenever the caller talks; a lone
+    "stop" is counted, with and without the dip. No microphone or speaker is used, so it
+    doesn't replace a check on real hardware.
 
 **Push notifications:**
 

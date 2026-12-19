@@ -25,6 +25,8 @@ let package = Package(
         .target(name: "LocalMuseVoice", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
         // apps/scripts/voice-models.sh: fetches the models the apps load and writes their manifest.
         .executableTarget(name: "VoiceModelsTool", dependencies: ["LocalMuseVoice"]),
+        // apps/scripts/voice-synthetic-test.sh: the call's echo and cutting-in rules on the real speech models.
+        .executableTarget(name: "VoiceProbe", dependencies: ["LocalMuseCore", "LocalMuseVoice"]),
         .testTarget(name: "LocalMuseCoreTests", dependencies: ["LocalMuseCore", "LocalMuseUI", "LocalMuseVoice"]),
     ]
 )
