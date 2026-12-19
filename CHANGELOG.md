@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.10...v1.7.11) (2026-12-19)
+
+
+### Features
+
+* answer calendar invites (accept, decline, maybe) ([#258](https://github.com/krewbot-organization/LocalMuse/issues/258)) ([e5c737a](https://github.com/krewbot-organization/LocalMuse/commit/e5c737a245cc6b080367e043f829b4a814df4a1f))
+* watches end after their report; minimum watch interval ([#257](https://github.com/krewbot-organization/LocalMuse/issues/257)) ([8550810](https://github.com/krewbot-organization/LocalMuse/commit/8550810c821627038c1b2c5cabee39bae7b0a0a1))
+
+
+### Bug Fixes
+
+* an ongoing watch knows what it already reported ([#261](https://github.com/krewbot-organization/LocalMuse/issues/261)) ([88e07f7](https://github.com/krewbot-organization/LocalMuse/commit/88e07f73c89ee9a8d5c326089e6e4c354b957a7c))
+* **calendar:** recognise the account's other addresses on invites ([#260](https://github.com/krewbot-organization/LocalMuse/issues/260)) ([fb6e87e](https://github.com/krewbot-organization/LocalMuse/commit/fb6e87ede9ef331d5f911a6edfa3c3aac206c339))
+
 ## [1.7.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.9...v1.7.10) (2026-12-19)
 
 
