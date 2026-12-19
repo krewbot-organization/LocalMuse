@@ -962,7 +962,8 @@ export class LocalModel {
       }
       const stable = this.d.stableStart?.() ?? false;
       const shared = stable && this.d.readStart && m.engine !== "ds4" && !lamq;
-      const template = shared && m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
+      // The list allows a template on llama-server models only (manifest.ts).
+      const template = m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
       const file = tree.value ?? (omlx || lamq ? await unpackModel(this.dir, m, signal) : this.file(m));
       signal.throwIfAborted();
       if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
