@@ -426,6 +426,44 @@ export function mailCalendarTools(
       },
     }),
     defineTool({
+      name: "calendar_respond",
+      core: true,
+      title: "Answer a calendar invite",
+      description: "Accept, decline or answer maybe to an invite (an event id from calendar_list). The calendar tells the organizer.",
+      input: { eventId: z.string().min(1), answer: z.enum(["accept", "decline", "maybe"]), account },
+      available: () => connections.usable(calendarIds, "change_events"),
+      inUse: () => accountsWith("calendar").length > 0,
+      handler: async (ctx, args) => {
+        const a = writeAccount("calendar", args.account);
+        if (!isAccount(a)) return a;
+        const refused = connections.refusal(connectionOf(a, "calendar"), "change_events");
+        if (refused) return refused;
+        const ev = await api.getEvent(a.id, args.eventId);
+        const me = ev.attendees.find((x) => x.self);
+        if (ev.status === "cancelled") return { text: `“${ev.summary}” is cancelled: there's nothing to answer.`, isError: true };
+        if (!me || !ev.organizer || ev.organizer.toLowerCase() === a.email)
+          return { text: `“${ev.summary}” isn't an invite to ${a.email} from someone else.`, isError: true };
+        const status = { accept: "accepted", decline: "declined", maybe: "tentative" }[args.answer];
+        if (me.responseStatus === status) return { text: `“${ev.summary}” is already ${status}.` };
+        const verb = { accept: "Accept", decline: "Decline", maybe: "Answer Maybe to" }[args.answer];
+        const action = `${verb} “${oneLine(ev.summary, 120)}” (${when(ev, ctx.timeZone)}) as ${a.email}${ev.recurring ? ", every occurrence" : ""} (notifies ${ev.organizer})`;
+        // Like an invite, it reaches someone else, so it asks whatever the connection's level; its Always covers
+        // this account and this answer only.
+        return withApproval(
+          ctx,
+          "calendar_respond",
+          { eventId: args.eventId, answer: args.answer, account: a.email },
+          action,
+          async () => {
+            await api.respondEvent(a.id, args.eventId, args.answer);
+            const done = { accept: "Accepted", decline: "Declined", maybe: "Answered Maybe to" }[args.answer];
+            return { text: `${done} “${ev.summary}”; the calendar tells ${ev.organizer}.` };
+          },
+          { kind: "calendar-reply", scope: `${a.email}/${args.answer}` },
+        );
+      },
+    }),
+    defineTool({
       name: "calendar_cancel",
       core: true,
       title: "Cancel a calendar event",
@@ -510,6 +548,17 @@ function mailLine(a: Account, m: MailSummary): string {
   return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}: ${m.date} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
 }
 
+/** "Thu 18 Dec, 10:00" in the user's time zone; "Thu 18 Dec" all day. */
+function when(e: CalendarEvent, timeZone: string): string {
+  const allDay = /^\d{4}-\d{2}-\d{2}$/.test(e.start);
+  const at = new Date(allDay ? `${e.start}T00:00:00Z` : e.start);
+  if (Number.isNaN(at.getTime())) return e.start;
+  const tz = allDay ? "UTC" : timeZone;
+  const day = at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: tz }).replace(",", "");
+  if (allDay) return day;
+  return `${day}, ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz })}`;
+}
+
 function eventLine(a: Account, e: CalendarEvent): string {
   const who = e.attendees.length
     ? ` with ${e.attendees
@@ -517,7 +566,10 @@ function eventLine(a: Account, e: CalendarEvent): string {
         .map((x) => x.email)
         .join(", ")}`
     : "";
-  return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : `${e.start} – ${e.end}`}${e.location ? ` at ${e.location}` : ""}${who}${e.status === "cancelled" ? " (cancelled)" : ""}`;
+  // An invite from someone else shows this account's answer, so the agent knows what calendar_respond would change.
+  const me = e.attendees.find((x) => x.self);
+  const rsvp = me && e.organizer && e.organizer.toLowerCase() !== a.email ? ` [invite: ${me.responseStatus ?? "needs-action"}]` : "";
+  return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : `${e.start} – ${e.end}`}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
 }
 
 function oneLine(s: string, max: number): string {

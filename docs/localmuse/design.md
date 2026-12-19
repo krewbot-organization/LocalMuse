@@ -1412,6 +1412,14 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
   emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
   ask). Each tool takes an optional account and defaults to all accounts.
+- **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
+  every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
+  that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.
+  The card ("Decline “Design review” (Fri 18 Dec, 10:00) as … (notifies …)") shows whatever the connection's
+  level, as it reaches the organizer; its Always (kind `calendar-reply`) covers one account and one answer.
+  `calendar_list` marks invites from others with their answer (`[invite: needs-action]`). Apple Calendar on the
+  Mac can't answer: EventKit can't set the user's own participation status, so invites there are answered
+  through the CalDAV account.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
   other way to learn them.

@@ -58,10 +58,10 @@ const CALENDAR: Capability[] = [
   },
   {
     id: "change_events",
-    title: "Move and cancel events",
+    title: "Move and cancel events, answer invites",
     kind: "write",
     default: "allow",
-    note: "Always: events with other people still ask.",
+    note: "Always: events with other people, and answers to invites, still ask.",
   },
 ];
 interface Definition {

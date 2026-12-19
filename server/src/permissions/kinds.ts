@@ -59,6 +59,9 @@ export const KINDS = {
   connection: { name: "Use a connection", scope: "connection" },
   "send-imessage": { name: "Send an iMessage", scope: "recipient", warning: MESSAGES },
   invite: { name: "Invite people", scope: "account" },
+  // Answering an invite tells its organizer: asked every time, with an Always per account and answer, scope
+  // "<account>/<accept|decline|maybe>".
+  "calendar-reply": { name: "Answer calendar invites", scope: "account" },
   // An app's action (connectors, Composio): Always sets that one tool to Allow on the app's page
   // (connectors.ts), scope "<app>/<tool>" (decisions 1-3 of 2026-11-15). One that reaches people warns.
   "app-action": { name: "Use an app", scope: "tool" },
@@ -311,6 +314,11 @@ export function describeKind(kind: string, scope: string): string {
   }
   if (kind === "open-apps") return `Open ${scope}`;
   if (kind === "browser-details") return `Send “${scope}” in forms on any site`;
+  if (kind === "calendar-reply") {
+    const at = scope.lastIndexOf("/");
+    const verb = { accept: "Accept", decline: "Decline", maybe: "Answer Maybe to" }[scope.slice(at + 1)];
+    return verb && at > 0 ? `${verb} invites in ${scope.slice(0, at)}` : k.name;
+  }
   const preposition: Record<Scope, string> = {
     none: "",
     folder: "in",

@@ -26,6 +26,8 @@ export class FakeMailbox {
   readonly sent: FakeMail[] = [];
   /** Messages moved to another folder, in order (they leave the inbox). */
   readonly moved: Array<{ id: string; to: string }> = [];
+  /** Invite answers, in order. */
+  readonly answered: Array<{ id: string; answer: string }> = [];
   /** Flags set or cleared, in order. */
   readonly flagged: Array<{ id: string; flagged: boolean }> = [];
   /** The next cursor read says the history is gone (as after a long gap). */
@@ -136,6 +138,13 @@ export class FakeMailbox {
     },
     moveEvent: async (id, start, end) => {
       this.touchEvent({ ...this.event(id), start, end });
+      return this.event(id);
+    },
+    respondEvent: async (id, answer) => {
+      const e = this.event(id);
+      const status = { accept: "accepted", decline: "declined", maybe: "tentative" }[answer];
+      this.touchEvent({ ...e, attendees: e.attendees.map((a) => (a.self ? { ...a, responseStatus: status } : a)) });
+      this.answered.push({ id, answer });
       return this.event(id);
     },
     cancelEvent: async (id) => {
