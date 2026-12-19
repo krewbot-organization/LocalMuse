@@ -1523,7 +1523,7 @@ export class TurnRunner {
   }
 
   /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean) {
+  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
@@ -1536,8 +1536,9 @@ export class TurnRunner {
     const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
-    // The first run after setup or an edit always reports, even for a quiet success (#21).
-    const quiet = !first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
+    // asked to hear only when something matches, and saw the task when it was made. A failure always reports.
+    const quiet = (!first || watch) && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
     const note =
       ended.state === "done"
         ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`

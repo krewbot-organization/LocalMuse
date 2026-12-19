@@ -390,6 +390,58 @@ describe("quiet results", () => {
     expect(listed).toMatch(/"Inbox".*, last result: no change/);
   }, 60_000);
 
+  test("a watch's first run stays quiet when nothing matches; the list says it's a watch", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Watch" });
+    const input = {
+      kind: "task",
+      title: "Lamp price",
+      prompt: "Tell me only if the lamp drops under $40",
+      at: "2030-01-01T09:00",
+      watch: true,
+    };
+    let created = "";
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__create_schedule", input }] }, (req) => {
+      created = req.toolResults[0]?.text ?? "";
+      return { text: "Set." };
+    });
+    await t.ask(chat.id, "tell me only if the lamp drops under $40");
+    expect(created).toContain("watch: tells only when something matches");
+    const s = t.app.services.schedules.list().find((x) => x.title === "Lamp price")!;
+    t.fake.enqueueWorker({ text: "Still $55.\nResult: no change\nTell the user: no" });
+    const before = t.fake.mainRequests.length;
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("its row", async () => (await rowOf(t, s.id)).lastResult === "no change");
+    await Bun.sleep(1_000);
+    expect(t.fake.mainRequests.length).toBe(before); // the chat's agent wasn't woken
+  }, 60_000);
+
+  test("a watch's failed first run is still told", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Watch fails" });
+    const s = t.app.services.schedules.create({
+      kind: "task",
+      title: "Train delays",
+      prompt: "Tell me only if my train is delayed",
+      chatId: chat.id,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+      watch: true,
+    });
+    // Every call of its worker is refused (the engine retries), so the run fails.
+    const broke = { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "the check broke" } } };
+    t.fake.fallback = (req) => (req.lastUser.includes('Scheduled task "Train delays"') ? { refuse: broke } : { text: "Done." });
+    let woken = "";
+    t.fake.enqueue((req) => {
+      woken = req.lastUser;
+      return { text: "Your train check failed." };
+    });
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the chat's agent told", () => woken !== "");
+    expect(woken).toContain('The scheduled task "Train delays" failed');
+    expect((await rowOf(t, s.id)).lastResult).toBe("failed");
+    await t.app.services.turns.idle(chat.id);
+    t.fake.fallback = () => ({ text: "Done." });
+  }, 60_000);
+
   test("one worth telling reaches the chat's agent without its two closing lines, and alerts", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Told" });
     const s = task(t, chat.id, "Prices");

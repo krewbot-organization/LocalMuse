@@ -18,6 +18,13 @@ const timing = {
     ),
 };
 
+const watch = z
+  .boolean()
+  .optional()
+  .describe(
+    'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …"). Its runs, the first too, stay quiet when nothing matches',
+  );
+
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
 export function scheduleTools(schedules: Schedules) {
   // A task the agent made or changed shows whole in this chat, with Delete (#21): `announce`.
@@ -36,6 +43,7 @@ export function scheduleTools(schedules: Schedules) {
           .optional()
           .describe("For tasks: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
+        watch,
       },
       handler: (ctx, args) => {
         const when = pickWhen(args);
@@ -47,9 +55,10 @@ export function scheduleTools(schedules: Schedules) {
           chatId: ctx.chatId,
           timeZone: ctx.timeZone,
           when: when.when,
+          watch: args.watch,
         });
         schedules.announce(s.id, "created", ctx.chatId);
-        return { text: `Created ${describe(s)}` };
+        return { text: `Created ${describe(s, schedules.isWatch(s.id))}` };
       },
     }),
     defineTool({
@@ -60,20 +69,21 @@ export function scheduleTools(schedules: Schedules) {
       readOnly: true,
       handler: () => {
         const all = schedules.list();
-        return { text: all.length ? all.map((s) => `- ${describe(s)}`).join("\n") : "No schedules." };
+        return { text: all.length ? all.map((s) => `- ${describe(s, schedules.isWatch(s.id))}`).join("\n") : "No schedules." };
       },
     }),
     defineTool({
       name: "update_schedule",
       title: "Change a schedule",
       description:
-        "Change a reminder or scheduled task: its title, prompt, timing (`at` or `cron`), the dates a recurring one skips (`skip`, alone keeps its timing) or pause it. New timing uses the user's current time zone.",
+        "Change a reminder or scheduled task: its title, prompt, timing (`at` or `cron`), the dates a recurring one skips (`skip`, alone keeps its timing) whether it's a watch (`watch`) or pause it. New timing uses the user's current time zone.",
       input: {
         id: z.string().min(1),
         title: z.string().min(1).max(200).optional(),
         prompt: z.string().max(10_000).optional(),
         paused: z.boolean().optional(),
         ...timing,
+        watch,
       },
       handler: (ctx, args) => {
         let when: ScheduleWhen | undefined;
@@ -95,13 +105,14 @@ export function scheduleTools(schedules: Schedules) {
           title: args.title,
           prompt: args.prompt,
           paused: args.paused,
+          watch: args.watch,
           ...(when ? { when } : {}),
           ...(timeZone ? { timeZone } : {}),
         });
         // Pausing only makes it do less; anything else is shown.
-        if (args.title !== undefined || args.prompt !== undefined || when || args.paused === false)
+        if (args.title !== undefined || args.prompt !== undefined || when || args.paused === false || args.watch !== undefined)
           schedules.announce(s.id, "changed", ctx.chatId);
-        return { text: `Updated ${describe(s)}` };
+        return { text: `Updated ${describe(s, schedules.isWatch(s.id))}` };
       },
     }),
     defineTool({
@@ -124,7 +135,7 @@ function pickWhen(args: { at?: string; cron?: string; skip?: string[] }): { when
   return { when: args.at ? { at: args.at } : { cron: args.cron!, ...(args.skip?.length ? { skip: args.skip } : {}) } };
 }
 
-function describe(s: Schedule): string {
+function describe(s: Schedule, watch: boolean): string {
   const timing =
     "at" in s.when ? `once at ${s.when.at}` : `cron "${s.when.cron}"${s.when.skip?.length ? `, skips ${s.when.skip.join(", ")}` : ""}`;
   const next = s.paused
@@ -138,7 +149,7 @@ function describe(s: Schedule): string {
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
   const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
-  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${last}${result}`;
+  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${watch ? ", watch: tells only when something matches" : ""}${last}${result}`;
 }
 
 function localString(ms: number, timeZone: string): string {

@@ -1394,8 +1394,8 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
 
 - **One tool set:** search, read, draft, send (with approval), move mail to Archive, Trash, Junk, the inbox or a
   folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
-  emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others ask). Each tool takes an optional account and
-  defaults to all accounts.
+  emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
+  ask). Each tool takes an optional account and defaults to all accounts.
 - **Supported accounts:**
   - Google (Gmail and Calendar);
   - Microsoft 365 and Outlook.com (Graph);
@@ -1572,7 +1572,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
   title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
   instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
-  instructions or timing changed is never quiet: the result always reaches the chat's agent.
+  instructions or timing changed is never quiet: the result always reaches the chat's agent. The exception is a
+  watch, a task the user asked to hear about only if or when something happens (`watch` on `create_schedule` and
+  `update_schedule`): its first run that finished and found nothing matching stays quiet like any later one, since
+  the user already saw the task when it was made. A failed first run is still told.
 - Each run owns its worker chat. The alert links to the answer to that run's report, even when another
   message follows or the queue pauses during a handoff. Reports batched together share one answer.
 - Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing
