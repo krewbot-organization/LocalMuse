@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.9...v1.7.10) (2026-12-19)
+
+
+### Features
+
+* sensitive details: kept in memory, masked, and a card with an Always per destination ([#253](https://github.com/krewbot-organization/LocalMuse/issues/253)) ([9f308b8](https://github.com/krewbot-organization/LocalMuse/commit/9f308b8f7ef5605aba8ce65c15a078aae565d324))
+
+
+### Bug Fixes
+
+* mail_read can read past 20,000 characters ([#256](https://github.com/krewbot-organization/LocalMuse/issues/256)) ([13a4877](https://github.com/krewbot-organization/LocalMuse/commit/13a4877584b91aa2c5325c2687df4beb83284013))
+* **telemetry:** shared conversations keep tool names, not what tools read ([#254](https://github.com/krewbot-organization/LocalMuse/issues/254)) ([afa6819](https://github.com/krewbot-organization/LocalMuse/commit/afa68197916bc741fc7b4e65ccebd74e48067233))
+
 ## [1.7.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.8...v1.7.9) (2026-12-19)
 
 
