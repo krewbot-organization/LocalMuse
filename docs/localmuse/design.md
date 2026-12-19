@@ -1420,6 +1420,9 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   `calendar_list` marks invites from others with their answer (`[invite: needs-action]`). Apple Calendar on the
   Mac can't answer: EventKit can't set the user's own participation status, so invites there are answered
   through the CalDAV account.
+  The account is recognised under all its addresses: an iCloud address's aliases at icloud.com, me.com and
+  mac.com, and whatever the server lists in the principal's `calendar-user-address-set` (fetched once per
+  server and login, kept for the process).
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
   other way to learn them.

@@ -441,7 +441,7 @@ export function mailCalendarTools(
         const ev = await api.getEvent(a.id, args.eventId);
         const me = ev.attendees.find((x) => x.self);
         if (ev.status === "cancelled") return { text: `“${ev.summary}” is cancelled: there's nothing to answer.`, isError: true };
-        if (!me || !ev.organizer || ev.organizer.toLowerCase() === a.email)
+        if (!me || !ev.organizer || ev.organizerIsSelf || ev.organizer.toLowerCase() === a.email)
           return { text: `“${ev.summary}” isn't an invite to ${a.email} from someone else.`, isError: true };
         const status = { accept: "accepted", decline: "declined", maybe: "tentative" }[args.answer];
         if (me.responseStatus === status) return { text: `“${ev.summary}” is already ${status}.` };
@@ -568,7 +568,10 @@ function eventLine(a: Account, e: CalendarEvent): string {
     : "";
   // An invite from someone else shows this account's answer, so the agent knows what calendar_respond would change.
   const me = e.attendees.find((x) => x.self);
-  const rsvp = me && e.organizer && e.organizer.toLowerCase() !== a.email ? ` [invite: ${me.responseStatus ?? "needs-action"}]` : "";
+  const rsvp =
+    me && e.organizer && !e.organizerIsSelf && e.organizer.toLowerCase() !== a.email
+      ? ` [invite: ${me.responseStatus ?? "needs-action"}]`
+      : "";
   return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : `${e.start} – ${e.end}`}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
 }
 
