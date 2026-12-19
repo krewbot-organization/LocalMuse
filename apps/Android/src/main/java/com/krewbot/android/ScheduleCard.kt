@@ -17,19 +17,38 @@ import java.time.temporal.ChronoUnit
 import org.json.JSONObject
 
 // See LocalMuseUI/SchedulesView.swift. Compare calendar days in the viewer's zone.
-private fun scheduleTime(millis: Long): String {
+private fun scheduleTime(millis: Long, past: Boolean = false): String {
     val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
-    val day = when (ChronoUnit.DAYS.between(LocalDate.now(date.zone), date.toLocalDate())) {
+    val days = ChronoUnit.DAYS.between(LocalDate.now(date.zone), date.toLocalDate())
+    val clock = date.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    if (past && days == 0L) return clock
+    val day = when (days) {
+        -1L -> "Yesterday"
+        in -6L..-2L -> date.format(DateTimeFormatter.ofPattern("EEE"))
         0L -> "Today"
         1L -> "Tomorrow"
         in 2L..6L -> date.format(DateTimeFormatter.ofPattern("EEE"))
         else -> date.format(DateTimeFormatter.ofPattern("MMM d,"))
     }
-    return day + " " + date.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    return "$day $clock"
+}
+
+internal fun scheduleStatus(row: JSONObject, running: Boolean) = when {
+    row.optBoolean("paused") -> "Paused"
+    row.has("nextRunAt") -> scheduleTime(row.getLong("nextRunAt"))
+    row.optString("kind") == "task" -> if (running) "Running" else "Queued"
+    else -> "Done"
+}
+
+internal fun scheduleRepeat(row: JSONObject, deviceZone: String): String {
+    val zone = row.optString("timeZone")
+    val repeat = if (row.optJSONObject("when")?.has("cron")==true) "Repeats" else "Once"
+    return if (zone.isBlank() || zone == deviceZone) repeat else "$repeat · $zone"
 }
 
 @Composable
-fun ScheduleCard(row: JSONObject, busy: Boolean, toggle: () -> Unit, run: () -> Unit,
+fun ScheduleCard(row: JSONObject, busy: Boolean, worker: JSONObject?, viewRun: (String) -> Unit,
+                  toggle: () -> Unit, run: () -> Unit,
                  open: () -> Unit, delete: () -> Unit, seen: () -> Unit) {
     val paused = row.optBoolean("paused")
     val reminder = row.optString("kind") == "reminder"
@@ -47,22 +66,27 @@ fun ScheduleCard(row: JSONObject, busy: Boolean, toggle: () -> Unit, run: () -> 
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
             if (change.isNotEmpty()) Text(if (change=="created") "New" else "Changed",color=scheme.primary)
             Text(row.getString("title"), style=MaterialTheme.typography.titleMedium)
-            val next = when {
-                paused -> "Paused"
-                row.has("nextRunAt") -> scheduleTime(row.getLong("nextRunAt"))
-                else -> "Done"
-            }
+            val running = worker?.optString("state") == "running"
+            val next = scheduleStatus(row,running)
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.background(scheme.primary.copy(alpha=.1f),capsule).padding(8.dp,3.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     Glyph(if (paused) "Pause" else "Calendar",scheme.primary,12)
                     Text(next,color=scheme.primary,style=MaterialTheme.typography.bodySmall)
                 }
-                if (row.optJSONObject("when")?.has("cron")==true)
-                    Text("Repeats",Modifier.padding(top=3.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                Text(scheduleRepeat(row,ZoneId.systemDefault().id),Modifier.padding(top=3.dp),
+                    color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
             }
-            if (row.optString("lastResult").isNotBlank())
-                Text(row.getString("lastResult"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            val result = when {
+                running -> "Running now"
+                row.has("lastRunAt") && row.optString("lastResult").isNotBlank() ->
+                    scheduleTime(row.getLong("lastRunAt"),past=true) + ", " + row.getString("lastResult")
+                else -> ""
+            }
+            if (result.isNotEmpty()) {
+                val link = if (worker==null) Modifier else Modifier.clickable { viewRun(worker.getString("id")) }
+                Text(result,link,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            }
             if (row.optString("prompt").isNotBlank()) {
                 Row(Modifier.clickable { details = !details }.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                     Glyph(if(details) "Down" else "Forward",scheme.onSurfaceVariant,14)

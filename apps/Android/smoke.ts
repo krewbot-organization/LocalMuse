@@ -226,7 +226,7 @@ try {
         if (method === "showcase") {
           await seedForUi(signIn);
           await seedShowcase(signIn);
-          await signIn.host.call("settings.setAssistantName", { name: "Gali" });
+          await signIn.host.call("settings.setAssistantName", { name: "Zane" });
         }
         await signIn.host.call("passcode.set", { code: "2468" });
         const pairing = decodePairingLink(
@@ -263,7 +263,18 @@ try {
           (method === "subscriptionReturn" &&
             configured.model.provider !== "claude-subscription")
         )
-          throw Error("Sign-in test failed");
+          throw Error("Fixture test failed: " + method);
+        if (method === "showcase") {
+          const { schedules } = await signIn.host.call("schedules.list", {});
+          if (
+            schedules.some((s) => s.title === "Call the bank") ||
+            !schedules.some((s) => s.title === "Weekly summary" && !s.lastRunAt)
+          )
+            throw Error("Deleting the reminder or cancelling Run now failed");
+          console.log(
+            "Server verified schedule removal and cancelled task run",
+          );
+        }
       } finally {
         await adb("reverse", "--remove", signInPort).exited;
         await signIn.stop();
@@ -669,6 +680,7 @@ try {
       const messages = (await t.host.call("messages.list", { chatId: voiceId }))
         .messages;
       if (
+        messages.filter((m) => m.author === "user").length !== 1 ||
         messages.filter(
           (m) =>
             m.author === "user" &&

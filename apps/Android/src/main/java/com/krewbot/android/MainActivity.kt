@@ -531,6 +531,9 @@ class MainActivity : ComponentActivity() {
             else -> obj()
         }
         loading = true
+        if (page == Page.Schedules) connection?.call("workers.list") { result ->
+            if (ticket == revision) activeWork = result.rows("workers").filter { it.has("scheduleId") }
+        }
         if (page == Page.Library) connection?.call("spaces.list") {
             if (ticket == revision) librarySpaces = it.rows("spaces")
         }
@@ -1320,7 +1323,8 @@ class MainActivity : ComponentActivity() {
         if(page==Page.Library) { More(row); return }
         if (page==Page.Schedules) {
             val id = row.getString("id")
-            ScheduleCard(row,busy,
+            val lastRun = activeWork.filter { it.optString("scheduleId")==id }.maxByOrNull { it.optLong("startedAt") }
+            ScheduleCard(row,busy,lastRun,viewRun={openChat(it,true)},
                 toggle={act("schedules.setPaused",obj("id" to id,"paused" to !row.optBoolean("paused")))},
                 run={prompt("Run now?") {act("schedules.runNow",obj("id" to id))}},
                 open={openChat(row.getString("chatId"))},

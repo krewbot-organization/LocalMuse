@@ -9,6 +9,17 @@ class ProtocolTest {
         checkNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() }
     )
 
+    @Test fun oneTimeTaskIsNotDoneWhileWaitingForItsWorker() {
+        val task = JSONObject().put("kind","task").put("timeZone","Asia/Tokyo")
+        assertEquals("Queued",scheduleStatus(task,false))
+        assertEquals("Running",scheduleStatus(task,true))
+        assertEquals("Paused",scheduleStatus(task.put("paused",true),true))
+        assertEquals("Once · Asia/Tokyo",scheduleRepeat(task,"Europe/London"))
+        task.put("when",JSONObject().put("cron","0 9 * * 1"))
+        assertEquals("Repeats",scheduleRepeat(task,"Asia/Tokyo"))
+        assertEquals("Done",scheduleStatus(task.put("paused",false).put("kind","reminder"),false))
+    }
+
     @Test fun copyOnlyTheQuotedDraft() {
         assertEquals(listOf("one\n\ntwo", "three"), quotedDrafts("Intro\n> one\n>\n> two\nEnd\n> three\n~~~\n> ignored\n~~~"))
     }
