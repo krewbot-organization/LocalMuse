@@ -312,6 +312,8 @@ const RUN_ENDING =
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
+/** A watch that ends once it reports what it waits for: the run says whether it found it. */
+const WATCH_ENDS = " Last, `Found: yes` only if you found what it waits for: the watch then ends.";
 /** How an engine says the session to resume is gone. */
 const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
 const SESSION_MISSING = /no conversation found|session.*not found/i;
@@ -1523,28 +1525,31 @@ export class TurnRunner {
   }
 
   /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false) {
+  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false, ends = false) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
-    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker }).finally(() =>
+    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${ends ? WATCH_ENDS : ""}`, { asker }).finally(() =>
       this.mcp.scheduleRunEnded(worker.id),
     );
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const text = reply ? textOf(reply) || reply.error || "" : "";
-    const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
+    const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A failure always reports.
     const quiet = (!first || watch) && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    // It ends only once its finding is told, never on a quiet run or a failure.
+    const found = ends && !quiet && ended.state === "done" && /^\s*found:\s*yes\b/im.test(text);
     const note =
       ended.state === "done"
-        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
+        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}. Its result:\n${report}`
         : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     return {
       result,
+      found,
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;

@@ -1595,6 +1595,16 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   watch, a task the user asked to hear about only if or when something happens (`watch` on `create_schedule` and
   `update_schedule`): its first run that finished and found nothing matching stays quiet like any later one, since
   the user already saw the task when it was made. A failed first run is still told.
+- **Watches end after their report; how often agent tasks repeat:** a watch waits for one thing by default ("tell
+  me when they answer"): its runs are asked to end their report with `Found: yes` once they found it, and a run
+  that finished, was told (not quiet) and says so removes the watch, as a one-time task is removed once run. The
+  chat's agent is told the watch ended. `ongoing` (on `create_schedule` and `update_schedule`) keeps a watch for
+  repeating news ("tell me whenever …"). Watches made before this are ongoing, so none stops on its own. A run whose
+  task changed meanwhile can't end it (its result isn't accepted). A repeating task the agent creates, or whose
+  timing it changes, may repeat at most every 15 minutes (`AGENT_MIN_REPEAT_MS`), on every host and engine; a faster
+  one is refused with that hint rather than changed to fit, since a cron can't always be stretched to the minimum
+  and the agent can ask the user. `exact` (the user gave that exact cadence) lifts this; the hosted minimum below
+  still holds. Schedules made before, by the user, or not retimed keep their timing.
 - Each run owns its worker chat. The alert links to the answer to that run's report, even when another
   message follows or the queue pauses during a handoff. Reports batched together share one answer.
 - Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing

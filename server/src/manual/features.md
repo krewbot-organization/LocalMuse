@@ -22,6 +22,10 @@ How each tool works is in its description, and each setting in settings_get; thi
 - **Quiet runs:** a run that finished, saw what it checks and found nothing new doesn't come to you; its
   Schedules row shows each run's result either way ("9:00, no change"). A failure always comes. Results
   that land within about a minute come together, in one note.
+- **Watches** (`watch`) end once a run reports what they wait for ("tell me when they answer"); `ongoing` ones
+  keep running ("tell me whenever …"). Watches made before this stay ongoing.
+- **How often:** tasks you set up repeat at most every 15 minutes (a mail check: hourly is enough), unless the
+  user gave that exact cadence (`exact`). Schedules already running keep their timing.
 - **The Schedules screen** lets the user pause, delete or run a schedule now. Changes go through you.
 - **Cut-off runs:** if a task's run was cut off (the server stopped), it runs again when the server starts,
   and its brief says so: the run checks what the earlier one sent or changed first, and doesn't repeat what's

@@ -18,12 +18,16 @@ const timing = {
     ),
 };
 
-const watch = z
-  .boolean()
-  .optional()
-  .describe(
-    'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …"). Its runs, the first too, stay quiet when nothing matches',
-  );
+const watchInputs = {
+  watch: z
+    .boolean()
+    .optional()
+    .describe(
+      'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …"). Its runs, the first too, stay quiet when nothing matches; it ends once it reports. Mail: hourly',
+    ),
+  ongoing: z.boolean().optional().describe('Watches: keep after a report ("tell me whenever …")'),
+  exact: z.boolean().optional().describe("Tasks: true only if the user set this exact cadence"),
+};
 
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
 export function scheduleTools(schedules: Schedules) {
@@ -43,11 +47,13 @@ export function scheduleTools(schedules: Schedules) {
           .optional()
           .describe("For tasks: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
-        watch,
+        ...watchInputs,
       },
       handler: (ctx, args) => {
         const when = pickWhen(args);
         if ("error" in when) return when.error;
+        const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
+        if (often) return { text: often, isError: true };
         const s = schedules.create({
           kind: args.kind,
           title: args.title,
@@ -56,9 +62,10 @@ export function scheduleTools(schedules: Schedules) {
           timeZone: ctx.timeZone,
           when: when.when,
           watch: args.watch,
+          ongoing: args.ongoing,
         });
         schedules.announce(s.id, "created", ctx.chatId);
-        return { text: `Created ${describe(s, schedules.isWatch(s.id))}` };
+        return { text: `Created ${describe(s, schedules)}` };
       },
     }),
     defineTool({
@@ -69,7 +76,7 @@ export function scheduleTools(schedules: Schedules) {
       readOnly: true,
       handler: () => {
         const all = schedules.list();
-        return { text: all.length ? all.map((s) => `- ${describe(s, schedules.isWatch(s.id))}`).join("\n") : "No schedules." };
+        return { text: all.length ? all.map((s) => `- ${describe(s, schedules)}`).join("\n") : "No schedules." };
       },
     }),
     defineTool({
@@ -83,7 +90,7 @@ export function scheduleTools(schedules: Schedules) {
         prompt: z.string().max(10_000).optional(),
         paused: z.boolean().optional(),
         ...timing,
-        watch,
+        ...watchInputs,
       },
       handler: (ctx, args) => {
         let when: ScheduleWhen | undefined;
@@ -101,18 +108,29 @@ export function scheduleTools(schedules: Schedules) {
           if (!("cron" in current)) return { text: "Skip dates are for recurring schedules (`cron`).", isError: true };
           when = { cron: current.cron, ...(args.skip.length ? { skip: args.skip } : {}) };
         }
+        // New timing is checked; a schedule's timing kept as it is runs on.
+        const often = args.cron && !args.exact && schedules.get(args.id).kind === "task" && schedules.tooFrequent(when!, ctx.timeZone);
+        if (often) return { text: often, isError: true };
         const s = schedules.update(args.id, {
           title: args.title,
           prompt: args.prompt,
           paused: args.paused,
           watch: args.watch,
+          ongoing: args.ongoing,
           ...(when ? { when } : {}),
           ...(timeZone ? { timeZone } : {}),
         });
         // Pausing only makes it do less; anything else is shown.
-        if (args.title !== undefined || args.prompt !== undefined || when || args.paused === false || args.watch !== undefined)
+        if (
+          args.title !== undefined ||
+          args.prompt !== undefined ||
+          when ||
+          args.paused === false ||
+          args.watch !== undefined ||
+          args.ongoing !== undefined
+        )
           schedules.announce(s.id, "changed", ctx.chatId);
-        return { text: `Updated ${describe(s, schedules.isWatch(s.id))}` };
+        return { text: `Updated ${describe(s, schedules)}` };
       },
     }),
     defineTool({
@@ -135,7 +153,10 @@ function pickWhen(args: { at?: string; cron?: string; skip?: string[] }): { when
   return { when: args.at ? { at: args.at } : { cron: args.cron!, ...(args.skip?.length ? { skip: args.skip } : {}) } };
 }
 
-function describe(s: Schedule, watch: boolean): string {
+function describe(s: Schedule, schedules: Schedules): string {
+  const watch = schedules.isWatch(s.id)
+    ? `, watch: tells only when something matches${schedules.watchEnds(s.id) ? ", ends after its report" : ", ongoing"}`
+    : "";
   const timing =
     "at" in s.when ? `once at ${s.when.at}` : `cron "${s.when.cron}"${s.when.skip?.length ? `, skips ${s.when.skip.join(", ")}` : ""}`;
   const next = s.paused
@@ -149,7 +170,7 @@ function describe(s: Schedule, watch: boolean): string {
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
   const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
-  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${watch ? ", watch: tells only when something matches" : ""}${last}${result}`;
+  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${watch}${last}${result}`;
 }
 
 function localString(ms: number, timeZone: string): string {
