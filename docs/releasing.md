@@ -127,6 +127,10 @@ app release. The app has no list built in: this repository holds only its format
 - **What it may say:** per model `id`, `name`, `file` (its GGUF, under `/models/llm/` on the update server; one file
   per id), `sha256`, `sizeBytes`, `minMemoryGB` (smaller Macs get a warning when picking it), `slots`, an optional
   `bytesPerToken` (memory per token of context, for whether the model and its context fit; a default otherwise),
+  an optional `maxContext` (the longest context tested with it and its settings: 32768, 49152, 65536 or 131072; a
+  longer one doesn't fit, so Advanced doesn't offer it and Recommended doesn't pick it; an oMLX model's is 65536 when
+  absent, another engine's is bounded by memory alone; apps before 1.7.8 read it on oMLX models only and leave out
+  any other model that has it, so such an entry needs a `minApp` of 1.7.8),
   an optional `parts` (a model split in several GGUFs: the files after `file`, in order, each with its `file`,
   `sha256`, `sizeBytes` and `source`, named `<name>-0000N-of-0000M.gguf` as llama-server looks for them; every part
   is downloaded and checked, `file` last, and the disk check counts them all; the fit check counts all but a part
