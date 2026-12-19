@@ -56,6 +56,19 @@ func rms(_ s: ArraySlice<Float>) -> Float {
     s.isEmpty ? 0 : (s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot()
 }
 
+/// Sample `j` of `pcm`, or silence outside it.
+func sample(_ pcm: [Float], _ j: Int) -> Float { j >= 0 && j < pcm.count ? pcm[j] : 0 }
+
+/// The loudest 20 ms of playback in DoubleTalk's window ending at frame `i` (the app's far end).
+func farEnd(_ pcm: [Float], at i: Int) -> Float {
+    var loudest: Float = 0
+    for k in max(0, i - Int((DoubleTalk.window / 0.02).rounded()))...i {
+        let lo = min(k * frame, pcm.count), hi = min((k + 1) * frame, pcm.count)
+        loudest = max(loudest, rms(pcm[lo..<hi]))
+    }
+    return loudest
+}
+
 func norm(_ s: String) -> String {
     s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
 }
@@ -139,8 +152,10 @@ func run() async throws -> Bool {
         var talk = DoubleTalk()
         let frames = (pcm.count + delay) / frame + 1
         await feed(listener, frames: frames) { i in
-            let mic = ArraySlice((i * frame..<(i + 1) * frame).map { j in j >= delay && j - delay < pcm.count ? pcm[j - delay] * 0.15 : 0 })
-            let far = (max(0, i - 15)...i).map { k in rms(pcm[min(k * frame, pcm.count)..<min((k + 1) * frame, pcm.count)]) }.max() ?? 0
+            var samples = [Float](repeating: 0, count: frame)
+            for n in 0..<frame { samples[n] = sample(pcm, i * frame + n - delay) * 0.15 }
+            let mic = ArraySlice(samples)
+            let far = farEnd(pcm, at: i)
             if talk.heard(near: rms(mic), far: far, at: Double(i) * 0.02) { echoDucks += 1; talk = DoubleTalk() }
             return mic
         }
@@ -163,10 +178,12 @@ func run() async throws -> Bool {
     for text in replies {
         let (sentences, pcm) = try await reply(text, speaker)
         for echo in echoes {
-            for what in (echo.amp > 0.3 ? [nil] : [nil, "Stop", "Please stop talking now"]) as [String?] {
+            let callers: [String?] = echo.amp > 0.3 ? [nil] : [nil, "Stop", "Please stop talking now"]
+            for what in callers {
                 let voice = try what.map(caller) ?? []
-                for (rep, duck) in (0..<(what == "Stop" ? 3 : 1)).flatMap({ r in [(r, false), (r, true)] }) {
-                    _ = rep
+                let reps = what == "Stop" ? 3 : 1
+                for trial in 0..<(reps * 2) {
+                    let duck = trial % 2 == 1
                     heard.clear()
                     let delay = echo.delayMs * rate / 1000, onset = echo.onsetMs * rate / 1000
                     let frames = max(pcm.count + delay, onset + voice.count) / frame + 75
@@ -178,13 +195,14 @@ func run() async throws -> Bool {
                         if stoppedAt == nil, partials[seen...].contains(where: { BargeIn.isUser($0, saying: sentences) }) { stoppedAt = i }
                         seen = partials.count
                         let gain: Float = stoppedAt != nil ? 0 : (i <= duckedUntil ? 0.25 : 1)
-                        let mic = ArraySlice((i * frame..<(i + 1) * frame).map { j -> Float in
-                            let e = j >= delay && j - delay < pcm.count ? pcm[j - delay] * echo.amp * gain : 0
-                            let c = j >= onset && j - onset < voice.count ? voice[j - onset] : 0
-                            return e + c
-                        })
+                        var samples = [Float](repeating: 0, count: frame)
+                        for n in 0..<frame {
+                            let j = i * frame + n
+                            samples[n] = sample(pcm, j - delay) * echo.amp * gain + sample(voice, j - onset)
+                        }
+                        let mic = ArraySlice(samples)
                         if stoppedAt == nil {
-                            let far = (max(0, i - 15)...i).map { k in rms(pcm[min(k * frame, pcm.count)..<min((k + 1) * frame, pcm.count)]) }.max() ?? 0
+                            let far = farEnd(pcm, at: i)
                             if talk.heard(near: rms(mic), far: far, at: Double(i) * 0.02), duck {
                                 if duckedAt == nil { duckedAt = i }
                                 duckedUntil = i + 50 // a second
@@ -202,7 +220,11 @@ func run() async throws -> Bool {
                     t.of += 1
                     if stoppedAt != nil { t.stops += 1; if let ms { t.ms.append(ms) } }
                     tally[key] = t
-                    print("  \(key) echo \(echo.delayMs)ms/\(Int(echo.amp * 100))%: \(stoppedAt != nil ? "stopped after \(ms!) ms" : "went on")\(duckedAt.map { ", lowered after \($0 * 20 - echo.onsetMs) ms" } ?? "") | \(heard.allPartials.last ?? "-")")
+                    var line = "  \(key) echo \(echo.delayMs)ms/\(Int(echo.amp * 100))%: "
+                    line += ms.map { "stopped after \($0) ms" } ?? "went on"
+                    if let duckedAt { line += ", lowered after \(duckedAt * 20 - echo.onsetMs) ms" }
+                    line += " | " + (heard.allPartials.last ?? "-")
+                    print(line)
                     await afterReply(listener)
                 }
             }
@@ -210,7 +232,9 @@ func run() async throws -> Bool {
     }
     for key in tally.keys.sorted() {
         let t = tally[key]!
-        print("  \(key): \(t.stops)/\(t.of) stopped\(t.ms.isEmpty ? "" : ", median \(t.ms.sorted()[t.ms.count / 2]) ms after the caller started")")
+        var line = "  \(key): \(t.stops)/\(t.of) stopped"
+        if !t.ms.isEmpty { line += ", median \(t.ms.sorted()[t.ms.count / 2]) ms after the caller started" }
+        print(line)
     }
     print("  echo lowered it \(falseDucks) times; a caller didn't lower it \(missedDucks) times")
     for duck in ["off", "on "] {
