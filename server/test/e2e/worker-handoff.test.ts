@@ -37,7 +37,8 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
           { text: "Sunny." },
           { text: "Cheapest 89.", hangMs: 2000 },
         );
-        t.fake.enqueueWorker({ text: "89 and 104", hangMs: 1600 });
+        // Long enough to still run after the host's turn on a busy CI machine (1.6 s wasn't).
+        t.fake.enqueueWorker({ text: "89 and 104", hangMs: 6000 });
         const owners: string[] = [];
         t.app.services.events.subscribe((e) => {
           if (e.type === "worker.upserted" && e.worker.state === "done" && e.worker.chatId === id) {
@@ -63,5 +64,5 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
         await t.stop();
       }
     },
-    20000,
+    40000,
   );
