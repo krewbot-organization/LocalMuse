@@ -17,6 +17,7 @@ import {
   type PermissionValue,
 } from "../protocol/models.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
+import { sensitiveKinds } from "../telemetry/mask.ts";
 
 /** Why Always isn't recommended for what speaks for the user to other people (decisions of 2026-11-15). */
 export const MESSAGES = "Not recommended: messages would go out in your name with no check, including ones written while you're away.";
@@ -255,6 +256,21 @@ export class Connections {
   ): Promise<ToolResult> {
     const refused = this.refusal(id, capability);
     if (refused) return refused;
+    // A sensitive detail in a mail it sends asks until it has its own Always for those recipients, whatever the level.
+    const what = capability === "send" ? sensitiveKinds(JSON.stringify(call.args ?? null)) : [];
+    if (what.length) {
+      const a = (call.args ?? {}) as { to?: unknown; cc?: unknown };
+      const to =
+        [a.to, a.cc]
+          .flat()
+          .filter((x): x is string => typeof x === "string")
+          .join(", ") || CATALOG[id].name;
+      return withApproval(this.d.approvals, ctx, call.tool, call.args, call.action, act, {
+        kind: call.askAnyway ? "invite" : "connection",
+        scope: call.askAnyway ? (call.account ?? CATALOG[id].name) : `${id}/${capability}`,
+        sensitive: { what, to, allowed: !call.askAnyway && this.permission(id, capability) === "allow" },
+      });
+    }
     // The tool's own rule asks (events with other people): its own kind, whatever the level, so the card's
     // Always means "invites", not "every write".
     if (call.askAnyway)

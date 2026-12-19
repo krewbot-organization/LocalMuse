@@ -81,6 +81,9 @@ export const KINDS = {
   // A plain curl sending a vault secret over http:// or with -k (security audit 2026-12-03). Scope: the
   // exact site, "http://host:port".
   "vault-unencrypted": { name: "Send a vault secret without encryption", scope: "name" },
+  // A sensitive detail (a date of birth, an ID or tax number) going out in a mail, a message, an app or a form: asks
+  // even where the channel's own Always holds. Scope "<what> → <where>": an Always for one detail and destination.
+  "sensitive-send": { name: "Send a sensitive detail", scope: "name" },
   "install-skill": { name: "Install a skill", scope: "none" },
   // Mac tools that can show what's on the screen, the clipboard or in any file (security review 2026-12-06): asked
   // once, with Always, like other Mac tools.
@@ -302,6 +305,10 @@ export function describeKind(kind: string, scope: string): string {
     return hosts === "any command" ? `Use ${quoted} in any command` : `Use ${quoted} in commands that mention ${hosts}`;
   }
   if (kind === "vault-unencrypted") return `${k.name} to ${scope}`;
+  if (kind === "sensitive-send") {
+    const [what, where] = scope.split(" → ");
+    return `Send your ${what} to ${where}`;
+  }
   if (kind === "open-apps") return `Open ${scope}`;
   if (kind === "browser-details") return `Send “${scope}” in forms on any site`;
   const preposition: Record<Scope, string> = {

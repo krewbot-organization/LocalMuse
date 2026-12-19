@@ -2043,8 +2043,17 @@ from the default Mac browser.
   - logins are filled by the server;
   - `{{vault:name}}` placeholders in commands are replaced by the guard just before running, and the output
     is masked; typed into a page (browser_type, or browser-harness through its gate), KrewBot types the
-    value and masks it in everything the browser returns (2026-11-19). Identifying numbers (passport, ID
-    card, loyalty numbers) go this way, never in the chat or memory;
+    value and masks it in everything the browser returns (2026-11-19). A US Social Security number (or ITIN)
+    goes this way, never in the chat or memory. Birth dates and ID, tax and social numbers (passport, ID
+    card, driving licence, Known Traveler; other countries' tax and social numbers, a US EIN) are sensitive, not
+    secret (2026-12-19): kept in memory like other facts, masked in logs, telemetry and bug reports, and a
+    mail, an iMessage, an app's change, a website form or message box that sends one shows a card naming it
+    ("It includes your passport number"), even where the channel itself is Always (a connection or app at
+    Always, a site's Always, details saved for any site). That card's Always is for that detail and
+    destination ("Always allow sending your passport number to evisa.example.org"), listed in Privacy &
+    Security with Back to Ask; once given, scheduled tasks and workers send it there with no card. ID document
+    numbers are known by their label next to them; tax and social numbers by shape and, where the format has
+    one, its check (Steuer-ID, NIR, SIN, TFN, NIF/NIE);
   - connector OAuth tokens live in the vault.
 - **Adding entries:** in Settings, or through an agent request card with a field.
 
@@ -3272,7 +3281,8 @@ ingestor. The cloud and relay parts are in their own design records.
   local PII redaction before anything is uploaded.
 - **Redaction, before upload, on the user's machine** (built 2026-12-05, `server/src/telemetry/mask.ts`,
   `telemetry.ts`, `ner.ts`): secrets, patterns (emails, phone numbers, IBANs, street addresses, ID numbers: SSN and
-  codice fiscale) and every name KrewBot already knows (the user, friends; each whole and by part) become
+  codice fiscale; from 2026-12-19 also passport, ID card, driving licence and Known Traveler numbers and dates of
+  birth next to their label, and other countries' tax and social numbers by shape and check) and every name KrewBot already knows (the user, friends; each whole and by part) become
   `[EMAIL]`, `[NAME]` and so on. Then the names still in the text are looked for:
   - On the Mac, by the Mac app running the server (`mac_find_names`, not an agent tool): Apple's NaturalLanguage
     `NLTagger` (names, places, organisations; built in, no download), plus every Contacts name that appears, when

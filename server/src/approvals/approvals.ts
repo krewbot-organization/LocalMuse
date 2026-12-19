@@ -16,6 +16,11 @@ export interface Asks {
   asks?: Array<{ kind: string; scope: string }>;
   /** Ask-only: one tap from any device, never Always (decision 12). */
   askOnly?: boolean;
+  /**
+   * Sensitive details it sends ("passport number", "date of birth") and where to: it asks until each has its own Always for
+   * that destination, whatever the channel's Always says. `allowed`: the channel itself needs no card (its own level).
+   */
+  sensitive?: { what: string[]; to: string; allowed?: boolean };
   /** JSON-able: kept with the card, read back by the service that acts on it (never shown, never edited). */
   data?: unknown;
   /** An editable card (friends.md): the text approving sends; the device may change it when deciding. */
@@ -133,7 +138,10 @@ export class Approvals {
         what.askOnly || kindOf(what.kind)?.askOnly || what.asks?.some((x) => kindOf(x.kind)?.askOnly) ? 1 : 0,
         what.kind ?? null,
         what.scope ?? null,
-        what.asks && what.asks.length > 1 ? JSON.stringify(what.asks) : null,
+        // Several asks, or one that isn't the card's own kind (a sensitive detail on a channel already Always).
+        what.asks?.length && (what.asks.length > 1 || what.asks[0]!.kind !== what.kind || what.asks[0]!.scope !== (what.scope ?? ""))
+          ? JSON.stringify(what.asks)
+          : null,
         what.data !== undefined ? JSON.stringify(what.data) : what.details?.length ? JSON.stringify({ details: what.details }) : null,
         what.draft ?? null,
         // Whose it is: the person whose turn asked (security #15). Acting on it is for them, whoever taps.
@@ -626,6 +634,11 @@ function toApproval(r: Row): Approval {
     if (asks.length === 1 && asks[0]!.kind === "delete-user-files") a.alwaysLabel = `Always allow deleting in ${asks[0]!.scope}`;
     // Sending data to a site: an Always for that site, named.
     if (asks.every((x) => x.kind === "upload")) a.alwaysLabel = `Always allow ${asks.map((x) => x.scope).join(" and ")}`;
+    // A sensitive detail's Always names it and where it goes: "Always allow sending your passport number to evisa.example.org".
+    if (asks.some((x) => x.kind === "sensitive-send"))
+      a.alwaysLabel = asks.every((x) => x.kind === "sensitive-send")
+        ? `Always allow ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^Send /, "sending ")).join(", and ")}`
+        : `Always allow: ${asks.map((x) => describeKind(x.kind, x.scope)).join("; ")}`;
     if (asks.some((x) => x.kind === "vault-send"))
       a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }
