@@ -958,11 +958,18 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Whenever an engine compacts, the server stores its summary as a hidden neutral checkpoint:
     - OpenCode: the `session.compaction.ended` event's text;
     - Claude: the `PostCompact` hook's `compact_summary`.
-  - **A summary that would fail the compaction** on a model on this Mac or the person's model server (2026-12-18,
-    2026-12-19): one that ends at the output limit is asked again thinking least, then replaced by KrewBot's own
-    checkpoint (the template's headings, then the latest turns verbatim). One that ends as usual without any of
-    OpenCode's template headings is put under its "Important Context" heading; an empty one becomes the checkpoint.
-    Otherwise OpenCode fails the compaction and the chat's reply is empty. The person sees none of this.
+  - **A summary that would fail the compaction** (2026-12-18, 2026-12-19), on every OpenCode provider: one that ends
+    as usual without any of OpenCode's template headings is put under its "Important Context" heading; an empty one
+    becomes KrewBot's own checkpoint (the template's headings, then the latest turns verbatim). Otherwise OpenCode
+    fails the compaction and the chat's reply is empty. The person sees none of this.
+    - On a model on this Mac or the person's model server, the model proxy checks it (their calls pass it), and one
+      that ends at the output limit is also asked again thinking least, then replaced by the checkpoint.
+    - On every other provider (API keys, the ChatGPT plan, OpenCode's free models) the guard plugin hands KrewBot
+      each summary OpenCode receives (OpenCode's `http.response` hook, compaction calls only), whatever its API's
+      format: chat completions, Anthropic Messages, OpenAI Responses or Google's generateContent, streamed or whole.
+      KrewBot answers with what to use in its place, in the same format. Other calls pass untouched, and none goes
+      through KrewBot on the way: no credential of OpenCode's own sign-ins reaches it. A summary at the output limit
+      is left to OpenCode.
   - **Switching engines** builds the new session from the instructions, the wiki, the latest checkpoint and
     the messages since (trimmed). If there's no checkpoint and the history is too long, the server runs a
     one-time summary.

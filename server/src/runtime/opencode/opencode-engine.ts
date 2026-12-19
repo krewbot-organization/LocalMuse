@@ -13,7 +13,8 @@ import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
-import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { checkedSummary } from "../local/summary.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
@@ -1492,6 +1493,20 @@ export class OpenCodeEngine implements ModelRuntime {
               }
             : {}),
         });
+      }
+      case "/summary": {
+        // A summary of OpenCode's own (its compaction), from the guard plugin: what to use in its place, if anything
+        // (local/summary.ts). Its text and the chat stay on this machine; nothing of them is logged.
+        if (typeof body.url !== "string" || !URL.canParse(body.url) || typeof body.response !== "string") return Response.json({});
+        // The checkpoint keeps the latest turns within about a quarter of the model's context (its own limit, at most
+        // the cap).
+        const ref = (body.model ?? {}) as { providerID?: unknown; id?: unknown; modelID?: unknown };
+        const model = typeof ref.providerID === "string" ? `${ref.providerID}/${String(ref.modelID ?? ref.id)}` : undefined;
+        const point = model && this.running ? await this.compactPoint(this.running, model) : undefined;
+        const request = typeof body.request === "string" ? body.request : "";
+        const fixed = checkedSummary(new URL(body.url).pathname, request, body.response, Math.min(point ?? CONTEXT_CAP, CONTEXT_CAP));
+        if (!fixed) return Response.json({});
+        return Response.json({ body: await fixed.text(), contentType: fixed.headers.get("content-type") ?? "application/json" });
       }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
