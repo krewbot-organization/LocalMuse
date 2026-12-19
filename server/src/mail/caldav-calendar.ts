@@ -4,7 +4,7 @@ import ICAL from "ical.js";
 import { localToInstant } from "../schedules/recurrence.ts";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import { randomUUID } from "node:crypto";
-import { AccountApiError, type CalendarEvent, type NewEvent } from "./types.ts";
+import { AccountApiError, type CalendarEvent, type InviteAnswer, type NewEvent } from "./types.ts";
 
 export interface CalDavLogin {
   serverUrl: string;
@@ -108,6 +108,33 @@ export class CalDavCalendar {
     return toEvents({ ...object, data }, this.login.email)[0]!;
   }
 
+  /**
+   * Answers an invite: sets this account's PARTSTAT on the event (every occurrence) and saves it only if
+   * unchanged meanwhile (ETag). A server that does scheduling (RFC 6638, iCloud among them) then sends the
+   * organizer the reply; one that doesn't is refused, so an answer never stays unsent.
+   */
+  async respondEvent(eventId: string, answer: InviteAnswer): Promise<CalendarEvent> {
+    const c = await this.client();
+    const { object } = await this.object(c, eventId);
+    if (!object.etag) throw new AccountApiError(409, "The calendar gave no version of this event to update safely");
+    if (!(await this.autoSchedules(object.url)))
+      throw new AccountApiError(501, "This calendar server doesn't send answers to organizers: answer in the calendar app");
+    const data = invitationReply(object.data, this.login.email, answer);
+    const res = await c.updateCalendarObject({ calendarObject: { ...object, data } });
+    if (res.status === 412) throw new AccountApiError(412, "The event changed meanwhile: look it up again");
+    if (!res.ok) throw new AccountApiError(res.status, `The calendar refused the answer (${res.status})`);
+    return toEvents({ ...object, data }, this.login.email)[0]!;
+  }
+
+  /** Whether the server sends iTIP replies itself when an attendee's PARTSTAT changes (DAV: calendar-auto-schedule). */
+  private async autoSchedules(url: string): Promise<boolean> {
+    const target = new URL(url, this.login.serverUrl);
+    if (target.protocol !== "https:") return false;
+    const auth = Buffer.from(`${this.login.username}:${this.login.password}`).toString("base64");
+    const res = await fetch(target, { method: "OPTIONS", headers: { authorization: `Basic ${auth}` }, redirect: "manual" });
+    return (res.headers.get("dav") ?? "").split(",").some((x) => x.trim().toLowerCase() === "calendar-auto-schedule");
+  }
+
   async cancelEvent(eventId: string): Promise<void> {
     const c = await this.client();
     const { object } = await this.object(c, eventId);
@@ -138,6 +165,37 @@ export class CalDavCalendar {
     }
     return { events, syncToken: JSON.stringify({ v: 1, etags }) };
   }
+}
+
+const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "DECLINED", maybe: "TENTATIVE" };
+
+/**
+ * The event with `email`'s answer, as an attendee sends it (RFC 6638 §3.2.2): only its own PARTSTAT changes, in
+ * every occurrence it's invited to; the organizer's SEQUENCE stays. Throws when there's nothing it may answer.
+ */
+export function invitationReply(data: string, email: string, answer: InviteAnswer): string {
+  const calendar = new ICAL.Component(ICAL.parse(data));
+  const events = calendar.getAllSubcomponents("vevent");
+  const self = `mailto:${email.toLowerCase()}`;
+  const organizer = String(events[0]?.getFirstPropertyValue("organizer") ?? "").toLowerCase();
+  if (!organizer || organizer === self) throw new AccountApiError(400, "Not an invite from someone else");
+  let found = 0;
+  for (const e of events) {
+    if (String(e.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED" && !e.hasProperty("recurrence-id"))
+      throw new AccountApiError(400, "The event is cancelled");
+    const mine = e.getAllProperties("attendee").filter((a) => String(a.getFirstValue()).toLowerCase() === self);
+    if (mine.length > 1) throw new AccountApiError(400, `${email} is listed twice on the event`);
+    const a = mine[0];
+    if (!a) continue;
+    // The organizer's server expects the calendar app itself to send this one's answers.
+    if (String(a.getParameter("schedule-agent") ?? "").toUpperCase() === "CLIENT")
+      throw new AccountApiError(501, "This invite needs its answer sent by the calendar app");
+    a.setParameter("partstat", PARTSTAT[answer]);
+    a.removeParameter("rsvp");
+    found++;
+  }
+  if (!found) throw new AccountApiError(400, `${email} isn't invited to this event`);
+  return calendar.toString();
 }
 
 function hash(data: string): string {
@@ -184,6 +242,7 @@ export function toEvents(
     attendees,
     ...(master.organizer ? { organizer: String(master.organizer).replace(/^mailto:/i, "") } : {}),
     status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
+    ...(master.isRecurring() ? { recurring: true } : {}),
   };
   if (!master.isRecurring() || !range) return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate) }];
   const out: CalendarEvent[] = [];

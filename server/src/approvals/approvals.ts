@@ -639,6 +639,9 @@ function toApproval(r: Row): Approval {
       a.alwaysLabel = asks.every((x) => x.kind === "sensitive-send")
         ? `Always allow ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^Send /, "sending ")).join(", and ")}`
         : `Always allow: ${asks.map((x) => describeKind(x.kind, x.scope)).join("; ")}`;
+    // "Always decline invites in me@icloud.com": the answer and the account it covers.
+    if (asks.length === 1 && asks[0]!.kind === "calendar-reply")
+      a.alwaysLabel = `Always ${describeKind("calendar-reply", asks[0]!.scope).replace(/^./, (c) => c.toLowerCase())}`;
     if (asks.some((x) => x.kind === "vault-send"))
       a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }

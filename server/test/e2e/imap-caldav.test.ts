@@ -1,7 +1,9 @@
 // IMAP/SMTP and CalDAV accounts end to end (decisions of 2026-11-08): connecting with an app password, the
 // same mail and calendar tools as Google, the approval rules, and the cursors the check-in and Feed use.
 // Real servers: GreenMail (IMAP + SMTP) and Radicale (CalDAV) in Docker; skipped without Docker.
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { CalDavCalendar } from "../../src/mail/caldav-calendar.ts";
 import type { ToolPart } from "../../src/protocol/models.ts";
 import { dockerAvailable, MailServers, type MailUser } from "../support/mail-servers.ts";
 import { cli } from "../support/cli.ts";
@@ -26,13 +28,31 @@ END:VEVENT
 END:VCALENDAR
 `.replace(/\n/g, "\r\n");
 
+// Anna invites me; I haven't answered.
+const REVIEW = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:review@test
+DTSTAMP:20261101T000000Z
+SEQUENCE:3
+DTSTART:20261110T150000Z
+DTEND:20261110T160000Z
+SUMMARY:Design review
+ORGANIZER:mailto:anna@acme.com
+ATTENDEE;PARTSTAT=ACCEPTED:mailto:anna@acme.com
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com
+END:VEVENT
+END:VCALENDAR
+`.replace(/\n/g, "\r\n");
+
 let t: TestServer;
 let servers: MailServers;
 
 describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
   beforeAll(async () => {
     servers = await MailServers.start([me, anna]);
-    await servers.calendar(me, { standup: STANDUP });
+    await servers.calendar(me, { standup: STANDUP, review: REVIEW });
     await servers.imap(me, (c) => c.mailboxCreate("Drafts"));
     t = await startTestServer({});
   }, 120_000);
@@ -261,6 +281,72 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(changes).not.toBe("expired");
     if (changes === "expired") return;
     expect(changes.events.map((e) => e.summary)).toContain("Dentist");
+  }, 60_000);
+
+  test("answering an invite: refused where the server wouldn't tell the organizer; through one that does, only my answer changes", async () => {
+    const review = async () => (await servers.events(me)).find((e) => e.includes("Design review"))!.replace(/\n /g, "");
+    const before = t.fake.mainRequests.length;
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__calendar_list", input: { from: "2026-11-10T00:00:00Z", to: "2026-11-11T00:00:00Z" } }] },
+      { text: "ok" },
+    );
+    await t.ask(t.mainChatId, "anything to answer?");
+    const [list = ""] = results(before);
+    expect(list).toContain("“Design review”");
+    expect(list).toContain("[invite: needs-action]");
+    const eventId = list.match(/event (\S+): “Design review”/)![1]!;
+
+    // Radicale doesn't do scheduling (no calendar-auto-schedule): approved, but refused, and nothing changes.
+    const respond = { tools: [{ name: "mcp__krewbot__calendar_respond", input: { eventId, answer: "accept" } }] };
+    t.fake.enqueue(respond, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await t.ask(t.mainChatId, "accept it", { timeZone: "America/New_York" }))).toMatch(/queued as #\d+/);
+    const [card] = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    expect(card!.action).toBe("Accept “Design review” (Tue 10 Nov, 10:00) as me@example.com (notifies anna@acme.com)");
+    const after = t.fake.mainRequests.length;
+    t.fake.enqueue(respond, { text: "ok" });
+    await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(results(after).join("\n")).toContain("doesn't send answers to organizers");
+    expect(await review()).toContain("PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com");
+
+    // The same server behind one that says it schedules (as iCloud does).
+    const tls = join(import.meta.dir, "..", "fixtures", "mail-tls");
+    const proxy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: Bun.file(join(tls, "cert.pem")), key: Bun.file(join(tls, "key.pem")) },
+      async fetch(req) {
+        const url = new URL(req.url);
+        const res = await fetch(`${servers.caldavUrl}${url.pathname}${url.search}`, {
+          method: req.method,
+          headers: req.headers,
+          body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+        });
+        const headers = new Headers(res.headers);
+        headers.delete("content-encoding");
+        headers.delete("content-length");
+        if (req.method === "OPTIONS") headers.set("dav", `${res.headers.get("dav") ?? "1"}, calendar-auto-schedule`);
+        return new Response(await res.arrayBuffer(), { status: res.status, headers });
+      },
+    });
+    try {
+      const cal = new CalDavCalendar({
+        serverUrl: `https://127.0.0.1:${proxy.port}`,
+        username: me.email,
+        password: me.password,
+        email: me.email,
+      });
+      const [ev] = await cal.listEvents({ from: "2026-11-10T00:00:00Z", to: "2026-11-11T00:00:00Z", query: "Design review" });
+      const saved = await cal.respondEvent(ev!.id, "decline");
+      expect(saved.attendees.find((a) => a.self)!.responseStatus).toBe("declined");
+      const data = await review();
+      expect(data).toContain("PARTSTAT=DECLINED:mailto:me@example.com");
+      expect(data).not.toContain("RSVP=TRUE");
+      expect(data).toContain("PARTSTAT=ACCEPTED:mailto:anna@acme.com");
+      expect(data).toContain("SEQUENCE:3");
+    } finally {
+      await proxy.stop(true);
+    }
   }, 60_000);
 
   test("removing the account deletes its password", async () => {

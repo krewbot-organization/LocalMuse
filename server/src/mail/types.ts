@@ -30,8 +30,13 @@ export interface CalendarEvent {
   attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
   organizer?: string;
   status: string;
+  /** Repeats: an answer to it covers every occurrence. */
+  recurring?: boolean;
   htmlLink?: string;
 }
+
+/** An answer to a calendar invite. */
+export type InviteAnswer = "accept" | "decline" | "maybe";
 
 export interface OutgoingMail {
   to: string[];
@@ -74,6 +79,8 @@ export interface AccountProvider {
   createEvent(e: NewEvent): Promise<CalendarEvent>;
   moveEvent(eventId: string, start: string, end: string, timeZone: string): Promise<CalendarEvent>;
   cancelEvent(eventId: string): Promise<void>;
+  /** Answers an invite as this account; the calendar server tells the organizer. */
+  respondEvent(eventId: string, answer: InviteAnswer): Promise<CalendarEvent>;
 }
 
 /** A failed call, with an HTTP-like status (404: the message or event is gone). */

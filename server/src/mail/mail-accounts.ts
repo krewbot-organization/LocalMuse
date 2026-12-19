@@ -149,6 +149,7 @@ export class MailAccounts {
       createEvent: (e) => (calendar ? calendar.createEvent(e) : noCalendar()),
       moveEvent: (e, s, en, tz) => (calendar ? calendar.moveEvent(e, s, en, tz) : noCalendar()),
       cancelEvent: (e) => (calendar ? calendar.cancelEvent(e) : noCalendar()),
+      respondEvent: (e, answer) => (calendar ? calendar.respondEvent(e, answer) : noCalendar()),
     };
   }
 }
