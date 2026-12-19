@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.7.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.6...v1.7.7) (2026-12-19)
+
+
+### Features
+
+* mail move and flag, contact create and edit, schedule skip dates, quiet watches ([#243](https://github.com/krewbot-organization/LocalMuse/issues/243)) ([ad22a0e](https://github.com/krewbot-organization/LocalMuse/commit/ad22a0e01b09382b4c8cfaaefe73830efdc01b7e))
+
+
+### Bug Fixes
+
+* **local:** apply the list's chat template with or without the stable context ([#238](https://github.com/krewbot-organization/LocalMuse/issues/238)) ([ce912e0](https://github.com/krewbot-organization/LocalMuse/commit/ce912e02de4b1e6f32638492e1ad43f9f20e37a3))
+* **local:** retry a summary that reaches the output limit, then trim it ([#240](https://github.com/krewbot-organization/LocalMuse/issues/240)) ([21b407a](https://github.com/krewbot-organization/LocalMuse/commit/21b407ad4c9f2a4de1c4942856d4d9a74b2ad239))
+* **local:** the model list's maxContext caps the context on every engine ([#245](https://github.com/krewbot-organization/LocalMuse/issues/245)) ([33aaa30](https://github.com/krewbot-organization/LocalMuse/commit/33aaa30af4d0cb214409abd086bc917621336d14))
+* **voice:** tap-only approvals on calls, stale-call guards, voice dip and a synthetic echo check ([#244](https://github.com/krewbot-organization/LocalMuse/issues/244)) ([29c04ea](https://github.com/krewbot-organization/LocalMuse/commit/29c04ea1f7d0d9ea47d54761460c648dad6a7ab7))
+
 ## [1.7.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.5...v1.7.6) (2026-12-18)
 
 
