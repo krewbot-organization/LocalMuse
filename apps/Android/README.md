@@ -37,10 +37,9 @@ instrumentation journey separately, then checks the server's state. Gradle conne
 alone skip flows requiring pairing arguments. The real engines use scripted model responses.
 Browser input goes through a test bridge to a local Chromium WebView. Hosting and
 checkout use an instrumentation-only store. Production builds omit hosted acquisition
-until an account and payment service is configured. Local Models uses an injected hardware
-snapshot. The call test supplies a transcript and a playback callback. The file test supplies real MediaStore documents in place
-of user interaction with the system picker. The alert test invokes the system PendingIntent
-and checks for generic content. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
+until an account and payment service is configured. Local model tests pair with the same signed test catalogs and stand-in model server
+as iPhone. They exercise 24 GB and 64 GB simulated Macs and supplement the isolated UI test. The call test supplies a transcript and a playback callback. The file test supplies real MediaStore documents in place
+of user interaction with the system picker. The alert test checks generic content in the system shade and taps the notification. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
 
 On a Mac runner where nested sandbox-exec fails with sandbox_apply, set
 `KREWBOT_SCRIPTED_TEST=1` for these smoke commands only, inside an already isolated runner.

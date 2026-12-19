@@ -18,8 +18,8 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Covered | navigationAndQuotes | Clipboard contains only the quoted lines and Copied appears |
 | `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Covered | navigationAndQuotes | Check model recall before and after the divider using actual scripted model input |
 | `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Covered | sleepAndStream | Stream interrupted by server sleep. Check Devices, delayed send exactly once, resumed reply and answer after wake |
-| `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Partial | localModels | Injected hardware snapshot filters impossible models and returns the selected ID. No signed manifest or hardware matrix |
-| `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Partial | localModels | Injected model state shows loaded model, automatic download, context controls and return to Recommended. No actual model runtime |
+| `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Covered | modelProvider | Pair with the iPhone test server, open Model settings for the 24 GB Mac, verify Qwen 3.5 9B is offered and Qwen4 35B hidden, cancel before download |
+| `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Covered | modelUpgrade | On the 64 GB fixture verify Loaded, signed catalog upgrade in progress, Advanced selection, context controls and return to Recommended. Stand-in runtime |
 | `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Toggle local message count and server sharing independently, restore sharing off. Android has no usage uploader |
 | `PhoneUITests.testUsagePrivacy` | Partial | settingsAndSharing | Toggle the local counter and verify clearing. No iPhone-style usage upload pipeline |
 | `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | showcase | Capture Chat, Feed, To-do, Memory, Library and Space in light and dark on the emulator. Typography and some controls differ |

@@ -4,6 +4,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import org.json.JSONObject
@@ -29,9 +36,16 @@ fun LocalModels(local: JSONObject, model: JSONObject, choose: (String, JSONObjec
         Text(if (local.optString("state") == "ready") "Loaded" else local.optString("state"))
         if (local.has("error")) Text(local.optString("error"))
     }
-    Row {
-        for ((value, label) in listOf(false to "Recommended", true to "Advanced"))
-            TextButton(onClick = { advanced = value }, modifier = Modifier.semantics { selected = advanced == value }) { Text(label) }
+    Row(Modifier.fillMaxWidth().background(scheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(3.dp)) {
+        for ((value, label) in listOf(false to "Recommended", true to "Advanced")) {
+            val chosen = advanced == value
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                .background(if (chosen) scheme.surface else scheme.surfaceVariant)
+                .selectable(chosen, role = Role.Tab) { advanced = value }
+                .padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                Text(label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
     if (!advanced) {
         Text("KrewBot keeps the model up to date. It may download a new one.")
@@ -46,14 +60,14 @@ fun LocalModels(local: JSONObject, model: JSONObject, choose: (String, JSONObjec
     }
     for (entry in models) {
         val possible = entry.optBoolean("fitsShortest", entry.optBoolean("fits"))
-        if (!possible && !entry.optBoolean("downloaded")) continue
+        if (!possible && !entry.optBoolean("downloaded") && !(active && entry.optString("id") == current)) continue
         val id = entry.getString("id")
         TextButton(enabled = entry.optBoolean("fits"), modifier = Modifier.semantics { selected = active && id == current },
             onClick = { choose("settings.setModel", obj("provider" to "mac-local", "model" to id)) }) {
             Text(entry.getString("name"))
         }
         if (!possible) Text("Too big for this Mac’s memory")
-        else if (!entry.optBoolean("fits")) Text("Requires a shorter context")
+        else if (!entry.optBoolean("fits")) Text("Needs a shorter context")
         if (entry.has("note")) Text(entry.optString("note"))
     }
     if (active) {

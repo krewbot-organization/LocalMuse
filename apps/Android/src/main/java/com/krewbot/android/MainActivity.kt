@@ -1110,7 +1110,7 @@ class MainActivity : ComponentActivity() {
                     textStyle=MaterialTheme.typography.titleLarge.copy(textAlign=center),
                     shape=RoundedCornerShape(16.dp),placeholder={ Text("Name") })
                 TextButton(enabled = !busy, onClick = {
-                    act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray().put(name).put(original))) {
+                    act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray((listOf(name, suggestion, original) + assistants.values).distinct().take(200)))) {
                         suggestion = it.getString("name")
                         name = suggestion
                     }

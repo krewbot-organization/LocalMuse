@@ -353,6 +353,52 @@ class PhoneTest {
         find("Use it with your Mac")
     }
 
+    private fun modelSettings() {
+        val link = InstrumentationRegistry.getArguments().getString("modelLink")
+        assumeNotNull(link)
+        find("Use it with your Mac").performClick()
+        find("Pairing link").performTextInput(link!!)
+        find("Connect").performScrollTo().performClick()
+        menu("Settings")
+        find("Model").performScrollTo().performClick()
+    }
+
+    private fun leaveModelSettings() {
+        menu("Forget device")
+        find("Forget").performClick()
+        find("Use it with your Mac")
+    }
+
+    @Test fun modelProvider() {
+        modelSettings()
+        find("Run on this Mac").performScrollTo().performClick()
+        find("Mac memory · 24 GB")
+        find("Qwen 3.5 9B").performScrollTo().assertIsEnabled()
+        ui.onNodeWithText("Qwen4 35B").assertDoesNotExist()
+        ui.onNodeWithText("Too big for this Mac’s memory").assertDoesNotExist()
+        find("Qwen 3.5 9B").performClick()
+        find("Apply these Mac model settings? The Mac may download a model.")
+        find("Cancel").performClick()
+        leaveModelSettings()
+    }
+
+    @Test fun modelUpgrade() {
+        modelSettings()
+        find("Recommended").performScrollTo().assertIsSelected()
+        find("Mac memory · 64 GB")
+        find("Loaded")
+        find("Using Gemma 4 26B · 64K context")
+        find("Updating to Muse Glimmer 30B · downloading").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Context length").assertDoesNotExist()
+        find("Advanced").performScrollTo().performClick()
+        find("Gemma 4 26B").performScrollTo().assertIsSelected()
+        find("Context length").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Updating to Muse Glimmer 30B · downloading").assertDoesNotExist()
+        find("Recommended").performScrollTo().performClick()
+        find("Updating to Muse Glimmer 30B · downloading")
+        leaveModelSettings()
+    }
+
     @Test fun localModels() {
         val hardware = org.json.JSONObject("""{
             "available":true,"memoryGB":64,"mode":"recommended","state":"ready","recommended":"old",

@@ -310,6 +310,8 @@ const info = await t.host.call("server.info", {});
 const devices = t.app.services.devices as unknown as {
   addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
 };
+// Android tests pair over the emulator's forwarded TLS port using a disposable link.
+const androidPair = process.argv.includes("--android-pair") ? (await t.host.call("pairing.create", {})).link : undefined;
 const phoneToken = process.argv.includes("--phone") ? (await devices.addDevice("UI test iPhone", "iphone", false)).token : undefined;
 console.log(
   JSON.stringify({
@@ -322,6 +324,7 @@ console.log(
     mainChatId: t.mainChatId,
     browser: seedBrowser,
     phoneToken,
+    androidPair,
     // The assistant's name, for apps listing several test assistants (a real one is named at pairing).
     assistantName: info.assistantName,
   }),

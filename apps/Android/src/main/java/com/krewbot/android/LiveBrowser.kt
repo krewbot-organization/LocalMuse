@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.core.net.toUri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -43,7 +44,7 @@ private fun frameImage(frame: JSONObject?) = remember(frame) {
 @Composable
 fun BrowserPreview(row: JSONObject, frame: JSONObject?, open: () -> Unit) {
     val mine = row.optBoolean("takenOver")
-    val domain = android.net.Uri.parse(row.optString("url")).host.orEmpty().removePrefix("www.")
+    val domain = row.optString("url").toUri().host.orEmpty().removePrefix("www.")
     val title = row.optString("title")
     val summary = listOf(if (mine) "Yours now" else "", title, domain).filter { it.isNotBlank() }
         .distinct().joinToString(" · ").ifEmpty { "Open" }
@@ -103,7 +104,7 @@ fun LiveBrowser(row: JSONObject, frame: JSONObject?, connection: Connection, bus
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = done) { Text("Done") }
-            Text(row.optString("title").ifBlank { android.net.Uri.parse(row.optString("url")).host ?: "Browser" },
+            Text(row.optString("title").ifBlank { row.optString("url").toUri().host ?: "Browser" },
                 Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconAction("Close","Close browser",action=close)
         }

@@ -17,6 +17,48 @@ import { rmSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { renderFixture } from "./browser-fixture.ts";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+
+// Use the iPhone UI test server with its signed manifests and stand-in model process.
+async function withModelServer(
+  upgrade: boolean,
+  run: (port: string, link: string) => Promise<void>,
+) {
+  const child = Bun.spawn(
+    [
+      "bun",
+      "test/support/serve-for-clients.ts",
+      "--mac-model",
+      "--android-pair",
+      upgrade ? "--new-pick" : "--mac-memory=24",
+    ],
+    {
+      cwd: "../../server",
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "inherit",
+    },
+  );
+  const timer = setTimeout(() => child.kill(), 60000);
+  try {
+    const lines = createInterface({ input: Readable.fromWeb(child.stdout) });
+    for await (const line of lines) {
+      if (!line.startsWith("{") || !line.includes('"androidPair"')) continue;
+      const { androidPair, lanUrl } = JSON.parse(line);
+      const payload = decodePairingLink(androidPair);
+      payload.addresses = [lanUrl];
+      await run("tcp:" + new URL(lanUrl).port, encodePairingLink(payload));
+      return;
+    }
+    throw Error("No local model pairing information");
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+    await child.exited;
+  }
+}
+
 const serial = process.env.ANDROID_SERIAL;
 if (!serial?.match(/^emulator-\d+$/))
   throw Error("Set ANDROID_SERIAL to the dedicated test emulator");
@@ -115,6 +157,8 @@ try {
     workerRequest = 0;
   for (const method of [
     "localModels",
+    "modelProvider",
+    "modelUpgrade",
     "invalidLink",
     "offlineForget",
     "cloudAndPlan",
@@ -136,6 +180,40 @@ try {
     "asleepWhileLocked",
     "showcase",
   ]) {
+    if (method === "modelProvider" || method === "modelUpgrade") {
+      await withModelServer(
+        method === "modelUpgrade",
+        async (endpoint, link) => {
+          if (await adb("reverse", endpoint, endpoint).exited)
+            throw Error("Local model port");
+          try {
+            const test = adb(
+              "shell",
+              "am",
+              "instrument",
+              "-w",
+              "-e",
+              "class",
+              "com.krewbot.android.PhoneTest#" + method,
+              "-e",
+              "modelLink",
+              link,
+              "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
+            );
+            const result = await new Response(test.stdout).text();
+            console.log(
+              method,
+              result.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"),
+            );
+            if ((await test.exited) || !result.includes("OK (1 test)"))
+              throw Error("Local model test failed: " + method);
+          } finally {
+            await adb("reverse", "--remove", endpoint).exited;
+          }
+        },
+      );
+      continue;
+    }
     if (method === "subscriptionReturn" || method === "showcase") {
       const fixture = fakeClaude();
       const signIn = await startTestServer({
@@ -398,7 +476,11 @@ try {
       const live = await browsers.openPage(liveChat, "about:blank");
       liveId = live.id;
       const request = chats.addMessage(liveChat, "system", [
-        { type: "card", card: "browser", browser: { id: live.id, reason: "Check the sample page." } },
+        {
+          type: "card",
+          card: "browser",
+          browser: { id: live.id, reason: "Check the sample page." },
+        },
       ]);
       browsers.hold(live.id, request.id);
       renderer = await renderFixture(live.page);
@@ -427,7 +509,16 @@ try {
             });
           }, 750)
         : undefined;
-    if (method === "invalidLink" && await adb("shell", "pm", "grant", "com.krewbot.android", "android.permission.CAMERA").exited)
+    if (
+      method === "invalidLink" &&
+      (await adb(
+        "shell",
+        "pm",
+        "grant",
+        "com.krewbot.android",
+        "android.permission.CAMERA",
+      ).exited)
+    )
       throw Error("Camera permission unavailable");
     const test = adb(
       "shell",
@@ -510,8 +601,17 @@ try {
         )
       )
         throw Error("No handback message");
-      if (!messages.some((m) => m.parts.some((p) => p.type === "card" &&
-        p.card === "browser" && p.browser?.id === liveId && p.done)))
+      if (
+        !messages.some((m) =>
+          m.parts.some(
+            (p) =>
+              p.type === "card" &&
+              p.card === "browser" &&
+              p.browser?.id === liveId &&
+              p.done,
+          ),
+        )
+      )
         throw Error("Browser request was not resolved");
     }
   }
@@ -537,8 +637,12 @@ try {
   if (approvals.get(workerRequest).status !== "rejected")
     throw Error("Worker decision lost");
   if (
-    !(await t.host.call("memory.get", { page: "soul" })).text.trim().endsWith("- Use metric units.") ||
-    !(await t.host.call("memory.get", { page: "memory" })).text.includes("What I know about you")
+    !(await t.host.call("memory.get", { page: "soul" })).text
+      .trim()
+      .endsWith("- Use metric units.") ||
+    !(await t.host.call("memory.get", { page: "memory" })).text.includes(
+      "What I know about you",
+    )
   )
     throw Error("Soul edit lost");
   const space = await t.host.call("spaces.get", { name: "example" });
