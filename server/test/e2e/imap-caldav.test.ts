@@ -106,10 +106,11 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     );
     const reply = await t.ask(t.mainChatId, "anything from Acme?");
     const [search, read, draft] = results(before);
-    expect(search).toContain(`[${me.email}] thread <q1@acme.com> (unread)`);
+    expect(search).toMatch(new RegExp(`\\[${me.email}\\] thread <q1@acme\\.com> message INBOX:\\d+ \\(unread\\)`));
     expect(search).toContain("“Gripper quote”");
     expect(search).not.toContain("Lunch?");
     expect(read).toContain("Our quote is 12k, valid until Friday.");
+    expect(read).toMatch(/^Message ID: INBOX:\d+$/m);
     expect(draft).toContain(`Draft saved in ${me.email}`);
     expect(reply.parts.filter((p): p is ToolPart => p.type === "tool").map((p) => p.status)).toEqual(["done", "done", "done"]);
 

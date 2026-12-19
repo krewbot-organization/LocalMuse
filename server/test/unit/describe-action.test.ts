@@ -1,6 +1,6 @@
 // The approval card's text for a browser action (decisions of 2026-11-18): readable, not the form's machinery.
 import { expect, test } from "bun:test";
-import { describeAction, type ElementInfo } from "../../src/browser/actions.ts";
+import { describeAction, siteOf, type ElementInfo } from "../../src/browser/actions.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 
 const amazon = { url: () => "https://www.amazon.com/s?k=potatoes&ref=nb_sb_noss" } as unknown as Tab;
@@ -33,4 +33,28 @@ test("what the person typed into a form is shown, cut when long", () => {
   const page = { url: () => "https://example.com/contact" } as unknown as Tab;
   const info = { name: "Send", tag: "button", fields: [{ name: "message", value: "x".repeat(100) }] } as ElementInfo;
   expect(describeAction(page, "Click", info)).toBe(`Click “Send” on example.com\nSends: message = ${"x".repeat(60)}…`);
+});
+
+test("the site is its host; on a loopback or IP address, the site's own name and where it runs", () => {
+  expect(siteOf("https://www.opentable.com/r/luigis", "OpenTable")).toBe("opentable.com");
+  expect(siteOf("http://127.0.0.1:8080/booking/B1001", "Luigi's")).toBe("“Luigi's” (this computer)");
+  expect(siteOf("http://localhost:3000/", "")).toBe("a page on this computer");
+  expect(siteOf("http://[::1]:3000/", undefined)).toBe("a page on this computer");
+  expect(siteOf("http://192.168.1.20/admin", "Router")).toBe("“Router” (192.168.1.20)");
+  expect(siteOf("http://192.168.1.20/admin")).toBe("192.168.1.20");
+});
+
+test("a button alone in its form: the card names what it acts on from the block around it", () => {
+  const page = { url: () => "http://127.0.0.1:8797/s/luigis/bookings/B1001" } as unknown as Tab;
+  const info = {
+    name: "Cancel booking",
+    tag: "button",
+    context: "",
+    about: "Booking B1001 Friday 19 December at 19:00, 4 guests, Elena Bassi. Cancel booking",
+    siteName: "Luigi's",
+    fields: [],
+  } as unknown as ElementInfo;
+  expect(describeAction(page, "Click", info)).toBe(
+    "Click “Cancel booking” on “Luigi's” (this computer)\nBooking B1001 Friday 19 December at 19:00, 4 guests, Elena Bassi",
+  );
 });

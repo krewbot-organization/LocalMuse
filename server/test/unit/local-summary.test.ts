@@ -1,7 +1,7 @@
 // A summary on a model on this Mac that reaches the output limit: asked again thinking least, then KrewBot's own
 // checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
 import { expect, test } from "bun:test";
-import { SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, summarize } from "../../src/runtime/local/summary.ts";
+import { SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
 
 const messages = [
   { role: "system", content: "You are KrewBot." },
@@ -27,6 +27,8 @@ const streamed = (finish: string, content: string) =>
   );
 const whole = (finish: string, content: string) =>
   Response.json({ choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content } }] });
+// A summary that follows OpenCode's template (it checks for one of its headings).
+const SUMMARY = "## Objective\n- Help Elena.\n\n## Important Context\n- The code is CITRUS-7279.";
 const engine = (answers: Response[]) => {
   const sent: Record<string, any>[] = [];
   const handle = async (req: Request, path: string) => {
@@ -49,14 +51,14 @@ const content = async (res: Response) => {
 };
 
 test("a summary that ends as usual: sent once as it was asked, and its answer passed on as it came", async () => {
-  const e = engine([streamed("stop", "The summary.")]);
+  const e = engine([streamed("stop", SUMMARY)]);
   const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
   expect(e.sent).toEqual([{ model: "m", stream: true, messages }]);
-  expect(await res.text()).toBe(await streamed("stop", "The summary.").text());
+  expect(await res.text()).toBe(await streamed("stop", SUMMARY).text());
 });
 
 test("one at the output limit is asked again, thinking least with twice the room; its answer is the summary", async () => {
-  const e = engine([streamed("length", "I need to"), streamed("stop", "Short summary.")]);
+  const e = engine([streamed("length", "I need to"), streamed("stop", SUMMARY)]);
   const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
   expect(e.sent[1]).toMatchObject({
     stream: true,
@@ -66,7 +68,7 @@ test("one at the output limit is asked again, thinking least with twice the room
     chat_template_kwargs: { enable_thinking: false, reasoning_effort: "low" },
   });
   // Nothing of the first answer reaches the caller.
-  expect(await content(res)).toBe("Short summary.");
+  expect(await content(res)).toBe(SUMMARY);
 });
 
 test("twice at the limit: KrewBot's checkpoint, the latest turns within about a quarter of the context, and the chat goes on", async () => {
@@ -102,4 +104,34 @@ test("an error from the first ask reaches the caller as it was", async () => {
   const res = await summarize(request(true), "/v1/chat/completions", e.handle, 65_536);
   expect(res.status).toBe(400);
   expect(e.sent).toHaveLength(1);
+});
+
+// Seen with a cloud model behind a model server: its summary had none of the headings, OpenCode's second ask neither,
+// and the compaction failed ("Compaction summary did not match the required template"): the chat's reply was empty.
+test("a summary without the template's headings is put under one; an empty one becomes the checkpoint", async () => {
+  for (const stream of [true, false]) {
+    const answer = "Elena wants the cover letter in English; the code is CITRUS-7279.";
+    const e = engine([stream ? streamed("stop", answer) : whole("stop", answer)]);
+    const text = await content(await summarize(request(stream), "/v1/chat/completions", e.handle, 65_536));
+    expect(e.sent).toHaveLength(1);
+    expect(hasHeading(text)).toBe(true);
+    expect(text).toBe(`## Important Context\n\n${answer}`);
+    const empty = await summarize(
+      request(stream),
+      "/v1/chat/completions",
+      engine([stream ? streamed("stop", "") : whole("stop", "")]).handle,
+      65_536,
+    );
+    const checkpoint = await content(empty);
+    expect(hasHeading(checkpoint)).toBe(true);
+    expect(checkpoint).toContain(TRIMMED_NOTE);
+  }
+  // The retry after the output limit is checked the same way.
+  const again = engine([streamed("length", ""), streamed("stop", "Short summary.")]);
+  expect(await content(await summarize(request(true), "/v1/chat/completions", again.handle, 65_536))).toBe(
+    "## Important Context\n\nShort summary.",
+  );
+  // OpenCode's check, as it reads a line: a heading inside a line doesn't count.
+  expect(hasHeading("Notes: ## Objective")).toBe(false);
+  expect(hasHeading("text\n  ## Next Move  \nmore")).toBe(true);
 });

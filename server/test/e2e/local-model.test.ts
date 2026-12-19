@@ -272,6 +272,31 @@ describe("Run on this Mac", () => {
     expect(JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages)).toContain("too long to summarize");
   }, 180_000);
 
+  // Seen with a cloud model behind a model server: its summary had none of the template's headings, so the compaction
+  // failed ("Compaction summary did not match the required template") and the reply was empty.
+  test("a summary without the template's headings: put under one, and the chat goes on with it", async () => {
+    await t.host.call("localModel.setContext", { tokens: 131_072 });
+    await t.ask(t.mainChatId, "a long chat once more");
+    t.app.services.usage.generation(
+      "opencode",
+      { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
+      t.mainChatId,
+    );
+    await Bun.write(join(modelsDir(), "plain-summary"), "");
+    const calls = llamaLog().length;
+    await t.host.call("localModel.setContext", { tokens: 65_536 });
+    await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(t.app.services.localModel.info().contextError).toBeUndefined();
+    rmSync(join(modelsDir(), "plain-summary"));
+    // Asked once: OpenCode took it as it came to it.
+    const summaries = llamaLog()
+      .slice(calls)
+      .filter((e) => e.body && JSON.stringify(e.body.messages.at(-1)).includes("structured summary"));
+    expect(summaries).toHaveLength(1);
+    expect(textOf(await t.ask(t.mainChatId, "after the plain summary"))).toBe("Hello from the Mac.");
+    expect(JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages)).toContain("the code is CITRUS-7279");
+  }, 180_000);
+
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
     const auth: Array<string | null> = [];
     const server = Bun.serve({

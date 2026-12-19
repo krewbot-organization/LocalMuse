@@ -958,6 +958,11 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Whenever an engine compacts, the server stores its summary as a hidden neutral checkpoint:
     - OpenCode: the `session.compaction.ended` event's text;
     - Claude: the `PostCompact` hook's `compact_summary`.
+  - **A summary that would fail the compaction** on a model on this Mac or the person's model server (2026-12-18,
+    2026-12-19): one that ends at the output limit is asked again thinking least, then replaced by KrewBot's own
+    checkpoint (the template's headings, then the latest turns verbatim). One that ends as usual without any of
+    OpenCode's template headings is put under its "Important Context" heading; an empty one becomes the checkpoint.
+    Otherwise OpenCode fails the compaction and the chat's reply is empty. The person sees none of this.
   - **Switching engines** builds the new session from the instructions, the wiki, the latest checkpoint and
     the messages since (trimmed). If there's no checkpoint and the history is too long, the server runs a
     one-time summary.
@@ -1396,6 +1401,9 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
   emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
   ask). Each tool takes an optional account and defaults to all accounts.
+- **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
+  message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
+  other way to learn them.
 - **Supported accounts:**
   - Google (Gmail and Calendar);
   - Microsoft 365 and Outlook.com (Graph);
@@ -1836,6 +1844,13 @@ from the default Mac browser.
   - The tools, approvals, live view and cookie import below don't depend on the engine.
 - **A browser as tools** (always with a real window, never headless): open, click, type, read and
   screenshot. Its steps show as tool activity. Submits, purchases and posting go through approval cards.
+  **What a browser card says** (2026-12-19): the action and its control ("Click “Cancel booking”"), then
+  where, then a line naming what it acts on (the row or card around the control; when it stands alone, as a
+  Cancel button alone in its form, the smallest block around it that says more, such as the booking's
+  details), then what the form sends. Where is the site's host, which the page can't fake; on a loopback or
+  other IP address, which says nothing to the person, it's the site's own name (`og:site_name`, else
+  `application-name`, else the page's title) with "this computer" or the address, and "a page on this
+  computer" when there's no name. Never a bare loopback address.
   Paying is one check for every path (security review 2026-11-26, `isPurchase` in `browser/actions.ts`): a
   paying label or a price, a checkout's own commit (its Continue or Confirm on the payment step), "Complete
   reservation", and a click inside a payment provider's frame (Stripe, PayPal, Google Pay, Square, Klarna…).
