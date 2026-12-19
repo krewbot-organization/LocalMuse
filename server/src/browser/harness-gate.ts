@@ -21,7 +21,7 @@ import {
   keyNeedsApproval,
   describeElementSource,
   PAYMENT_FRAMES,
-  sensitiveSent,
+  sendsSensitive,
   type ElementInfo,
 } from "./actions.ts";
 import { maskDeep } from "../vault/vault.ts";
@@ -423,8 +423,7 @@ export class HarnessGate {
   }
 
   private async decide(c: Client, id: string, page: Tab, verb: string, info: ElementInfo, sendsBox: boolean): Promise<string | undefined> {
-    if (harnessAsks(info, sendsBox) || (info.submits && sensitiveSent(info).length))
-      return this.hooks?.approve(c.chatId, id, page, verb, info);
+    if (harnessAsks(info, sendsBox) || sendsSensitive(info)) return this.hooks?.approve(c.chatId, id, page, verb, info);
     return undefined;
   }
 

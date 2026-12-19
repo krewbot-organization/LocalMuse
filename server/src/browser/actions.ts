@@ -86,15 +86,34 @@ const MESSAGING = /\b(post|publish|send|message|reply|comment|tweet|share)\b/i;
 export function actionKind(
   page: Tab,
   info: ElementInfo,
-): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[]; sensitive?: string[] } {
-  const sensitive = sensitiveSent(info);
+): {
+  kind: "purchase" | "browser-message" | "browser-act";
+  scope: string;
+  details?: string[];
+  sensitive?: { what: string[]; to: string };
+} {
+  const what = sensitiveSent(info);
   const kind = actionKindOf(page, info);
-  return sensitive.length ? { ...kind, sensitive } : kind;
+  return what.length ? { ...kind, sensitive: { what, to: siteHost(page) } } : kind;
 }
 
-/** A date of birth or an ID document's number the form or the box would send, by field name or in the text. */
+function siteHost(page: Tab): string {
+  try {
+    return new URL(page.url()).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** A form, or a button next to a message box, that would send a sensitive detail. */
+export function sendsSensitive(info: ElementInfo): boolean {
+  return (info.submits || (info.button && !!info.boxes)) && sensitiveSent(info).length > 0;
+}
+
+/** The sensitive details (a date of birth, an ID or tax number) the form or the message boxes would send. */
 export function sensitiveSent(info: ElementInfo): string[] {
-  return sensitiveKinds((info.fields ?? []).map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")}: ${f.value}`).join("\n"));
+  const fields = (info.fields ?? []).map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")}: ${f.value}`);
+  return sensitiveKinds([...fields, info.boxes ?? ""].join("\n"));
 }
 
 function actionKindOf(
@@ -168,6 +187,8 @@ export interface ElementInfo {
   composer: boolean;
   /** A textarea or rich editor: a box that holds a message. */
   editable: boolean;
+  /** For a button or a box that may send: the text in the page's message boxes (textareas, rich editors). */
+  boxes?: string;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
   checkout?: boolean;
   /** Store or cart route before the payment step. */
@@ -402,11 +423,19 @@ function describeElement(el: Element): ElementInfo {
   const checkout =
     /\b(order total|estimated total|grand total|total to pay|total due)\b/i.test(pageText) &&
     /\b(payment method|paying with|card ending|ending in \d{4}|billing address|place (your |my )?order)\b/i.test(pageText);
+  const boxes =
+    activates || composer
+      ? Array.from(document.querySelectorAll<HTMLElement>("textarea, [contenteditable=true], [contenteditable='']"))
+          .map((e) => (e instanceof HTMLTextAreaElement ? e.value : e.innerText))
+          .join("\n")
+          .slice(0, 4000)
+      : "";
   return {
     name,
     tag: tag === ctag ? tag : ctag,
     context,
     submits,
+    ...(boxes.trim() ? { boxes } : {}),
     ...(method ? { method, action: form!.action } : {}),
     fields,
     ...(hasPassword ? { password: true } : {}),
@@ -436,7 +465,7 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
 
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
-  if (info.submits && sensitiveSent(info).length) return "sends a date of birth or an ID document's number";
+  if (sendsSensitive(info)) return "sends a sensitive detail";
   // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
   const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
   if (commitsAtCheckout(info)) return "may place the order";
@@ -464,7 +493,7 @@ export function keyNeedsApproval(key: string, info: ElementInfo | undefined): st
     if (info.tag === "textarea" && parts.includes("shift")) return undefined;
     return "may send what's in the box";
   }
-  if (info.tag === "input" && info.submits && sensitiveSent(info).length) return "sends a date of birth or an ID document's number";
+  if (info.tag === "input" && sendsSensitive(info)) return "sends a sensitive detail";
   if (info.tag === "input") return info.submits && !info.search && !info.loginStep && !reversibleStep(info) ? "submits a form" : undefined;
   return clickNeedsApproval(info);
 }

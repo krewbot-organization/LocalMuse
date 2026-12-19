@@ -24,16 +24,19 @@ export async function withApproval(
   what: Asks = {},
 ): Promise<ToolResult> {
   const key = JSON.stringify({ kind: "krewbot", tool, args });
-  // A date of birth or an ID document's number going out always asks, even where an Always covers the rest: the card
-  // says which, and offers no Always (nor the "any site" details choice).
-  const sensitive = what.sensitive ?? [];
-  if (sensitive.length) {
-    action = `${action}\nIt includes your ${sensitive.join(" and ")}.`;
-    what = { ...what, askOnly: true, details: undefined };
-  }
-  if (!what.askOnly && what.kind && approvals.isAlways([{ kind: what.kind, scope: what.scope ?? "" }])) return act();
+  const base =
+    !what.askOnly && (what.sensitive?.allowed || (what.kind && approvals.isAlways([{ kind: what.kind, scope: what.scope ?? "" }])));
   // A form of the user's details, all saved to go to any site.
-  if (!what.askOnly && what.kind === "browser-act" && what.details && approvals.detailsSaved(what.details)) return act();
+  const details = !what.askOnly && what.kind === "browser-act" && what.details && approvals.detailsSaved(what.details);
+  const sensitive = what.sensitive?.what.length ? what.sensitive : undefined;
+  if (sensitive) {
+    // A sensitive detail going out (sensitive-send): asks until it has an Always for this destination, whatever else is Always.
+    const asks = sensitive.what.map((w) => ({ kind: "sensitive-send", scope: `${w} → ${sensitive.to}` }));
+    if ((base || details) && approvals.isAlways(asks)) return act();
+    action = `${action}\nIt includes your ${sensitive.what.join(" and ")}.`;
+    const own = what.kind && !base && !details ? [{ kind: what.kind, scope: what.scope ?? "" }] : [];
+    what = { ...what, details: undefined, asks: [...own, ...asks.filter((x) => !approvals.isAlways([x]))] };
+  } else if (base || details) return act();
   const runKey = `${ctx.chatId} ${key}`;
   if (running.has(runKey)) return { text: "This approved action is running already: don't call it again.", isError: true };
   if (approvals.hasApproved(ctx.chatId, key)) {

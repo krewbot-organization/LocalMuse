@@ -414,7 +414,11 @@ export function macTools(
           args,
           `Send a message to ${recipient}:\n${body}`,
           () => call(ctx, "mac_message_send", "Sending a message", args),
-          { kind: "send-imessage", scope: args.chat ? `${recipient} [${args.chat}]` : recipient, sensitive: sensitiveKinds(body) },
+          {
+            kind: "send-imessage",
+            scope: args.chat ? `${recipient} [${args.chat}]` : recipient,
+            sensitive: { what: sensitiveKinds(body), to: args.chat ? `${recipient} [${args.chat}]` : recipient },
+          },
         );
       },
     }),

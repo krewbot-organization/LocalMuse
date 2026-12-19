@@ -256,14 +256,21 @@ export class Connections {
   ): Promise<ToolResult> {
     const refused = this.refusal(id, capability);
     if (refused) return refused;
-    // A date of birth or an ID document's number in a mail it sends asks whatever the level.
-    const sensitive = capability === "send" ? sensitiveKinds(JSON.stringify(call.args ?? null)) : [];
-    if (sensitive.length)
+    // A sensitive detail in a mail it sends asks until it has its own Always for those recipients, whatever the level.
+    const what = capability === "send" ? sensitiveKinds(JSON.stringify(call.args ?? null)) : [];
+    if (what.length) {
+      const a = (call.args ?? {}) as { to?: unknown; cc?: unknown };
+      const to =
+        [a.to, a.cc]
+          .flat()
+          .filter((x): x is string => typeof x === "string")
+          .join(", ") || CATALOG[id].name;
       return withApproval(this.d.approvals, ctx, call.tool, call.args, call.action, act, {
-        kind: "connection",
-        scope: `${id}/${capability}`,
-        sensitive,
+        kind: call.askAnyway ? "invite" : "connection",
+        scope: call.askAnyway ? (call.account ?? CATALOG[id].name) : `${id}/${capability}`,
+        sensitive: { what, to, allowed: !call.askAnyway && this.permission(id, capability) === "allow" },
       });
+    }
     // The tool's own rule asks (events with other people): its own kind, whatever the level, so the card's
     // Always means "invites", not "every write".
     if (call.askAnyway)

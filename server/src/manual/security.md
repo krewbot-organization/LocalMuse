@@ -110,7 +110,9 @@ sharing on each device.
 - **The server's own machine is trusted.** The `krewbot` command and edits to settings.json there just
   apply.
 - **Saved secrets** (the vault, KrewBot's own) are never shown again after saving, not even to the user.
-- **Sensitive details:** a date of birth and passport, ID card, driving licence and Known Traveler numbers are kept
-  in memory, not the vault (social security and tax numbers stay in the vault). They're masked in the printed
-  log, telemetry and bug reports, and a mail, an iMessage or a form that sends one always shows a card that names
-  it, whatever is set to Always; that card has no Always.
+- **Sensitive details:** birth dates and ID, tax and social numbers (a US Social Security number is a secret: vault
+  only) are kept in memory, not the vault, and masked in the printed log, telemetry and bug reports. A mail, an
+  iMessage, an app's change, or a website form or message box that sends one shows a card naming it, even where
+  that channel is set to Always. The card's Always is for that detail and that destination only ("Always allow
+  sending your passport number to evisa.example.org"); after it, scheduled tasks and workers send it there with
+  no card. Back to Ask in Settings → Privacy & Security.

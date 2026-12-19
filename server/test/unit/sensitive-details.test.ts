@@ -1,7 +1,8 @@
-// Dates of birth and ID document numbers (passport, ID card, driving licence, Known Traveler) are sensitive, not
-// secret: kept in memory, masked in logs, telemetry and bug reports, and they never go out in a mail, a message or a
-// form without a card, whatever Always says. Each pattern needs its label next to it, so order numbers, flight
-// numbers and ordinary dates stay as they are.
+// Birth dates and ID, tax and social numbers (outside the US Social Security number, which is secret) are sensitive:
+// kept in memory, masked in logs, telemetry and bug reports, and a mail, a message, an app or a form that sends one
+// asks until the user sets Always for that detail and destination, whatever the channel's own Always says. ID
+// document numbers need their label next to them; tax and social numbers are known by shape and checksum, so order,
+// booking and phone numbers, IBANs and ordinary dates stay as they are.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,8 +66,45 @@ describe("masking", () => {
     expect(sensitiveKinds(text)).toEqual([]);
   });
 
-  test("social security numbers and the codice fiscale stay masked as before", () => {
-    expect(maskSecrets("SSN 123-45-6789, CF RSSMRA85T10A562S")).toBe("SSN [ID], CF [ID]");
+  test("a US Social Security number or ITIN is a secret: masked, never a sensitive detail", () => {
+    expect(maskSecrets("SSN 123-45-6789, ITIN 912-70-1234")).toBe("SSN [ID], ITIN [ID]");
+    expect(sensitiveKinds("SSN 123-45-6789")).toEqual([]);
+  });
+
+  test.each([
+    ["codice fiscale", "CF RSSMRA85T10A562S", "CF [ID]"],
+    ["UK National Insurance number", "NINO AB 12 34 56 C", "NINO [ID]"],
+    ["German Steuer-ID", "86095742719", "[ID]"],
+    ["German Steuer-ID, grouped", "86 095 742 719", "[ID]"],
+    ["French NIR", "1 85 05 78 006 084 91", "[ID]"],
+    ["Canadian SIN", "130-692-544", "[ID]"],
+    ["Australian TFN", "876 543 210", "[ID]"],
+    ["Spanish NIF", "00000014Z", "[ID]"],
+    ["Spanish NIE", "X1234567L", "[ID]"],
+    ["US EIN", "EIN 12-3456789", "EIN [ID]"],
+    ["labelled", "Steuer-ID: 86095742719", "Steuer-ID: [ID]"],
+  ])("tax or social number, %s", (_name, text, masked) => {
+    expect(maskSecrets(text)).toBe(masked);
+    expect(sensitiveKinds(text)).toEqual(["tax or social number"]);
+  });
+
+  test.each([
+    ["a check that fails (Steuer-ID)", "86095742711"],
+    ["a check that fails (NIR)", "1 85 05 78 006 084 36"],
+    ["a check that fails (SIN and TFN)", "123 456 789"],
+    ["a check letter that fails (NIF)", "12345678A"],
+    ["a booking number shaped like an EIN", "Booking ref 12-3456789"],
+    ["an order number in threes", "Order 123-456-789"],
+    ["a long order number", "Order no. 86095742711"],
+    ["a phone number", "+49 30 860957427"],
+    ["a phone number in groups", "+39 333 123 456"],
+    ["a North American phone number", "tel 416 555 0132"],
+    ["an IBAN", "IBAN ES91 2100 0418 4502 0005 1332"],
+    ["a date", "2026-12-20"],
+    ["a flight number", "LH1234"],
+  ])("not a tax or social number: %s", (_name, text) => {
+    expect(sensitiveKinds(text)).toEqual([]);
+    expect(maskSecrets(text)).not.toContain("[ID]");
   });
 });
 
@@ -78,56 +116,105 @@ function setup() {
 }
 const ctx = (chatId: string) => ({ chatId }) as McpCallContext;
 
-describe("the card, whatever Always says", () => {
-  const visa = (fields: Array<[string, string]>): ElementInfo => ({
-    name: "Apply",
-    tag: "button",
-    context: "",
-    submits: true,
-    method: "post",
-    action: "https://evisa.example.org/apply",
-    fields: fields.map(([name, value]) => ({ name, value, type: "text", changed: true })),
-    search: false,
-    loginStep: false,
-    button: true,
-    composer: false,
-    editable: false,
-  });
-  const page = { url: () => "https://evisa.example.org/apply" } as unknown as Tab;
+describe("the card, until an Always for that detail and destination", () => {
+  const visa = (fields: Array<[string, string]>, host = "evisa.example.org"): [Tab, ElementInfo] => [
+    { url: () => `https://${host}/apply` } as unknown as Tab,
+    {
+      name: "Apply",
+      tag: "button",
+      context: "",
+      submits: true,
+      method: "post",
+      action: `https://${host}/apply`,
+      fields: fields.map(([name, value]) => ({ name, value, type: "text", changed: true })),
+      search: false,
+      loginStep: false,
+      button: true,
+      composer: false,
+      editable: false,
+    },
+  ];
 
-  test("a form: the site's Always and the saved details cover the surname, not the passport number", async () => {
+  test("a form: the site's Always covers the surname; the passport number asks until its own Always for that site", async () => {
     const { approvals, chat } = setup();
     let sent = 0;
     const act = async (): Promise<ToolResult> => (sent++, { text: "applied" });
-    const apply = (info: ElementInfo) =>
-      withApproval(approvals, ctx(chat.id), "browser_click", { info }, "Click “Apply” on evisa.example.org", act, actionKind(page, info));
-    const first = await apply(visa([["surname", "Bassi"]]));
-    expect(first.text).toContain("queued as #");
+    const apply = ([page, info]: [Tab, ElementInfo]) =>
+      withApproval(
+        approvals,
+        ctx(chat.id),
+        "browser_click",
+        { info, url: page.url() },
+        `Click “Apply” on ${new URL(page.url()).hostname}`,
+        act,
+        actionKind(page, info),
+      );
+    expect((await apply(visa([["surname", "Bassi"]]))).text).toContain("queued as #");
     approvals.decide(approvals.list(true)[0]!.id, "approve", { always: true, details: true });
-
     expect((await apply(visa([["surname", "Bassi"]]))).text).toBe("applied");
+
     const withPassport = visa([
       ["surname", "Bassi"],
       ["passport", "YA0000153"],
-      ["dob", "1988-04-17"],
     ]);
-    expect(clickNeedsApproval(withPassport)).toBeDefined();
+    expect(clickNeedsApproval(withPassport[1])).toBeDefined();
     expect((await apply(withPassport)).text).toContain("queued as #");
     const card = approvals.list(true)[0]!;
-    expect(card.action).toBe("Click “Apply” on evisa.example.org\nIt includes your passport number and date of birth.");
-    expect(card.critical).toBe(true);
-    expect(card.offersAlways).toBeFalsy();
+    expect(card.action).toBe("Click “Apply” on evisa.example.org\nIt includes your passport number.");
+    expect(card.critical).toBeFalsy();
     expect(card.offersDetails).toBeUndefined();
-    expect(sent).toBe(1);
+    expect(card.alwaysLabel).toBe("Always allow sending your passport number to evisa.example.org");
+    approvals.decide(card.id, "approve", { always: true });
+    expect(approvals.alwaysList().map((a) => a.label)).toContain("Send your passport number to evisa.example.org");
+
+    // From now on it goes without a card, every time; another site, or another detail, still asks.
+    expect((await apply(withPassport)).text).toBe("applied");
+    expect((await apply(withPassport)).text).toBe("applied");
+    expect(
+      (
+        await apply(
+          visa(
+            [
+              ["surname", "Bassi"],
+              ["passport", "YA0000153"],
+            ],
+            "other.example.org",
+          ),
+        )
+      ).text,
+    ).toContain("queued as #");
+    expect(
+      (
+        await apply(
+          visa([
+            ["surname", "Bassi"],
+            ["dob", "1988-04-17"],
+          ]),
+        )
+      ).text,
+    ).toContain("queued as #");
+    expect(sent).toBe(3);
+
+    // Back to Ask: it asks again.
+    approvals.backToAsk("sensitive-send", "passport number → evisa.example.org");
+    expect((await apply(withPassport)).text).toContain("queued as #");
   });
 
-  test("a search or a next step with a passport number in it asks too", () => {
-    const step = { ...visa([["passport", "YA0000153"]]), search: true };
-    expect(clickNeedsApproval(step)).toBeDefined();
-    expect(clickNeedsApproval({ ...visa([["city", "Port Sela"]]), search: true })).toBeUndefined();
+  test("a form that wouldn't ask (a search, a next step) asks when it sends one", () => {
+    const [, step] = visa([["passport", "YA0000153"]]);
+    expect(clickNeedsApproval({ ...step, search: true })).toBeDefined();
+    expect(clickNeedsApproval({ ...visa([["city", "Port Sela"]])[1], search: true })).toBeUndefined();
   });
 
-  test("mail at Always: one with a passport number asks, one without goes", async () => {
+  test("a website's message box: what it holds counts, by a button or Enter", () => {
+    const [page, info] = visa([]);
+    const chatBox = { ...info, submits: false, name: "Send", boxes: "Here it is: my passport number is YA0000153" };
+    expect(clickNeedsApproval(chatBox)).toBeDefined();
+    expect(actionKind(page, chatBox).sensitive).toEqual({ what: ["passport number"], to: "evisa.example.org" });
+    expect(actionKind(page, { ...chatBox, boxes: "See you at 10" }).sensitive).toBeUndefined();
+  });
+
+  test("mail at Always: one with a passport number asks until Always for those recipients", async () => {
     const { approvals, events, db } = setup();
     const dir = mkdtempSync(join(tmpdir(), "sensitive-"));
     const settings = new SettingsFile(join(dir, "settings.json"), join(dir, "no-policy.json"));
@@ -142,21 +229,27 @@ describe("the card, whatever Always says", () => {
     connections.setPermission("imap", "send", "allow");
     const chat = new ChatStore(db, events).create("mail");
     let sent = 0;
-    const send = (body: string) =>
+    const send = (body: string, to = "anna@example.com") =>
       connections.gate(
         ctx(chat.id),
         "imap",
         "send",
-        { tool: "mail_send", args: { to: ["anna@example.com"], body }, action: "Send email to anna@example.com" },
+        { tool: "mail_send", args: { to: [to], body }, action: `Send email to ${to}` },
         async () => (sent++, { text: "sent" }),
       );
     expect((await send("See you at gate B12 on 2027-01-15.")).text).toBe("sent");
     expect((await send("My passport number is YA0000153.")).text).toContain("queued as #");
-    expect(approvals.list(true)[0]!.action).toBe("Send email to anna@example.com\nIt includes your passport number.");
-    expect(sent).toBe(1);
+    const card = approvals.list(true)[0]!;
+    expect(card.action).toBe("Send email to anna@example.com\nIt includes your passport number.");
+    expect(card.alwaysLabel).toBe("Always allow sending your passport number to anna@example.com");
+    approvals.decide(card.id, "approve", { always: true });
+    expect((await send("My passport number is YA0000153.")).text).toBe("sent");
+    expect((await send("My passport number is YA0000153.", "bob@example.com")).text).toContain("queued as #");
+    expect(connections.permission("imap", "send")).toBe("allow");
+    expect(sent).toBe(2);
   });
 
-  test("a message at Always: one with a date of birth asks", async () => {
+  test("a message at Always: one with a date of birth asks until Always for that chat", async () => {
     const { approvals, chat } = setup();
     approvals.queue(chat.id, "mac_message_send", "k0", "Send", { kind: "send-imessage", scope: "Anna" });
     approvals.decide(approvals.list(true)[0]!.id, "approve", { always: true });
@@ -166,10 +259,28 @@ describe("the card, whatever Always says", () => {
       withApproval(approvals, ctx(chat.id), "mac_message_send", { to: "Anna", text }, `Send a message to Anna:\n${text}`, act, {
         kind: "send-imessage",
         scope: "Anna",
-        sensitive: sensitiveKinds(text),
+        sensitive: { what: sensitiveKinds(text), to: "Anna" },
       });
     expect((await message("Dinner at 8?")).text).toBe("sent");
     expect((await message("My date of birth is 17 April 1988")).text).toContain("queued as #");
-    expect(sent).toBe(1);
+    approvals.decide(approvals.list(true)[0]!.id, "approve", { always: true });
+    expect((await message("My date of birth is 17 April 1988")).text).toBe("sent");
+    expect(sent).toBe(2);
+  });
+
+  test("a message that asks anyway gets one card, with one Always for both", async () => {
+    const { approvals, chat } = setup();
+    const act = async (): Promise<ToolResult> => ({ text: "sent" });
+    const message = () =>
+      withApproval(approvals, ctx(chat.id), "mac_message_send", { to: "Anna", t: "dob" }, "Send a message to Anna", act, {
+        kind: "send-imessage",
+        scope: "Anna",
+        sensitive: { what: ["date of birth"], to: "Anna" },
+      });
+    expect((await message()).text).toContain("queued as #");
+    const card = approvals.list(true)[0]!;
+    expect(card.alwaysLabel).toBe("Always allow: Send an iMessage to Anna; Send your date of birth to Anna");
+    approvals.decide(card.id, "approve", { always: true });
+    expect((await message()).text).toBe("sent");
   });
 });
