@@ -115,3 +115,7 @@ export function jsonStrings(value: unknown): string[] {
   walk(value);
   return out;
 }
+
+/** Email addresses and URL queries (codes, signatures) taken out: log lines on a bug report, a failed tool's error. */
+export const scrub = (line: string) =>
+  line.replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, "[EMAIL]").replace(/(https?:\/\/[^\s?"]+)\?[^\s"]*/g, "$1?[…]");
