@@ -1550,6 +1550,8 @@ export class TurnRunner {
     return {
       result,
       found,
+      // A watch's report that reaches the chat: its next runs are shown it as already reported.
+      ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;

@@ -1607,7 +1607,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   me when they answer"): its runs are asked to end their report with `Found: yes` once they found it, and a run
   that finished, was told (not quiet) and says so removes the watch, as a one-time task is removed once run. The
   chat's agent is told the watch ended. `ongoing` (on `create_schedule` and `update_schedule`) keeps a watch for
-  repeating news ("tell me whenever …"). Watches made before this are ongoing, so none stops on its own. A run whose
+  repeating news ("tell me whenever …"); its runs can't see earlier runs, so each brief lists the watch's last 5
+  told reports (3 lines, 300 characters each, kept with the schedule and cleared when its instructions or timing
+  change) as already reported. Watches made before this are ongoing, so none stops on its own. A run whose
   task changed meanwhile can't end it (its result isn't accepted). A repeating task the agent creates, or whose
   timing it changes, may repeat at most every 15 minutes (`AGENT_MIN_REPEAT_MS`), on every host and engine; a faster
   one is refused with that hint rather than changed to fit, since a cron can't always be stretched to the minimum

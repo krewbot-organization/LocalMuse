@@ -659,6 +659,44 @@ describe("watches end after their report; agent-made tasks repeat at most every 
     await t.app.services.turns.idle(chat.id);
   }, 60_000);
 
+  test("an ongoing watch's next run is shown what it already reported, and doesn't report it again", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Notices" });
+    const s = t.app.services.schedules.create({
+      kind: "task",
+      title: "Outage notices",
+      prompt: "Tell me whenever the residents list sends a new outage notice. Report only what you haven't already reported.",
+      chatId: chat.id,
+      timeZone: NY,
+      when: { cron: "0 * * * *" },
+      watch: true,
+      ongoing: true,
+    });
+    // The scripted run reports notice A unless its brief says A was already reported.
+    const briefs: string[] = [];
+    const run = (req: { lastUser: string }) => {
+      briefs.push(req.lastUser);
+      return /Already reported by this watch[^]*Notice A: water off Tuesday/.test(req.lastUser)
+        ? { text: "No new notice.\nResult: no change\nTell the user: no" }
+        : { text: "Notice A: water off Tuesday 9-12.\nResult: 1 new notice\nTell the user: yes" };
+    };
+    t.fake.enqueueWorker(run, run);
+    const notes: string[] = [];
+    t.fake.fallback = (req) => {
+      notes.push(req.lastUser);
+      return { text: "New notice." };
+    };
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the first report told", () => notes.length === 1);
+    await t.app.services.turns.idle(chat.id);
+    expect(briefs[0]).not.toContain("Already reported");
+    t.app.services.schedules.runNow(s.id);
+    await until("the second run", async () => briefs.length === 2 && t.app.services.schedules.get(s.id).lastResult === "no change");
+    expect(briefs[1]).toContain("Already reported by this watch (don't repeat):\n- Notice A: water off Tuesday 9-12.");
+    await Bun.sleep(1_000);
+    expect(notes).toHaveLength(1); // not reported again
+    t.fake.fallback = () => ({ text: "Done." });
+  }, 60_000);
+
   test("a watch or task repeating more often than every 15 minutes is refused, on create and on change", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Often" });
     const watch = { kind: "task", title: "Mail answer", prompt: "Check mail", cron: "*/5 * * * *", watch: true };

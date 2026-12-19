@@ -17,6 +17,10 @@ const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
 /** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
 const LOOK_AHEAD_MS = 8 * 86_400_000;
+/** An ongoing watch's runs see its last this many reports, each cut to REPORTED_LINES lines and REPORTED_CHARS. */
+const REPORTED = 5;
+const REPORTED_LINES = 3;
+const REPORTED_CHARS = 300;
 /**
  * The shortest a repeating task the agent sets up may repeat, on every host and engine, unless the user gave that
  * exact cadence (`exact` on its tools). Each run is a worker: a watch every few minutes wakes it hundreds of times.
@@ -73,6 +77,8 @@ interface Row {
   watch: number;
   /** A watch that ends (is removed) once a run reports what it waits for; else ongoing ("tell me whenever …"). */
   watch_ends: number;
+  /** An ongoing watch's last reports (JSON list, newest last). */
+  reported: string | null;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -91,7 +97,7 @@ export interface TaskTurns {
     watch?: boolean,
     /** A watch that ends once it reports what it waits for: the run says whether it found it (`found`). */
     ends?: boolean,
-  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean }>;
+  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string }>;
 }
 
 export interface NewSchedule {
@@ -287,7 +293,7 @@ export class Schedules {
     this.db
       .query(
         `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?
-        ${rerun ? ", first_run = 1" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
+        ${rerun ? ", first_run = 1, reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
     if (change.watch !== undefined && current.kind === "task")
@@ -437,11 +443,16 @@ export class Schedules {
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
         const ends = this.watchEnds(s.id);
-        const { result, accept, found } = await this.turns.runScheduled(
+        // An ongoing watch's run can't see earlier runs: it's shown what they reported, not to report it again.
+        const before = this.isWatch(s.id) && !ends ? (JSON.parse(this.row(s.id).reported ?? "[]") as string[]) : [];
+        const already = before.length
+          ? `\n\nAlready reported by this watch (don't repeat):\n${before.map((r) => `- ${r}`).join("\n")}`
+          : "";
+        const { result, accept, found, reported } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
-          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${already}`,
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,
@@ -451,6 +462,16 @@ export class Schedules {
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
+          if (reported && !ends) {
+            const short = reported
+              .split("\n")
+              .filter((l) => l.trim())
+              .slice(0, REPORTED_LINES)
+              .join(" ")
+              .slice(0, REPORTED_CHARS);
+            const list = [...(JSON.parse(this.row(s.id).reported ?? "[]") as string[]), short].slice(-REPORTED);
+            this.db.query("UPDATE schedules SET reported = ? WHERE id = ?").run(JSON.stringify(list), s.id);
+          }
           const told = accept?.();
           this.publish(s.id);
           // A watch for one thing ends once it reported it ("tell me when they answer").
