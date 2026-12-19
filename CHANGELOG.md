@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.8...v1.7.9) (2026-12-19)
+
+
+### Bug Fixes
+
+* check summaries on your model server as on this Mac ([#249](https://github.com/krewbot-organization/LocalMuse/issues/249)) ([cd18c44](https://github.com/krewbot-organization/LocalMuse/commit/cd18c44c1b68c87a5e431b570e9cf53a47a616cb))
+* repair compaction summaries for every provider ([#251](https://github.com/krewbot-organization/LocalMuse/issues/251)) ([3bb5a14](https://github.com/krewbot-organization/LocalMuse/commit/3bb5a14db546ba51ddd24fa17f841bce0dff63d5))
+* retry cut-off compaction summaries on every provider ([#252](https://github.com/krewbot-organization/LocalMuse/issues/252)) ([10be765](https://github.com/krewbot-organization/LocalMuse/commit/10be76573c738c3eec3747418584df8c899398a9))
+
 ## [1.7.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.7...v1.7.8) (2026-12-19)
 
 
