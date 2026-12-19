@@ -4,6 +4,7 @@
 // empty. Each provider's summary is put under a heading, and the chat goes on with it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { recentProblems } from "../../src/core/log.ts";
+import type { ProviderId } from "../../src/runtime/providers.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 type Body = Record<string, any>;
@@ -130,7 +131,7 @@ afterAll(async () => {
 }, 30_000);
 
 /** A chat on the provider, summarized, then asked again: the summary call's path and the next call's body. */
-async function summarized(provider: string, model: string) {
+async function summarized(provider: ProviderId, model: string) {
   await t.host.call("settings.setModel", { provider, model, token: KEY });
   calls = [];
   const { chat } = await t.host.call("chats.create", { title: `Summary on ${provider}` });
