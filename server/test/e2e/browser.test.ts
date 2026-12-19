@@ -893,7 +893,7 @@ describe("new passwords", () => {
   }, 90_000);
 });
 
-// Vault secrets on the regular tools (decisions of 2026-11-19): an ID number goes into a page as {{vault:name}}; KrewBot
+// Vault secrets on the regular tools (decisions of 2026-11-19): a vault secret goes into a page as {{vault:name}}; KrewBot
 // types it, and the value never comes back to the agent.
 describe("vault secrets in pages", () => {
   test("browser_type fills {{vault:name}}; the page gets the value, the agent and the model never do", async () => {
