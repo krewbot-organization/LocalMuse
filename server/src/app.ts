@@ -236,6 +236,8 @@ export interface Interfaces {
     activity?: (session: string | undefined, waiting: boolean) => void;
     /** The stable context: the memory snapshot of the chat a model call is for. */
     memoryFor?: (req: Request) => StableFor | undefined | Promise<StableFor | undefined>;
+    /** A conversation summary on your model server: the model's context in tokens (its summary is checked), else undefined. */
+    summaryContext?: (req: Request) => number | undefined;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -268,8 +270,8 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor),
+  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -1285,10 +1287,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     upstream: scriptedModel?.url ?? opts.modelUpstream,
     local: (req, path) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
-      // A summary (OpenCode's compaction) that reaches the output limit is retried, then trimmed: the chat goes on.
+      // A summary (OpenCode's compaction) that reaches the output limit is retried, then trimmed; one without the
+      // template's headings is put under one: the chat goes on. Your model server's summaries too (summaryContext).
       return session && opencode.isCompacting(session) && path === "/v1/chat/completions"
         ? summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context)
         : localModel.gate.handle(req, path);
+    },
+    summaryContext: (req) => {
+      const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
+      return session && opencode.isCompacting(session) ? localModel.info().context : undefined;
     },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
