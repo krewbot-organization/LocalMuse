@@ -1504,9 +1504,13 @@ export class OpenCodeEngine implements ModelRuntime {
         const model = typeof ref.providerID === "string" ? `${ref.providerID}/${String(ref.modelID ?? ref.id)}` : undefined;
         const point = model && this.running ? await this.compactPoint(this.running, model) : undefined;
         const request = typeof body.request === "string" ? body.request : "";
-        const fixed = checkedSummary(new URL(body.url).pathname, request, body.response, Math.min(point ?? CONTEXT_CAP, CONTEXT_CAP));
-        if (!fixed) return Response.json({});
-        return Response.json({ body: await fixed.text(), contentType: fixed.headers.get("content-type") ?? "application/json" });
+        // `retried`: the answer to KrewBot's retry (the plugin sends it with OpenCode's own credentials), or that it failed.
+        const retried = body.retried === true ? { failed: body.failed === true } : undefined;
+        const context = Math.min(point ?? CONTEXT_CAP, CONTEXT_CAP);
+        const check = checkedSummary(new URL(body.url).pathname, request, body.response, context, retried);
+        if (!check) return Response.json({});
+        if ("retry" in check) return Response.json({ retry: check.retry });
+        return Response.json({ body: await check.use.text(), contentType: check.use.headers.get("content-type") ?? "application/json" });
       }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;

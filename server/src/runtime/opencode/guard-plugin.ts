@@ -202,10 +202,16 @@ export default {
     await ctx.session.hook("context", (e) => shape(e, false));
     await ctx.session.hook("compaction", (e) => shape(e, true));
     // A summary (OpenCode's compaction) without the template's headings fails the compaction, and the chat's reply
-    // comes back empty. KrewBot checks each one, whatever the provider and its API's format, and hands back what to
-    // use in its place: put under a heading, or its own checkpoint. Only summaries: every other call passes untouched.
-    // A model on this Mac or your model server is checked in KrewBot's model proxy (it also asks again at the limit).
+    // comes back empty; one cut off at the output limit fails it too. KrewBot checks each one, whatever the provider and
+    // its API's format, and hands back what to use in its place (put under a heading, or its own checkpoint), or a
+    // retry's body: sent from here, to the same address with the same headers, so it goes with OpenCode's own
+    // credentials (none of which KrewBot sees). Only summaries: every other call passes untouched. A model on this Mac
+    // or your model server is checked in KrewBot's model proxy.
     if (PROVIDER && !LOCAL.includes(PROVIDER)) {
+      const use = (e, fixed) => {
+        if (typeof fixed.body === "string")
+          e.response = new Response(fixed.body, { status: 200, headers: { "content-type": fixed.contentType } });
+      };
       await ctx.session.hook(
         "http.response",
         async (e) => {
@@ -216,9 +222,18 @@ export default {
             try {
               request = await e.request.clone().text();
             } catch {}
-            const fixed = await ask("/summary", { sessionID: e.sessionID, model: e.model, url: e.request.url, request, response: raw });
-            if (typeof fixed.body === "string")
-              e.response = new Response(fixed.body, { status: 200, headers: { "content-type": fixed.contentType } });
+            const call = { sessionID: e.sessionID, model: e.model, url: e.request.url, request };
+            const fixed = await ask("/summary", { ...call, response: raw });
+            if (typeof fixed.retry !== "string") return use(e, fixed);
+            let again = { retried: true, failed: true, response: "" };
+            try {
+              const headers = new Headers(e.request.headers);
+              headers.delete("content-length");
+              const res = await fetch(e.request.url, { method: "POST", headers, body: fixed.retry });
+              const text = await res.text();
+              if (res.ok) again = { retried: true, response: text };
+            } catch {}
+            use(e, await ask("/summary", { ...call, ...again }));
           } catch {}
         },
         { providerID: PROVIDER },

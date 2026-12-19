@@ -1,9 +1,11 @@
 // A conversation summary without OpenCode's template headings, on each API-key provider: the real OpenCode, KrewBot's
 // guard plugin and model proxy, and a stand-in provider that speaks each API's own format. Seen with cloud models: such
 // a summary failed the compaction ("Compaction summary did not match the required template") and the chat's reply was
-// empty. Each provider's summary is put under a heading, and the chat goes on with it.
+// empty; one cut off at the output limit failed it too. Each provider's summary is put under a heading, or asked again,
+// and the chat goes on with it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { recentProblems } from "../../src/core/log.ts";
+import { SUMMARY_RETRY_TOKENS } from "../../src/runtime/local/summary.ts";
 import type { ProviderId } from "../../src/runtime/providers.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -12,8 +14,10 @@ const SUMMARY = "Elena wants the cover letter in English; the agreed fee is 680.
 const REPLY = "Read it all.";
 const KEY = "sk-provider-summary-test-key-0123456789";
 
-/** The calls the stand-in saw: each one's path, and whether it asked for the summary. */
-let calls: Array<{ path: string; summary: boolean }> = [];
+/** The calls the stand-in saw: each one's path, whether it asked for the summary, its output limit and its key. */
+let calls: Array<{ path: string; summary: boolean; limit?: number; key?: string }> = [];
+/** The first summary of each chat ends at the output limit. */
+let cutFirst = false;
 /** The last call that wasn't the summary: everything it sent. */
 let lastBody = "";
 
@@ -30,19 +34,20 @@ const sse = (list: Array<{ event?: string; data: unknown }>, done = false) =>
     { headers: { "content-type": "text/event-stream" } },
   );
 
-/** The answer `text` in the API's own format, streamed when the call asks for it. */
-function answer(path: string, b: Body, text: string): Response {
+/** The answer `text` in the API's own format, streamed when the call asks for it; `cut`, ended at the output limit. */
+function answer(path: string, b: Body, text: string, cut = false): Response {
   if (path.endsWith("/messages")) {
     const usage = { input_tokens: 100, output_tokens: 5 };
     const message = { id: "msg_fake", type: "message", role: "assistant", model: b.model, stop_sequence: null };
-    if (!b.stream) return Response.json({ ...message, content: [{ type: "text", text }], stop_reason: "end_turn", usage });
+    const stop = cut ? "max_tokens" : "end_turn";
+    if (!b.stream) return Response.json({ ...message, content: [{ type: "text", text }], stop_reason: stop, usage });
     const e = (event: string, data: Body) => ({ event, data: { type: event, ...data } });
     return sse([
       e("message_start", { message: { ...message, content: [], stop_reason: null, usage } }),
       e("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
       e("content_block_delta", { index: 0, delta: { type: "text_delta", text } }),
       e("content_block_stop", { index: 0 }),
-      e("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } }),
+      e("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 5 } }),
       e("message_stop", {}),
     ]);
   }
@@ -56,7 +61,16 @@ function answer(path: string, b: Body, text: string): Response {
       output_tokens_details: { reasoning_tokens: 0 },
       total_tokens: 105,
     };
-    const response = { id: "resp_fake", object: "response", created_at: 1, status: "completed", model: b.model, output: [item], usage };
+    const response = {
+      id: "resp_fake",
+      object: "response",
+      created_at: 1,
+      status: cut ? "incomplete" : "completed",
+      ...(cut ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
+      model: b.model,
+      output: [item],
+      usage,
+    };
     if (!b.stream) return Response.json(response);
     let n = 0;
     const e = (event: string, data: Body) => ({ event, data: { type: event, sequence_number: n++, ...data } });
@@ -69,12 +83,12 @@ function answer(path: string, b: Body, text: string): Response {
       e("response.output_text.done", { ...at, text }),
       e("response.content_part.done", { ...at, part }),
       e("response.output_item.done", { output_index: 0, item }),
-      e("response.completed", { response }),
+      e(cut ? "response.incomplete" : "response.completed", { response }),
     ]);
   }
   if (/generateContent/i.test(path)) {
     const body = {
-      candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP", index: 0 }],
+      candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: cut ? "MAX_TOKENS" : "STOP", index: 0 }],
       usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 5, totalTokenCount: 105 },
     };
     return path.includes(":stream") ? sse([{ data: body }]) : Response.json(body);
@@ -84,7 +98,7 @@ function answer(path: string, b: Body, text: string): Response {
     return Response.json({
       ...base,
       object: "chat.completion",
-      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text } }],
+      choices: [{ index: 0, finish_reason: cut ? "length" : "stop", message: { role: "assistant", content: text } }],
     });
   const chunk = (delta: Body, finish: string | null, more: Body = {}) => ({
     data: { ...base, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }], ...more },
@@ -92,7 +106,7 @@ function answer(path: string, b: Body, text: string): Response {
   return sse(
     [
       chunk({ role: "assistant", content: text }, null),
-      chunk({}, "stop"),
+      chunk({}, cut ? "length" : "stop"),
       {
         data: {
           ...base,
@@ -114,12 +128,24 @@ const upstream = Bun.serve({
     const b = (await req.json()) as Body;
     const last = lastUser(path, b);
     const summary = last.includes("structured summary") || last.includes("summary template");
-    calls.push({ path, summary });
+    const limit = b.max_tokens ?? b.max_completion_tokens ?? b.max_output_tokens ?? b.generationConfig?.maxOutputTokens;
+    const key = req.headers.get("x-api-key") ?? req.headers.get("x-goog-api-key") ?? req.headers.get("authorization") ?? undefined;
+    calls.push({ path, summary, limit, key });
     if (!summary) lastBody = JSON.stringify(b);
+    // Cut off: the model ran out of room mid-summary (seen with reasoning models that think at length first).
+    if (summary && cutFirst && calls.filter((c) => c.summary).length === 1) return answer(path, b, "I need to", true);
     // A summary in the model's own words, without OpenCode's template headings (seen with cloud models).
     return answer(path, b, summary ? SUMMARY : REPLY);
   },
 });
+
+/** Each provider, a model of it, and the call its summary is. */
+const PROVIDERS = [
+  ["anthropic", "claude-opus-5-5", "/v1/messages"],
+  ["openai", "gpt-5.5", "/v1/responses"],
+  ["google", "gemini-2.5-pro", "/v1beta/models/gemini-2.5-pro:streamGenerateContent"],
+  ["openrouter", "openai/gpt-5.5", "/v1/chat/completions"],
+] as const;
 
 let t: TestServer;
 beforeAll(async () => {
@@ -131,31 +157,42 @@ afterAll(async () => {
 }, 30_000);
 
 /** A chat on the provider, summarized, then asked again: the summary call's path and the next call's body. */
-async function summarized(provider: ProviderId, model: string) {
+async function summarized(provider: ProviderId, model: string, cut = false) {
   await t.host.call("settings.setModel", { provider, model, token: KEY });
   calls = [];
+  cutFirst = cut;
   const { chat } = await t.host.call("chats.create", { title: `Summary on ${provider}` });
   expect(textOf(await t.ask(chat.id, "remember the fee"))).toBe(REPLY);
   await t.app.services.turns.compact(chat.id);
   const reply = await t.ask(chat.id, "after the summary");
   expect(reply.status).toBe("complete");
   expect(textOf(reply)).toBe(REPLY);
-  return { summaries: calls.filter((c) => c.summary).map((c) => c.path), next: lastBody };
+  return { summaries: calls.filter((c) => c.summary), next: lastBody };
 }
 
-for (const [provider, model, path] of [
-  ["anthropic", "claude-opus-5-5", "/v1/messages"],
-  ["openai", "gpt-5.5", "/v1/responses"],
-  ["google", "gemini-2.5-pro", "/v1beta/models/gemini-2.5-pro:streamGenerateContent"],
-  ["openrouter", "openai/gpt-5.5", "/v1/chat/completions"],
-] as const) {
+for (const [provider, model, path] of PROVIDERS) {
   test(`${provider} (${path.split(/[/:]/).at(-1)}): a summary without the template's headings is put under one, and the chat goes on with it`, async () => {
     const { summaries, next } = await summarized(provider, model);
     // Asked once: the first answer passed OpenCode's check.
-    expect(summaries).toEqual([path]);
+    expect(summaries.map((c) => c.path)).toEqual([path]);
     expect(next).toContain("## Important Context");
     expect(next).toContain("the agreed fee is 680");
     // The key goes to the provider only, never into the log.
+    expect(recentProblems(200).join("\n")).not.toContain(KEY);
+  }, 120_000);
+}
+
+for (const [provider, model, path] of PROVIDERS) {
+  test(`${provider} (${path.split(/[/:]/).at(-1)}): a summary cut off at the output limit is asked again with more room, and the chat goes on`, async () => {
+    const { summaries, next } = await summarized(provider, model, true);
+    // Asked again, in the provider's own format and with its own key (the proxy's), with at least 16K of room.
+    expect(summaries.map((c) => c.path)).toEqual([path, path]);
+    expect(summaries[1]!.limit).toBeGreaterThanOrEqual(SUMMARY_RETRY_TOKENS);
+    expect(summaries[1]!.key).toContain(KEY);
+    // The retry's answer, put under a heading; nothing of the cut-off one.
+    expect(next).toContain("## Important Context");
+    expect(next).toContain("the agreed fee is 680");
+    expect(next).not.toContain("I need to");
     expect(recentProblems(200).join("\n")).not.toContain(KEY);
   }, 120_000);
 }
