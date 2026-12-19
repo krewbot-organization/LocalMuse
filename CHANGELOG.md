@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.7...v1.7.8) (2026-12-19)
+
+
+### Bug Fixes
+
+* message ids in mail results, click cards that name what they act on, summaries without headings ([#247](https://github.com/krewbot-organization/LocalMuse/issues/247)) ([595ab3e](https://github.com/krewbot-organization/LocalMuse/commit/595ab3e0f2495ef5bc43386000ddcb4d25a4e058))
+
 ## [1.7.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.6...v1.7.7) (2026-12-19)
 
 
