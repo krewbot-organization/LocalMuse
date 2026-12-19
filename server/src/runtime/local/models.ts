@@ -50,7 +50,7 @@ export interface LocalModelSpec {
   treeSha256?: string;
   /** Qwen4's PLE tables stay on SSD on the builds measured with this setting. */
   pleOffload?: boolean;
-  /** Largest context tested with this exact MLX configuration. */
+  /** Largest context tested with this model and its settings, on any engine (oMLX: 64K when the list gives none). */
   maxContext?: number;
   /** The weights' bytes in GPU memory when that's less than the files (ds4 keeps n-gram tables on disk; llama-server MoE experts kept on the CPU, settings.cpuMoeLayers); the files' when absent. */
   gpuBytes?: number;
@@ -436,7 +436,8 @@ export function deepSeekOffload(m: LocalModelSpec) {
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
   (!deepSeekOffload(m) || ((hw.memoryGB === 96 || hw.memoryGB === 128) && slotsFor(m, hw, context) === 1 && context <= 65536)) &&
-  (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB && context <= (m.maxContext ?? 65536))) &&
+  (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB)) &&
+  context <= (m.maxContext ?? (m.engine === "omlx" ? 65536 : Infinity)) &&
   gpuBytes(m) + context * slotsFor(m, hw, context) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
 /** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
 const draftBytesPerToken = (m: LocalModelSpec) =>
