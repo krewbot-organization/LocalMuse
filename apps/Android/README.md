@@ -12,7 +12,7 @@ clears local credentials. Remove the phone in Devices on the Mac to revoke its t
 Use Menu → Devices to switch assistants. Credentials and text drafts are encrypted locally.
 An app restart, assistant change or expired background timeout requires unlocking again
 when the assistant has a passcode. Check chat history before retrying an interrupted send.
-Alerts require an active connection and notification permission.
+Alerts require an active connection and notification permission. Instrumentation opens the Android notification shade and taps the generic alert while locked. After unlock, a browser request opens in control.
 
 ## Reproduce the checks
 
@@ -60,7 +60,7 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
 | Feed and To-do | Read, swipe to hide, quote, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
 | Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
-| Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact browser, task and friend targets |
+| Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact task and friend targets |
 | Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, full account sign-in, friends and connectors |
 | Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, usage uploads and purchasing |
 | Voice | Android dictation, speech playback and alpha voice conversation | Real microphone, recognition and speaker testing |

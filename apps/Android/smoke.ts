@@ -397,7 +397,10 @@ try {
       ).chat.id;
       const live = await browsers.openPage(liveChat, "about:blank");
       liveId = live.id;
-      browsers.hold(live.id);
+      const request = chats.addMessage(liveChat, "system", [
+        { type: "card", card: "browser", browser: { id: live.id, reason: "Check the sample page." } },
+      ]);
+      browsers.hold(live.id, request.id);
       renderer = await renderFixture(live.page);
       const endpoint = "tcp:" + renderer.port;
       if (await adb("reverse", endpoint, endpoint).exited)
@@ -409,6 +412,7 @@ try {
         "com.krewbot.android",
         "android.permission.POST_NOTIFICATIONS",
       ).exited;
+      t.fake.reset();
       t.fake.fallback = () => ({ text: "Back in control." });
     }
     const alerts =
@@ -504,6 +508,9 @@ try {
         )
       )
         throw Error("No handback message");
+      if (!messages.some((m) => m.parts.some((p) => p.type === "card" &&
+        p.card === "browser" && p.browser?.id === liveId && p.done)))
+        throw Error("Browser request was not resolved");
     }
   }
   await t.app.services.turns.idle(chat.id);

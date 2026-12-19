@@ -48,12 +48,12 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testASwipeFromTheLeftEdgeOpensTheDrawer` | Covered | pairedJourney | Swipe from the left edge and navigate through the drawer |
 | `PhoneUITests.testPasswordCards` | Covered | passwordCard | Rejected password, current password focus, mismatch, correction, cancel and masked vault login form |
 | `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Covered | liveBrowser | Open-session count and page title in the assistant panel. Empty state covered by pairedJourney |
-| `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Partial | liveBrowser | In-chat live frames from a local Chromium WebView with a simulated desktop browser bridge |
-| `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Partial | liveBrowser | Take control, focus a field, enter text and hand back on a fixture page. Desktop Chrome unverified |
+| `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Covered | liveBrowser | In-chat live frames from a local Chromium WebView with a simulated desktop browser bridge |
+| `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Covered | liveBrowser | Take control, focus a field, enter text and hand back on a fixture page. Desktop Chrome unverified |
 | `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Partial | cloudAndPlan | Verify selection alone never purchases and only Plus upgrades. Instrumentation store only |
 | `ResetThisDeviceUITests.testNotInTheAppStoresBuild` | Covered | cloudAndPlan | Check reset hidden in distribution mode and locally test a release build signed with the test key |
 | `ResetThisDeviceUITests.testResetGoesBackToTheFirstScreen` | Covered | cloudAndPlan | Typed RESET clears local credentials and returns to welcome |
-| `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Partial | liveBrowser | Hand back via chat message and verify ownership and message on server using the fixture |
-| `TakeOverUITests.testCopyAndPasteWithTheEditMenu` | Partial | liveBrowser | Paste clipboard, type, select and copy a word, paste it back and verify the resulting title |
-| `TakeOverUITests.testTheNotificationOpensTheBrowserInControl` | Partial | liveBrowser | System notification intent after recreation waits for unlock and opens control. Connected delivery only |
+| `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Covered | liveBrowser | Verify both ownership cards, keyboard visibility, frame size, handback by message and receipt on the fixture |
+| `TakeOverUITests.testCopyAndPasteWithTheEditMenu` | Covered | liveBrowser | Use the contextual menu to paste, type, select and copy a word, paste it back and verify the resulting title |
+| `TakeOverUITests.testTheNotificationOpensTheBrowserInControl` | Covered | liveBrowser | Tap the Android notification in the system shade after recreation. The browser waits for unlock and opens control. Connected delivery only |
 | `VoiceCallUITests.testACallHearsTheMicrophoneAndSends` | Partial | voiceCall | Enable alpha, recreate, inject recognized text and verify voice context, speech output callback and hangup. No real microphone, recognizer or speaker |

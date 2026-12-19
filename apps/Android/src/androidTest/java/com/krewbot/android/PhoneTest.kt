@@ -187,6 +187,36 @@ class PhoneTest {
         check(Vault(ui.activity).names().isEmpty())
     }
 
+    /** Exercise System UI dispatch and lock routing on the dedicated emulator. */
+    private fun tapNotification() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val title = "New activity in KrewBot"
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("cmd statusbar expand-notifications")).use { it.readBytes() }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 10000
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val root = automation.rootInActiveWindow
+            if (root?.packageName?.toString() == "com.android.systemui") {
+                fun labels(node: android.view.accessibility.AccessibilityNodeInfo): Sequence<android.view.accessibility.AccessibilityNodeInfo> = sequence {
+                    if (node.isVisibleToUser && node.text != null) yield(node)
+                    for (i in 0 until node.childCount) node.getChild(i)?.let { yieldAll(labels(it)) }
+                }
+                val visible = labels(root).toList()
+                val label = visible.firstOrNull { it.text.toString() == title }
+                if (label != null) {
+                    check(visible.none { "Private test" in it.text || "Sensitive title" in it.text })
+                    val button = generateSequence(label) { it.parent }.firstOrNull { it.isClickable }
+                    if (button?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                        ui.waitUntil(10000) { automation.rootInActiveWindow?.packageName?.toString() == "com.krewbot.android" }
+                        return
+                    }
+                }
+            }
+            android.os.SystemClock.sleep(150)
+        }
+        automation.executeShellCommand("cmd statusbar collapse").close()
+        error("KrewBot notification did not appear in the Android notification shade")
+    }
+
     @Test fun liveBrowser() {
         val args = InstrumentationRegistry.getArguments()
         val link = args.getString("syntheticLink")
@@ -200,47 +230,86 @@ class PhoneTest {
             find("Browser conversation").performClick()
             fun live(): SemanticsNodeInteraction {
                 ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("Live browser").fetchSemanticsNodes().isNotEmpty() }
-                return ui.onNodeWithContentDescription("Live browser").performScrollTo()
+                return ui.onNodeWithContentDescription("Live browser")
             }
+            fun browserCard() = ui.onNodeWithTag("browser.open")
+            find("Browser preview")
+            find("I need you in the browser")
+            find("Open browser").performScrollTo().performClick()
             live().assertIsDisplayed()
-            find("Take over").performClick()
-            find("Hand back")
+            fun dimensions() = live().fetchSemanticsNode().boundsInRoot.size
+            find("Hand back to KrewBot")
+            val before = dimensions()
+            captureSetup("Browser")
             live().performTouchInput { click(center) }
-            find("Paste")
-            find("Browser input").assertIsFocused()
+            ui.waitUntil(5000) { ui.onAllNodes(hasContentDescription("Browser input") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            if (android.os.Build.VERSION.SDK_INT >= 30) ui.waitUntil(5000) {
+                ui.runOnUiThread { ui.activity.window.decorView.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()) }
+            }
+            find("Hand back to KrewBot").assertIsDisplayed()
+            ui.waitUntil(5000) { dimensions() == before }
+            live().performTouchInput { click(center) }
             val board = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
             ui.runOnUiThread { board.setPrimaryClip(android.content.ClipData.newPlainText("test","pasted")) }
-            find("Paste").performScrollTo().performClick()
+            find("Paste").performClick()
             find("Browser input").performTextInput(" and typed")
-            find("Type").performScrollTo().performClick()
+            find("pasted and typed")
             live().performTouchInput { longClick(androidx.compose.ui.geometry.Offset(width*.05f,height*.045f)) }
-            find("Copy").performScrollTo().performClick()
+            find("Copy").performClick()
             ui.waitUntil(5000) { board.primaryClip?.getItemAt(0)?.text?.toString()?.trim() == "Copyme" }
             live().performTouchInput { click(center) }
-            find("Paste").performScrollTo().performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(hasContentDescription("Browser input") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            live().performTouchInput { click(center) }
+            find("Paste").performClick()
             ui.waitForIdle()
             ui.runOnUiThread { board.clearPrimaryClip() }
-            find("Hand back").performScrollTo().performClick()
-            find("Take over")
-            ui.onNodeWithTag("assistant").performClick()
-            find("Browser").performClick()
-            find("1 browser session")
             find("pasted and typedCopyme")
-            val manager = ui.activity.getSystemService(android.app.NotificationManager::class.java)
-            ui.waitUntil(10000) { manager.activeNotifications.any { it.id == 1 } }
-            val pending = manager.activeNotifications.first { it.id == 1 }.notification.contentIntent
-            ui.activityRule.scenario.recreate()
-            find("Passcode")
-            pending.send()
-            ui.onNodeWithText("Hand back").assertDoesNotExist()
-            enterCode("2468")
+            live().performTouchInput { click(androidx.compose.ui.geometry.Offset(width*.1f,height*.05f)) }
+            if (android.os.Build.VERSION.SDK_INT >= 30) ui.waitUntil(5000) {
+                ui.runOnUiThread { !ui.activity.window.decorView.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()) }
+            }
+            find("Done").performClick()
+            find("Yours now · pasted and typedCopyme")
+            find("The browser is yours")
             find("Hand back")
-            live().assertIsDisplayed()
-            find("Return to chat").performScrollTo().performClick()
             find("Message").performTextInput("Continue please")
             find("Send").performClick()
             find("Back in control.")
-            ui.onNodeWithText("Hand back").assertDoesNotExist()
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("You handed the browser back"))
+            ui.onNodeWithText("The browser is yours").assertDoesNotExist()
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            browserCard().performClick()
+            find("Take over").performClick()
+            find("Hand back to KrewBot")
+            check(before == dimensions())
+            live().performTouchInput { click(center) }
+            ui.waitUntil(5000) { ui.onAllNodes(hasContentDescription("Browser input") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            find("Browser input").performTextInput(" again")
+            find("pasted and typedCopyme again")
+            find("Hand back to KrewBot").assertIsDisplayed().performClick()
+            find("Take over")
+            check(before == dimensions())
+            find("Done").performClick()
+            ui.onNodeWithTag("assistant").performClick()
+            find("Browser").performClick()
+            find("1 browser session")
+            find("pasted and typedCopyme again")
+            val manager = ui.activity.getSystemService(android.app.NotificationManager::class.java)
+            ui.waitUntil(10000) { manager.activeNotifications.any { it.id == 1 } }
+            ui.activityRule.scenario.recreate()
+            find("Passcode")
+            tapNotification()
+            ui.waitForIdle()
+            ui.onNodeWithText("Hand back to KrewBot").assertDoesNotExist()
+            enterCode("2468")
+            find("Hand back to KrewBot")
+            live().assertIsDisplayed()
+            find("Done").performClick()
+            find("Yours now · pasted and typedCopyme again")
+            browserCard().performClick()
+            find("Hand back to KrewBot").performClick()
+            find("Take over")
+            find("Done").performClick()
             menu("Forget device")
             find("Forget").performClick()
             find("Use it with your Mac")
@@ -706,7 +775,7 @@ class PhoneTest {
         check(notice.extras.getString(android.app.Notification.EXTRA_TEXT) == null)
         ui.activityRule.scenario.recreate()
         find("Passcode")
-        notice.contentIntent.send()
+        tapNotification()
         ui.waitForIdle()
         ui.onNodeWithText("Test history").assertDoesNotExist()
         enterCode("2468")

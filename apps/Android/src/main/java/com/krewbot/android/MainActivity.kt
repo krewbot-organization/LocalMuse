@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -691,8 +690,8 @@ class MainActivity : ComponentActivity() {
                     busy=true
                     warning=""
                     connection?.call("passcode.verify", obj("code" to code)) {
-                        if (it.getBoolean("ok")) { unlocked=true;show(page) } else warning="Check your passcode"
                         busy=false
+                        if (it.getBoolean("ok")) { unlocked=true;show(page) } else warning="Check your passcode"
                     }
                 }
                 "Ready" -> {
@@ -705,6 +704,28 @@ class MainActivity : ComponentActivity() {
                         return@Column
                     }
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+                    if (page == Page.Browsers && watched.isNotEmpty()) {
+                        val target = watched
+                        val browser = rows.find { it.optString("id") == target }
+                        if (browser != null) {
+                            fun leave() {
+                                if (panelOrigin != null) watch("")
+                                else openChat(browser.getString("chatId"))
+                            }
+                            BackHandler { leave() }
+                            val params = obj("id" to target)
+                            connection?.let { current ->
+                                key(target) {
+                                    LiveBrowser(browser, frame, current, busy, ::leave,
+                                        { prompt("Close this browser? Anything not saved on the page will be lost.") {
+                                            act("browser.close",params) { if (watched==target) leave() }
+                                        } },
+                                        { act(if (browser.optBoolean("takenOver")) "browser.handBack" else "browser.takeOver",params) })
+                                }
+                            }
+                            return@Column
+                        } else if (!loading) LaunchedEffect(target) { if (watched==target) watch("") }
+                    }
                     val origin = panelOrigin
                     fun closePanel() { if (origin != null) { panelOrigin = null; show(origin) } }
                     val name = info.optString("assistantName","KrewBot")
@@ -928,7 +949,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             if (page == Page.Thread && liveTab != null) item {
-                                liveTab?.let { Column { BrowserControls(it) } }
+                                liveTab?.let { tab ->
+                                    BrowserPreview(tab,frame) {
+                                        show(Page.Browsers)
+                                        watch(tab.getString("id"))
+                                    }
+                                }
                             }
                             if (page == Page.Thread) items(requests.filterNot { req -> rows.any { row -> row.rows("parts").any { it.optInt("approvalId",-1)==req.optInt("id") } } }, key = { "request-" + it.getInt("id") }) {
                                 ApprovalCard(it)
@@ -1748,87 +1774,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun controlBrowser(id: String) {
+        if (busy) return
+        val ticket = navigation
+        busy = true
         connection?.call("browser.takeOver", obj("id" to id)) {
-            show(Page.Browsers)
-            watch(id)
+            busy = false
+            if (ticket == navigation) {
+                panelOrigin = null
+                show(Page.Browsers)
+                watch(id)
+            }
         }
     }
 
     @Composable
     private fun BrowserControls(row: JSONObject) {
-        val id = row.getString("id")
-        val params = obj("id" to id)
-        val control = row.optBoolean("takenOver")
-        var edit by remember(id, control) { mutableStateOf(false) }
-        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-        val manager = androidx.compose.ui.platform.LocalFocusManager.current
-        if (page == Page.Thread && row.has("title")) Text(row.optString("title"), maxLines = 1)
-        Text(row.optString("url"), maxLines = 2)
-        Row {
-            TextButton(onClick = { watch(id) }) { Text("Watch") }
-            if (control) Command("Hand back", "browser.handBack", params)
-            else TextButton(onClick = {
-                if (watched != id) watch(id)
-                act("browser.takeOver", params)
-            }) { Text("Take over") }
-            Command("Close", "browser.close", params, true)
-        }
-        if (watched != id && !control) return
-        val live = frame?.takeIf { watched == id }
-        if (live != null) {
-            val bitmap = remember(live) {
-                val bytes = android.util.Base64.decode(live.getString("data"), android.util.Base64.DEFAULT)
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }
-            if (bitmap != null) androidx.compose.foundation.Image(bitmap, "Live browser",
-                Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height)
-                    .pointerInput(id, control) {
-                        fun input(kind: String, point: androidx.compose.ui.geometry.Offset) {
-                            connection?.call("browser.input", obj("id" to id, "kind" to kind,
-                                "x" to point.x * live.getInt("width") / size.width,
-                                "y" to point.y * live.getInt("height") / size.height)) { response ->
-                                if (watched == id) {
-                                    edit = response.optBoolean("selected") || response.optBoolean("typing")
-                                    if (response.optBoolean("typing")) runCatching { focus.requestFocus() }
-                                    else manager.clearFocus()
-                                }
-                            }
-                        }
-                        if (control) detectTapGestures(onLongPress = { input("word", it) }, onTap = { input("click", it) })
-                    })
-        }
-        if (control) {
-            if (page == Page.Browsers) TextButton(onClick = { openChat(row.getString("chatId")) }) {
-                Text("Return to chat")
-            }
-            var text by remember(id) { mutableStateOf("") }
-            if (edit) Row {
-                TextButton(onClick = {
-                    connection?.call("browser.input", obj("id" to id, "kind" to "copy")) {
-                        if (watched == id && it.has("copied")) {
-                            val clip = android.content.ClipData.newPlainText("Browser", it.getString("copied"))
-                            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                            clipboard.setPrimaryClip(clip)
-                        }
-                    }
-                }) { Text("Copy") }
-                TextButton(onClick = {
-                    val value = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                    if (value.length in 1..5000) connection?.call("browser.input", obj("id" to id, "kind" to "paste", "text" to value))
-                    else warning = "Paste up to 5,000 characters of text."
-                }) { Text("Paste") }
-            }
-            OutlinedTextField(text, { text = it.take(5000) }, Modifier.focusRequester(focus), label = { Text("Browser input") })
-            Row {
-                TextButton(onClick = {
-                    connection?.call("browser.input", obj("id" to id, "kind" to "text", "text" to text)) { text = "" }
-                }) { Text("Type") }
-                Command("Enter", "browser.input", obj("id" to id, "kind" to "key", "key" to "Enter"))
-                for (delta in listOf(-400, 400)) Command(if (delta > 0) "Down" else "Up", "browser.input",
-                    obj("id" to id, "kind" to "scroll", "deltaY" to delta))
-            }
-        }
+        Text(row.optString("url"), maxLines=2)
+        TextButton(onClick={ watch(row.getString("id")) }) { Text("Open browser") }
     }
 
     private var downloadId = ""
@@ -1941,16 +1903,25 @@ class MainActivity : ComponentActivity() {
     private fun Detail(messageId: String, part: JSONObject) {
         val params = obj("messageId" to messageId)
         if (part.optBoolean("done")) {
-            Text(if (part.optBoolean("declined")) "Declined" else "Completed")
+            Text(when {
+                part.optString("card")=="browser" && part.optJSONObject("browser")?.has("signup")!=true -> "You handed the browser back"
+                part.optBoolean("declined") -> "Declined"
+                else -> "Completed"
+            })
             return
         }
         when (part.optString("card")) {
             "started_fresh" -> Text("Started fresh")
             "stuck" -> Command("Retry", "cards.retry", params, true)
             "browser" -> part.optJSONObject("browser")?.let {
-                Text("I need you in the browser")
-                Text(it.optString("reason"))
-                TextButton(onClick = { controlBrowser(it.getString("id")) }) { Text("Open browser") }
+                val id=it.getString("id")
+                val mine=liveTab?.let { tab -> tab.optString("id")==id && tab.optBoolean("takenOver") } == true
+                Text(if (mine) "The browser is yours" else "I need you in the browser",style=MaterialTheme.typography.titleMedium)
+                Text(it.optString("reason"),color=scheme.onSurfaceVariant)
+                Row {
+                    Button(enabled=!busy,onClick = { controlBrowser(id) }) { Text("Open browser") }
+                    if (mine) Command("Hand back","browser.handBack",obj("id" to id))
+                }
             }
             "skill_created" -> {
                 Text(part.optString("skill"))
