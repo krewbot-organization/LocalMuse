@@ -3190,8 +3190,11 @@ under the AI choices, on the Mac and the iPhone, saved when a choice is picked; 
   a larger batch in halves until each fits, and drops a single span still over the limit.
 - **The shape.** One trace per turn, typed `agent`: its input is what the user wrote (a turn the system started:
   `[system] …`), its output the reply. Under it, a `generation` per model call (model, usage in Langfuse's keys,
-  OpenCode's cost, real start/end and time to first token) and a `tool` per tool call (input and output, each cut
-  to 4,000 characters). The chat is the session; tags: the kind (`chat-turn`, `main-chat`/`side-chat`,
+  OpenCode's cost, real start/end and time to first token, what it said and the names of the tools it called) and
+  a `tool` per tool call: its name, when, and whether it failed, with a failed tool's error cut to 300 characters
+  (email addresses and URL queries removed). What tools are given and give back, and the model's thinking, never
+  leave the machine (decision of 2026-12-19): they carry pages, mail and files the user didn't write into the
+  chat, and no one needed them. The chat is the session; tags: the kind (`chat-turn`, `main-chat`/`side-chat`,
   `system`), `engine:`, `provider:`; metadata: engine, provider, version. Background passes (check-in, news) are
   traces of their own, named by kind, tagged `background`, without a session.
 - **Engine-neutral, on purpose.** Both engines report each model call through `TurnSink.generation` (Claude: its
@@ -3297,8 +3300,9 @@ ingestor. The cloud and relay parts are in their own design records.
   snapshot, not against the team. The promise to hosted users is that the team doesn't read their
   conversations (policy), not that it can't.
 - **Langfuse keeps the aid as its user ID**, and the Langfuse project keeps traces **30 days**.
-- **What a shared conversation carries is unchanged** (messages, replies, thinking, tool inputs and outputs
-  up to 4,000 characters, the chat as the session), all through that redaction.
+- **What a shared conversation carries:** messages and replies, the tools' names and how they ended, the chat as
+  the session, all through that redaction. Thinking and tool inputs and outputs were dropped on 2026-12-19 (see
+  "The shape").
 - **Bug reports** go through that redaction too (built), and attachments are described by kind and size ("photo,
   1 KB") instead of their file names (built). When names can't be looked for (low memory), Send says to try again.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default

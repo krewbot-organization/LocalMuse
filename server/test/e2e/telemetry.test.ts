@@ -1,7 +1,9 @@
 // Conversation telemetry (design §21): a turn becomes one trace (an agent observation with the user's message and
-// the reply, a generation per model call, a tool per tool call, the chat as its session), uploaded masked and
+// the reply, a generation per model call, a tool per tool call by name only, the chat as its session), uploaded masked and
 // signed to the relay; turned off in Settings, nothing is sent.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { base64url, verify } from "../../src/relay/signed.ts";
 import { maskJson, maskSecrets } from "../../src/telemetry/mask.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
@@ -80,7 +82,16 @@ const allSpans = () => uploads.flatMap((u) => u.spans);
 const named = (name: string) => allSpans().filter((s) => s.name === name);
 
 test("a turn is one trace: the user's message and the reply, its model calls and tools, the chat as session", async () => {
-  t.fake.enqueue({ thinking: "The notes are Markdown files: list them.", tools: [{ name: "Glob", input: { pattern: "*.md" } }] });
+  // What tools are given and give back, and the model's thinking, never leave the machine: only the tools' names,
+  // how they ended and when.
+  writeFileSync(join(t.dirs.userDir, "lisbon-hotel-booking.md"), "Confirmation 4471-XQ at Hotel Avenida");
+  t.fake.enqueue({
+    thinking: "The notes are Markdown files: list them.",
+    tools: [
+      { name: "Glob", input: { pattern: "lisbon-*.md" } },
+      { name: "Read", input: { file_path: join(t.dirs.userDir, "missing-lisbon-itinerary.md") } },
+    ],
+  });
   t.fake.enqueue({ text: "You have two notes about the trip." });
   await t.ask(t.mainChatId, "What notes do I have about the Lisbon trip?");
   await until("the turn's trace", () => named("chat-turn").length === 1, 10_000);
@@ -96,8 +107,8 @@ test("a turn is one trace: the user's message and the reply, its model calls and
     expect.arrayContaining(["chat-turn", "engine:claude", "provider:claude-subscription", "main-chat"]),
   );
 
-  // Two model calls (the tool call, then the answer), each with its model and usage, under the turn.
-  await until("its model calls and tool", () => named("call-model").length === 2 && named("Glob").length === 1, 10_000);
+  // Two model calls (the tool calls, then the answer), each with its model and usage, under the turn.
+  await until("its model calls and tools", () => named("call-model").length === 2 && named("Read").length === 1, 10_000);
   for (const gen of named("call-model")) {
     expect(gen.parentSpanId).toBe(turn.spanId);
     expect(attr(gen, "langfuse.observation.type")).toBe("generation");
@@ -105,18 +116,14 @@ test("a turn is one trace: the user's message and the reply, its model calls and
     expect(JSON.parse(String(attr(gen, "langfuse.observation.usage_details")))).toMatchObject({ input: 10, output: 10 });
     // Propagated, so Langfuse's per-session totals count it.
     expect(attr(gen, "session.id")).toBe(t.mainChatId);
+    expect(attr(gen, "langfuse.observation.input")).toBeUndefined();
   }
-  // Each model call's input is what's new to it, as messages: the user's message, then the tool's result (matched
-  // to its call by id); its output is the assistant's message with its thinking and tool calls.
+  // A model call's output is what it said and the tools it called, by name; no thinking.
   const [first, second] = named("call-model").sort((a, b) => (startOf(a) < startOf(b) ? -1 : 1));
   const json = (s: Span, k: string) => JSON.parse(String(attr(s, k)));
-  expect(json(first!, "langfuse.observation.input")).toEqual([{ role: "user", content: "What notes do I have about the Lisbon trip?" }]);
   const out = json(first!, "langfuse.observation.output");
-  expect(out).toMatchObject({ role: "assistant", reasoning: "The notes are Markdown files: list them." });
-  expect(out.tool_calls).toEqual([{ id: expect.any(String), type: "function", function: { name: "Glob" } }]);
-  expect(json(second!, "langfuse.observation.input")).toEqual([
-    { role: "tool", tool_call_id: out.tool_calls[0].id, content: expect.any(String) },
-  ]);
+  expect(out.reasoning).toBeUndefined();
+  expect(out.tool_calls.map((c: { function: { name: string } }) => c.function.name)).toEqual(["Glob", "Read"]);
   expect(json(second!, "langfuse.observation.output")).toMatchObject({ role: "assistant", content: "You have two notes about the trip." });
   // Run from source (tests included): development, apart from the production traces.
   expect(attr(turn, "langfuse.environment")).toBe("development");
@@ -124,7 +131,16 @@ test("a turn is one trace: the user's message and the reply, its model calls and
   const glob = named("Glob")[0]!;
   expect(glob.parentSpanId).toBe(turn.spanId);
   expect(attr(glob, "langfuse.observation.type")).toBe("tool");
-  expect(String(attr(glob, "langfuse.observation.input"))).toContain("*.md");
+  expect(attr(glob, "langfuse.observation.input")).toBeUndefined();
+  expect(attr(glob, "langfuse.observation.output")).toBeUndefined();
+  // A failed tool keeps its error, short.
+  const read = named("Read")[0]!;
+  expect(attr(read, "langfuse.observation.level")).toBe("ERROR");
+  expect(String(attr(read, "langfuse.observation.status_message")).length).toBeLessThanOrEqual(300);
+
+  const body = uploads.map((u) => u.body).join("\n");
+  for (const content of ["lisbon-*.md", "lisbon-hotel-booking", "4471-XQ", "Markdown files: list them"])
+    expect(body).not.toContain(content);
 }, 60_000);
 
 test("secrets in a message never leave the machine", async () => {
