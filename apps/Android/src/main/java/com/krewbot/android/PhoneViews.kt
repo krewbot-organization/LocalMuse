@@ -27,14 +27,7 @@ fun Welcome(host: Hosting?, mac: () -> Unit, cloud: () -> Unit = {}, signIn: () 
             WelcomeChoice("Privacy & Security", "Get a private, secure server",
                 "No Mac needed. We run your assistant for you, 24/7.", host.offers.first().price, cloud)
             TextButton(onClick = signIn) { Text("Already have an account? Sign in", fontSize = 13.sp) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (title in listOf("Restore purchases","Terms","Privacy")) {
-                    if (title != "Restore purchases") Text("·", color = scheme.onSurfaceVariant)
-                    Text(title, Modifier.clickable {
-                        if (title == "Restore purchases") restore() else host.legal(title == "Privacy")
-                    }.padding(vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                }
-            }
+            PlanTerms(host,restore)
         }
     }
 }
@@ -72,12 +65,13 @@ private val keywords = mapOf(
 )
 
 @Composable
-fun ColumnScope.SettingsList(notificationsOff: Boolean, notifications: () -> Unit, select: (String) -> Unit) {
+fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notifications: () -> Unit, select: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement=Arrangement.spacedBy(32.dp)) {
+        if (needle.isEmpty() && store != null) AccountSignIn(store)
         if (notificationsOff && "notifications alerts".contains(needle,true)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface)
                 .clickable(onClick=notifications).padding(20.dp), verticalAlignment=Alignment.CenterVertically,
@@ -188,6 +182,18 @@ fun AssistantHeader(name: String, palette: String, active: Page, close: () -> Un
                     Glyph(label,if(active==target) scheme.onSurface else scheme.onSurfaceVariant,20)
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun PlanTerms(host: Hosting, restore: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (title in listOf("Restore purchases","Terms","Privacy")) {
+            if (title != "Restore purchases") Text("·", color = scheme.onSurfaceVariant)
+            Text(title, Modifier.clickable {
+                if (title == "Restore purchases") restore() else host.legal(title == "Privacy")
+            }.padding(vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
 }

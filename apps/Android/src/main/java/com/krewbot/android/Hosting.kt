@@ -1,6 +1,18 @@
 package com.krewbot.android
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -9,10 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 // Screens consume offers supplied by the store. No default price or synthetic receipt ships in the app.
-data class Offer(val id: String, val name: String, val price: String, val storage: String)
+data class Offer(val id: String, val name: String, val price: String, val storage: String, val cpus: Int, val memoryGB: Int, val hours: Int)
 interface Hosting {
     val offers: List<Offer>
     val currentPlan: String?
+    suspend fun authenticate(): Boolean
     suspend fun signIn(): String?
     suspend fun restore(): String?
     suspend fun purchase(plan: String): String?
@@ -20,14 +33,38 @@ interface Hosting {
 }
 
 @Composable
-fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, direct: @Composable (() -> Unit) -> Unit) {
+fun AccountSignIn(host: Hosting) {
+    var pending by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    if (pending) LaunchedEffect(host) {
+        try {
+            result = if (host.authenticate()) "Signed in" else ""
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { result="Could not sign in. Try again." }
+        finally { pending=false }
+    }
+    val shape=RoundedCornerShape(10.dp)
+    val ink=scheme.onSurface
+    Row(Modifier.fillMaxWidth().clip(shape).background(ink.copy(alpha=.06f))
+        .border(1.dp,ink.copy(alpha=.12f),shape).clickable(!pending,role=Role.Button) { pending=true }
+        .padding(horizontal=8.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        AppleMark()
+        Text(if(pending) "Signing in" else "Sign in with Apple",fontWeight=FontWeight.SemiBold)
+    }
+    if(result.isNotBlank()) Text(result)
+}
+
+@Composable
+fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, direct: @Composable (() -> Unit) -> Unit) {
     var screen by remember { mutableStateOf(if (settings) "settings" else "welcome") }
     var selected by remember { mutableStateOf(host.offers.first().id) }
     var pending by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
+    var authorizing by remember { mutableStateOf(false) }
     val action = pending
     if (action != null) {
-        Text(when (action) {
+        Text(if (authorizing) "Signing in" else when (action) {
             "restore" -> "Restoring purchases"
             "signIn" -> "Signing in"
             else -> if (settings) "Updating plan" else "Creating your private server"
@@ -37,44 +74,92 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, di
                 val link = when (action) {
                     "restore" -> host.restore()
                     "signIn" -> host.signIn()
-                    else -> host.purchase(action)
+                    else -> {
+                        if (!settings && !host.authenticate()) return@LaunchedEffect
+                        authorizing = false
+                        host.purchase(action)
+                    }
                 }
                 if (link != null) paired(link)
                 else screen = if (settings) "settings" else "welcome"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { error = "Could not finish. Check your account before trying again." }
-            finally { pending = null }
+            finally { pending = null; authorizing = false }
         }
         return
     }
     if (error.isNotBlank()) Text(error)
+    if (screen=="signIn") androidx.activity.compose.BackHandler { screen="welcome" }
+    if (screen=="plans" && !settings) DisposableEffect(Unit) {
+        planVisible(true)
+        onDispose { planVisible(false) }
+    }
     when (screen) {
         "welcome" -> Welcome(host, { screen = "direct" }, { screen = "plans" },
             { screen = "signIn" }, { pending = "restore" })
-        "settings", "signIn" -> {
-            TextButton(onClick = { pending = "signIn" }) { Text("Sign in with Apple") }
-            if (settings) TextButton(onClick = { screen = "plans" }) { Text("Plan") }
-            else TextButton(onClick = { screen = "direct" }) { Text("Pair with a code instead") }
+        "settings" -> TextButton(onClick = { screen = "plans" }) { Text("Plan") }
+        "signIn" -> Column(Modifier.fillMaxWidth().padding(horizontal=24.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            MuseFace(sizeDp=72,smiling=true)
+            Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=TextAlign.Center)
+            val dark=isSystemInDarkTheme()
+            Button(onClick={ pending="signIn" },modifier=Modifier.fillMaxWidth().height(50.dp),
+                shape=RoundedCornerShape(7.dp),colors=ButtonDefaults.buttonColors(
+                    containerColor=if(dark) Color.White else Color.Black,contentColor=if(dark) Color.Black else Color.White)) {
+                AppleMark()
+                Text("Sign in with Apple",fontSize=19.sp)
+            }
+            Text("Sign in with the Apple ID you use for KrewBot, and your private server appears here. For an assistant on a Mac, pair with the code it shows.",
+                textAlign=TextAlign.Center,fontSize=13.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
+            TextButton(onClick={screen="direct"}) { Text("Pair with a code instead",fontSize=17.sp) }
+            TextButton(onClick={screen="welcome"}) { Text("Back",color=scheme.onSurfaceVariant,fontSize=17.sp) }
         }
         "direct" -> direct { screen = "welcome" }
-        "plans" -> {
+        "plans" -> Column(Modifier.fillMaxWidth().padding(horizontal=if(settings) 0.dp else 4.dp),
+            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            androidx.activity.compose.BackHandler { screen=if(settings) "settings" else "welcome" }
+            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                TextButton(onClick={screen=if(settings) "settings" else "welcome"},
+                    modifier=Modifier.align(Alignment.CenterStart).raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) {
+                    Text("Back",color=scheme.onSurface,fontSize=17.sp)
+                }
+                Text(if(settings) "Plan" else "Choose your plan",style=MaterialTheme.typography.titleMedium)
+            }
+            if (!settings) Text("No Mac needed. We run your assistant for you, 24/7. Change plans any time.",
+                textAlign=TextAlign.Center, color=scheme.onSurfaceVariant,modifier=Modifier.padding(16.dp))
             for (offer in host.offers) {
-                Text(offer.name + " · " + offer.price)
-                Text(offer.storage)
-                if (!settings) {
-                    FilterChip(selected = selected == offer.id, onClick = { selected = offer.id },
-                        label = { Text("Select " + offer.name) })
-                } else if (offer.id != host.currentPlan) {
-                    TextButton(onClick = { pending = offer.id }) { Text("Upgrade to " + offer.name) }
+                val current = offer.id == host.currentPlan && settings
+                val chosen = if(settings) current else selected == offer.id
+                val radius=RoundedCornerShape(14.dp)
+                val card=Modifier.fillMaxWidth().clip(radius).background(scheme.surface)
+                    .border(if(chosen) 2.dp else 1.dp,if(chosen) scheme.primary else scheme.outlineVariant,radius)
+                Row((if(settings) card else card.selectable(chosen,role=Role.RadioButton) { selected=offer.id }
+                    .semantics { contentDescription="Select "+offer.name }).padding(14.dp),
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text(offer.name,fontWeight=FontWeight.SemiBold)
+                            if(current) Text("Current",Modifier.background(scheme.primary,CircleShape).padding(7.dp,2.dp),
+                                color=scheme.onPrimary,fontSize=12.sp)
+                        }
+                        Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=16.sp)
+                        Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=16.sp)
+                    }
+                    Column(horizontalAlignment=Alignment.End) {
+                        Text(offer.price,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+                        if (settings && !current) TextButton(onClick = { pending=offer.id }) { Text("Upgrade to " + offer.name) }
+                    }
                 }
             }
-            if (!settings) Button(onClick = { pending = selected }) {
-                Text("Continue with " + host.offers.first { it.id == selected }.name)
+            if (!settings) {
+                Button(modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
+                    Text("Subscribe",fontSize=17.sp)
+                }
+                PlanTerms(host) { pending="restore" }
             }
         }
     }
-    if (screen != "settings" && screen != "welcome" && screen != "direct")
-        TextButton(onClick = { screen = if (settings) "settings" else "welcome" }) { Text("Back") }
+
 }
 
 @Composable
@@ -90,5 +175,24 @@ fun ResetDevice(reset: () -> Unit) {
             } }, confirmButton = {
                 Button(enabled = confirmation == "RESET", onClick = { visible = false; reset() }) { Text("Reset") }
             }, dismissButton = { TextButton(onClick = { visible = false }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun AppleMark() {
+    val dark = isSystemInDarkTheme()
+    Canvas(Modifier.size(30.dp).background(if(dark) Color.White else Color.Black,CircleShape)) {
+        val path = Path().apply {
+            moveTo(15f,11f); cubicTo(8f,7f,6f,16f,11f,21f)
+            cubicTo(13f,24f,14f,20f,17f,22f)
+            cubicTo(19f,23f,21f,20f,22f,18f)
+            cubicTo(18f,16f,19f,13f,21f,12f)
+            cubicTo(19f,9f,17f,10f,15f,11f)
+            moveTo(15f,10f); cubicTo(15f,8f,16f,6f,19f,6f)
+            cubicTo(19f,8f,17f,10f,15f,10f)
+        }
+        scale(size.width/30f,size.height/30f,androidx.compose.ui.geometry.Offset.Zero) {
+            drawPath(path,if(dark) Color.Black else Color.White)
+        }
     }
 }

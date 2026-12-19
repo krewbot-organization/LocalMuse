@@ -17,15 +17,21 @@ interface AudioSession {
     fun read(text: String, finished: () -> Unit)
 }
 
-class Speech(private val context: Context, private val error: (String) -> Unit) : AudioSession {
+class Speech(private val context: Context, private val audioSource: (() -> android.os.ParcelFileDescriptor?)? = null, private val error: (String) -> Unit) : AudioSession {
     private var recognizer: SpeechRecognizer? = null
     private var speaker: TextToSpeech? = null
     private var generation = 0
+    private var sourcePipe: android.os.ParcelFileDescriptor? = null
+    @Volatile internal var microphoneReady = false
+        private set
     override var listening by mutableStateOf(false)
         private set
 
     override fun close() {
         generation++
+        microphoneReady = false
+        sourcePipe?.close()
+        sourcePipe = null
         recognizer?.destroy()
         recognizer = null
         speaker?.shutdown()
@@ -39,7 +45,7 @@ class Speech(private val context: Context, private val error: (String) -> Unit) 
         speaker = TextToSpeech(context) { status ->
             if (generation != attempt) return@TextToSpeech
             val engine = speaker
-            val voice = engine?.voices?.firstOrNull {
+            val voice = engine?.voices?.filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }?.sortedByDescending { it.locale == Locale.getDefault() }?.firstOrNull {
                 it.locale.language == Locale.getDefault().language && !it.isNetworkConnectionRequired
             }
             if (status != TextToSpeech.SUCCESS || voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
@@ -76,7 +82,9 @@ class Speech(private val context: Context, private val error: (String) -> Unit) 
         val engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = engine
         engine.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (generation == attempt && sourcePipe == null) microphoneReady = true
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -92,11 +100,25 @@ class Speech(private val context: Context, private val error: (String) -> Unit) 
                 results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let(onText) ?: error("No speech captured.")
             }
             override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onSegmentResults(segmentResults: Bundle) {
+                if (sourcePipe != null) onResults(segmentResults)
+            }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         listening = true
-        engine.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        if (Build.VERSION.SDK_INT >= 33) audioSource?.invoke()?.let { source ->
+            sourcePipe = source
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE,source)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+                .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US")
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,16000)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT,1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,android.media.AudioFormat.ENCODING_PCM_16BIT)
+        }
+        engine.startListening(intent)
     }
 }

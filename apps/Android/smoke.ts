@@ -162,6 +162,7 @@ try {
     "invalidLink",
     "offlineForget",
     "cloudAndPlan",
+    "privateServer",
     "subscriptionReturn",
     "manageChat",
     "appearances",
@@ -283,6 +284,10 @@ try {
       t.app.services.settings.file.update(
         (d) => void (d.appLock = { afterMinutes: 0 }),
       );
+    if (method === "lockAndShare") {
+      t.fake.reset();
+      t.fake.fallback = () => ({ text: "You said: Locked question" });
+    }
     let voiceId = "";
     if (method === "voiceCall") {
       voiceId = (await t.host.call("chats.create", { title: "Voice test" }))
@@ -548,6 +553,20 @@ try {
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
+    if (method === "lockAndShare") {
+      const history = (
+        await t.host.call("messages.list", { chatId: t.mainChatId })
+      ).messages;
+      const texts = history
+        .filter((m) => m.author === "user")
+        .flatMap((m) => m.parts)
+        .map((p) => (p.type === "text" ? p.text : ""));
+      if (
+        texts.includes("Untrusted text") ||
+        texts.filter((q) => q === "Locked question").length !== 1
+      )
+        throw Error("Locked shortcut sent an unexpected message");
+    }
     if (voiceId) {
       if (
         !t.fake.mainRequests.some((r) =>

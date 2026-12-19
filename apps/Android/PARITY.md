@@ -6,12 +6,12 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 
 | iPhone test | Status | Android journey | Evidence or gap |
 | --- | --- | --- | --- |
-| `CloudSetupUITests.testGetAPrivateServer` | Partial | cloudAndPlan | Welcome, Mac first, simulated Base checkout, provisioning state, direct pairing and chat. No live cloud |
+| `CloudSetupUITests.testGetAPrivateServer` | Covered | privateServer | Choose Plus, authenticate with the test provider, verify one simulated purchase, provision the fixture and chat. No live checkout |
 | `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Covered | subscriptionReturn | Test store returns an unconfigured assistant. Another name generates a different suggestion. Skip preserves it over unsaved text, Continue saves an edited name and Back restores it |
 | `CloudSetupUITests.testYourMacPairsWithACode` | Covered | cloudAndPlan | Mac option shows Scan QR code without account sign-in. invalidLink launches and cancels the scanner. Direct TLS link tested separately. Physical scan unverified |
 | `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |
 | `FirstRunUITests.testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders` | Covered | subscriptionReturn | Search More providers, inspect OpenRouter key form, validate manual Claude token and complete scripted code sign-in across recreation |
-| `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Partial | lockAndShare | Settings disappears behind the lock. A shared request stays hidden until unlock and awaits explicit insertion. Android never auto-sends shared text |
+| `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Covered | lockAndShare | Cover Settings, hide shared text, ignore untrusted intent text and send a confirmed Ask question once after unlock while preserving the draft |
 | `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Covered | pairedJourney | Open the assistant panel from the face and visit schedules |
 | `PhoneAsDeviceUITests.testAnUnreachableAssistantCanAlwaysBeForgotten` | Covered | offlineForget | Forget a stored assistant while unreachable |
 | `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Covered | navigationAndQuotes | Check the host and local forget confirmation |
@@ -20,9 +20,9 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Covered | sleepAndStream | Stream interrupted by server sleep. Check Devices, delayed send exactly once, resumed reply and answer after wake |
 | `PhoneLocalModelUITests.testTheProviderSheetListsOnlyWhatFitsTheMac` | Covered | modelProvider | Pair with the iPhone test server, open Model settings for the 24 GB Mac, verify Qwen 3.5 9B is offered and Qwen4 35B hidden, cancel before download |
 | `PhoneLocalModelUITests.testRecommendedAndAdvanced` | Covered | modelUpgrade | On the 64 GB fixture verify Loaded, signed catalog upgrade in progress, Advanced selection, context controls and return to Recommended. Stand-in runtime |
-| `PhoneUITests.testUsagePrivacyOnboarding` | Partial | subscriptionReturn | Toggle local message count and server sharing independently, restore sharing off. Android has no usage uploader |
-| `PhoneUITests.testUsagePrivacy` | Partial | settingsAndSharing | Toggle the local counter and verify clearing. No iPhone-style usage upload pipeline |
-| `PhoneUITests.testVisualSurfacesInBothAppearances` | Partial | showcase | Capture Chat, Feed, To-do, Memory, Library and Space in light and dark on the emulator. Typography and some controls differ |
+| `PhoneUITests.testUsagePrivacyOnboarding` | Covered | subscriptionReturn | Verify usage on and conversation sharing off by default, toggle each independently and restore chat sharing off |
+| `PhoneUITests.testUsagePrivacy` | Covered | settingsAndSharing | Toggle device usage in Privacy & Security and verify persistence on a direct connection. No relay upload |
+| `PhoneUITests.testVisualSurfacesInBothAppearances` | Covered | showcase | Capture light and dark Chat, Feed, To-do and Library plus other surfaces. Check composer clearance and selected tabs. Visual differences remain |
 | `PhoneUITests.testReadmeScreenshots` | Covered | showcase | Use the iPhone README seed for the restaurant, calendar, trip, documents and tracking items |
 | `PhoneUITests.testChatSendsAndStreamsTheReply` | Covered | sleepAndStream | Assert a partial response before the final words appear |
 | `PhoneUITests.testTaskConsentResumesInChat` | Covered | taskConsent | Decline browser checks and see the paused worker resume in chat |
@@ -40,7 +40,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testConnectorPageAndBack` | Covered | approvalAndFeed | Open Example Notes, inspect actions and return to the connector list |
 | `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Choose the catalog model and restore the default |
 | `PhoneUITests.testConnectionsListAndDetail` | Covered | settingsAndSharing | Mail account, Send emails permission, Notion search and Composio key form. External connections untested |
-| `PhoneUITests.testSignInWithAppleCard` | Partial | cloudAndPlan | Apple card placement tested with injected provider only. Real Android account entry unavailable |
+| `PhoneUITests.testSignInWithAppleCard` | Covered | cloudAndPlan | Verify Apple sign-in in Settings and absent from Chats. Authenticate with an injected provider only |
 | `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Covered | navigationAndQuotes | Messages and cookie import guidance, Mac reminder button |
 | `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen a side chat and verify its pending request |
 | `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close Settings twice |
@@ -56,4 +56,4 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Covered | liveBrowser | Verify both ownership cards, keyboard visibility, frame size, handback by message and receipt on the fixture |
 | `TakeOverUITests.testCopyAndPasteWithTheEditMenu` | Covered | liveBrowser | Use the contextual menu to paste, type, select and copy a word, paste it back and verify the resulting title |
 | `TakeOverUITests.testTheNotificationOpensTheBrowserInControl` | Covered | liveBrowser | Tap the Android notification in the system shade after recreation. The browser waits for unlock and opens control. Connected delivery only |
-| `VoiceCallUITests.testACallHearsTheMicrophoneAndSends` | Partial | voiceCall | Enable alpha, recreate, inject recognized text and verify voice context, speech output callback and hangup. No real microphone, recognizer or speaker |
+| `VoiceCallUITests.testACallHearsTheMicrophoneAndSends` | Partial | voiceCall | Enable calls, recreate, recognize synthesized PCM locally, verify reply and speech playback, reopen the microphone and hang up. Physical microphone input remains unverified |

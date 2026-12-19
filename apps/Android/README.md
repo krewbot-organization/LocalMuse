@@ -38,7 +38,9 @@ alone skip flows requiring pairing arguments. The real engines use scripted mode
 Browser input goes through a test bridge to a local Chromium WebView. Hosting and
 checkout use an instrumentation-only store. Production builds omit hosted acquisition
 until an account and payment service is configured. Local model tests pair with the same signed test catalogs and stand-in model server
-as iPhone. They exercise 24 GB and 64 GB simulated Macs and supplement the isolated UI test. The call test supplies a transcript and a playback callback. The file test supplies real MediaStore documents in place
+as iPhone. They exercise 24 GB and 64 GB simulated Macs and supplement the isolated UI test. The call test needs API 33+ with installed offline US English recognition and speech synthesis.
+It routes synthesized speech into the local recognizer, plays the reply through Android TTS
+and switches back to the emulator microphone. The file test supplies real MediaStore documents in place
 of user interaction with the system picker. The alert test checks generic content in the system shade and taps the notification. It does not exercise a push provider. Subscription return uses the server’s scripted Claude sign-in executable and a synthetic code. No provider page is opened.
 
 On a Mac runner where nested sandbox-exec fails with sandbox_apply, set
@@ -62,7 +64,7 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 | Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact task and friend targets |
 | Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, full account sign-in, friends and connectors |
 | Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, usage uploads and purchasing |
-| Voice | Android dictation, speech playback and alpha voice conversation | Real microphone, recognition and speaker testing |
+| Voice | Android dictation, speech playback and alpha voice conversation | Physical microphone and speaker testing |
 
 Before distribution, verify accessibility, rotation, offline recovery, physical devices,
 production relay and push, release signing and compatibility with published builds.

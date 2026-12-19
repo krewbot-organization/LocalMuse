@@ -3,6 +3,7 @@ package com.krewbot.android
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import android.app.Notification
@@ -155,6 +156,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        usage.edit().remove("sent").apply()
+        if (savedInstanceState == null) asking = intent.action == ASK
         resumeSubscription = savedInstanceState?.getBundle("subscription")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
@@ -199,6 +202,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         persistDrafts()
+        asking = false
+        pendingAsk = null
         foregroundVerified = false
         if (sleeping) unlocked = false
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
@@ -339,8 +344,57 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        if (intent.action == ASK) {
+            asking = true
+            return
+        }
         incoming = intent
         if (status == "Ready") route()
+    }
+
+    private val ASK = "com.krewbot.android.ASK"
+    private var asking by mutableStateOf(false)
+    private var pendingAsk by mutableStateOf<Pair<String,String>?>(null)
+
+    // A launcher intent may open only a blank form. Never trust question text
+    // supplied by another app. The user submits locally to the active assistant.
+    @Composable
+    private fun AskShortcut() {
+        if (asking && (status == "Ready" || status == "Locked")) {
+            var question by remember { mutableStateOf("") }
+            AlertDialog(onDismissRequest = { asking=false }, title = { Text("Ask KrewBot") },
+                text = { Column {
+                    OutlinedTextField(question, { question=it.take(4000) }, label={ Text("Question") })
+                    Text("Send to the main chat of the current assistant after unlocking.",
+                        style=MaterialTheme.typography.bodySmall)
+                } },
+                confirmButton = {
+                    Button(enabled=question.isNotBlank() && pendingAsk == null, onClick={
+                        pendingAsk = activeServer to question.trim()
+                        asking = false
+                    }) { Text("Ask") }
+                }, dismissButton = { TextButton(onClick={ asking=false }) { Text("Cancel") } })
+        }
+        if (status == "Ready" && !busy && pendingAsk != null) LaunchedEffect(pendingAsk) {
+            val request = pendingAsk ?: return@LaunchedEffect
+            if (!unlocked || !foregroundVerified || status != "Ready" || busy) return@LaunchedEffect
+            pendingAsk = null
+            if (activeServer != request.first) return@LaunchedEffect
+            val current = connection ?: return@LaunchedEffect
+            busy = true
+            current.call("chats.list") { list ->
+                busy = false
+                if (connection !== current || !unlocked || !foregroundVerified || status != "Ready" ||
+                    activeServer != request.first) return@call
+                val main = list.rows("chats").firstOrNull { it.optString("kind") == "main" }
+                if (main == null) { warning="Main chat unavailable"; return@call }
+                val id = main.getString("id")
+                openChat(id)
+                act("messages.send", obj("chatId" to id, "text" to request.second,
+                    "clientMsgId" to java.util.UUID.randomUUID().toString(),
+                    "timeZone" to TimeZone.getDefault().id))
+            }
+        }
     }
 
     private var incoming by mutableStateOf<android.content.Intent?>(null)
@@ -637,6 +691,8 @@ class MainActivity : ComponentActivity() {
             vault.reset()
         } else if (forget) vault.forget() else vault.select(id)
         sharedText = ""
+        pendingAsk = null
+        asking = false
         drafts.clear()
         attachments.clear()
         pickerChat = ""
@@ -656,6 +712,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     @OptIn(ExperimentalLayoutApi::class)
     private fun Screen() {
+        AskShortcut()
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val sheet = page == Page.Settings && status == "Ready" && setupStep == 0
@@ -1140,18 +1197,11 @@ class MainActivity : ComponentActivity() {
                     DrawerRow("Connect my AI provider",detail="Claude, ChatGPT, Gemini and more") {
                         if (!busy) { setupStep = 0; show(Page.Settings); category = "Model" }
                     }
+                    HorizontalDivider()
+                    SharingPreference(info, true)
+                    HorizontalDivider()
+                    UsagePreference(true)
                 }
-                Text("This Android build does not send app usage analytics. Your assistant sends requests to the model you choose.",
-                    color=scheme.onSurfaceVariant,textAlign=center,style=MaterialTheme.typography.bodySmall)
-                UsagePreference()
-                val shared = info.optBoolean("shareConversations")
-                Text(if (shared) "Conversation sharing is on." else "Conversation sharing is off.")
-                TextButton(onClick = {
-                    prompt(if (shared) "Stop sharing conversations with the KrewBot team?"
-                        else "Let the KrewBot team review conversations to improve the product? Redaction can miss sensitive details.") {
-                        act("settings.setShareConversations", obj("enabled" to !shared)) { info = it.getJSONObject("info") }
-                    }
-                }) { Text(if (shared) "Stop sharing" else "Share conversations") }
                 TextButton(onClick = { setupStep = 1 }) { Text("Back") }
             }
             TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
@@ -1170,7 +1220,7 @@ class MainActivity : ComponentActivity() {
             val data = pairing(raw)
             require(vault.accepts(data))
             connect(data)
-        }) { back ->
+        }, planVisible={pairFormOpen=it}) { back ->
             DisposableEffect(Unit) { pairFormOpen=true; onDispose { pairFormOpen=false } }
             DirectPair(back)
         }
@@ -1235,7 +1285,7 @@ class MainActivity : ComponentActivity() {
         if (category.isEmpty()) Text("Settings",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
             Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                SettingsList(!getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
+                SettingsList(hosting, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
                     startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
                 }) { title ->
@@ -1516,7 +1566,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "Privacy & Security" -> {
                     val locked = row.getJSONObject("passcode").getBoolean("set")
-                    Row {
+                    if (!guest) Row {
                         TextButton(onClick = {
                             if (locked) form("Change passcode", "passcode.set", obj(), "current" to "Current passcode",
                                 "code" to "New passcode", "repeat" to "Repeat passcode")
@@ -1526,13 +1576,14 @@ class MainActivity : ComponentActivity() {
                             form("Turn off passcode?", "passcode.clear", obj(), "current" to "Current passcode")
                         }) { Text("Turn off passcode") }
                     }
-                    UsagePreference()
-                    val shared = row.optBoolean("shareConversations")
-                    if (row.has("shareConversations")) TextButton(onClick = {
-                        val question = if (shared) "Stop sharing conversations with the KrewBot team?"
-                            else "Share conversations with the KrewBot team? They can review chats to improve the product. Redaction can miss personal or sensitive details."
-                        prompt(question) { act("settings.setShareConversations", obj("enabled" to !shared)) }
-                    }) { Text(if (shared) "Stop sharing conversations" else "Share conversations with the KrewBot team") }
+                    Text("Improve KrewBot", style=MaterialTheme.typography.titleMedium)
+                    Column(Modifier.fillMaxWidth().raised()) {
+                        UsagePreference(false)
+                        if (!guest && row.has("shareConversations")) {
+                            HorizontalDivider()
+                            SharingPreference(row, false)
+                        }
+                    }
                 }
                 "Model" -> {
                     val model = row.getJSONObject("model")
@@ -1859,14 +1910,45 @@ class MainActivity : ComponentActivity() {
     private val usage by lazy { getSharedPreferences("usage", MODE_PRIVATE) }
 
     @Composable
-    private fun UsagePreference() {
+    private fun PrivacyToggle(title: String, detail: String, value: Boolean, onboarding: Boolean,
+                              enabled: Boolean = true, change: (Boolean) -> Unit) {
+        val role = if (onboarding) androidx.compose.ui.semantics.Role.Checkbox else androidx.compose.ui.semantics.Role.Switch
+        Row(Modifier.fillMaxWidth().toggleable(value, enabled=enabled, role=role, onValueChange=change)
+            .padding(14.dp), horizontalArrangement=Arrangement.spacedBy(10.dp), verticalAlignment=Alignment.CenterVertically) {
+            if (onboarding) Checkbox(checked=value,onCheckedChange=null,enabled=enabled)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(title,fontWeight=FontWeight.SemiBold)
+                Text(detail,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            }
+            if (!onboarding) Switch(checked=value,onCheckedChange=null,enabled=enabled)
+        }
+    }
+
+    @Composable
+    private fun SharingPreference(row: JSONObject, onboarding: Boolean) {
+        if (guest) return
+        val shared = row.optBoolean("shareConversations")
+        PrivacyToggle("Share my conversations to help improve KrewBot",
+            "The KrewBot team can review conversations. Redaction can miss personal details. You can change this in Settings.",
+            shared, onboarding, !busy) { next ->
+            prompt(if (next) "Let the KrewBot team review conversations to improve the product? Redaction can miss sensitive details."
+                else "Stop sharing conversations with the KrewBot team?") {
+                act("settings.setShareConversations", obj("enabled" to next)) { info=it.getJSONObject("info") }
+            }
+        }
+    }
+
+    @Composable
+    private fun UsagePreference(onboarding: Boolean) {
         var enabled by remember { mutableStateOf(usage.getBoolean("enabled", true)) }
-        Text("Only this device counts sent messages. Turning this off clears the count.")
-        TextButton(onClick = {
-            enabled = !enabled
-            usage.edit().clear().putBoolean("enabled", enabled).apply()
-        }) { Text(if (enabled) "Local usage count on" else "Local usage count off") }
-        if (enabled) Text("Messages sent on this device: " + usage.getInt("sent", 0))
+        // As in ClientUsage.follow, a direct pairing has no relay enrollment. Keep
+        // the user's preference without collecting activity or requesting a pass.
+        PrivacyToggle("Share app usage on this device",
+            if (enabled) "Waiting for a relay-registered assistant. This direct connection does not send usage reports."
+            else "Usage sharing is off.", enabled, onboarding) { next ->
+            enabled=next
+            usage.edit().clear().putBoolean("enabled", next).apply()
+        }
     }
 
     private fun send() {
@@ -1878,8 +1960,6 @@ class MainActivity : ComponentActivity() {
         fun submit() {
             busy = false
             act("messages.send", params) {
-                if (usage.getBoolean("enabled", true))
-                    usage.edit().putInt("sent", usage.getInt("sent", 0) + 1).apply()
                 if (callChat == id) speakAfter = it.getJSONObject("message").getString("id")
                 attachments.remove(id)
                 drafts.remove(id)
