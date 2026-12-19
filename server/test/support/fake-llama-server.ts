@@ -91,6 +91,10 @@ Bun.serve({
         writeFileSync(join(dirname(model), "crashed-once"), "");
         process.exit(1);
       }
+      // A "bad-summary" file next to the model: summaries fail (KrewBot puts one without the template's headings
+      // right, so a failing one is an error).
+      if ((last.includes("structured summary") || last.includes("summary template")) && existsSync(join(dirname(model), "bad-summary")))
+        return Response.json({ error: { code: 400, message: "The summary failed.", type: "invalid_request_error" } }, { status: 400 });
       // "gpu-fail": its GPU failed (out of memory), as llama-server says it: inside a 200 stream.
       if (last.includes("gpu-fail"))
         return new Response('data: {"error":{"code":500,"message":"Compute error.","type":"server_error"}}\n\n', {
@@ -113,10 +117,12 @@ Bun.serve({
       ]
         .map((h) => `${h}\n- (none)`)
         .join("\n\n");
-      // A "bad-summary" file next to the model: summaries that don't follow the template (the compaction fails).
+      // A "plain-summary" file next to the model: a summary in its own words, without the template's headings.
       const text =
-        (last.includes("structured summary") || last.includes("summary template")) && !existsSync(join(dirname(model), "bad-summary"))
-          ? summary
+        last.includes("structured summary") || last.includes("summary template")
+          ? existsSync(join(dirname(model), "plain-summary"))
+            ? "Elena asked about the cover letter; the code is CITRUS-7279."
+            : summary
           : last.includes("says-compute-error")
             ? 'The server said "message":"Compute error." there.'
             : last.includes("paste-skill")

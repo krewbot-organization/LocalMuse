@@ -1,7 +1,10 @@
 // A conversation summary on a model on this Mac (OpenCode's compaction). One that ends at the output limit fails the
 // compaction, and the chat's next message tries again the same way: the chat stays stuck. So a summary that ends
 // there is asked once more, thinking least and with twice the room; if that one ends there too, KrewBot writes the
-// checkpoint itself from the latest turns, and the chat goes on without the older ones. The person sees neither.
+// checkpoint itself from the latest turns, and the chat goes on without the older ones. A summary that ends as usual
+// but without the template's headings fails the compaction too (OpenCode asks once more, then gives up, and the chat's
+// reply is empty): KrewBot puts it under one, or, with no text at all, writes the checkpoint. The person sees
+// none of it.
 import { logger } from "../../core/log.ts";
 
 const log = logger("local-model");
@@ -13,7 +16,7 @@ export const SUMMARY_RETRY_TOKENS = 16_384;
 export const TRIMMED_NOTE =
   "Older parts of this conversation were too long to summarize and were left out. Its most recent turns follow, verbatim:";
 
-/** OpenCode's summary headings (it checks a summary has them), with the kept turns as the important context. */
+/** OpenCode's summary headings (it checks a summary has at least one), with the kept turns as the important context. */
 const TEMPLATE = [
   "## Objective\n- Continue the conversation from its most recent turns below.",
   "## Requirements\n- (none)",
@@ -26,6 +29,17 @@ const TEMPLATE = [
   "## Relevant Files\n- (none)",
   "## Important Context",
 ].join("\n\n");
+const HEADINGS = new Set(TEMPLATE.split("\n").filter((l) => l.startsWith("##")));
+
+/** OpenCode's own check: a summary passes when one of its lines is one of the template's headings. */
+export function hasHeading(text: string): boolean {
+  return text.split("\n").some((l) => HEADINGS.has(l.trim()));
+}
+
+/** A summary the model wrote without the headings, under one: what it wrote is the important context. */
+export function framed(text: string): string {
+  return `## Important Context\n\n${text.trim()}`;
+}
 
 type Body = Record<string, unknown>;
 type Handle = (req: Request, path: string) => Promise<Response>;
@@ -40,8 +54,8 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
   const ask = (b: Body) =>
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
   const first = await whole(await ask(body));
-  // An error, or one that didn't end at the limit (done, or cut off: the gate's own handling): as it was.
-  if (!first.length) return first.res;
+  // An error, or one cut off (the gate's own handling): as it was. One that ended as usual: as it was, or put right.
+  if (!first.length) return settled(body, first, context);
   log.warn("a summary reached the output limit: asked again, thinking least");
   const kwargs = (body.chat_template_kwargs as Body | undefined) ?? {};
   // The lowest reasoning each engine takes: llama-server and oMLX through the template, ds4-server by its own fields;
@@ -55,16 +69,30 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
       chat_template_kwargs: { ...kwargs, enable_thinking: false, reasoning_effort: "low" },
     }),
   );
-  if (req.signal.aborted || (again.res.ok && !again.length)) return again.res;
+  if (req.signal.aborted) return again.res;
+  if (again.res.ok && !again.length) return settled(body, again, context);
   log.warn("a summary failed twice: the latest turns kept in its place");
+  return reply(body, trimmed(body, context));
+}
+
+type Whole = { res: Response; length: boolean; text?: string };
+
+/** A summary that ended as usual: as it came when it has a heading; else under one, or with no text the checkpoint. */
+function settled(body: Body, r: Whole, context: number): Response {
+  if (r.text === undefined || hasHeading(r.text)) return r.res;
+  if (r.text.trim()) {
+    log.warn("a summary came without the summary's headings: put under one");
+    return reply(body, framed(r.text));
+  }
+  log.warn("a summary came empty: the latest turns kept in its place");
   return reply(body, trimmed(body, context));
 }
 
 /**
  * A response read to its end, nothing passed on yet: whether it ended at the output limit, and the same response to
- * pass on otherwise (its bytes as they came).
+ * pass on otherwise (its bytes as they came), with its text when it ended as usual.
  */
-async function whole(res: Response): Promise<{ res: Response; length: boolean }> {
+async function whole(res: Response): Promise<Whole> {
   if (!res.ok || !res.body) return { res, length: false };
   let bytes: ArrayBuffer;
   try {
@@ -73,8 +101,35 @@ async function whole(res: Response): Promise<{ res: Response; length: boolean }>
     // Dropped on the way (the caller went away, or the stream broke): the caller sees it end as the gate ended it.
     return { res: new Response(null, { status: 499 }), length: false };
   }
-  const length = /"finish_reason"\s*:\s*"length"/.test(new TextDecoder().decode(bytes));
-  return { res: new Response(bytes, { status: res.status, headers: res.headers }), length };
+  const raw = new TextDecoder().decode(bytes);
+  const length = /"finish_reason"\s*:\s*"length"/.test(raw);
+  const stopped = /"finish_reason"\s*:\s*"stop"/.test(raw);
+  return { res: new Response(bytes, { status: res.status, headers: res.headers }), length, ...(stopped ? { text: answerText(raw) } : {}) };
+}
+
+/** The answer's text, streamed (its deltas) or whole; its reasoning left out, as OpenCode reads it. */
+function answerText(raw: string): string {
+  const content = (choice: Body | undefined, key: "delta" | "message") => {
+    const c = (choice?.[key] as Body | undefined)?.content;
+    return typeof c === "string" ? c : "";
+  };
+  try {
+    if (!raw.trimStart().startsWith("data:")) return content((JSON.parse(raw) as { choices?: Body[] }).choices?.[0], "message");
+  } catch {
+    return "";
+  }
+  let text = "";
+  for (const line of raw.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).trim();
+    if (!data.startsWith("{")) continue;
+    try {
+      text += content((JSON.parse(data) as { choices?: Body[] }).choices?.[0], "delta");
+    } catch {
+      // not an event: skipped
+    }
+  }
+  return text;
 }
 
 /** KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a quarter of the context. */

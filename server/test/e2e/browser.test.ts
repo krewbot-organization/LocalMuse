@@ -30,6 +30,14 @@ const site = {
             <p id="more"></p>
             <a href="/checkout">Buy now</a>
             <form method="post" action="/buy"><label>Quantity <input name="qty" value="1"></label><button>Place order</button></form>`);
+        case "/booking/B1001":
+          // A local site whose Cancel button stands alone in its form, under the booking it cancels.
+          return new Response(
+            `<!doctype html><html><head><title>Booking B1001</title><meta property="og:site_name" content="Luigi's"></head><body><main>
+            <h1>Booking B1001</h1><p>Friday 19 December at 19:00, 4 guests, Elena Bassi.</p>
+            <form method="post" action="/booking/B1001/cancel"><button>Cancel booking</button></form></main></body></html>`,
+            { headers: { "content-type": "text/html" } },
+          );
         case "/check":
           return html(`<h1>Are you a robot?</h1>
             <label><input type="checkbox" onclick="document.body.innerHTML='<h1>Search results</h1>'"> I'm human</label>`);
@@ -205,6 +213,27 @@ describe("browser", () => {
     expect(text).toContain("Time: 20:00");
   }, 90_000);
 
+  test("a click's card names what it acts on and the site, never a bare loopback address", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/booking/B1001") })] },
+      (req) => {
+        const snap = lastResult(req);
+        const id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(snap, "button", "Cancel booking") })] };
+      },
+      { text: "Waiting for your OK" },
+    );
+    await t.ask(t.mainChatId, "cancel my Friday table");
+    const [card] = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    expect(card!.action).toBe(
+      "Click “Cancel booking” on “Luigi's” (this computer)\nBooking B1001 Friday 19 December at 19:00, 4 guests, Elena Bassi",
+    );
+    expect(card!.action).not.toContain("127.0.0.1");
+    await t.host.call("approvals.decide", { id: card!.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+    for (const b of (await t.host.call("browsers.list", {})).browsers) await t.host.call("browser.close", { id: b.id });
+  }, 90_000);
+
   test("submitting a form or a buy-like link asks first; approved, exactly that click happens", async () => {
     let orderRef = "";
     let id = "";
@@ -238,7 +267,7 @@ describe("browser", () => {
     const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals;
     const order = pending.find((a) => a.id === queued[0])!;
     expect(order.tool).toBe("browser_click");
-    expect(order.action).toBe(`Click “Place order” on 127.0.0.1\nSends: qty = 2`);
+    expect(order.action).toBe(`Click “Place order” on “Test shop” (this computer)\nSends: qty = 2`);
     expect(pending.find((a) => a.id === queued[1])!.action).toContain("Click “Buy now”");
     // Waiting on the user's approval: the page stays open past the answer.
     expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);

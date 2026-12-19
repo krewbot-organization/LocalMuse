@@ -159,6 +159,13 @@ export interface ElementInfo {
   storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
   paymentFrame?: boolean;
+  /**
+   * For the card only, when there's no row around it: the text of the smallest block around the control (or its
+   * form) that says more than the control itself, such as a booking's details above its Cancel button.
+   */
+  about?: string;
+  /** The site's own name (og:site_name or application-name), else the page's title: the card's site on a local address. */
+  siteName?: string;
 }
 
 /** Payment providers' frames, by host: a click in one pays (security review 2026-11-26). */
@@ -276,6 +283,19 @@ function describeElement(el: Element): ElementInfo {
   );
   const row = control.parentElement?.closest("li, tr, article, [role=row], [role=listitem], [role=article], section");
   const context = row ? clean((row as HTMLElement).innerText || "", 160) : "";
+  let about = "";
+  if (!context)
+    for (let a = (form ?? control).parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const text = (a as HTMLElement).innerText || "";
+      if (text.length > 400) break;
+      const t = clean(text, 400);
+      if (t && t !== name) {
+        about = t;
+        break;
+      }
+    }
+  const meta = (sel: string) => (document.querySelector(sel)?.getAttribute("content") || "").trim();
+  const siteName = clean(meta("meta[property='og:site_name']") || meta("meta[name='application-name']") || document.title || "", 80);
   const fields: Field[] = [];
   let visibleText = 0;
   let hasPassword = false;
@@ -383,6 +403,8 @@ function describeElement(el: Element): ElementInfo {
     editable,
     checkout,
     storefront: opensCheckout,
+    ...(about ? { about } : {}),
+    ...(siteName ? { siteName } : {}),
   };
 }
 
@@ -450,14 +472,12 @@ function aroundLine(context: string): string {
  * encoded IDs are left out of the text; the approval still matches the exact form (approvalKey).
  */
 export function describeAction(page: Tab, verb: string, info: ElementInfo): string {
-  let where = page.url();
-  try {
-    where = new URL(where).hostname.replace(/^www\./, "");
-  } catch {
-    // keep the raw URL
-  }
-  const lines = [`${verb} “${info.name || info.tag}” on ${where}`];
+  const lines = [`${verb} “${info.name || info.tag}” on ${siteOf(page.url(), info.siteName)}`];
   if (info.context && info.context !== info.name) lines.push(aroundLine(info.context));
+  else if (info.about) {
+    const about = info.name ? info.about.split(info.name).join(" ") : info.about;
+    if (about.trim()) lines.push(aroundLine(about));
+  }
   const shown = info.fields.filter(
     (f) => !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
   );
@@ -466,6 +486,26 @@ export function describeAction(page: Tab, verb: string, info: ElementInfo): stri
       `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.value.length > 60 ? `${f.value.slice(0, 60)}…` : f.value}`).join(", ")}`,
     );
   return lines.join("\n");
+}
+
+/**
+ * Where the card says the action happens: the host, which the page can't fake. A loopback or other IP address says
+ * nothing to the person, so there the site's own name (or the page's title) comes first, with where it runs: "this
+ * computer" for a loopback address, the address otherwise (decided 2026-12-19).
+ */
+export function siteOf(url: string, siteName?: string): string {
+  let host: string;
+  try {
+    host = new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+  const bare = host.replace(/^\[|\]$/g, "");
+  const loopback = /^(localhost|.+\.localhost|127(\.\d{1,3}){3}|::1|0\.0\.0\.0)$/i.test(bare);
+  const ip = loopback || /^\d{1,3}(\.\d{1,3}){3}$/.test(bare) || bare.includes(":");
+  if (!ip) return host;
+  const where = loopback ? "this computer" : bare;
+  return siteName ? `“${siteName}” (${where})` : loopback ? "a page on this computer" : bare;
 }
 
 /** What an approval for this action must match exactly: the browser, page, element, its place and the form. */
