@@ -35,7 +35,7 @@ class PhoneTest {
             find("Close settings").performClick()
         find("Menu").performClick()
         if(label=="Settings") ui.onNodeWithContentDescription("Settings").performClick()
-        else ui.onAllNodes(hasText(label) and hasAnyAncestor(isDialog())).onLast().performScrollTo().performClick()
+        else ui.onAllNodes(hasText(label) and hasAnyAncestor(isDialog()) and hasAnyAncestor(hasScrollAction())).onLast().performScrollTo().performClick()
     }
 
     private fun webButton(expected: String, click: Boolean = false) {

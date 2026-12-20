@@ -285,6 +285,7 @@ class MainActivity : ComponentActivity() {
                 if (type.substringBefore('.') in listOf("tracking","approval","chat")) badges()
                 if (type == "server.updated") {
                     info = event.getJSONObject("info")
+                    if (page == Page.Settings) rows = listOf(info)
                     if (callChat.isNotEmpty() && !feature("voiceCalls")) endSpeech()
                     if (page == Page.Friends && !feature("friends")) show(Page.Chats)
                 }
