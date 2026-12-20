@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.13...v1.7.14) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** errors that sent nothing don't block the next action; type into named fields, close with Cmd+W ([#267](https://github.com/krewbot-organization/LocalMuse/issues/267)) ([9038672](https://github.com/krewbot-organization/LocalMuse/commit/90386722f502009905eb383d95d56204140dae3e))
+
 ## [1.7.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.12...v1.7.13) (2026-12-20)
 
 
