@@ -21,6 +21,11 @@ export class BrowserInUse extends Error {}
 export const MAX_BROWSERS = 5;
 /** A hosted assistant's machine has 2 GB: Chrome with 5 pages filled it (2026-12-04). */
 export const HOSTED_MAX_BROWSERS = 2;
+/** Why a browser was closed by something other than the agent, told when the agent uses it next (forAgent). */
+export const CRASHED = "its page crashed, most likely out of memory";
+export const LOW_MEMORY = "the machine ran low on memory, so its least recently used browser was closed";
+/** How many such reasons are kept (browser ids are never reused). */
+const CLOSED_WHY_KEPT = 50;
 export const IDLE_MS = 15 * 60_000;
 /**
  * How long a page waiting on the user (an approval, a login card, a bot check) is kept: no browser is
@@ -179,6 +184,10 @@ export class Browsers {
   private sweeping = false;
   /** The engine shutting down after the last page closed; a new launch waits for it. */
   private stopping?: Promise<void>;
+  /** Browsers closed by a crash or the memory watchdog, and why (CRASHED, LOW_MEMORY). */
+  private closedWhy = new Map<string, string>();
+  /** The running engine is this server's own Chrome (not the browser machine's, not the person's own Chrome). */
+  private local = false;
   private counter = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly now: () => number;
@@ -373,7 +382,7 @@ export class Browsers {
       paused: false,
     };
     this.open.set(id, b);
-    page.on("close", () => this.forget(id));
+    page.on("close", () => this.forget(id, page.crashed ? CRASHED : undefined));
     const refresh = () =>
       void page
         .title()
@@ -401,6 +410,11 @@ export class Browsers {
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
   forAgent(id: string, chatId: string): Tab {
     const b = this.open.get(id);
+    const why = this.closedWhy.get(id);
+    if (!b && why)
+      throw new Error(
+        `Browser ${id} was closed: ${why}. If the task still needs it, open the page again, with as few tabs and pages as you can.`,
+      );
     if (!b || !this.accessible(b, chatId))
       throw new Error(
         `There's no browser ${id} in this chat. Open browsers: ${
@@ -466,6 +480,31 @@ export class Browsers {
     // processes (chrome.ts) and forgets its pages, rather than forgetting this one with its memory still held.
     await b.page.close().catch(() => b.page.cdp.close());
     this.forget(id);
+  }
+
+  /**
+   * The memory watchdog (memory-watchdog.ts): the machine is thrashing, so the least recently used browser of this
+   * server's own Chrome closes, never one the user has taken over. The agent is told why when it uses it next. With
+   * none left, Chrome stops. Returns the one closed, if any.
+   */
+  async closeForMemory(): Promise<BrowserInfo | undefined> {
+    if (!this.local) return undefined;
+    const b = [...this.open.values()].filter((x) => !x.takenOver).sort((x, y) => x.lastUsedAt - y.lastUsedAt)[0];
+    if (!b) return undefined;
+    const info = this.info(b);
+    log.info("closing a browser: the machine is low on memory", { id: b.id });
+    this.remember(b.id, LOW_MEMORY);
+    await this.close(b.id);
+    await this.stopIfUnused();
+    return info;
+  }
+
+  private remember(id: string, why: string) {
+    this.closedWhy.set(id, why);
+    for (const old of this.closedWhy.keys()) {
+      if (this.closedWhy.size <= CLOSED_WHY_KEPT) break;
+      this.closedWhy.delete(old);
+    }
   }
 
   /**
@@ -1009,9 +1048,13 @@ export class Browsers {
     }
   }
 
-  private forget(id: string) {
+  private forget(id: string, why?: string) {
     const b = this.open.get(id);
     if (!b) return;
+    if (why) {
+      log.info("a browser went away", { id, why });
+      this.remember(id, why);
+    }
     this.open.delete(id);
     b.watchers.clear();
     b.video?.stop();
@@ -1064,9 +1107,12 @@ export class Browsers {
         // The browser went away (a crash, or it was closed): forget its pages; the next open relaunches.
         engine.onClose(() => {
           if (this.context !== launching) return;
+          // Not stopped by us (stopIfUnused clears the context first): it crashed, or the cap's kill took Chrome itself.
           this.context = undefined;
-          for (const id of [...this.open.keys()]) this.forget(id);
+          this.local = false;
+          for (const id of [...this.open.keys()]) this.forget(id, CRASHED);
         });
+        this.local = !remote && kind !== "your-chrome";
         return engine;
       })().catch((err) => {
         if (this.context === launching) this.context = undefined;
