@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.15...v1.7.16) (2026-12-20)
+
+
+### Bug Fixes
+
+* **hosted:** Chrome runs under a memory cap; a memory watchdog closes the oldest browser ([#273](https://github.com/krewbot-organization/LocalMuse/issues/273)) ([2605c21](https://github.com/krewbot-organization/LocalMuse/commit/2605c21356f205b1a1393296c6e995b259adc4bd))
+
 ## [1.7.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.14...v1.7.15) (2026-12-20)
 
 
