@@ -85,7 +85,9 @@ labels. Start each turn with a fresh inspection. KrewBot checks supplied click c
 captures returned to that turn and consumes the ID before dispatch. Cua still validates the target and
 frame. A driver capture binding refusal pauses further input for the turn. After an action Cua can't confirm, KrewBot sends no
 further action until the window is inspected again, and its refusal says nothing was sent. The instructions ask for
-one desktop action per call.
+one desktop action per call. An unplanned app or system dialog is answered with the choice that
+keeps the task going and reported in the reply; the assistant asks first only when the choice deletes or overwrites
+data, sends or shares, spends money, changes security or privacy permissions, or can't be undone.
 
 For PNG window captures up to four megapixels, the server can report up to twelve pixel centers of
 compact, filled color regions. These are geometric hints. They can miss controls and include decorations.
