@@ -142,6 +142,9 @@ only, its renderers first; the agent is told the page crashed when it uses it ne
 (memory pressure "full" at 20% or more for 30 s), the server closes its least recently used browser, never one the
 user has taken over, and the cloud is told on the next heartbeat. Where there's no writable v1 memory controller
 (Docker on a cgroup v2 host), Chrome runs uncapped.
+`container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
+page grows without end while a stand-in server's 100 ms timer is timed. With the cap the timer stays on time; with
+`--no-cap` it stalls for seconds.
 
 ## The browser machine (hosted)
 
