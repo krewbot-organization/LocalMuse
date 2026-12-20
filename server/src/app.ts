@@ -171,6 +171,7 @@ import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
+import { MemoryWatchdog } from "./core/memory-watchdog.ts";
 import { chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
 import { ChromeSetup, openAccessibilitySettings } from "./browser/chrome-access.ts";
 import { chromeAccess, ProfilePicker } from "./browser/profile-pick.ts";
@@ -976,6 +977,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   relayLate.link = relayLink;
   const use: Interfaces = { ...DEFAULT_INTERFACES, ...opts.interfaces };
   const auth = use.authenticator({ devices });
+  // The memory watchdog (Linux): a machine thrashing for memory closes its least recently used browser.
+  const memoryWatchdog = new MemoryWatchdog({ relieve: async () => !!(await browsers.closeForMemory()) });
   const clock = use.wakeClock({
     settings: settingsFile,
     gateway,
@@ -983,7 +986,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     goodnight: async () => void (await late.http?.sleeping()),
     beforeSleep: () => browserMachines.beforeSleep(),
     maintenance: opts.standby ? undefined : () => maintainDatabase(db, paths.db),
-    heartbeatClaims: () => browserMachines.heartbeatClaims(),
+    heartbeatClaims: () => ({ ...browserMachines.heartbeatClaims(), ...memoryWatchdog.heartbeatClaims() }),
     resumed: () => {
       gatewayMirror.push();
       // The account log, before any device joins after the sleep.
@@ -2904,6 +2907,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers.start();
     // Only a hosted Linux machine can be throttled by its host (CPU steal).
     if (settingsFile.value.gateway?.url && process.platform === "linux") throttle.start();
+    if (process.platform === "linux") memoryWatchdog.start();
   }
 
   log.info("KrewBot server started", { ports, dataDir: paths.dataDir, sandbox: useSandbox });
@@ -2941,6 +2945,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
       throttle.stop();
+      memoryWatchdog.stop();
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
       await step("Cua Driver", () => cua.stop());

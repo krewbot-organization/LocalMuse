@@ -115,6 +115,7 @@ COPY container/firewall.sh bin/firewall.sh
 COPY --from=netd /krewbot-netd bin/krewbot-netd
 COPY container/storage.sh bin/storage.sh
 COPY container/storage-restore.ts bin/storage-restore.ts
+COPY container/browser-cgroup.sh bin/browser-cgroup.sh
 COPY container/volume.sh bin/volume.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
@@ -164,6 +165,8 @@ RUN groupadd -g 2000 lmshare \
     '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && [ -e /data/.disk-reserve ] && [ "$(df -Pk /data | awk '"'"'NR==2{print $4}'"'"')" -lt 65536 ]; then rm -f /data/.disk-reserve && : >/data/.disk-reserve-released; fi' \
     '  # Hosted: the storage folder. Without it the server still starts; the folder stays unwritable.' \
     '  if [ -e /run/secrets/krewbot_files ] && ! sh /opt/krewbot/bin/storage.sh; then echo "warning: no storage folder" >&2; fi' \
+    '  # Hosted: the browser'"'"'s memory cap (Chrome runs in it, so it can'"'"'t thrash the machine). Without it the server still starts.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ]; then sh /opt/krewbot/bin/browser-cgroup.sh; fi' \
     '  for f in /run/krewbot/policy.json /run/krewbot/generation; do' \
     '    if [ -e "$f" ] && ! { chown root:root "$f" && chmod 0444 "$f"; } && [ "${KREWBOT_HOSTED:-}" = 1 ]; then exit 1; fi' \
     '  done' \

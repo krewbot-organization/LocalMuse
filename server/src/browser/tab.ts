@@ -174,6 +174,8 @@ export class Tab {
   /** JavaScript dialogs the page showed since the agent last looked (they're answered at once). */
   private dialogs: string[] = [];
   closed = false;
+  /** Its page crashed (its renderer died: on a hosted machine, most likely the browser's memory cap). */
+  crashed = false;
   /** A password or vault secret was typed into this page: the harness's js() waits for the next one (harness-gate.ts). */
   secretTyped = false;
 
@@ -234,7 +236,9 @@ export class Tab {
         if (p.targetId === this.targetId) this.gone();
       }),
       c.on("Target.targetCrashed", (p: { targetId: string }) => {
-        if (p.targetId === this.targetId) this.gone();
+        if (p.targetId !== this.targetId) return;
+        this.crashed = true;
+        this.gone();
       }),
       c.onClose(() => this.gone()),
       c.on(

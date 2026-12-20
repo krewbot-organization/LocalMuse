@@ -135,6 +135,17 @@ where the folder stayed off, goes to `/run/krewbot/storage.json`, and the server
 the entrypoint stays the server's parent: a stop stops the server, then unmounts the folder and syncs.
 `container/storage-test.sh` tests the repairs in Docker with real gocryptfs, JuiceFS and an S3 server.
 
+On a hosted machine the browser runs under a memory cap (`container/browser-cgroup.sh`): the entrypoint makes a v1
+memory cgroup limited to the machine's memory less 800 MB, and the server starts Chrome inside it, so a page-heavy
+session can't thrash the whole machine and stall the server. Over the cap the kernel reclaims and kills inside Chrome
+only, its renderers first; the agent is told the page crashed when it uses it next. If the machine still thrashes
+(memory pressure "full" at 20% or more for 30 s), the server closes its least recently used browser, never one the
+user has taken over, and the cloud is told on the next heartbeat. Where there's no writable v1 memory controller
+(Docker on a cgroup v2 host), Chrome runs uncapped.
+`container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
+page grows without end while a stand-in server's 100 ms timer is timed. With the cap the timer stays on time; with
+`--no-cap` it stalls for seconds.
+
 ## The browser machine (hosted)
 
 `browser.Dockerfile` is the image of a hosted assistant's browser machine (design §14): the same Chromium and
