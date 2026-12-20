@@ -16,7 +16,7 @@ import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, retireWorkerCards, skipOpenCards } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
-import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
+import { resolvePaths, storageBoot, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData, erasingMarker } from "./core/erase.ts";
 import { maintainDatabase } from "./db/compaction.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
@@ -925,6 +925,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
+  // Hosted, what the boot's storage step did (none written elsewhere): a repair or the folder off reaches the cloud
+  // with the up report, and the agent is told when the folder is off.
+  const storageBooted = storageBoot();
+  const storageOff = storageBooted?.result === "off";
   // The gateway mirrors the device list to decide wakes; sent on start and resume, it's the up report too.
   const gatewayMirror = new GatewayMirror({
     gateway,
@@ -936,6 +940,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     friendsPaused: () => !friendsOn(),
     account: () => account.mirror(),
     assistantName: () => settings.assistantName,
+    ...(storageBooted ? { storage: storageBooted } : {}),
   });
   // A rename (from any device, the assistant, or the file) reaches the cloud's copy at once.
   settingsFile.onChange((next, prev) => {
@@ -1899,6 +1904,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       memoryDir: paths.memory,
       workspaceDir: paths.workspace,
       ...(storage.length ? { storageDir: storage[0] } : {}),
+      storageOff,
       skillsDir: paths.skills,
       sandboxed: !fullAccess(),
       runsOn: runsOn(),
@@ -1926,6 +1932,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             memoryDir: paths.memory,
             workspaceDir: paths.workspace,
             ...(storage.length ? { storageDir: storage[0] } : {}),
+            storageOff,
             skillsDir: paths.skills,
             sandboxed: !fullAccess(),
             runsOn: runsOn(),

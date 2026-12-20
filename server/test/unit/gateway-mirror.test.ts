@@ -9,6 +9,7 @@ import { DeviceRegistry } from "../../src/devices/device-registry.ts";
 import { Gateway } from "../../src/relay/gateway.ts";
 import { friendKeysFrom, GatewayMirror, spentFriendTicketsFrom, type FriendKey } from "../../src/relay/gateway-mirror.ts";
 import { generateIdentity, verify } from "../../src/relay/signed.ts";
+import type { StorageBoot } from "../../src/core/paths.ts";
 
 describe("gateway mirror", () => {
   test("Each relay device's name goes with the list, as the apps list it (numbered, at most 64 characters); none, no field", async () => {
@@ -47,6 +48,38 @@ describe("gateway mirror", () => {
     await mirror.settled();
     mirror.stop();
     expect(bodies.at(-1)).toMatchObject({ dids: [b, c], names: { [b!]: "iPhone" } });
+  });
+
+  // A torn storage index (production, 2026-12-20) left the folder off for days with nothing said: what the boot's
+  // storage step did goes with the up report when it wasn't a plain mount, so the cloud alerts.
+  test("the boot's storage repair or failure goes with the list; a plain mount, nothing", async () => {
+    const assistant = await generateIdentity();
+    const now = 1_800_000_000;
+    const db = openDatabase(":memory:");
+    const devices = new DeviceRegistry(db, new EventHub(db));
+    const bodies: Array<Record<string, unknown>> = [];
+    const gateway = new Gateway({
+      identity: assistant,
+      url: () => "http://gateway.internal",
+      generation: 1,
+      now: () => now,
+      fetch: (async (_url: string, init: RequestInit) => {
+        bodies.push((await verify("lm-devices", JSON.parse(String(init.body)).jws, { now: now + 10, id: assistant.id })).claims);
+        return Response.json({ devices: 0 });
+      }) as unknown as typeof fetch,
+    });
+    const sent = async (storage?: StorageBoot) => {
+      const mirror = new GatewayMirror({ gateway, devices, ...(storage ? { storage } : {}) });
+      mirror.start();
+      await mirror.settled();
+      mirror.stop();
+      return bodies.at(-1)!.storage;
+    };
+    const bootId = "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11";
+    expect(await sent({ bootId, result: "wal" })).toEqual({ bootId, result: "wal" });
+    expect(await sent({ bootId, result: "off", step: "config" })).toEqual({ bootId, result: "off", step: "config" });
+    expect(await sent({ bootId, result: "on" })).toBeUndefined();
+    expect(await sent()).toBeUndefined();
   });
 
   test("friends' keys: active ones as friend, removed ones as removed, never invited, requested or any other status", () => {

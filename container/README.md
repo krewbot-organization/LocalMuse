@@ -126,6 +126,14 @@ moved in on the first boot, one file at a time (resumable). Without the key, or 
 the move fails, the machine doesn't start. Plain files found after the move can only come from an older image
 started on the volume (a rollback): they go to a dated `.krewbot-plain-…` folder inside, never over the encrypted
 ones. Self-hosted containers are unchanged. `container/volume-test.sh` tests it in Docker with a real FUSE mount.
+The storage folder (`container/storage.sh`) keeps its index inside that encrypted volume. A machine cut mid-write
+can tear the index's last block, which gocryptfs then refuses, so every boot repairs it before mounting. A torn
+shm is set aside. A torn WAL is set aside and its blocks up to the torn one are written back. An index that can't be
+read is replaced by JuiceFS's newest hourly copy in the bucket (`container/storage-restore.ts` fetches it and puts
+the folder's key back). Every original is kept in a `salvage-…` folder beside the index. The result, or the step
+where the folder stayed off, goes to `/run/krewbot/storage.json`, and the server reports it to the cloud. Hosted,
+the entrypoint stays the server's parent: a stop stops the server, then unmounts the folder and syncs.
+`container/storage-test.sh` tests the repairs in Docker with real gocryptfs, JuiceFS and an S3 server.
 
 ## The browser machine (hosted)
 
