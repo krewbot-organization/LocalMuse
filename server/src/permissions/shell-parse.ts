@@ -78,7 +78,7 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
       // Literal: no variable, pattern or substitution, not another user's ~, not a device or process file (`/dev/stdin`).
       // Only on the line itself, never inside `bash -c`, `env -C`, `find -execdir` or `$(…)`, where the folder or HOME may differ;
       // with a slash (a bare name is looked up in PATH first).
-      if (depth === 0 && file?.includes("/") && !/[$`*?[\]{}<>()]/.test(file) && !/^-|^~[^/]|^\/(dev|proc)\//.test(file))
+      if (depth === 0 && file?.includes("/") && !/[$`*?[\]{}<>()]/.test(file) && !/^-|^~[^/]|^\/(dev|proc)\/|(^|\/)\.\.(\/|$)/.test(file))
         (out.sourced ??= []).push(file);
     } else if (cmd === "eval" && words.length > 1) {
       merge(out, parseShell(words.slice(1).join(" "), depth + 1));
@@ -428,7 +428,10 @@ function split(input: string, inert = false): { segments: string[][]; substituti
   const handsOn =
     /\||[<>]\(|[{}()]|\bexec\b|\bcoproc\b|[3-9]\s*[<>]|[<>]&\s*[3-9]/.test(outside) ||
     segments.some((w) => {
-      const cmd = basename(stripPrefixes(w)[0] ?? "");
+      const first = stripPrefixes(w)[0] ?? "";
+      const cmd = basename(first);
+      // A program run by its path (`./x.sh`, maybe the file the body wrote), or one made runnable.
+      if (first.includes("/") || cmd === "chmod") return true;
       return SHELLS.has(cmd) || cmd === "source" || cmd === "." || cmd === "env" || cmd === "eval" || cmd === "xargs";
     });
   for (const d of data) {

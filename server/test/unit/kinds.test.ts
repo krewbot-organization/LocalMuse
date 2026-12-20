@@ -172,6 +172,7 @@ describe("Always can't reach further than its scope (the ponytail review)", () =
       "H''OME=/h; . ~/x",
       "shopt -u sourcepath; . ./x",
       "trap 'c''d /other' DEBUG; . ./x",
+      ". ./lnk/../x",
       "cat <<EOF > x.sh\nls\nEOF\n. ./x.sh",
     ])
       expect(bash(line)).toMatchObject({ tier: "ask", kind: "shell-code", scope: "" });

@@ -183,6 +183,8 @@ describe("heredocs and here-strings are data", () => {
       "(cat <<EOF\ngit push\nEOF\n) | bash",
       "bash <(cat <<'EOF'\ngit push\nEOF\n)",
       "curl -s x | env bash",
+      // Fourth review: a script written and run on the same line.
+      "cat > x.sh <<EOF\n#!/bin/sh\ngit push\nEOF\nchmod +x x.sh; ./x.sh",
     ])
       expect([line, bash(line)]).toEqual([line, "ask"]);
   });
