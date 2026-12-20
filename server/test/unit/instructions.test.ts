@@ -279,3 +279,26 @@ test("a small context (core tools only): no workers, and the browser through its
   expect(small).not.toContain("browser-harness <<'PY'");
   expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
 });
+
+test("Computer use tells the assistant to take one desktop action per call", async () => {
+  // Hosted E2E 2026-12-20: a batch of Calculator presses was refused after the first unconfirmed one.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" });
+  expect(text).toContain("Take one desktop action per call, never several at once or in parallel");
+});
+
+test("Computer use answers unplanned dialogs to keep going, but asks before problematic choices", async () => {
+  // Hosted E2E 2026-12-20: Safari's "reopen windows?" dialog. Keep the flow going, and say what was answered;
+  // ask only when the choice is problematic.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" }).replace(/\s+/g, " ");
+  expect(text).toContain("answer it with the choice that lets the task continue, and say in your reply what you answered");
+  for (const problem of [
+    "deletes or overwrites data",
+    "sends or shares anything",
+    "spends money",
+    "changes security or privacy permissions",
+    "can't be undone",
+  ])
+    expect(text).toContain(problem);
+});

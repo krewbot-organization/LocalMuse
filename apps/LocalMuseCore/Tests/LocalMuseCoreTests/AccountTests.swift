@@ -16,6 +16,11 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(KrewBotAccount.keychainService, "KrewBot.account.tests")
     }
 
+    func testTheAppAUITestLaunchesNeverReadsTheRealAccountItem() {
+        XCTAssertEqual(KrewBotAccount.service(test: false, environment: [:]), "KrewBot.account")
+        XCTAssertEqual(KrewBotAccount.service(test: false, environment: ["KREWBOT_UI_TEST_SERVER": "{}"]), "KrewBot.account.tests")
+    }
+
     struct Vectors: Decodable {
         struct Result: Decodable {
             let privateJwk: [String: String]

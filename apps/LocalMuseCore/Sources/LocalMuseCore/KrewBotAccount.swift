@@ -489,8 +489,16 @@ public final class KrewBotAccount {
         service = AccountService(base: cloud, post: service.post, patience: service.patience)
     }
 
-    /// A test process gets its own, as RelayKeychain.service: tests never write the app's account items.
-    static let keychainService = "KrewBot.account" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
+    /// A test process gets its own, as RelayKeychain.service: tests never write the app's account items. So does the app
+    /// a UI test launches: reading the real item from a local build stops the launch at a Keychain password prompt.
+    static let keychainService = service(test: NSClassFromString("XCTestCase") != nil, environment: ProcessInfo.processInfo.environment)
+    nonisolated static func service(test: Bool, environment: [String: String]) -> String {
+        var uiTest = false
+        #if DEBUG
+        uiTest = environment["KREWBOT_UI_TEST_SERVER"] != nil
+        #endif
+        return "KrewBot.account" + (test || uiTest ? ".tests" : "")
+    }
     public var signedIn: Bool { saved != nil }
     /// Approved on the account: it may approve others, and joins with its chain.
     public var approved: Bool { saved?.chain != nil }

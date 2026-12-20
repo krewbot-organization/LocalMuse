@@ -10,6 +10,7 @@ import Foundation
 import LocalMuseCore
 import NaturalLanguage
 import PDFKit
+import ScreenCaptureKit
 import SQLite3
 
 @MainActor
@@ -117,6 +118,16 @@ final class MacToolsHost: MacHost {
 
     func openPermission(_ id: String) async {
         await MacPermissions.open(id) { await self.requestAppleAccess($0) }
+    }
+
+    func primeScreenCapture() async {
+        guard CGPreflightScreenCaptureAccess(),
+              let display = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true).displays.first
+        else { return }
+        let config = SCStreamConfiguration()
+        config.width = 2
+        config.height = 2
+        _ = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: config)
     }
 
     func setPermission(_ id: String, on: Bool) async { MacPermissions.set(id, on: on) }

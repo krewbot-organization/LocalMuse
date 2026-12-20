@@ -24,6 +24,9 @@ public protocol MacHost: AnyObject {
     /// Every macOS permission KrewBot may ask for, read without asking (Settings → Privacy & Security).
     func permissions() async -> [MacPermission]
     func desktopPermissions() async -> [MacPermission]
+    /// With Screen Recording granted, one direct capture that's thrown away: macOS 15 asks to let KrewBot bypass its
+    /// private window picker on the first such capture (and about monthly), so it asks while the person is at the Mac.
+    func primeScreenCapture() async
     /// Shows macOS's own prompt for one (when it has `canRequest`), else opens where it's changed.
     func openPermission(_ id: String) async
     /// One KrewBot turns on and off itself (`canToggle`: Start at login).
@@ -88,6 +91,7 @@ public extension MacHost {
     func requestAppleAccess(_ connection: String) async -> Bool { false }
     func permissions() async -> [MacPermission] { [] }
     func desktopPermissions() async -> [MacPermission] { [] }
+    func primeScreenCapture() async {}
     func openPermission(_ id: String) async {}
     func setPermission(_ id: String, on: Bool) async {}
 }

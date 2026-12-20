@@ -52,7 +52,9 @@ Use a signed build with an empty TextEdit document and no sensitive windows open
 
 1. With the alpha off, verify that the Mac advertises no mac_cua tool and starts no driver. Enable it
    for a hosted assistant. Confirm the assistant cannot see or drive this Mac until locally authorized.
-2. Grant KrewBot Accessibility and Screen Recording, then relaunch if requested. Check that the installer
+2. Grant KrewBot Accessibility and Screen Recording, then relaunch if requested. With Alpha features open,
+   check that macOS asks to let KrewBot bypass its private window picker (one throwaway capture brings it up
+   at setup instead of during a task; macOS repeats it about monthly). Check that the installer
    works on a clean Mac and that an altered executable fails verification or is replaced before launch.
 3. From the paired phone, ask the assistant to put a unique test phrase in TextEdit. Keep working in
    another app and verify that a foreground action waits for consent. Open and close the preview. Check
@@ -81,7 +83,11 @@ only that tool. A chat may list tools it has previously discovered. Use `run_too
 `cua_` name. The private driver owns one session for the task, so KrewBot omits model-provided session
 labels. Start each turn with a fresh inspection. KrewBot checks supplied click capture IDs against
 captures returned to that turn and consumes the ID before dispatch. Cua still validates the target and
-frame. A driver capture binding refusal pauses further input for the turn.
+frame. A driver capture binding refusal pauses further input for the turn. After an action Cua can't confirm, KrewBot sends no
+further action until the window is inspected again, and its refusal says nothing was sent. The instructions ask for
+one desktop action per call. An unplanned app or system dialog is answered with the choice that
+keeps the task going and reported in the reply; the assistant asks first only when the choice deletes or overwrites
+data, sends or shares, spends money, changes security or privacy permissions, or can't be undone.
 
 For PNG window captures up to four megapixels, the server can report up to twelve pixel centers of
 compact, filled color regions. These are geometric hints. They can miss controls and include decorations.

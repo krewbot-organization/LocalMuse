@@ -306,7 +306,8 @@ Offer these, one at a time. Skip any the person doesn't want.
   open that assistant's Alpha features and enable **Allow this assistant to control this Mac**. The Mac running
   its own assistant already has that grant. KrewBot downloads and verifies its private driver automatically.
   Use the Accessibility and Screen Recording buttons to grant KrewBot both permissions. Reopen KrewBot if
-  macOS asks. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
+  macOS asks. macOS then asks to let KrewBot bypass its private window picker, and again about once a month:
+  click **Allow** so it doesn't come up during a task. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
   **Stop** interrupts the active desktop task and pauses the Mac's queue. **Resume queue** continues waiting
   tasks. Turn off Computer use to revoke access for that assistant.
 - **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says
