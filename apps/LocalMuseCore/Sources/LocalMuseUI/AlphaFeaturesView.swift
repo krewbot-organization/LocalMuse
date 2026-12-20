@@ -40,7 +40,7 @@ struct AlphaFeaturesSection: View {
                         }
                         if !session.macUse.allowed { Text("First allow the assistant in Settings → This Mac.") }
                         if session.desktopAllowed {
-                            Text("KrewBot installs a verified Cua Driver on this Mac. Allow both permissions for KrewBot in System Settings, then reopen KrewBot if prompted.")
+                            Text("KrewBot installs a verified Cua Driver on this Mac. Allow both permissions for KrewBot in System Settings, then reopen KrewBot if prompted. macOS then asks to let KrewBot bypass its private window picker, and again about once a month: click Allow, so it doesn't come up during a task.")
                                 .font(.caption).foregroundStyle(.secondary)
                             DesktopPermissions(host: host)
                             Button("Retry driver setup") { Task {
@@ -73,6 +73,8 @@ private struct DesktopPermissions: View {
             guard phase == .active else { return }
             let current = await host.desktopPermissions()
             if !Task.isCancelled { permissions = current }
+            // macOS's picker-bypass prompt comes now, while the person is here, not during a task.
+            if current.first(where: { $0.id == "screen-recording" })?.state == .on { await host.primeScreenCapture() }
         }
     }
 
