@@ -18,6 +18,8 @@ const check =
  * machine awake. The Mac can't wake a suspended machine to resume the task; past this, the next wake picks it up.
  */
 export const WAIT_HOLD_MS = 30 * 60_000;
+/** A Cua error that says no input went out. Anything else might have acted, so the next action waits for a look. */
+const nothingSent = /\bno (?:key|keys|click|input|event)s? (?:was|were) (?:dispatched|sent)\b|\bis ambiguous\b|\bnot found\b/i;
 const observations = new Set(["get_window_state", "get_desktop_state", "get_accessibility_tree", "verify_state"]);
 
 // Hide driver-managed arguments from discovery and from previously cached catalogs.
@@ -382,8 +384,10 @@ export class CuaDriver implements ExternalToolSource {
     const r = await this.send(device, "run", { task: j.task, tool, input }, 120000);
     if (this.jobs.get(chat) !== j || signal.aborted) return failure("Desktop task stopped.");
     if (r.isError) {
-      j.verify = true;
+      // Cua says when it sent nothing (an ambiguous menu path, a field that didn't take focus): nothing to confirm.
+      if (!nothingSent.test(r.text)) j.verify = true;
       if (!this.online(device) || this.online(device)?.locked || r.text === "reconnect" || r.text === "focus") {
+        j.verify = true;
         j.waiting = r.text === "focus" ? "focus" : "reconnect";
         this.save();
         return { text: "Desktop paused. End the turn and wait for a notification. " + check };
