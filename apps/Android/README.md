@@ -102,4 +102,4 @@ and dark. Restore the original appearance after the check. Compare the public
 welcome, pairing and Settings screens. Keep private chats and account data out of
 shared screenshots. The Android cloudAndPlan journey captures the current system
 appearance with a test store. It uses Welcome-Light.png and Pairing-Light.png as
-cache names. Label copies by the actual emulator appearance before another run.
+cache names. The subscriptionReturn journey saves Name, Privacy, Providers and OtherOptions under the same naming convention. Label copies by the actual emulator appearance before another run.

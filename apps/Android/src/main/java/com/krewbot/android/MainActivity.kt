@@ -2,6 +2,8 @@ package com.krewbot.android
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -654,18 +656,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun inviteDevice() {
-        fun issue(params: JSONObject) {
+        prompt("Give another device access to this assistant?") {
             val session=connection
-            act("pairing.create",params) { result ->
+            act("pairing.create",obj()) { result ->
                 if (session===connection && page==Page.Settings && category=="Devices" && unlocked && !guest) {
                     popup={ PairingInvite(result) { popup=null } }
                 }
             }
         }
-        val title="Give another device access to this assistant?"
-        if (info.optJSONObject("passcode")?.optBoolean("set")==true) {
-            popup={ InputDialog(title,listOf("passcode" to "Passcode"),{popup=null}) { popup=null;issue(it) } }
-        } else prompt(title) { issue(obj()) }
     }
 
     private fun prompt(title: String, initial: String? = null, action: (String) -> Unit) {
@@ -1146,7 +1144,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (page == Page.Thread && !worker) {
                         if(requests.isNotEmpty() && !WindowInsets.isImeVisible) {
-                            Row(Modifier.fillMaxWidth().raised(capsule).clickable { panelOrigin=page; show(Page.Requests) }.padding(10.dp,6.dp),
+                            Row(Modifier.fillMaxWidth().raised(capsule).clickable { panelOrigin=page; show(Page.Requests) }.clearAndSetSemantics { contentDescription="Review pending approval"; onClick { panelOrigin=page; show(Page.Requests); true } }.padding(10.dp,6.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 MuseFace(palette,30)
                                 Column(Modifier.weight(1f)) {
@@ -1205,23 +1203,24 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Setup() {
         val center = androidx.compose.ui.text.style.TextAlign.Center
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(key(setupStep) { rememberScrollState() }).padding(horizontal=16.dp,vertical=8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically)) {
+            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 16.dp else 12.dp, Alignment.CenterVertically)) {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
                 var suggestion by remember(original) { mutableStateOf(original) }
                 var name by remember(original) { mutableStateOf(original) }
                 MuseFace(sizeDp=84,smiling=true)
                 Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Meet your assistant", style=MaterialTheme.typography.headlineMedium,textAlign=center)
+                    Text("Meet your assistant",fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Bold,textAlign=center)
                     Text("This is its name: keep it, type another, or draw again. You can rename it any time in Settings.",
                         color=scheme.onSurfaceVariant,textAlign=center)
                 }
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
                     modifier=Modifier.fillMaxWidth().semantics { contentDescription="Assistant name" },
                     textStyle=MaterialTheme.typography.titleLarge.copy(textAlign=center),
-                    shape=RoundedCornerShape(16.dp),placeholder={ Text("Name") })
+                    colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=scheme.outlineVariant,unfocusedContainerColor=scheme.surface),
+                    shape=RoundedCornerShape(12.dp),placeholder={ Text("Name") })
                 TextButton(enabled = !busy, onClick = {
                     act("settings.suggestAssistantName", obj("avoid" to org.json.JSONArray((listOf(name, suggestion, original) + assistants.values).distinct().take(200)))) {
                         suggestion = it.getString("name")
@@ -1239,28 +1238,44 @@ class MainActivity : ComponentActivity() {
                     FilledTonalButton(enabled = !busy && suggestion.isNotBlank(), onClick = { keepName(suggestion) }) { Text("Skip") }
                     Button(enabled = name.isNotBlank() && !busy, onClick = { keepName(name.trim()) }) { Text("Continue") }
                 }
-            } else {
-                Text("Choose your AI", style=MaterialTheme.typography.headlineMedium,textAlign=center)
+            } else if(setupStep==2) {
+                MuseFace(sizeDp=84,smiling=true)
+                Text("Choose your AI",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
                 Text("Your assistant thinks with the AI you choose. You can change it any time in Settings.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 Column(Modifier.fillMaxWidth().raised().padding(4.dp)) {
-                    DrawerRow("Use free models",detail="No account or subscription needed.") {
+                    DrawerRow("Use free models","Sparkle",detail="No account or subscription needed.") {
                         prompt("Use OpenCode free?") {
                             act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
                         }
                     }
                     HorizontalDivider()
-                    DrawerRow("Connect my AI provider",detail="Claude, ChatGPT, Gemini and more") {
-                        if (!busy) { setupStep = 0; show(Page.Settings); category = "Model" }
+                    DrawerRow("Connect my AI provider","Model",detail="Claude, ChatGPT, Gemini and more") {
+                        if (!busy) setupStep=3
                     }
                     HorizontalDivider()
                     SharingPreference(info, true)
                     HorizontalDivider()
                     UsagePreference(true)
                 }
-                TextButton(onClick = { setupStep = 1 }) { Text("Back") }
+                FilledTonalButton(modifier=Modifier.align(Alignment.Start),onClick = { setupStep = 1 }) { Text("Back") }
+            } else {
+                fun back() { setupStep-- }
+                BackHandler { back() }
+                MuseFace(sizeDp=54,smiling=true)
+                Text("Choose a provider",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
+                Text("Sign in with a plan or enter an API key.",
+                    color=scheme.onSurfaceVariant,textAlign=center)
+                ProviderChoices(info.optJSONObject("model") ?: obj(),true)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    FilledTonalButton(onClick=::back) { Text("Back") }
+                    val status=info.optJSONObject("model")?.optString("status")
+                    Button(enabled=!busy && status in listOf("ok","unknown"),onClick={
+                        act("setup.finish",obj()) { setupStep=0;show(Page.Chats) }
+                    }) { Text("Finish") }
+                }
             }
-            TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
+            if(setupStep==2) TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
         }
     }
 
@@ -1445,7 +1460,7 @@ class MainActivity : ComponentActivity() {
                             val expires=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT).format(java.util.Date(row.getLong("expiresAt")))
                             Text("Expires $expires",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
-                        if (panelOrigin!=null && row.has("chatId")) TextButton(onClick={openChat(row.getString("chatId"))}) { Text("Open chat") }
+                        if (panelOrigin!=null && row.has("chatId")) TextButton(onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
                     }
                     Page.Tasks -> {
                         var details by remember(id) { mutableStateOf(false) }
@@ -1732,16 +1747,18 @@ class MainActivity : ComponentActivity() {
                     GroupTitle("System permissions")
                     FormGroup {
                         val full=row.optBoolean("fullAccess")
+                        val headless=row.optBoolean("headless")
                         Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text("Full access to the Mac running KrewBot",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                            Text(if(headless) "Full access" else "Full access to the Mac running KrewBot",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                             Switch(full,{next ->
-                                if (!locked) warning="Set a passcode first."
-                                else form(if(next)"Allow full access to your Mac?" else "Limit access to the workspace?",
-                                    "settings.setFullAccess",obj("enabled" to next),"passcode" to "Passcode")
-                            },enabled=!guest && !busy)
+                                prompt(if(next)"Allow full access to your Mac?" else "Limit access to the workspace?") {
+                                    act("settings.setFullAccess",obj("enabled" to next))
+                                }
+                            },enabled=!headless && (!guest || full) && !busy)
                         }
                         HorizontalDivider(color=scheme.outlineVariant)
-                        Text(if(full) "On. The assistant can reach files and tools outside its workspace." else "Off. The assistant can only use its workspace and memory folders, and tools it can run there.",
+                        Text(if(headless) "Always on for a KrewBot server. The approval rules decide what needs your OK."
+                            else "Off lets the assistant use its workspace and memory folders and ask to step outside them. On lets it work anywhere on this Mac, still under the approval rules.",
                             style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                     }
                     HelpText("The boundary the assistant works within. Only you change these here.")
@@ -1806,39 +1823,13 @@ class MainActivity : ComponentActivity() {
                                     else -> "Not used yet"
                                 },style=MaterialTheme.typography.bodySmall)
                             }
-                            FilledTonalButton(onClick={ changing=!changing }) { Text(if(changing) "Done" else "Change…") }
+                            if (!guest) FilledTonalButton(onClick={ changing=!changing }) { Text(if(changing) "Done" else "Change…") }
                         }
                     }
                     if (provider!="mac-local") ModelChoices(model)
-                    if (changing || model.optString("status")=="needs_replacing") {
+                    if (!guest && (changing || model.optString("status")=="needs_replacing")) {
                         GroupTitle("Change provider")
-                        for ((id, name) in listOf("claude-subscription" to "Claude", "chatgpt-subscription" to "ChatGPT")) {
-                            if (model.optString("provider") != id || model.optString("status") == "needs_replacing") TextButton(enabled = !busy, onClick = {
-                                act("settings.signIn.start", obj("provider" to id, "here" to false)) { result ->
-                                    subscription = Subscription(result.getString("id"), id, result.getJSONObject("state"))
-                                }
-                            }) { Text("Sign in with $name") }
-                        }
-                        TextButton(onClick = {
-                            form("Connect Claude", "settings.setModel", obj("provider" to "claude-subscription"), "token" to "Paste a token")
-                        }) { Text("Use a Claude token") }
-                        fun apiKey(provider: String) {
-                            form("Use $provider", "settings.setModel", obj("provider" to provider), "token" to "API key", "model" to "Model ID")
-                        }
-                        TextButton(onClick = { apiKey("google") }) { Text("Gemini") }
-                        TextButton(onClick = {
-                            popup = {
-                                var query by remember { mutableStateOf("") }
-                                AlertDialog(onDismissRequest = { popup = null }, title = { Text("More providers") }, text = {
-                                    Column {
-                                        OutlinedTextField(query, { query = it }, label = { Text("Search providers") })
-                                        for (provider in listOf("anthropic", "openai", "openrouter").filter { it.contains(query, true) }) {
-                                            TextButton(onClick = { apiKey(provider) }) { Text("Use $provider") }
-                                        }
-                                    }
-                                }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
-                            }
-                        }) { Text("More providers") }
+                        ProviderChoices(model,false)
                         Command("Use OpenCode free", "settings.setModel", obj("provider" to "opencode-free"), true)
                     }
                     row.optJSONObject("localModel")?.let { local ->
@@ -1850,6 +1841,7 @@ class MainActivity : ComponentActivity() {
                         GroupTitle("Web search")
                         FormGroup {
                             SettingLine("Searches go to",search.optString("service","Off"))
+                            if(guest) return@FormGroup
                             HorizontalDivider(color=scheme.outlineVariant)
                             var token by remember { mutableStateOf("") }
                             OutlinedTextField(token,{ token=it.take(500) },Modifier.fillMaxWidth(),singleLine=true,
@@ -2028,6 +2020,48 @@ class MainActivity : ComponentActivity() {
                 Text("This month · " + row.optLong("input") + " input and " + row.optLong("output") + " output tokens")
             }
             else -> Unit
+        }
+    }
+
+    @Composable
+    private fun ProviderChoices(model:JSONObject, onboarding:Boolean) {
+        var more by remember { mutableStateOf(false) }
+        val expanded=if(onboarding) setupStep==4 else more
+        fun apiKey(provider:String) {
+            form("Use $provider","settings.setModel",obj("provider" to provider),"token" to "API key","model" to "Model ID")
+        }
+        if (!expanded) {
+            Column(Modifier.fillMaxWidth().raised().padding(6.dp)) {
+                for ((id,name) in listOf("claude-subscription" to "Claude","chatgpt-subscription" to "ChatGPT")) {
+                    if(model.optString("provider")!=id || model.optString("status")=="needs_replacing") {
+                        DrawerRow(name,if(name=="Claude") "Sparkle" else "Model",detail="Sign in with $name") {
+                            act("settings.signIn.start",obj("provider" to id,"here" to false)) { result ->
+                                subscription=Subscription(result.getString("id"),id,result.getJSONObject("state"))
+                            }
+                        }
+                        HorizontalDivider(color=scheme.outlineVariant)
+                    }
+                }
+                DrawerRow("Gemini","Sparkle",detail="Connect with an API key") { apiKey("google") }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(onClick={
+                    form("Connect Claude","settings.setModel",obj("provider" to "claude-subscription"),"token" to "Paste a token")
+                }) { Text("Use a Claude token") }
+                TextButton(onClick={if(onboarding) setupStep=4 else more=true}) { Text("More providers") }
+            }
+        } else {
+            var query by remember { mutableStateOf("") }
+            FormGroup {
+                OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Search providers")})
+                for(provider in listOf("anthropic","openai","openrouter").filter { it.contains(query,true) }) {
+                    DrawerRow("Use $provider","Model") {
+                        if(onboarding) setupStep=3 else more=false
+                        apiKey(provider)
+                    }
+                }
+                if(!onboarding) TextButton(onClick={more=false}) { Text("Back to providers") }
+            }
         }
     }
 

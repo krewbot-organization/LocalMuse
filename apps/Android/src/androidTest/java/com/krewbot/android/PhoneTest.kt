@@ -587,7 +587,7 @@ class PhoneTest {
                 if(key=="Devices") {
                     find("＋ Add device").performScrollTo().performClick()
                     find("Give another device access to this assistant?")
-                    find("Confirm").assertIsNotEnabled()
+                    find("Confirm").assertIsEnabled()
                     find("Cancel").performClick()
                 }
                 if(key=="Model") {
@@ -1198,6 +1198,7 @@ class PhoneTest {
         find("Confirm").performClick()
         ui.waitUntil(5000) { ui.onAllNodes(isOff() and hasText("Share my conversations to help improve KrewBot")).fetchSemanticsNodes().isNotEmpty() }
         usage().assertIsOff()
+        sharing().performScrollTo()
         captureSetup("Privacy")
         find("Back").performScrollTo().performClick()
         check(name() == "Android setup")
@@ -1206,9 +1207,11 @@ class PhoneTest {
         usage().assertIsOn()
         find("Connect my AI provider").performScrollTo().performClick()
         find("Gemini")
+        captureSetup("Providers")
         ui.onNodeWithText("Use anthropic").assertDoesNotExist()
         find("More providers").performScrollTo().performClick()
         find("Use anthropic")
+        captureSetup("OtherOptions")
         find("Search providers").performTextInput("router")
         ui.onNodeWithText("Use anthropic").assertDoesNotExist()
         find("Use openrouter").performClick()
