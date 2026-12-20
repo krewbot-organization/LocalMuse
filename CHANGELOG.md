@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.12...v1.7.13) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** clearer unconfirmed-action refusals, reads past the gate, picker prompt at setup ([#263](https://github.com/krewbot-organization/LocalMuse/issues/263)) ([a4351a6](https://github.com/krewbot-organization/LocalMuse/commit/a4351a6b5f813bb54c80dc2e537dec19cd5a84ef))
+
 ## [1.7.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.11...v1.7.12) (2026-12-20)
 
 
