@@ -252,7 +252,7 @@ final class CookieReaderTests: XCTestCase {
         let fake = FakeKeychain(answer: (errSecAuthFailed, nil))
         let keys = BrowserKeys(backend: fake.backend)
         XCTAssertEqual(keys.state(), .notAsked)
-        withKeys(keys) {
+        try withKeys(keys) {
             for _ in 0..<5 {
                 XCTAssertThrowsError(try CookieReader.read(.chrome, site: "linkedin.com", home: home)) {
                     XCTAssertEqual($0 as? CookieReader.Failure, .keychainOff("Chrome"))
@@ -288,7 +288,7 @@ final class CookieReaderTests: XCTestCase {
         let fake = FakeKeychain(answer: (errSecSuccess, "new"))
         fake.items["key:chrome"] = Data("old".utf8)
         let keys = BrowserKeys(backend: fake.backend)
-        withKeys(keys) {
+        try withKeys(keys) {
             for _ in 0..<3 {
                 XCTAssertThrowsError(try CookieReader.read(.chrome, site: "linkedin.com", home: home)) {
                     XCTAssertEqual($0 as? CookieReader.Failure, .wrongKey("Chrome"))
