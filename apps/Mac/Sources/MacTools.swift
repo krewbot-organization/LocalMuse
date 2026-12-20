@@ -130,15 +130,27 @@ final class MacToolsHost: MacHost {
         _ = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: config)
     }
 
-    func setPermission(_ id: String, on: Bool) async { MacPermissions.set(id, on: on) }
+    private static let keychainQueue = DispatchQueue(label: "krewbot.browser-keys", qos: .userInitiated, attributes: .concurrent)
+
+    /// Blocking Keychain work on GCD's threads.
+    private static func onKeychainQueue<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { c in keychainQueue.async { c.resume(with: Result { try body() }) } }
+    }
+
+    func setPermission(_ id: String, on: Bool) async {
+        // Turning it on asks macOS for Chrome's key, which blocks while its prompt is up: off the main actor.
+        if id == "keychain-browsers" { _ = try? await Self.onKeychainQueue { BrowserKeys.shared.set(on: on) }; return }
+        MacPermissions.set(id, on: on)
+    }
 
     func readCookies(from browser: CookieBrowser, site: String?) async throws -> [Cookie] {
         try await readCookies(from: browser, site: site, profile: nil)
     }
 
     func readCookies(from browser: CookieBrowser, site: String?, profile: String?) async throws -> [Cookie] {
-        // The Keychain prompt blocks the calling thread: read off the main actor.
-        try await Task.detached { try CookieReader.read(browser, site: site, profile: profile) }.value
+        // The Keychain prompt blocks the calling thread, and reads that need the key wait for it: on threads of their own,
+        // never Swift's shared pool, where enough waiting reads would stall every task, the connection's too.
+        try await Self.onKeychainQueue { try CookieReader.read(browser, site: site, profile: profile) }
     }
 
     func run(tool: String, args: [String: JSONValue]) async -> MacToolResult {

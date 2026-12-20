@@ -1746,8 +1746,15 @@ Messages and container behaviour:
   `CGPreflightScreenCaptureAccess` (on or off: it doesn't say whether it was asked); Paste from other apps
   with `NSPasteboard`'s `accessBehavior`; Chrome's switch from its Local State
   (`devtools.remote_debugging.user-enabled`) or a live DevToolsActivePort; Start at login with
-  `SMAppService`. The Keychain items of Chrome, Arc, Brave and Edge (cookie import) and Local Network
-  (Connect mode) can't be read without asking: "Asks each time" and "Can't tell".
+  `SMAppService`. Local Network (Connect mode) can't be read without asking: "Can't tell". The browsers' cookie
+  keys (Chrome, Arc, Brave, Edge Safe Storage) are asked of macOS once, the first time a cookie read needs one
+  (2026-12-20): KrewBot keeps the answer in its own Keychain items, read without a prompt across launches and
+  updates. Allowed, the key is kept; denied, that's kept and cookie syncs skip silently. One prompt at a time: reads
+  that need the key while macOS asks wait for that answer, on threads of their own. Settings → This Mac → "Keychain:
+  browsers' Safe Storage" is a switch: on asks for Chrome's key now, off forgets the keys and stops asking; a key the
+  browser has since replaced says to switch it off and on (never a prompt per sync). The connection's own Keychain
+  reads (the device key, the relay passes) give up after 10 s, so an open prompt never stalls the connection to the
+  assistant.
 
 **Asking for a permission (2026-11-15): a card per need, never a bare macOS prompt mid-task.**
 
@@ -2284,8 +2291,8 @@ from the default Mac browser.
   it", with that switch. Messages is per assistant (the old one switch carried over as on for your own only).
   `mac_cookies_read` names one site; an empty one is refused.
 - **Cookie import (approved 2026-11-07):** `browser_import_cookies(from, site, reason)` posts a card; on
-  Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (Keychain
-  prompt for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server
+  Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (the browser's
+  key, asked of macOS once, for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server
   (`browser.importCookies`), which adds them to the browser profile. The agent gets only a count.
   Settings → This Mac can import by hand.
 - **Quick Ask (approved 2026-11-07):** a Carbon global hotkey (⌥Space by default, no Accessibility

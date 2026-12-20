@@ -47,8 +47,10 @@ final class CookieReaderTests: XCTestCase {
         XCTAssertEqual(cookies.first { $0.name == "lang" }?.expires, -1)
 
         XCTAssertEqual(try ChromiumCookies.read(db: db, password: password, site: nil).count, 3)
-        // A wrong Keychain password decrypts nothing (the encrypted cookies are skipped).
-        XCTAssertEqual(try ChromiumCookies.read(db: db, password: "wrong", site: nil).map(\.name), ["lang"])
+        // A wrong Keychain password decrypts nothing: the key isn't this browser's (it made a new one).
+        XCTAssertThrowsError(try ChromiumCookies.read(db: db, password: "wrong", site: nil)) {
+            XCTAssertEqual($0 as? CookieReader.Failure, .wrongKey(""))
+        }
     }
 
     func testOlderChromiumHasNoHashPrefix() throws {
@@ -182,6 +184,146 @@ final class CookieReaderTests: XCTestCase {
         XCTAssertEqual(Cookie.site(typed: "shop.example.com:8443"), "shop.example.com")
         XCTAssertEqual(Cookie.site(typed: ".github.com"), "github.com")
         XCTAssertEqual(Cookie.site(typed: "  "), "")
+    }
+    // MARK: Chrome's key: asked once, remembered (2026-12-20: Dough's every site open asked macOS again, and the open
+    // prompt stalled the connection to the assistant)
+
+    /// Memory in place of the Keychain, counting macOS's prompts.
+    private final class FakeKeychain: @unchecked Sendable {
+        let lock = NSLock()
+        var items: [String: Data] = [:]
+        var prompts = 0
+        var answer: (OSStatus, String?)
+        init(answer: (OSStatus, String?)) { self.answer = answer }
+        var backend: BrowserKeys.Backend {
+            BrowserKeys.Backend(
+                ask: { _, _ in
+                    self.lock.withLock { self.prompts += 1 }
+                    Thread.sleep(forTimeInterval: 0.05) // the prompt is up a while; other reads come in meanwhile
+                    return self.lock.withLock { self.answer }
+                },
+                load: { a in self.lock.withLock { self.items[a] } },
+                save: { d, a in self.lock.withLock { self.items[a] = d } },
+                delete: { a in _ = self.lock.withLock { self.items.removeValue(forKey: a) } })
+        }
+    }
+
+    /// A fake home with Chrome's Default profile holding one encrypted linkedin.com cookie under `password`.
+    private func chromeHome(password: String) throws -> URL {
+        let home = dir.appendingPathComponent("home-\(UUID().uuidString)")
+        let profile = home.appendingPathComponent("Library/Application Support/Google/Chrome/Default")
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        try makeChromiumDB(profile.appendingPathComponent("Cookies"), version: 24,
+                           rows: [(".linkedin.com", "li_at", "secret", true, 13_400_000_000_000_000, 1, 1, 0)],
+                           key: ChromiumCookies.deriveKey(password))
+        return home
+    }
+
+    private func withKeys<T>(_ keys: BrowserKeys, _ body: () throws -> T) rethrows -> T {
+        let saved = CookieReader.keys
+        CookieReader.keys = keys
+        defer { CookieReader.keys = saved }
+        return try body()
+    }
+
+    func testOneMacOSPromptAcrossManySyncs() throws {
+        let home = try chromeHome(password: "pw")
+        let fake = FakeKeychain(answer: (errSecSuccess, "pw"))
+        let keys = BrowserKeys(backend: fake.backend)
+        let values = Locked<[String]>([])
+        withKeys(keys) {
+            // Many syncs at once (a worker opening pages), then more later: one prompt in all.
+            DispatchQueue.concurrentPerform(iterations: 20) { _ in
+                let v = (try? CookieReader.read(.chrome, site: "linkedin.com", home: home))?.first?.value ?? "none"
+                values.mutate { $0.append(v) }
+            }
+            for _ in 0..<5 { XCTAssertEqual(try? CookieReader.read(.chrome, site: "linkedin.com", home: home).first?.value, "secret") }
+        }
+        XCTAssertEqual(fake.prompts, 1)
+        XCTAssertEqual(values.value, Array(repeating: "secret", count: 20))
+        // Kept for the next launch: a new BrowserKeys on the same store asks nothing.
+        XCTAssertEqual(BrowserKeys(backend: fake.backend).key(.chrome), .key("pw"))
+        XCTAssertEqual(fake.prompts, 1)
+        XCTAssertEqual(keys.state(), .on)
+    }
+
+    func testDenyIsRememberedUntilSettingsTurnsItOn() throws {
+        let home = try chromeHome(password: "pw")
+        let fake = FakeKeychain(answer: (errSecAuthFailed, nil))
+        let keys = BrowserKeys(backend: fake.backend)
+        XCTAssertEqual(keys.state(), .notAsked)
+        try withKeys(keys) {
+            for _ in 0..<5 {
+                XCTAssertThrowsError(try CookieReader.read(.chrome, site: "linkedin.com", home: home)) {
+                    XCTAssertEqual($0 as? CookieReader.Failure, .keychainOff("Chrome"))
+                }
+            }
+        }
+        XCTAssertEqual(fake.prompts, 1)
+        XCTAssertEqual(keys.state(), .off)
+        // Settings' switch on: asked once more, and this time allowed.
+        fake.lock.withLock { fake.answer = (errSecSuccess, "pw") }
+        XCTAssertEqual(keys.set(on: true), .key("pw"))
+        XCTAssertEqual(fake.prompts, 2)
+        XCTAssertEqual(withKeys(keys) { try? CookieReader.read(.chrome, site: "linkedin.com", home: home).first?.value }, "secret")
+        XCTAssertEqual(fake.prompts, 2)
+        // Off: the kept key goes, and nothing asks.
+        XCTAssertEqual(keys.set(on: false), .denied)
+        XCTAssertEqual(keys.key(.chrome), .denied)
+        XCTAssertEqual(fake.prompts, 2)
+        XCTAssertNil(fake.lock.withLock { fake.items["key:chrome"] })
+    }
+
+    func testNoItemOrLockedKeychainIsNotRemembered() {
+        let fake = FakeKeychain(answer: (errSecItemNotFound, nil))
+        let keys = BrowserKeys(backend: fake.backend)
+        XCTAssertEqual(keys.key(.chrome), .unavailable)
+        XCTAssertEqual(keys.key(.chrome), .unavailable)
+        XCTAssertEqual(fake.prompts, 2)
+        XCTAssertEqual(keys.state(), .notAsked)
+    }
+
+    func testAKeyTheBrowserReplacedDoesntPromptOnEverySync() throws {
+        let home = try chromeHome(password: "new")
+        let fake = FakeKeychain(answer: (errSecSuccess, "new"))
+        fake.items["key:chrome"] = Data("old".utf8)
+        let keys = BrowserKeys(backend: fake.backend)
+        try withKeys(keys) {
+            for _ in 0..<3 {
+                XCTAssertThrowsError(try CookieReader.read(.chrome, site: "linkedin.com", home: home)) {
+                    XCTAssertEqual($0 as? CookieReader.Failure, .wrongKey("Chrome"))
+                }
+            }
+        }
+        XCTAssertEqual(fake.prompts, 0)
+        // Settings' switch, off and on: asked once, and the new key works.
+        keys.set(on: false)
+        XCTAssertEqual(keys.set(on: true), .key("new"))
+        XCTAssertEqual(withKeys(keys) { try? CookieReader.read(.chrome, site: "linkedin.com", home: home).first?.value }, "secret")
+        XCTAssertEqual(fake.prompts, 1)
+    }
+
+    func testKeptAnswersThatCantBeReadAskNothing() {
+        struct KeychainLocked: Error {}
+        let fake = FakeKeychain(answer: (errSecSuccess, "pw"))
+        var backend = fake.backend
+        backend.load = { _ in throw KeychainLocked() }
+        XCTAssertEqual(BrowserKeys(backend: backend).key(.chrome), .unavailable)
+        XCTAssertEqual(fake.prompts, 0)
+    }
+
+    func testCancellingALockedKeychainIsNotADenial() {
+        let fake = FakeKeychain(answer: (errSecUserCanceled, nil))
+        let keys = BrowserKeys(backend: fake.backend)
+        XCTAssertEqual(keys.key(.chrome), .unavailable)
+        XCTAssertEqual(keys.state(), .notAsked)
+    }
+
+    func testAKeychainReadThatWaitsOnAPromptGivesUpInTime() {
+        let start = Date()
+        XCTAssertThrowsError(try KeychainWait.run(0.2) { Thread.sleep(forTimeInterval: 3); return 1 })
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
+        XCTAssertEqual(try KeychainWait.run(2) { 7 }, 7)
     }
 }
 #endif
