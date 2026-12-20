@@ -1214,7 +1214,12 @@ Full detail is in [permissions.md](permissions.md).
   passcode is set posts "Set a passcode? Without one, anyone holding your unlocked phone can approve
   things."
 - **Inline code never asks** (`python3 -c`); `source` and a download piped into a shell ask (shell-code);
-  `osascript` asks.
+  `osascript` asks. A heredoc's body (`<<EOF`, `<<-EOF`, `<<'EOF'`) and a here-string (`<<<`) are data, never
+  commands: only the line that starts them is checked, plus the `$(…)` and backticks an unquoted body runs. Fed to
+  a shell or `source` (`bash <<EOF`, `sh -s <<< 'cmd'`), the body is the code that runs, and checked as commands.
+  `source FILE` / `. FILE` with a literal name, when it is the line's only unreadable code, offers an Always for
+  that one file (`source-file`, "Run the shell script ~/proj/.venv/bin/activate"); a name with a variable or
+  pattern, a device file (`/dev/stdin`), or a relative name on a line that changes folder stays Ask-only.
 - **Vault secrets** go freely to their own site; any other host asks, and is remembered (or set to Always).
   Only a plain `curl` can go freely (security review 2026-11-25, three adversarial passes;
   `vault/plain-send.ts`). Each pass found a leak in a wider rule, so the rule is a short list. The command is

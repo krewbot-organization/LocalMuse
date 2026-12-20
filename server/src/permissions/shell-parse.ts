@@ -10,6 +10,9 @@ export interface ParsedCommand {
   commands: string[];
   /** Reasons the command line runs shell code that can't be seen (`source`, `| sh`, nested too deeply): the guard asks. */
   opaque: string[];
+  /** The files `source FILE` / `. FILE` runs, as written, when the name is literal (no variable or pattern): the only
+   * unreadable code that can have an Always, for that one file. A name that isn't literal is in `opaque` only. */
+  sourced?: string[];
 }
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
@@ -38,12 +41,21 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
     const cmd = basename(words[0]!);
     // A command named by a variable (`$X …`, so `eval $X` too) can't be seen: it asks.
     if (cmd.startsWith("$") || cmd.startsWith("`")) out.opaque.push("a command in a variable");
+    // A here-string fed to a shell or `source` (`sh <<< 'cmd'`): its word is code.
+    const here = words.findIndex((w) => w.startsWith("<<<"));
+    if (here >= 0 && readsCodeFromStdin(words.slice(0, here))) {
+      const code = words[here]!.slice(3) || words[here + 1];
+      if (code) merge(out, parseShell(code, depth + 1));
+    }
     if (SHELLS.has(cmd)) {
       const i = shellCodeAt(words);
       if (i >= 0 && words[i + 1] !== undefined) merge(out, parseShell(words[i + 1]!, depth + 1));
       else if (i >= 0) out.opaque.push(`${cmd} -c with no command`);
     } else if (cmd === "source" || cmd === ".") {
       out.opaque.push(cmd);
+      const file = words[1];
+      // Literal: no variable, pattern or substitution, not another user's ~, not a device or process file (`/dev/stdin`).
+      if (file && !/[$`*?[\]{}<>()]/.test(file) && !/^-|^~[^/]|^\/(dev|proc)\//.test(file) && file !== "~") (out.sourced ??= []).push(file);
     } else if (cmd === "eval" && words.length > 1) {
       merge(out, parseShell(words.slice(1).join(" "), depth + 1));
     } else if (cmd === "env" && envSplit(words) !== undefined) {
@@ -99,6 +111,7 @@ function envSplit(words: string[]): string | undefined {
 function merge(into: ParsedCommand, from: ParsedCommand) {
   into.commands.push(...from.commands);
   into.opaque.push(...from.opaque);
+  if (from.sourced) (into.sourced ??= []).push(...from.sourced);
 }
 
 function basename(word: string): string {
@@ -129,6 +142,10 @@ function stripPrefixes(words: string[]): string[] {
 /**
  * Tokenise into simple commands. Handles quotes, escapes, `;` `&&` `||` `|` `&` newlines, `$(…)`,
  * backticks and `<(…)`. Redirections are kept as words (`>file`), which is what policy patterns expect.
+ * A heredoc's body (`<<X`, `<<-X`, `<<'X'`, `<<"X"`) is data, never commands: it's skipped from the newline after
+ * its line to the delimiter. Only an unquoted body's `$(…)` and backticks run, so those are still checked.
+ * A here-string (`<<<word`) is one word, like any other argument. Except where a shell or `source` reads its code from
+ * standard input (`bash <<EOF`, `sh -s <<< 'cmd'`): there the body or the word is code, and checked as commands.
  */
 function split(input: string): { segments: string[][]; substitutions: string[]; pipedIntoShell: boolean } {
   const segments: string[][] = [];
@@ -138,6 +155,8 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
   let inWord = false;
   let pipedIntoShell = false;
   let afterPipe = false;
+  /** Heredocs started on the current line: their bodies follow its newline, in order. */
+  let heredocs: { delimiter: string; tabs: boolean; quoted: boolean; owner: string[] }[] = [];
 
   const endWord = () => {
     if (inWord) words.push(word);
@@ -200,6 +219,41 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
       i++;
       continue;
     }
+    if (c === "<" && input[i + 1] === "<" && input[i + 2] === "<") {
+      word += "<<<";
+      inWord = true;
+      i += 3;
+      continue;
+    }
+    if (c === "<" && input[i + 1] === "<") {
+      endWord();
+      i += 2;
+      const tabs = input[i] === "-";
+      if (tabs) i++;
+      while (input[i] === " " || input[i] === "\t") i++;
+      let delimiter = "";
+      let quoted = false;
+      while (i < n && !" \t\n;&|<>()".includes(input[i]!)) {
+        const q = input[i]!;
+        if (q === "'" || q === '"') {
+          const end = input.indexOf(q, i + 1);
+          const stop = end < 0 ? n : end;
+          delimiter += input.slice(i + 1, stop);
+          quoted = true;
+          i = stop + 1;
+        } else if (q === "\\" && i + 1 < n) {
+          delimiter += input[i + 1];
+          quoted = true;
+          i += 2;
+        } else {
+          delimiter += q;
+          i++;
+        }
+      }
+      words.push(`<<${tabs ? "-" : ""}${delimiter}`);
+      if (delimiter) heredocs.push({ delimiter, tabs, quoted, owner: words });
+      continue;
+    }
     if ((c === "$" || c === "<" || c === ">") && input[i + 1] === "(") {
       const [inner, next] = balanced(input, i + 2);
       substitutions.push(inner);
@@ -224,6 +278,22 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
     if (c === ";" || c === "\n") {
       endSegment();
       i++;
+      if (c === "\n" && heredocs.length) {
+        for (const h of heredocs) {
+          let body = "";
+          while (i < n) {
+            const end = input.indexOf("\n", i);
+            const line = input.slice(i, end < 0 ? n : end);
+            i = end < 0 ? n : end + 1;
+            if ((h.tabs ? line.replace(/^\t+/, "") : line) === h.delimiter) break;
+            body += line + "\n";
+          }
+          // Fed to a shell or `source` (`bash <<EOF`, `. /dev/stdin <<EOF`), the body is the code it runs: all of it is checked.
+          if (readsCodeFromStdin(h.owner)) substitutions.push(body);
+          else if (!h.quoted) substitutions.push(...bodySubstitutions(body));
+        }
+        heredocs = [];
+      }
       continue;
     }
     if (c === "&") {
@@ -270,6 +340,42 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
   }
   endSegment();
   return { segments, substitutions, pipedIntoShell };
+}
+
+/** A shell with no inline code or script file named (`bash`, `sh -s`), or `source`/`.`: it runs what its standard input gives it. */
+function readsCodeFromStdin(words: string[]): boolean {
+  const run = stripPrefixes(words.filter((w) => !w.startsWith("<<")));
+  const cmd = basename(run[0] ?? "");
+  if (cmd === "source" || cmd === ".") return true;
+  if (!SHELLS.has(cmd) || shellCodeAt(run) >= 0) return false;
+  // Options only (`-s`, `-x`, `-o name`): no script file, so the code comes from standard input.
+  for (let i = 1; i < run.length; i++) {
+    const w = run[i]!;
+    if (w === "--") return i + 1 >= run.length || run[i + 1]!.startsWith("<") || run[i + 1]!.startsWith(">");
+    if (/^[<>]|^\d*[<>]/.test(w)) continue;
+    if (!/^[-+]/.test(w)) return false;
+    if (/^-[A-Za-z]*s[A-Za-z]*$/.test(w)) return true; // -s: standard input, whatever follows
+    if (/^[-+][A-Za-z]*[oO]$/.test(w) || w === "--rcfile" || w === "--init-file") i++;
+  }
+  return true;
+}
+
+/** The command substitutions an unquoted heredoc body runs (`$(…)`, backticks); the rest of it is text. */
+function bodySubstitutions(body: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\") i++;
+    else if (body[i] === "$" && body[i + 1] === "(") {
+      const [inner, next] = balanced(body, i + 2);
+      out.push(inner);
+      i = next - 1;
+    } else if (body[i] === "`") {
+      const end = body.indexOf("`", i + 1);
+      out.push(body.slice(i + 1, end < 0 ? body.length : end));
+      i = end < 0 ? body.length : end;
+    }
+  }
+  return out;
 }
 
 /** Read up to the matching `)` starting after an opening `(`. Returns [contents, index after `)`]. */
