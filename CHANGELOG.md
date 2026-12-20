@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.17...v1.7.18) (2026-12-20)
+
+
+### Bug Fixes
+
+* **mac:** ask for a browser's cookie key once and remember the answer ([#277](https://github.com/krewbot-organization/LocalMuse/issues/277)) ([d8e3faa](https://github.com/krewbot-organization/LocalMuse/commit/d8e3faa61db6feb4cc6f2075242f873d5d2bd009))
+
 ## [1.7.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.16...v1.7.17) (2026-12-20)
 
 
