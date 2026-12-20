@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.14...v1.7.15) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** refused input doesn't block, Finder control at setup, no title-bar corner clicks ([#269](https://github.com/krewbot-organization/LocalMuse/issues/269)) ([c799ce3](https://github.com/krewbot-organization/LocalMuse/commit/c799ce355cc90d5e51c7e23e55472d23aaf347d9))
+
 ## [1.7.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.13...v1.7.14) (2026-12-20)
 
 
