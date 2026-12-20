@@ -37,7 +37,7 @@ import kotlinx.coroutines.delay
         surfaceVariant=tint(0xF1EEEA,0x2E2830), onSurfaceVariant=ink.copy(alpha=.58f),
         outlineVariant=tint(0xEADFE3,0x3A3239), error=tint(0xC2410C,0xFB923C))
     fun face(size:Int, height:Int, weight:FontWeight = FontWeight.Normal) =
-        TextStyle(fontSize=size.sp,lineHeight=height.sp,fontWeight=weight,letterSpacing=(-.2).sp)
+        TextStyle(fontSize=size.sp,lineHeight=height.sp,fontWeight=weight,letterSpacing=(-.12).sp)
     MaterialTheme(colorScheme=colors, typography=Typography(
         bodyLarge=face(17,22),bodyMedium=face(16,21),bodySmall=face(12,16),
         titleLarge=face(22,28,FontWeight.Bold),titleMedium=face(17,22,FontWeight.SemiBold),
@@ -62,7 +62,7 @@ val capsule = RoundedCornerShape(50)
     }.map { Color(it or 0xff000000.toInt()) }
     var blink by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while(true) { delay(4100); blink=true; delay(130); blink=false } }
-    Canvas(Modifier.size(sizeDp.dp)) {
+    Canvas(Modifier.size(sizeDp.dp).then(if(sizeDp>=70) Modifier.shadow(16.dp,CircleShape,ambientColor=stops.first(),spotColor=stops.first()) else Modifier)) {
         val d=size.width
         rotate(30f) { drawCircle(Brush.sweepGradient(stops+stops.first())) }
         drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha=.45f),Color.Transparent),Offset(.3f*d,.25f*d),d*.55f))
@@ -85,8 +85,19 @@ val capsule = RoundedCornerShape(50)
         fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
         scale(size.width/24f,Offset.Zero) {
             when(icon) {
+                "Link" -> {
+                    rotate(-42f,Offset(12f,12f)) { rect(1,8,13,8,4f);rect(10,8,13,8,4f);line(7,12,17,12) }
+                }
+                "Trash" -> {line(3,5,21,5);line(9,2,15,2);rect(5,5,14,16);line(10,9,10,17);line(14,9,14,17)}
                 "Down" -> {line(5,9,12,16);line(12,16,19,9)}
-                "Background" -> {rect(3,8,13,10);rect(8,4,13,10);line(5,21,12,21)}
+                "Background" -> {
+                    drawCircle(color,4f,Offset(8f,8f),style=stroke)
+                    drawCircle(color,3f,Offset(17f,8f),style=stroke)
+                    drawPath(Path().apply {
+                        moveTo(1f,21f);cubicTo(1f,12f,15f,12f,15f,21f);close()
+                        moveTo(16f,14f);quadraticTo(23f,14f,23f,21f);lineTo(18f,21f)
+                    },color,style=stroke)
+                }
                 "Pause" -> for(x in listOf(5,14)) drawRoundRect(color,Offset(x.toFloat(),3f),Size(5f,18f),CornerRadius(1f))
                 "Resume" -> drawPath(Path().apply { moveTo(5f,2f);lineTo(21f,12f);lineTo(5f,22f);close() },color)
                 "Bell" -> {
@@ -381,14 +392,18 @@ fun librarySection(item:org.json.JSONObject):String {
     Text(label.uppercase(),Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
 }
 
-@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",action:()->Unit) {
+@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",unread:Boolean=false,action:()->Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if(active) scheme.primaryContainer else Color.Transparent)
         .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(icon!=null) Glyph(icon,scheme.primary,19)
-        Column {
+        if(icon!=null) Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,21)
+        else Box(Modifier.size(24.dp).background(if(label.codePoints().sum()%2==0) Color(0xfff5b562) else Color(0xff5c8ccc),RoundedCornerShape(6.dp)),contentAlignment=Alignment.Center) {
+            Text(label.take(1).uppercase(),color=Color.White,style=MaterialTheme.typography.labelMedium)
+        }
+        Column(Modifier.weight(1f)) {
             Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
         }
+        if(unread) Box(Modifier.size(8.dp).background(scheme.tertiary,capsule))
     }
 }
 

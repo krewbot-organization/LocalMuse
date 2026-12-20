@@ -205,7 +205,7 @@ class PhoneTest {
         find("Signed in")
         find("Account").performScrollTo().performClick()
         ui.onNodeWithText("Reset this device").assertDoesNotExist()
-        find("Plan").performClick()
+        find("Plan").performScrollTo().performClick()
         find("Upgrade to Pro")
         find("Current")
         find("Plus").performTouchInput { click() }
@@ -223,7 +223,7 @@ class PhoneTest {
             ui.onNodeWithText("Reset this device").assertDoesNotExist()
             return
         }
-        find("Reset this device").performClick()
+        find("Reset this device").performScrollTo().performClick()
         find("Reset").assertIsNotEnabled()
         find("Type RESET").performTextInput("RESET")
         find("Reset").assertIsEnabled().performClick()
@@ -545,6 +545,7 @@ class PhoneTest {
         find("Pairing link").performTextInput(link!!)
         connectPairingLink()
         enterCode("2468")
+        ui.runOnUiThread { ui.activity.hosting = TestStore(link); ui.activity.previewBuild=false }
         val backgrounds = mutableSetOf<Int>()
         for (theme in listOf("Light", "Dark")) {
             fun capture(screen: String) {
@@ -553,6 +554,11 @@ class PhoneTest {
                 val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
                 ui.runOnUiThread { ui.activity.window.clearFlags(flag) }
                 val bitmap = try {
+                    if (screen=="Drawer") {
+                        find("Menu").performClick()
+                        find("Main chat")
+                        find("Lisbon trip")
+                    }
                     android.os.SystemClock.sleep(450)
                     checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
                 } finally { ui.runOnUiThread { ui.activity.window.addFlags(flag) } }
@@ -569,6 +575,29 @@ class PhoneTest {
             find("Settings categories").performClick()
             find("Search settings")
             capture("Settings")
+            for ((label,key,ready) in listOf(
+                Triple("KrewBot","Appearance","System"), Triple("Model","Model","Web search"),
+                Triple("Usage","Usage","Today"), Triple("Connections","Connections","Your Device"),
+                Triple("Privacy & Security","PrivacySettings","Set to Always by you"),
+                Triple("Devices","Devices","Your assistant runs on"), Triple("Account","Account","KrewBot account"),
+                Triple("Advanced","Advanced","Background check-in"))) {
+                find(label).performScrollTo().performClick()
+                find(ready)
+                capture(key)
+                if(key=="Devices") {
+                    find("＋ Add device").performScrollTo().performClick()
+                    find("Give another device access to this assistant?")
+                    find("Confirm").assertIsNotEnabled()
+                    find("Cancel").performClick()
+                }
+                if(key=="Model") {
+                    find("Change…").performScrollTo().performClick()
+                    find("More providers")
+                    find("Done").performScrollTo().performClick()
+                    find("Save key").performScrollTo().assertIsNotEnabled()
+                }
+                find("Settings categories").performClick()
+            }
             find("Close settings").performClick()
             menu("Chats")
             find("Main chat").performClick()
@@ -578,6 +607,8 @@ class PhoneTest {
             check(find("Friday at 7:30 is free in the quiet room. Approve and I'll book it and add it to your calendar.").fetchSemanticsNode().boundsInRoot.bottom <=
                 find("Message").fetchSemanticsNode().boundsInRoot.top)
             capture("Chat")
+            capture("Drawer")
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.onNodeWithTag("assistant").performClick()
             find("Schedules").assertIsSelected()
             find("Call the bank").assertIsDisplayed()
@@ -593,6 +624,14 @@ class PhoneTest {
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             find("Background").performClick()
             find("Background").assertIsSelected()
+            find("Nothing in the background")
+            capture("Background")
+            find("Approvals").performClick()
+            find("Okay to go ahead?").assertIsDisplayed()
+            capture("Approvals")
+            find("Browser").performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Nothing open",substring=true).fetchSemanticsNodes().isNotEmpty() }
+            capture("BrowserPanel")
             find("Identity").performClick()
             find("SOUL.md")
             find("MEMORY.md")
@@ -615,6 +654,13 @@ class PhoneTest {
             ui.onNodeWithContentDescription("Library").assertIsSelected()
             find("Lisbon trip").assertIsDisplayed()
             capture("Library")
+            find("Media").performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithTag("media-ready",useUnmergedTree=true).fetchSemanticsNodes().size >= 2 }
+            capture("Media")
+            find("Links").performClick()
+            find("No saved links yet")
+            capture("Links")
+            find("Files").performClick()
             find("Lisbon trip").performClick()
             webButton("Sintra day trip")
             capture("Space")
@@ -868,7 +914,7 @@ class PhoneTest {
         find("Chats · Default").performScrollTo().performClick()
         find("Claude Opus 5.5").performClick()
         find("Chats · claude-opus-5-5").performScrollTo().performClick()
-        find("Default").performClick()
+        ui.onNode(hasText("Default") and hasAnyAncestor(isDialog())).performClick()
         find("Chats · Default")
         find("Settings categories").performClick()
         find("KrewBot").performClick()
@@ -1256,7 +1302,7 @@ class PhoneTest {
         find("Test history")
         ui.onNodeWithTag("assistant").performClick()
         find("Browser").performClick()
-        find("Nothing open")
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Nothing open",substring=true).fetchSemanticsNodes().isNotEmpty() }
         find("Close assistant").performClick()
         ui.onNodeWithTag("phone").performTouchInput { swipeRight(startX = 1f) }
         find("Settings")

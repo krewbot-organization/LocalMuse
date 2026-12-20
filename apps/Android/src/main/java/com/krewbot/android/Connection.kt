@@ -153,6 +153,28 @@ class Connection(
     private fun authenticated(url: String) = Request.Builder().url(url)
         .header("Authorization", "Bearer " + data.getString("token"))
 
+    fun thumbnail(id: String, done: (android.graphics.Bitmap) -> Unit) = transfer {
+        // Optional previews fail locally. The original remains available for download.
+        val bitmap = runCatching {
+            val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
+            transport.newCall(request).execute().use { result ->
+                check(result.isSuccessful)
+                val source = checkNotNull(result.body).source()
+                check(!source.request(8L * 1024 * 1024 + 1))
+                val bytes = source.readByteArray()
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                val edge = maxOf(opts.outWidth, opts.outHeight)
+                check(edge in 1..32768)
+                opts.inJustDecodeBounds = false
+                opts.inSampleSize = 1
+                while (edge / opts.inSampleSize > 768) opts.inSampleSize *= 2
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
+        }.getOrNull()
+        if (bitmap != null) dispatch { done(bitmap) }
+    }
+
     fun preview(id: String, done: (String) -> Unit) = transfer {
         val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
         transport.newCall(request).execute().use { result ->

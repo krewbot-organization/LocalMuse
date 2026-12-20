@@ -37,8 +37,8 @@ private fun WelcomeChoice(icon: String, title: String, detail: String, price: St
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha=.52f))
         .clickable(role=Role.Button, onClick=action).padding(16.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        Glyph(icon,scheme.primary,30)
-        Column(Modifier.weight(1f)) {
+        Glyph(icon,if(icon=="Mac") scheme.tertiary else scheme.primary,30)
+        Column(Modifier.weight(1f).padding(end=8.dp)) {
             Text(title,style=MaterialTheme.typography.titleMedium)
             Text(detail,color=scheme.onSurfaceVariant,fontSize=13.sp,lineHeight=18.sp)
             if (price != null) Text(price,color=scheme.primary,fontSize=13.sp,fontWeight=FontWeight.Bold)
@@ -71,7 +71,10 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement=Arrangement.spacedBy(32.dp)) {
-        if (needle.isEmpty() && store != null) AccountSignIn(store)
+        if (needle.isEmpty() && store != null) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            AccountSignIn(store)
+            HelpText("Reach your assistants from all your devices.")
+        }
         if (notificationsOff && "notifications alerts".contains(needle,true)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface)
                 .clickable(onClick=notifications).padding(20.dp), verticalAlignment=Alignment.CenterVertically,

@@ -33,7 +33,7 @@ interface Hosting {
 }
 
 @Composable
-fun AccountSignIn(host: Hosting) {
+fun AccountSignIn(host: Hosting, primary:Boolean=false) {
     var pending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     if (pending) LaunchedEffect(host) {
@@ -45,12 +45,13 @@ fun AccountSignIn(host: Hosting) {
     }
     val shape=RoundedCornerShape(10.dp)
     val ink=scheme.onSurface
-    Row(Modifier.fillMaxWidth().clip(shape).background(ink.copy(alpha=.06f))
+    val dark=scheme.background.red<.5f
+    Row(Modifier.fillMaxWidth().clip(shape).background(if(primary) (if(dark) Color.White else Color.Black) else ink.copy(alpha=.06f))
         .border(1.dp,ink.copy(alpha=.12f),shape).clickable(!pending,role=Role.Button) { pending=true }
         .padding(horizontal=8.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        horizontalArrangement=if(primary) Arrangement.Center else Arrangement.spacedBy(10.dp)) {
         AppleMark()
-        Text(if(pending) "Signing in" else "Sign in with Apple",fontWeight=FontWeight.SemiBold)
+        Text(if(pending) "Signing in" else "Sign in with Apple",color=if(primary) (if(dark) Color.Black else Color.White) else ink,fontWeight=FontWeight.SemiBold)
     }
     if(result.isNotBlank()) Text(result)
 }
@@ -115,7 +116,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
             TextButton(onClick={screen="welcome"}) { Text("Back",color=scheme.onSurfaceVariant,fontSize=17.sp) }
         }
         "direct" -> direct { screen = "welcome" }
-        "plans" -> Column(Modifier.fillMaxWidth().padding(horizontal=if(settings) 0.dp else 4.dp),
+        "plans" -> Column(Modifier.fillMaxWidth().padding(horizontal=if(settings) 0.dp else 4.dp,vertical=10.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             androidx.activity.compose.BackHandler { screen=if(settings) "settings" else "welcome" }
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
@@ -142,8 +143,8 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                             if(current) Text("Current",Modifier.background(scheme.primary,CircleShape).padding(7.dp,2.dp),
                                 color=scheme.onPrimary,fontSize=12.sp)
                         }
-                        Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp)
-                        Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp)
+                        Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp,letterSpacing=.05.sp)
+                        Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp,letterSpacing=.05.sp)
                     }
                     Column(horizontalAlignment=Alignment.End) {
                         Text(offer.price,fontSize=17.sp,letterSpacing=0.25.sp,fontWeight=FontWeight.SemiBold)
@@ -180,7 +181,7 @@ fun ResetDevice(reset: () -> Unit) {
 
 @Composable
 private fun AppleMark() {
-    val dark = isSystemInDarkTheme()
+    val dark = scheme.background.red < .5f
     Canvas(Modifier.size(30.dp).background(if(dark) Color.White else Color.Black,CircleShape)) {
         val path = Path().apply {
             moveTo(15f,11f); cubicTo(8f,7f,6f,16f,11f,21f)
