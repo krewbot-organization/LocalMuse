@@ -302,3 +302,12 @@ test("Computer use answers unplanned dialogs to keep going, but asks before prob
   ])
     expect(text).toContain(problem);
 });
+
+test("Computer use types into a named field and closes windows with Cmd+W, not title-bar buttons", async () => {
+  // Hosted E2E 2026-12-20: a Finder rename field refused focus and untargeted keys landed in the file list; an unnamed
+  // title-bar button minimized Safari's window instead of closing it.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" }).replace(/\s+/g, " ");
+  expect(text).toContain("set its text with cua_set_value or click the field first; never send keys without a target");
+  expect(text).toContain("Close a window with Cmd+W or its app's menu, never an unnamed title-bar button");
+});

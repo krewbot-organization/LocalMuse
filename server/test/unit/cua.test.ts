@@ -4,7 +4,7 @@ import { CuaDriver, WAIT_HOLD_MS } from "../../src/mac/cua.ts";
 import { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { until } from "../support/wait.ts";
 
-function setup({ rejectCapture = false, single = false, claim = (): string => "ready" } = {}) {
+function setup({ rejectCapture = false, single = false, claim = (): string => "ready", errors = {} as Record<string, string> } = {}) {
   let frame = 0;
   const inputs: unknown[] = [];
   const db = openDatabase(":memory:");
@@ -40,6 +40,10 @@ function setup({ rejectCapture = false, single = false, claim = (): string => "r
         const { op, tool } = e.args;
         sent.push(id + ":" + op);
         if (op === "run") inputs.push(e.args.input);
+        if (op === "run" && typeof tool === "string" && errors[tool]) {
+          mac.result(id, e.callId, { text: errors[tool]!, isError: true });
+          return;
+        }
         if (rejectCapture && tool === "click") {
           mac.result(id, e.callId, { text: "capture binding failed: Not dispatching click.", isError: true });
           return;
@@ -54,7 +58,7 @@ function setup({ rejectCapture = false, single = false, claim = (): string => "r
         const text =
           op === "list"
             ? JSON.stringify(
-                ["click", "get_window_state", "run_steps", "list_windows"].map((name) => ({
+                ["click", "get_window_state", "run_steps", "list_windows", "invoke_menu", "hotkey"].map((name) => ({
                   name,
                   ...(name === "list_windows" ? { annotations: { readOnlyHint: true } } : {}),
                   inputSchema: {
@@ -328,6 +332,24 @@ test("after an unconfirmed action, read-only tools like list_windows still run, 
     expect(list.isError).toBeFalsy();
     expect((await s.driver.call(ctx, "cua_click", { pid: 1, x: 2, y: 2 })).text).toStartWith("Not sent");
     expect(s.inputs).toEqual([{}, { pid: 1, x: 1, y: 1 }, {}]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("an error that sent nothing doesn't block the next action, and one that may have acted does", async () => {
+  // Hosted E2E 2026-12-20: Safari's File > Close Window was refused as ambiguous (nothing sent), yet Cmd+W was then
+  // refused as unconfirmed, so the assistant pressed an unnamed title-bar button and minimized the window instead.
+  const s = setup({ errors: { invoke_menu: "invoke_menu: path segment 1 is ambiguous", run_steps: "step 2 failed: timeout" } });
+  try {
+    s.register("A");
+    await until("catalog", () => s.driver.list().length > 0);
+    const ctx = s.ctx("canvas");
+    expect((await s.driver.call(ctx, "cua_invoke_menu", { pid: 1, path: ["File", "Close Window"] })).isError).toBe(true);
+    const hotkey = await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["cmd", "w"] });
+    expect(hotkey.isError).toBeFalsy();
+    expect((await s.driver.call(ctx, "cua_run_steps", { steps: [] })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["cmd", "w"] })).text).toStartWith("Not sent");
   } finally {
     await s.close();
   }

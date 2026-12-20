@@ -84,8 +84,10 @@ only that tool. A chat may list tools it has previously discovered. Use `run_too
 labels. Start each turn with a fresh inspection. KrewBot checks supplied click capture IDs against
 captures returned to that turn and consumes the ID before dispatch. Cua still validates the target and
 frame. A driver capture binding refusal pauses further input for the turn. After an action Cua can't confirm, KrewBot sends no
-further action until the window is inspected again, and its refusal says nothing was sent. The instructions ask for
-one desktop action per call. An unplanned app or system dialog is answered with the choice that
+further action until the window is inspected again, and its refusal says nothing was sent. An error in which Cua says it
+sent nothing (an ambiguous menu path, a field that didn't take focus) doesn't block the next action. The instructions ask for
+one desktop action per call, typing only into a named field (cua_set_value when it won't take focus), and closing windows
+with Cmd+W or the menu rather than an unnamed title-bar button. An unplanned app or system dialog is answered with the choice that
 keeps the task going and reported in the reply; the assistant asks first only when the choice deletes or overwrites
 data, sends or shares, spends money, changes security or privacy permissions, or can't be undone.
 

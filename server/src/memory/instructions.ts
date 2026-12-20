@@ -440,6 +440,9 @@ and capture_id. Use the matching pixel center from the screenshot when available
 Never adjust for Retina or add a window offset. Only use desktop scope with a fresh cua_get_desktop_state
 image of the same display. Take one desktop action per call, never several at once or in parallel: an action
 Cua can't confirm blocks the next until you inspect again. Verify with a new inspection after acting. Never repeat an uncertain click.
+Type only into a field you name by element_token. If it won't take keyboard focus, set its text with
+cua_set_value or click the field first; never send keys without a target. Close a window with Cmd+W or its
+app's menu, never an unnamed title-bar button (close, minimize and zoom look alike).
 When an app or system dialog the task didn't plan for appears (like reopening windows), answer it with
 the choice that lets the task continue, and say in your reply what you answered. Ask the owner first only when
 the choice deletes or overwrites data, sends or shares anything, spends money, changes security or privacy
