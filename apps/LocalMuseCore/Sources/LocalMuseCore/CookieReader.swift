@@ -179,10 +179,11 @@ public final class BrowserKeys: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         // What was kept, if it can be read: otherwise it's unknown, and macOS isn't asked (a kept denial would be ignored).
-        let kept: Data?, denied: Data?
+        let kept: Data?
+        var denied: Data?
         do {
             kept = try backend.load("key:\(browser.rawValue)")
-            denied = kept == nil ? try backend.load("denied:\(browser.rawValue)") : nil
+            if kept == nil { denied = try backend.load("denied:\(browser.rawValue)") }
         } catch { return .unavailable }
         if let kept, let key = String(data: kept, encoding: .utf8) { return .key(key) }
         if denied != nil { return .denied }

@@ -47,8 +47,10 @@ final class CookieReaderTests: XCTestCase {
         XCTAssertEqual(cookies.first { $0.name == "lang" }?.expires, -1)
 
         XCTAssertEqual(try ChromiumCookies.read(db: db, password: password, site: nil).count, 3)
-        // A wrong Keychain password decrypts nothing (the encrypted cookies are skipped).
-        XCTAssertEqual(try ChromiumCookies.read(db: db, password: "wrong", site: nil).map(\.name), ["lang"])
+        // A wrong Keychain password decrypts nothing: the key isn't this browser's (it made a new one).
+        XCTAssertThrowsError(try ChromiumCookies.read(db: db, password: "wrong", site: nil)) {
+            XCTAssertEqual($0 as? CookieReader.Failure, .wrongKey(""))
+        }
     }
 
     func testOlderChromiumHasNoHashPrefix() throws {
