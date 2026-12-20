@@ -281,14 +281,40 @@ final class CookieReaderTests: XCTestCase {
         XCTAssertEqual(keys.state(), .notAsked)
     }
 
-    func testAKeyTheBrowserReplacedIsAskedForOnce() throws {
+    func testAKeyTheBrowserReplacedDoesntPromptOnEverySync() throws {
         let home = try chromeHome(password: "new")
         let fake = FakeKeychain(answer: (errSecSuccess, "new"))
         fake.items["key:chrome"] = Data("old".utf8)
         let keys = BrowserKeys(backend: fake.backend)
+        withKeys(keys) {
+            for _ in 0..<3 {
+                XCTAssertThrowsError(try CookieReader.read(.chrome, site: "linkedin.com", home: home)) {
+                    XCTAssertEqual($0 as? CookieReader.Failure, .wrongKey("Chrome"))
+                }
+            }
+        }
+        XCTAssertEqual(fake.prompts, 0)
+        // Settings' switch, off and on: asked once, and the new key works.
+        keys.set(on: false)
+        XCTAssertEqual(keys.set(on: true), .key("new"))
         XCTAssertEqual(withKeys(keys) { try? CookieReader.read(.chrome, site: "linkedin.com", home: home).first?.value }, "secret")
         XCTAssertEqual(fake.prompts, 1)
-        XCTAssertEqual(fake.items["key:chrome"], Data("new".utf8))
+    }
+
+    func testKeptAnswersThatCantBeReadAskNothing() {
+        struct KeychainLocked: Error {}
+        let fake = FakeKeychain(answer: (errSecSuccess, "pw"))
+        var backend = fake.backend
+        backend.load = { _ in throw KeychainLocked() }
+        XCTAssertEqual(BrowserKeys(backend: backend).key(.chrome), .unavailable)
+        XCTAssertEqual(fake.prompts, 0)
+    }
+
+    func testCancellingALockedKeychainIsNotADenial() {
+        let fake = FakeKeychain(answer: (errSecUserCanceled, nil))
+        let keys = BrowserKeys(backend: fake.backend)
+        XCTAssertEqual(keys.key(.chrome), .unavailable)
+        XCTAssertEqual(keys.state(), .notAsked)
     }
 
     func testAKeychainReadThatWaitsOnAPromptGivesUpInTime() {

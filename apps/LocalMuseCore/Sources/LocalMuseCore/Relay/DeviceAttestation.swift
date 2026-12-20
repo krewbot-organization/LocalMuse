@@ -313,7 +313,7 @@ struct KeychainAttestStore: AttestStore {
 
     func load() -> [String: StoredAttest] {
         do {
-            let data = try RelayKeychain.read(account: Self.account)
+            let data = try RelayKeychain.read(account: Self.account, timeout: 10)
             let all = data.flatMap { try? JSONDecoder().decode([String: StoredAttest].self, from: $0) } ?? [:]
             Self.last.withLock { Self.known = all }
             return all
@@ -323,11 +323,15 @@ struct KeychainAttestStore: AttestStore {
     }
 
     func save(_ all: [String: StoredAttest]) {
-        guard let data = try? JSONEncoder().encode(all) else { return }
-        // Never read: the stored list is unknown (still behind a prompt), so don't overwrite it with a partial one.
+        var all = all
+        // Never read (a prompt kept it out): what's stored now, with these over it; unreadable still, nothing's written.
         if Self.last.withLock({ Self.known }) == nil {
-            do { _ = try RelayKeychain.read(account: Self.account) } catch { return }
+            let stored: Data?
+            do { stored = try RelayKeychain.read(account: Self.account, timeout: 10) } catch { return }
+            let before = stored.flatMap { try? JSONDecoder().decode([String: StoredAttest].self, from: $0) } ?? [:]
+            all = before.merging(all) { $1 }
         }
+        guard let data = try? JSONEncoder().encode(all) else { return }
         Self.last.withLock { Self.known = all }
         try? RelayKeychain.write(data, account: Self.account)
     }

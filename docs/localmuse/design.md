@@ -1750,10 +1750,11 @@ Messages and container behaviour:
   keys (Chrome, Arc, Brave, Edge Safe Storage) are asked of macOS once, the first time a cookie read needs one
   (2026-12-20): KrewBot keeps the answer in its own Keychain items, read without a prompt across launches and
   updates. Allowed, the key is kept; denied, that's kept and cookie syncs skip silently. One prompt at a time: reads
-  that need the key while macOS asks wait for that answer. A kept key the browser has since replaced is asked for once
-  more. Settings → This Mac → "Keychain: browsers' Safe Storage" is a switch: on asks for Chrome's key now, off
-  forgets the keys and stops asking. The connection's own Keychain reads give up after 10 s, so an open prompt never
-  stalls the connection to the assistant.
+  that need the key while macOS asks wait for that answer, on threads of their own. Settings → This Mac → "Keychain:
+  browsers' Safe Storage" is a switch: on asks for Chrome's key now, off forgets the keys and stops asking; a key the
+  browser has since replaced says to switch it off and on (never a prompt per sync). The connection's own Keychain
+  reads (the device key, the relay passes) give up after 10 s, so an open prompt never stalls the connection to the
+  assistant.
 
 **Asking for a permission (2026-11-15): a card per need, never a bare macOS prompt mid-task.**
 

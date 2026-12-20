@@ -114,12 +114,12 @@ enum MacPermissions {
         }
         if want("keychain-browsers") {
             // Asked once, then remembered by KrewBot (BrowserKeys): the switch turns it on (macOS asks now) or off.
-            let state = await Task.detached { BrowserKeys.shared.state() }.value
+            let state = await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: BrowserKeys.shared.state()) } }
             out.append(MacPermission(id: "keychain-browsers", name: "Keychain: browsers' Safe Storage",
                                      purpose: "Reads the key to a browser's cookies (Chrome, Arc, Brave or Edge) so your assistant's browser can use your logins.",
                                      state: state,
                                      detail: state == .notAsked ? "macOS asks once, the first time it's needed; KrewBot remembers your answer." : nil,
-                                     howTo: "The switch here: on asks macOS for Chrome's key now (choose Allow), off stops KrewBot using it. KrewBot keeps the answer, so macOS doesn't ask again.",
+                                     howTo: "The switch here: on asks macOS for Chrome's key now (choose Allow), off stops KrewBot using it. KrewBot keeps the answer, so macOS doesn't ask again. If Chrome's key changes, turn it off and on.",
                                      canToggle: true))
         }
         if want("local-network") {

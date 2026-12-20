@@ -19,7 +19,8 @@ public struct DeviceIdentity: Sendable {
 
     /// This device's identity: loaded from the Keychain, or made (in the Secure Enclave if there is one) and kept.
     public static func load() throws -> DeviceIdentity {
-        if let stored = try RelayKeychain.read(account: keyAccount) {
+        // The connection's read: never stalled by a Keychain prompt (10 s, then it throws and the connection retries).
+        if let stored = try RelayKeychain.read(account: keyAccount, timeout: 10) {
             if let se = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: stored) {
                 return try DeviceIdentity(signer: EnclaveSigner(key: se))
             }
@@ -67,10 +68,11 @@ struct EnclaveSigner: RelaySigner {
 struct KeychainTimeout: Error {}
 
 /// Runs a blocking Keychain call with a deadline. On time out the call is left to finish on its own thread.
+final class KeychainWaitBox<T>: @unchecked Sendable { var value: T? }
+
 enum KeychainWait {
     static func run<T>(_ seconds: TimeInterval, _ body: @escaping () -> T) throws -> T {
-        final class Box: @unchecked Sendable { var value: T? }
-        let box = Box()
+        let box = KeychainWaitBox<T>()
         let done = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
             box.value = body()
@@ -91,7 +93,7 @@ enum RelayKeychain {
     /// caller mustn't take it for "no key yet" and replace the device's key, which would void every pass.
     /// `accessGroup`: a Keychain access group shared with an app extension (the push key, PushKey.swift); nil is
     /// the app's own.
-    static func read(account: String, accessGroup: String? = nil, service: String = service, timeout: TimeInterval = 10) throws -> Data? {
+    static func read(account: String, accessGroup: String? = nil, service: String = service, timeout: TimeInterval? = nil) throws -> Data? {
         var out: AnyObject?
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -101,14 +103,15 @@ enum RelayKeychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
-        // Never waits long: while macOS shows a Keychain prompt (a browser's key, KrewBot's own items after an ad hoc
-        // build), reads of the same Keychain wait behind it, and the connection to the assistant stalled with them
-        // (2026-12-20). A read that takes past `timeout` throws: callers treat it as a failure to retry, never as "no item".
-        let found = try KeychainWait.run(timeout) { () -> (OSStatus, AnyObject?) in
+        // `timeout`: for the connection's reads only. While macOS shows a Keychain prompt (a browser's key), reads of the
+        // same Keychain wait behind it, and the connection to the assistant stalled with them (2026-12-20). A read past
+        // `timeout` throws: its callers retry, never take it for "no item".
+        let call = { () -> (OSStatus, AnyObject?) in
             var item: AnyObject?
             let status = SecItemCopyMatching(query as CFDictionary, &item)
             return (status, item)
         }
+        let found = try timeout.map { try KeychainWait.run($0, call) } ?? call()
         let status = found.0
         out = found.1
         if status == errSecItemNotFound { return nil }
