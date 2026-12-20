@@ -12,7 +12,7 @@ import { shellWords } from "../vault/plain-send.ts";
 import { commandHosts } from "../vault/vault.ts";
 import { FULL_ACCESS_KEEP } from "./sandbox.ts";
 
-export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name";
+export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name" | "file";
 
 export interface Kind {
   /** For the user, on the card and in Settings: "Push code". */
@@ -48,6 +48,9 @@ export const KINDS = {
   "edit-git-config": { name: "Change your git settings", scope: "none" },
   // Ask-only: an Always with no scope would let any command through a pipe into sh.
   "shell-code": { name: "Run code KrewBot can't read", askOnly: true, scope: "none" },
+  // The one unreadable code with an Always: `source FILE` / `. FILE` with a literal name, remembered for that one file
+  // (a virtualenv's activate). Anything else unreadable on the line keeps it "shell-code".
+  "source-file": { name: "Run the shell script", scope: "file" },
   // Sandbox crossings: Allow, or turn full access on; never Always (decisions of 2026-11-15).
   "use-files": { name: "Use a file from outside the sandbox", noAlways: true, scope: "none" },
   "run-outside": { name: "Run a command outside the sandbox", noAlways: true, scope: "none" },
@@ -135,6 +138,8 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
     const cap = connectionScope(scope).capability;
     return !!cap && (cap.choices ?? ["allow"]).includes("allow");
   }
+  // One file, named in full.
+  if (k.scope === "file") return /^(~|)\/./.test(scope);
   // One app's one tool, never a whole app.
   if (k.scope === "tool") return /^[^/]+\/[^/]+$/.test(scope);
   // An app that runs whatever it's told (a shell, a script, a file it opens) always asks.
@@ -330,6 +335,7 @@ export function describeKind(kind: string, scope: string): string {
     connection: "",
     tool: "",
     name: "",
+    file: "",
   };
   return preposition[k.scope] ? `${k.name} ${preposition[k.scope]} ${scope}` : `${k.name} ${scope}`;
 }
