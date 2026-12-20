@@ -362,7 +362,8 @@ export class CuaDriver implements ExternalToolSource {
     const tool = name.slice(4);
     if (this.invalidCapture.has(signal) && !observations.has(tool))
       return failure("Capture rejected. Desktop input is paused for this turn. Do not retry.");
-    if (j.verify && !observations.has(tool)) return failure(check);
+    if (j.verify && !observations.has(tool))
+      return failure("Not sent: the previous action is unconfirmed. Take one desktop action per call. " + check);
     j.waiting = undefined;
     // A turn ends its private driver. Never send or silently rebind a previous turn's click.
     if (tool === "click" && typeof args.capture_id === "string" && !this.captures.get(signal)?.delete(args.capture_id)) {

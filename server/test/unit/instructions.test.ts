@@ -258,3 +258,10 @@ test("a small context (core tools only): no workers, and the browser through its
   expect(small).not.toContain("browser-harness <<'PY'");
   expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
 });
+
+test("Computer use tells the assistant to take one desktop action per call", async () => {
+  // Hosted E2E 2026-12-20: a batch of Calculator presses was refused after the first unconfirmed one.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" });
+  expect(text).toContain("Take one desktop action per call, never several at once or in parallel");
+});

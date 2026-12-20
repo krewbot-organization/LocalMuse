@@ -295,6 +295,24 @@ test("a previous turn's capture never reaches the Mac and a fresh capture can be
   }
 });
 
+test("an action after an unconfirmed one is not sent and says so", async () => {
+  // Hosted E2E 2026-12-20: Calculator presses batched after an unconfirmed press; the refusals must say nothing was sent.
+  const s = setup();
+  try {
+    s.register("A");
+    await until("catalog", () => s.driver.list().length > 0);
+    const ctx = s.ctx("canvas");
+    await s.driver.call(ctx, "cua_get_window_state", {});
+    await s.driver.call(ctx, "cua_click", { pid: 1, x: 1, y: 1 });
+    const second = await s.driver.call(ctx, "cua_click", { pid: 1, x: 2, y: 2 });
+    expect(second.isError).toBe(true);
+    expect(second.text).toStartWith("Not sent: the previous action is unconfirmed. Take one desktop action per call.");
+    expect(s.inputs).toEqual([{}, { pid: 1, x: 1, y: 1 }]);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an offline Mac's cached session-only schema is valid before it reconnects", async () => {
   const s = setup();
   try {
