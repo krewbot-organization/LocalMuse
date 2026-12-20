@@ -116,8 +116,8 @@ describe("heredocs and here-strings are data", () => {
   });
 
   test("two heredocs on one line, and the command line itself, are still checked", () => {
-    const line = ["cat <<A > a.md; git push <<B", "rm -rf ~", "A", ". x", "B"].join("\n");
-    expect(parseShell(line).commands).toEqual(["cat <<A > a.md", "git push <<B"]);
+    const line = ["cat <<A > a.md; tee b.md <<B; git push", "rm -rf ~", "A", ". x", "B"].join("\n");
+    expect(parseShell(line).commands).toEqual(["cat <<A > a.md", "tee b.md <<B", "git push"]);
     expect(bash(line)).toBe("ask");
     expect(bash("sudo tee /etc/hosts <<EOF\nx\nEOF")).toBe("deny");
   });
@@ -143,8 +143,38 @@ describe("heredocs and here-strings are data", () => {
     expect(bash("sh <<< 'git push'")).toBe("ask");
     expect(bash("bash <<<'sudo ls'")).toBe("deny");
     expect(bash(". /dev/stdin <<EOF\nsudo ls\nEOF")).toBe("deny");
-    // A harmless body fed to a shell is allowed; a script file named reads the file, so the body is its input.
+    // A harmless body fed to a shell is allowed.
     expect(bash("bash <<EOF\nls -la\nEOF")).toBe("allow");
-    expect(bash("bash ./build.sh <<EOF\ngit push\nEOF")).toBe("allow");
+  });
+
+  test("only a data reader's body is data: any other command's, an odd delimiter's or an unended one's is checked", () => {
+    // Review of this change: each of these runs `git push` in bash.
+    for (const line of [
+      "env bash <<EOF\ngit push\nEOF",
+      "bash /dev/stdin <<EOF\ngit push\nEOF",
+      "bash 0<<EOF\ngit push\nEOF",
+      "{ bash; } <<EOF\ngit push\nEOF",
+      "while read l; do bash; done <<EOF\ngit push\nEOF",
+      "if true; then bash <<EOF\ngit push\nEOF\nfi",
+      "exec <<EOF\ngit push\nEOF",
+      "xargs git <<EOF\npush\nEOF",
+      "xargs git <<< push",
+      "bash 0<<< 'git push'",
+      "cat <<EOF\\\nX\ngit push\nEOF",
+      "cat <<$'EOF'\nx\nEOF\ngit push",
+      "echo ${x#<<}\ngit push",
+      "echo $[1<<2]\ngit push",
+      "cat $[1<<EOF ]\ngit push\nEOF",
+      "cat <<EOF\ngit push",
+      "cat <<E.F!\ngit push\nE.F!",
+    ])
+      expect([line, bash(line)]).toEqual([line, "ask"]);
+  });
+
+  test("a compound command's keywords don't hide the command after them", () => {
+    expect(bash("if true; then git push; fi")).toBe("ask");
+    expect(bash("for x in a; do sudo ls; done")).toBe("deny");
+    expect(bash("while false; do git push; done")).toBe("ask");
+    expect(bash("if git push; then ls; else ls; fi")).toBe("ask");
   });
 });

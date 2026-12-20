@@ -160,7 +160,7 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
     if (tier === "allow") worst = `contains ${parsed.opaque.join(", ")}`;
     tier = "ask";
     // Only sourced files, each named literally: an Always per file. Anything else unreadable: Ask-only.
-    const files = sourcedFiles(parsed, ctx);
+    const files = sourcedFiles(command, parsed, ctx);
     if (files) for (const f of files) asks.set(`source-file ${f}`, { kind: "source-file", scope: f });
     else asks.set("shell-code ", { kind: "shell-code", scope: "" });
   }
@@ -223,12 +223,14 @@ function reasonFor(tier: Tier, what: string): string {
  * the line's only unreadable code and each is named literally; else undefined. A relative name on a line that changes
  * folder (`cd x; . ./env`) can't be told for sure: no Always.
  */
-function sourcedFiles(parsed: ParsedCommand, ctx: GuardContext): string[] | undefined {
+function sourcedFiles(command: string, parsed: ParsedCommand, ctx: GuardContext): string[] | undefined {
   const sourced = parsed.sourced ?? [];
   if (!sourced.length || parsed.opaque.some((o) => o !== "source" && o !== ".") || sourced.length !== parsed.opaque.length)
     return undefined;
-  const movesFolder = parsed.commands.some((c) => /^(\S*\/)?(cd|pushd|popd)( |$)/.test(c));
-  if (sourced.some((f) => !isAbsolute(f) && !f.startsWith("~/") && movesFolder)) return undefined;
+  // Anything on the line that may change the folder or HOME: only a full path is sure (`if x; then cd y; fi; . ./z`).
+  const movesFolder = /\b(cd|pushd|popd)\b|CDPATH/.test(command);
+  const setsHome = /HOME/.test(command);
+  if (sourced.some((f) => (f.startsWith("~/") ? setsHome : !isAbsolute(f) && movesFolder))) return undefined;
   const home = ctx.policy.home;
   return sourced.map((f) => {
     const p = absolutePath(f, ctx);
