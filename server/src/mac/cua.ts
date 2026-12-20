@@ -19,7 +19,15 @@ const check =
  */
 export const WAIT_HOLD_MS = 30 * 60_000;
 /** A Cua error that says no input went out. Anything else might have acted, so the next action waits for a look. */
-const nothingSent = /\bno (?:key|keys|click|input|event)s? (?:was|were) (?:dispatched|sent)\b|\bis ambiguous\b|\bnot found\b/i;
+const nothingSent =
+  /\bno (?:key|keys|click|input|event)s? (?:was|were) (?:dispatched|sent)\b|\bis ambiguous\b|\bnot found\b|^[\w ]{0,40}\brefused \(/i;
+/** A timed-out request may still land: a Finder rename that waited on macOS's Automation prompt went through after Allow. */
+const mayLand = /time[ds]?[ _]?out|did not answer/i;
+/**
+ * A window's close, minimize and zoom buttons sit in its top-left corner, in window-capture pixels (Finder close ~46, minimize ~81, y ~46).
+ * Only a window-sized capture has them: a menu, popover or small panel has none.
+ */
+const titleButtons = { x: 100, y: 60, minWidth: 400, minHeight: 200 };
 const observations = new Set(["get_window_state", "get_desktop_state", "get_accessibility_tree", "verify_state"]);
 
 // Hide driver-managed arguments from discovery and from previously cached catalogs.
@@ -46,7 +54,8 @@ export class CuaDriver implements ExternalToolSource {
   private polling = false;
   private generation = 0;
   private setup = new Map<string, string>();
-  private captures = new WeakMap<AbortSignal, Set<string>>();
+  /** This turn's captures: id → its size when it is a single window's (whose top-left corner holds the title-bar buttons). */
+  private captures = new WeakMap<AbortSignal, Map<string, { width: number; height: number } | undefined>>();
   private invalidCapture = new WeakSet<AbortSignal>();
   private blocked = new WeakSet<AbortSignal>();
   private release?: () => void;
@@ -368,6 +377,22 @@ export class CuaDriver implements ExternalToolSource {
     if (j.verify && !reads) return failure("Not sent: the previous action is unconfirmed. Take one desktop action per call. " + check);
     j.waiting = undefined;
     // A turn ends its private driver. Never send or silently rebind a previous turn's click.
+    // Close, minimize and zoom look alike: a point there is never sent. Cmd+W closes a window; click others by element_token.
+    const shot = typeof args.capture_id === "string" ? this.captures.get(signal)?.get(args.capture_id) : undefined;
+    if (
+      tool === "click" &&
+      shot &&
+      shot.width >= titleButtons.minWidth &&
+      shot.height >= titleButtons.minHeight &&
+      typeof args.x === "number" &&
+      typeof args.y === "number" &&
+      args.x < titleButtons.x &&
+      args.y < titleButtons.y
+    ) {
+      return failure(
+        "No click sent: that point is the window's close/minimize/zoom corner. Close a window with cua_hotkey cmd+w (or its app's File menu); click any other control there by element_token.",
+      );
+    }
     if (tool === "click" && typeof args.capture_id === "string" && !this.captures.get(signal)?.delete(args.capture_id)) {
       j.verify = true;
       return failure(
@@ -384,8 +409,9 @@ export class CuaDriver implements ExternalToolSource {
     const r = await this.send(device, "run", { task: j.task, tool, input }, 120000);
     if (this.jobs.get(chat) !== j || signal.aborted) return failure("Desktop task stopped.");
     if (r.isError) {
-      // Cua says when it sent nothing (an ambiguous menu path, a field that didn't take focus): nothing to confirm.
-      if (!nothingSent.test(r.text)) j.verify = true;
+      // Cua says when it sent nothing (an ambiguous menu path, a refused input): nothing to confirm, unless it timed out.
+      // A batch may have acted in an earlier step, whatever its last error says.
+      if (tool === "run_steps" || !nothingSent.test(r.text) || mayLand.test(r.text)) j.verify = true;
       if (!this.online(device) || this.online(device)?.locked || r.text === "reconnect" || r.text === "focus") {
         j.verify = true;
         j.waiting = r.text === "focus" ? "focus" : "reconnect";
@@ -404,8 +430,8 @@ export class CuaDriver implements ExternalToolSource {
     if ((tool === "get_window_state" || tool === "get_desktop_state") && r.images?.length === 1) {
       const frame = /^Screenshot pixels: (\d+)x(\d+), origin top left\. capture_id=([\w-]+)/.exec(r.text);
       if (frame?.[3]) {
-        const ids = this.captures.get(signal) ?? new Set<string>();
-        ids.add(frame[3]);
+        const ids = this.captures.get(signal) ?? new Map<string, { width: number; height: number } | undefined>();
+        ids.set(frame[3], tool === "get_window_state" ? { width: Number(frame[1]), height: Number(frame[2]) } : undefined);
         this.captures.set(signal, ids);
       }
       if (tool === "get_window_state" && frame && Number.isInteger(input.pid) && Number.isInteger(input.window_id)) {

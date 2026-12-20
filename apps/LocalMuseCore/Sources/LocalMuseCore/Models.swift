@@ -1401,6 +1401,18 @@ public struct MacPermission: Codable, Hashable, Sendable, Identifiable {
         self.canRequest = canRequest
         self.canToggle = canToggle
     }
+
+    /// What Computer use needs on this Mac: Accessibility and Screen Recording, and Finder control, which Cua
+    /// uses to rename a file (without it, macOS asks in the middle of the first such task).
+    public static let desktop = ["accessibility", "screen-recording", "automation-finder"]
+
+    /// The Finder prompt Computer use setup asks for now, while the person is at the Mac: once the other two are
+    /// granted and macOS hasn't asked yet. Nil otherwise, so it's asked once.
+    public static func desktopAsk(_ permissions: [MacPermission]) -> String? {
+        let state = { (id: String) in permissions.first { $0.id == id }?.state }
+        guard state("accessibility") == .on, state("screen-recording") == .on, state("automation-finder") == .notAsked else { return nil }
+        return "automation-finder"
+    }
 }
 
 /// mac.permissions: connected false when no Mac app is connected to tell.

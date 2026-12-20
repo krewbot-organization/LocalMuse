@@ -113,7 +113,7 @@ final class MacToolsHost: MacHost {
     func permissions() async -> [MacPermission] { await MacPermissions.read() }
 
     func desktopPermissions() async -> [MacPermission] {
-        await MacPermissions.read(ids: ["accessibility", "screen-recording"])
+        await MacPermissions.read(ids: Set(MacPermission.desktop))
     }
 
     func openPermission(_ id: String) async {

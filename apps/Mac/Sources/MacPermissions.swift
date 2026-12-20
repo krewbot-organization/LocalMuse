@@ -27,7 +27,7 @@ enum MacPermissions {
     static let automation: [(id: String, app: String, bundle: String, purpose: String)] = [
         ("automation-notes", "Notes", "com.apple.Notes", "Searches, reads and creates notes when you ask."),
         ("automation-messages", "Messages", "com.apple.MobileSMS", "Sends the messages you approve (with Messages turned on)."),
-        ("automation-finder", "Finder", "com.apple.finder", "Reads the Finder selection when you add it to a Quick Ask."),
+        ("automation-finder", "Finder", "com.apple.finder", "Reads the Finder selection when you add it to a Quick Ask, and renames files in a desktop task."),
         ("automation-chrome", "Google Chrome", "com.google.Chrome", "Opens Chrome's remote-debugging page while setting up your Chrome."),
     ]
 

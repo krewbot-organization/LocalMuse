@@ -4,7 +4,13 @@ import { CuaDriver, WAIT_HOLD_MS } from "../../src/mac/cua.ts";
 import { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { until } from "../support/wait.ts";
 
-function setup({ rejectCapture = false, single = false, claim = (): string => "ready", errors = {} as Record<string, string> } = {}) {
+function setup({
+  rejectCapture = false,
+  single = false,
+  size = "10x20",
+  claim = (): string => "ready",
+  errors = {} as Record<string, string>,
+} = {}) {
   let frame = 0;
   const inputs: unknown[] = [];
   const db = openDatabase(":memory:");
@@ -50,7 +56,7 @@ function setup({ rejectCapture = false, single = false, claim = (): string => "r
         }
         if (single && tool === "get_window_state") {
           mac.result(id, e.callId, {
-            text: `Screenshot pixels: 10x20, origin top left. capture_id=cap-${++frame}\nwindow`,
+            text: `Screenshot pixels: ${size}, origin top left. capture_id=cap-${++frame}\nwindow`,
             images: [{ data: "YQ==", mimeType: "image/png" }],
           });
           return;
@@ -58,7 +64,7 @@ function setup({ rejectCapture = false, single = false, claim = (): string => "r
         const text =
           op === "list"
             ? JSON.stringify(
-                ["click", "get_window_state", "run_steps", "list_windows", "invoke_menu", "hotkey"].map((name) => ({
+                ["click", "get_window_state", "run_steps", "list_windows", "invoke_menu", "hotkey", "set_value"].map((name) => ({
                   name,
                   ...(name === "list_windows" ? { annotations: { readOnlyHint: true } } : {}),
                   inputSchema: {
@@ -350,6 +356,62 @@ test("an error that sent nothing doesn't block the next action, and one that may
     expect(hotkey.isError).toBeFalsy();
     expect((await s.driver.call(ctx, "cua_run_steps", { steps: [] })).isError).toBe(true);
     expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["cmd", "w"] })).text).toStartWith("Not sent");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a refused input sent nothing, but a refusal that timed out may still land", async () => {
+  // Hosted E2E 2026-12-20: set_value was refused (element_outside_target_window) and the next press_key was still blocked.
+  // A Finder rename refused after a 30 s automation timeout then went through once the owner allowed macOS's prompt.
+  const s = setup({
+    errors: {
+      set_value: "Background input refused (element_outside_target_window): take a fresh get_window_state snapshot",
+      invoke_menu: "set_value refused (file_name_needs_rename): automation_timeout",
+      run_steps: "step 2: Background input refused (element_outside_target_window)",
+    },
+  });
+  try {
+    s.register("A");
+    await until("catalog", () => s.driver.list().length > 0);
+    const ctx = s.ctx("canvas");
+    expect((await s.driver.call(ctx, "cua_set_value", { pid: 1, element_token: "s1:0", value: "x" })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).isError).toBeFalsy();
+    expect((await s.driver.call(ctx, "cua_invoke_menu", { pid: 1, path: ["File"] })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
+    await s.driver.call(ctx, "cua_get_window_state", { pid: 1 });
+    // A batch refused at step 2 may have acted at step 1.
+    expect((await s.driver.call(ctx, "cua_run_steps", { steps: [] })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a click in a window capture's title-bar corner is never sent; Cmd+W and other points are", async () => {
+  // Hosted E2E 2026-12-20: told to close Safari's window with Cmd+W, the assistant clicked the red button at (21, 21).
+  const s = setup({ single: true, size: "1365x771" });
+  try {
+    s.register("A");
+    await until("catalog", () => s.driver.list().length > 0);
+    const ctx = s.ctx("canvas");
+    const target = { pid: 123, window_id: 456 };
+    await s.driver.call(ctx, "cua_get_window_state", target);
+    for (const [x, y] of [
+      [21, 21],
+      [81, 46],
+    ]) {
+      const r = await s.driver.call(ctx, "cua_click", { ...target, x, y, capture_id: "cap-1" });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("cmd+w");
+    }
+    expect(s.inputs).toEqual([target]);
+    // Nothing was sent, so nothing waits for a look, and the capture is still good for a real click.
+    expect((await s.driver.call(ctx, "cua_hotkey", { ...target, keys: ["cmd", "w"] })).isError).toBeFalsy();
+    expect((await s.driver.call(ctx, "cua_click", { ...target, x: 300, y: 200, capture_id: "cap-1" })).text).toContain(
+      "effect not verified",
+    );
+    expect(s.inputs).toEqual([target, { ...target, keys: ["cmd", "w"] }, { ...target, x: 300, y: 200, capture_id: "cap-1" }]);
   } finally {
     await s.close();
   }
