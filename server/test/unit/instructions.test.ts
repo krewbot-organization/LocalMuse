@@ -201,7 +201,15 @@ test("hosted with the storage folder off: the agent knows it's unavailable, in b
   const { dir, wiki } = await memory();
   const off = "cloud storage folder is unavailable right now and being fixed";
   expect(build(wiki, dir, { runsOn: "hosted", storageOff: true }).replace(/\s+/g, " ")).toContain(off);
-  const stable = { assistantName: "Muse", wiki, memoryDir: dir, workspaceDir: dir, skillsDir: dir, sandboxed: true, runsOn: "hosted" as const };
+  const stable = {
+    assistantName: "Muse",
+    wiki,
+    memoryDir: dir,
+    workspaceDir: dir,
+    skillsDir: dir,
+    sandboxed: true,
+    runsOn: "hosted" as const,
+  };
   expect(buildStableInstructions({ ...stable, storageOff: true }).replace(/\s+/g, " ")).toContain(off);
   expect(buildStableInstructions(stable)).not.toContain(off);
   expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain(off);

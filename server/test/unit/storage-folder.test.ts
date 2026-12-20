@@ -46,7 +46,11 @@ test("the boot's storage report: what storage.sh wrote, with this boot's id; non
   const boot = join(d, "boot_id");
   writeFileSync(boot, "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11\n");
   const report = (json: string) => (writeFileSync(join(d, "storage.json"), json), storageBoot(join(d, "storage.json"), boot));
-  expect(report('{"result":"off","step":"config"}\n')).toEqual({ bootId: "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11", result: "off", step: "config" });
+  expect(report('{"result":"off","step":"config"}\n')).toEqual({
+    bootId: "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11",
+    result: "off",
+    step: "config",
+  });
   expect(report('{"result":"wal"}\n')).toEqual({ bootId: "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11", result: "wal" });
   expect(storageBoot(join(d, "none.json"), boot)).toBeUndefined();
 });
