@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.11...v1.7.12) (2026-12-20)
+
+
+### Bug Fixes
+
+* hosted storage folder: repair a torn index at boot, unmount on stop, report to the cloud ([#264](https://github.com/krewbot-organization/LocalMuse/issues/264)) ([05b9be8](https://github.com/krewbot-organization/LocalMuse/commit/05b9be8a5bac97145c1f7121950cd2bfcde64ca9))
+
 ## [1.7.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.10...v1.7.11) (2026-12-19)
 
 
