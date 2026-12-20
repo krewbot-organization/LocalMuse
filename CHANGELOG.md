@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.16...v1.7.17) (2026-12-20)
+
+
+### Bug Fixes
+
+* **permissions:** heredoc bodies are data; Always for one sourced file ([#275](https://github.com/krewbot-organization/LocalMuse/issues/275)) ([22d0593](https://github.com/krewbot-organization/LocalMuse/commit/22d0593fea6e30041d4e94bcc9ac4a6176ab7d5c))
+
 ## [1.7.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.15...v1.7.16) (2026-12-20)
 
 
