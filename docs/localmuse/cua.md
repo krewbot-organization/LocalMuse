@@ -86,10 +86,11 @@ labels. Start each turn with a fresh inspection. KrewBot checks supplied click c
 captures returned to that turn and consumes the ID before dispatch. Cua still validates the target and
 frame. A driver capture binding refusal pauses further input for the turn. After an action Cua can't confirm, KrewBot sends no
 further action until the window is inspected again, and its refusal says nothing was sent. An error in which Cua says it
-sent nothing (an ambiguous menu path, a field that didn't take focus, a refused input) doesn't block the next action,
+sent nothing (an ambiguous menu path, a field that didn't take focus, an input Cua refused) doesn't block the next action,
 unless it timed out: a request that waited on a macOS prompt can still land after the owner allows it. A coordinate click in
-the top-left corner of a window capture at least 400 × 200 pixels (x below 130, y below 60, where close, minimize and zoom sit)
-is never sent; the refusal points to Cmd+W, or an element_token for another control there. The instructions ask for
+the top-left corner of a window capture at least 400 × 200 pixels (x below 100, y below 60, where close and minimize sit)
+is never sent (a click inside a run_steps batch isn't checked); the refusal points to Cmd+W, or an element_token for
+another control there. A run_steps error always waits for a look: an earlier step may have acted. The instructions ask for
 one desktop action per call, typing only into a named field (cua_set_value when it won't take focus), and closing windows
 with Cmd+W or the menu rather than an unnamed title-bar button. An unplanned app or system dialog is answered with the choice that
 keeps the task going and reported in the reply; the assistant asks first only when the choice deletes or overwrites

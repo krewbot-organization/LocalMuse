@@ -63,6 +63,8 @@ private struct DesktopPermissions: View {
     let host: MacHost
     @Environment(\.scenePhase) private var phase
     @State private var permissions: [MacPermission] = []
+    /// macOS's Finder prompt deactivates KrewBot, restarting the task below before it's answered: ask once.
+    @State private var askedFinder = false
 
     var body: some View {
         Group {
@@ -77,7 +79,8 @@ private struct DesktopPermissions: View {
             // macOS's picker-bypass prompt comes now, while the person is here, not during a task.
             if current.first(where: { $0.id == "screen-recording" })?.state == .on { await host.primeScreenCapture() }
             // So does macOS's Finder prompt (Cua renames files through the Finder).
-            if let ask = MacPermission.desktopAsk(current) {
+            if !askedFinder, !Task.isCancelled, let ask = MacPermission.desktopAsk(current) {
+                askedFinder = true
                 await host.openPermission(ask)
                 let after = await host.desktopPermissions()
                 if !Task.isCancelled { permissions = after }

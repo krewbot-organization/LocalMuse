@@ -367,7 +367,8 @@ test("a refused input sent nothing, but a refusal that timed out may still land"
   const s = setup({
     errors: {
       set_value: "Background input refused (element_outside_target_window): take a fresh get_window_state snapshot",
-      invoke_menu: "set_value refused (file_name_needs_rename): automation_timeout: the app did not answer within 30 s",
+      invoke_menu: "set_value refused (file_name_needs_rename): automation_timeout",
+      run_steps: "step 2: Background input refused (element_outside_target_window)",
     },
   });
   try {
@@ -377,6 +378,10 @@ test("a refused input sent nothing, but a refusal that timed out may still land"
     expect((await s.driver.call(ctx, "cua_set_value", { pid: 1, element_token: "s1:0", value: "x" })).isError).toBe(true);
     expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).isError).toBeFalsy();
     expect((await s.driver.call(ctx, "cua_invoke_menu", { pid: 1, path: ["File"] })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
+    await s.driver.call(ctx, "cua_get_window_state", { pid: 1 });
+    // A batch refused at step 2 may have acted at step 1.
+    expect((await s.driver.call(ctx, "cua_run_steps", { steps: [] })).isError).toBe(true);
     expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
   } finally {
     await s.close();
@@ -394,7 +399,7 @@ test("a click in a window capture's title-bar corner is never sent; Cmd+W and ot
     await s.driver.call(ctx, "cua_get_window_state", target);
     for (const [x, y] of [
       [21, 21],
-      [117, 46],
+      [81, 46],
     ]) {
       const r = await s.driver.call(ctx, "cua_click", { ...target, x, y, capture_id: "cap-1" });
       expect(r.isError).toBe(true);

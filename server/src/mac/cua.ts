@@ -19,14 +19,15 @@ const check =
  */
 export const WAIT_HOLD_MS = 30 * 60_000;
 /** A Cua error that says no input went out. Anything else might have acted, so the next action waits for a look. */
-const nothingSent = /\bno (?:key|keys|click|input|event)s? (?:was|were) (?:dispatched|sent)\b|\bis ambiguous\b|\bnot found\b|\brefused\b/i;
+const nothingSent =
+  /\bno (?:key|keys|click|input|event)s? (?:was|were) (?:dispatched|sent)\b|\bis ambiguous\b|\bnot found\b|^[\w ]{0,40}\brefused \(/i;
 /** A timed-out request may still land: a Finder rename that waited on macOS's Automation prompt went through after Allow. */
-const mayLand = /\btime[ds]? ?out\b|\btimeout\b|\bdid not answer\b/i;
+const mayLand = /time[ds]?[ _]?out|did not answer/i;
 /**
- * A window's close, minimize and zoom buttons sit in its top-left corner, in window-capture pixels (Finder ~46–117, y ~46).
+ * A window's close, minimize and zoom buttons sit in its top-left corner, in window-capture pixels (Finder close ~46, minimize ~81, y ~46).
  * Only a window-sized capture has them: a menu, popover or small panel has none.
  */
-const titleButtons = { x: 130, y: 60, minWidth: 400, minHeight: 200 };
+const titleButtons = { x: 100, y: 60, minWidth: 400, minHeight: 200 };
 const observations = new Set(["get_window_state", "get_desktop_state", "get_accessibility_tree", "verify_state"]);
 
 // Hide driver-managed arguments from discovery and from previously cached catalogs.
@@ -409,7 +410,8 @@ export class CuaDriver implements ExternalToolSource {
     if (this.jobs.get(chat) !== j || signal.aborted) return failure("Desktop task stopped.");
     if (r.isError) {
       // Cua says when it sent nothing (an ambiguous menu path, a refused input): nothing to confirm, unless it timed out.
-      if (!nothingSent.test(r.text) || mayLand.test(r.text)) j.verify = true;
+      // A batch may have acted in an earlier step, whatever its last error says.
+      if (tool === "run_steps" || !nothingSent.test(r.text) || mayLand.test(r.text)) j.verify = true;
       if (!this.online(device) || this.online(device)?.locked || r.text === "reconnect" || r.text === "focus") {
         j.verify = true;
         j.waiting = r.text === "focus" ? "focus" : "reconnect";
