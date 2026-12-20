@@ -17,6 +17,8 @@ export function buildSystemInstructions(opts: {
   /** The storage folder for large files: hosted, the person's cloud storage when it's mounted; on a Mac
    * or the person's own server, a plain folder. */
   storageDir?: string;
+  /** Hosted: the storage folder is set up but stayed off at boot (container/storage.sh). */
+  storageOff?: boolean;
   skillsDir: string;
   sandboxed: boolean;
   /** Where the assistant runs: the user's Mac, a machine KrewBot hosts for them, or a server of their own. */
@@ -69,7 +71,9 @@ instead${
               ? ", the user's cloud storage: your own disk is small, and the storage has the limit of the user's plan"
               : ", the user's storage folder"
           }. Work on them there too.`
-        : ""
+        : opts.storageOff
+          ? STORAGE_OFF
+          : ""
     }
 resource_status shows how much of each limit is used (disk, storage, memory, running hours, devices): check it, and the files' sizes,
 before a heavy job. When a limit gets close you're told under "Resources": tell the user then, before anything
@@ -132,12 +136,16 @@ ${friendsSection(opts.friends ?? [])}${opts.firstRun ? FIRST_RUN : ""}`,
  * is in its description (HOW_TO). Memory is the chat's snapshot, sent as the first message (memory/snapshot.ts); what
  * changes from turn to turn (time, device, memory changes, the first-run greeting) comes in the notes at the end.
  */
+const STORAGE_OFF =
+  " The user's cloud storage folder is unavailable right now and being fixed: large files can't go there, so say so when a task needs it.";
+
 export function buildStableInstructions(opts: {
   assistantName: string;
   wiki: Wiki;
   memoryDir: string;
   workspaceDir: string;
   storageDir?: string;
+  storageOff?: boolean;
   skillsDir: string;
   sandboxed: boolean;
   runsOn: "mac" | "hosted" | "server";
@@ -177,7 +185,7 @@ Notes at the end of a message under <context> are KrewBot's, not the user's word
 
 ## Files and memory
 Your workspace is ${opts.workspaceDir}: files you make for the user go there.${
-      opts.storageDir ? ` Large files (anything over about 100 MB) go in ${opts.storageDir}.` : ""
+      opts.storageDir ? ` Large files (anything over about 100 MB) go in ${opts.storageDir}.` : opts.storageOff ? STORAGE_OFF : ""
     } Skills are folders in ${opts.skillsDir}.
 Your memory folder is ${opts.memoryDir}: ${SOUL}, ${USER}, ${MEMORY}, ${NOW}, and ${PAGES}/<slug>.md listed in ${INDEX}.
 The first message holds your memory as this chat started; changes since come at the end of a message.

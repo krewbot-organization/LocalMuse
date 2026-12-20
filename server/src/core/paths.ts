@@ -1,4 +1,4 @@
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -83,4 +83,22 @@ export function storageFolders(paths: Paths, hosted: boolean, warn: (msg: string
   }
   const mounted = statSync(paths.storage, { throwIfNoEntry: false })?.dev;
   return mounted !== undefined && mounted !== statSync(paths.userDir).dev ? [paths.storage] : [];
+}
+
+/** What the hosted boot's storage step did (container/storage.sh): `on`, a repair (`shm`, `wal`, `backup`) or `off` at a step. */
+export interface StorageBoot {
+  /** This boot's (the kernel's): the cloud alerts once per boot. */
+  bootId: string;
+  result: string;
+  step?: string;
+}
+
+/** The storage step's report for this boot; undefined when it wrote none (no storage folder, not hosted). */
+export function storageBoot(file = "/run/krewbot/storage.json", bootIdFile = "/proc/sys/kernel/random/boot_id"): StorageBoot | undefined {
+  try {
+    const { result, step } = JSON.parse(readFileSync(file, "utf8"));
+    return { bootId: readFileSync(bootIdFile, "utf8").trim(), result, ...(step ? { step } : {}) };
+  } catch {
+    return undefined;
+  }
 }

@@ -16,11 +16,14 @@
 // "paused" and the list says `friendsPaused: true`: the gateway wakes the machine neither for a friend's key nor for
 // a friend invite's ticket and answers a plain "refused" (the friend's side tries again later). Turned back on,
 // the next list has them as "friend" again and no `friendsPaused`.
+// And, hosted, what the boot's storage step did when it wasn't a plain mount (`storage`: a repair of the folder's
+// index, or the folder off and where): the cloud alerts once per boot.
 // And the assistant's own name (`assistantName`): the cloud keeps a copy for the account page while the
 // assistant sleeps, never set apart from it. Sent with every list, and again whenever the name changes.
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
 import type { DeviceRegistry } from "../devices/device-registry.ts";
+import type { StorageBoot } from "../core/paths.ts";
 import type { Gateway } from "./gateway.ts";
 
 const log = logger("gateway");
@@ -44,6 +47,8 @@ export interface GatewayMirrorOptions {
   account?: () => { removed: string[]; guests: string[] };
   /** The assistant's name (settings.json `assistantName`), copied by the cloud for the account page. */
   assistantName?: () => string;
+  /** Hosted: the boot's storage step (storageBoot()). */
+  storage?: StorageBoot;
   /** The first retry's wait (default 30 s); each failure after doubles it, up to 20 times the first (10 minutes). */
   retryMs?: number;
   /** The gateway's answer to a list it took (`parkedSince` while the cloud has the assistant parked). */
@@ -176,6 +181,7 @@ export class GatewayMirror {
       ...(removed.length ? { removed } : {}),
       ...(guests.length ? { guests } : {}),
       ...(assistantName ? { assistantName } : {}),
+      ...(this.o.storage && this.o.storage.result !== "on" ? { storage: this.o.storage } : {}),
     });
     if (r.ok) {
       this.o.answered?.(r.body);

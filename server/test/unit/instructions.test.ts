@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
 import {
+  buildStableInstructions,
   buildSystemInstructions,
   FIRST_RUN_NOTE,
   jobSystemPrompt,
@@ -192,6 +193,26 @@ test("hosted with storage mounted: large files go to the storage folder; without
   expect(text).toContain("anything over about 100 MB) go in /data/files/storage");
   expect(text).toContain("resource_status shows how much of each limit is used");
   expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
+});
+
+// The storage folder stayed off at boot (a torn index found on production, 2026-12-20): the agent says so when a task
+// needs it, instead of finding no folder and saying nothing.
+test("hosted with the storage folder off: the agent knows it's unavailable, in both instructions", async () => {
+  const { dir, wiki } = await memory();
+  const off = "cloud storage folder is unavailable right now and being fixed";
+  expect(build(wiki, dir, { runsOn: "hosted", storageOff: true }).replace(/\s+/g, " ")).toContain(off);
+  const stable = {
+    assistantName: "Muse",
+    wiki,
+    memoryDir: dir,
+    workspaceDir: dir,
+    skillsDir: dir,
+    sandboxed: true,
+    runsOn: "hosted" as const,
+  };
+  expect(buildStableInstructions({ ...stable, storageOff: true }).replace(/\s+/g, " ")).toContain(off);
+  expect(buildStableInstructions(stable)).not.toContain(off);
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain(off);
 });
 
 test("on a Mac or the person's own server the storage folder gets the same instruction, without the plan's limit", async () => {
