@@ -13,6 +13,10 @@ public enum CookieReader {
     public enum Failure: LocalizedError, Equatable {
         case notInstalled(String)
         case keychainDenied(String)
+        /// The user said no to the browser's key once: KrewBot doesn't ask again until it's turned on in Settings.
+        case keychainOff(String)
+        /// The remembered key no longer opens the browser's cookies (the browser made a new one).
+        case wrongKey
         case needsFullDiskAccess
         /// macOS keeps other apps' data from KrewBot until it has Full Disk Access (measured 2026-11-20: an app
         /// gets "Operation not permitted" on Chrome's folder, with no prompt).
@@ -22,14 +26,16 @@ public enum CookieReader {
         public var requiresFullDiskAccess: Bool {
             switch self {
             case .needsFullDiskAccess, .needsFullDiskAccessFor: true
-            case .notInstalled, .keychainDenied, .unreadable: false
+            case .notInstalled, .keychainDenied, .keychainOff, .wrongKey, .unreadable: false
             }
         }
 
         public var errorDescription: String? {
             switch self {
             case .notInstalled(let b): "\(b) doesn't seem to be set up on this Mac."
-            case .keychainDenied(let b): "macOS didn't allow KrewBot to read \(b)'s cookie key. Try again and choose Allow."
+            case .keychainDenied(let b): "macOS didn't give KrewBot \(b)'s cookie key. Try again and choose Always Allow."
+            case .keychainOff(let b): "KrewBot isn't allowed to use \(b)'s logins: turn on “Keychain: browsers' Safe Storage” in Settings → This Mac."
+            case .wrongKey: "The browser's cookie key changed: try again."
             case .needsFullDiskAccess: "Safari's cookies need Full Disk Access: turn it on for KrewBot in System Settings → Privacy & Security, then try again."
             case .needsFullDiskAccessFor(let b): "macOS doesn't let KrewBot read \(b)'s data yet: turn on Full Disk Access for KrewBot in System Settings → Privacy & Security, then try again."
             case .unreadable(let why): "Couldn't read the cookies: \(why)"
@@ -52,9 +58,24 @@ public enum CookieReader {
         let root = home.appendingPathComponent("Library/Application Support").appendingPathComponent(info.dataDir)
         guard let db = ChromiumCookies.cookieFile(in: root, profile: profile) else { throw Failure.notInstalled(browser.displayName) }
         if ChromiumCookies.denied(db) { throw Failure.needsFullDiskAccessFor(browser.displayName) }
-        guard let password = keychainPassword(service: info.keychainService, account: info.keychainAccount) else { throw Failure.keychainDenied(browser.displayName) }
-        return try ChromiumCookies.read(db: db, password: password, site: site)
+        // Asked of macOS once, then remembered (BrowserKeys); a key the browser has since replaced is forgotten and asked
+        // for once more.
+        for attempt in 0..<2 {
+            let password: String
+            switch keys.key(browser) {
+            case .key(let p): password = p
+            case .denied: throw Failure.keychainOff(browser.displayName)
+            case .unavailable: throw Failure.keychainDenied(browser.displayName)
+            }
+            do { return try ChromiumCookies.read(db: db, password: password, site: site) } catch Failure.wrongKey where attempt == 0 {
+                keys.forget(browser)
+            }
+        }
+        throw Failure.wrongKey
     }
+
+    /// Where the browsers' keys come from: macOS's Keychain, asked once (tests put in their own).
+    nonisolated(unsafe) static var keys = BrowserKeys.shared
 
     /// One profile of a Chromium browser and the site's cookie names in it (no values: no Keychain).
     public struct ProfileCookies: Codable, Sendable {
@@ -100,18 +121,107 @@ public enum CookieReader {
         let d = domain.lowercased().hasPrefix(".") ? String(domain.lowercased().dropFirst()) : domain.lowercased()
         return d == site || d.hasSuffix("." + site)
     }
+}
 
-    private static func keychainPassword(service: String, account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+/**
+ * A Chromium browser's cookie key ("Chrome Safe Storage"), asked of macOS once and remembered (owner's decision of
+ * 2026-12-20): the first cookie read that needs it shows macOS's prompt; the answer is kept in KrewBot's own Keychain
+ * items, which the app reads without asking, across launches and updates (as its relay credentials are). Allowed: the
+ * key is kept. Denied: that's kept too, and nothing asks again until Settings turns it back on. One prompt at a time: reads
+ * that need the key while macOS is asking wait for that answer.
+ */
+public final class BrowserKeys: @unchecked Sendable {
+    public enum Answer: Equatable { case key(String), denied, unavailable }
+
+    /// Where the keys come from and are kept: the Keychain in the app, memory in tests.
+    public struct Backend: Sendable {
+        /// macOS's item for the browser (this may show the prompt): its status and password.
+        public var ask: @Sendable (_ service: String, _ account: String) -> (OSStatus, String?)
+        public var load: @Sendable (_ account: String) -> Data?
+        public var save: @Sendable (_ data: Data, _ account: String) -> Void
+        public var delete: @Sendable (_ account: String) -> Void
+        public init(ask: @escaping @Sendable (String, String) -> (OSStatus, String?), load: @escaping @Sendable (String) -> Data?,
+                    save: @escaping @Sendable (Data, String) -> Void, delete: @escaping @Sendable (String) -> Void) {
+            self.ask = ask
+            self.load = load
+            self.save = save
+            self.delete = delete
+        }
+
+        /// KrewBot's own items, apart from the relay's.
+        static let service = "KrewBot.browser-keys" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
+
+        public static let keychain = Backend(
+            ask: { service, account in
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne,
+                ]
+                var out: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &out)
+                return (status, (out as? Data).flatMap { String(data: $0, encoding: .utf8) })
+            },
+            load: { try? RelayKeychain.read(account: $0, service: Backend.service) },
+            save: { try? RelayKeychain.write($0, account: $1, service: Backend.service) },
+            delete: { RelayKeychain.delete(account: $0, service: Backend.service) })
+    }
+
+    public static let shared = BrowserKeys(backend: .keychain)
+
+    let backend: Backend
+    private let lock = NSLock()
+
+    public init(backend: Backend) { self.backend = backend }
+
+    /// The browser's key: remembered, or asked of macOS now if it never was. Blocks while macOS asks: call it off the main actor.
+    public func key(_ browser: CookieBrowser) -> Answer {
+        guard let info = ChromiumBrowser(browser) else { return .unavailable }
+        lock.lock()
+        defer { lock.unlock() }
+        if let data = backend.load("key:\(browser.rawValue)"), let key = String(data: data, encoding: .utf8) { return .key(key) }
+        if backend.load("denied:\(browser.rawValue)") != nil { return .denied }
+        let (status, password) = backend.ask(info.keychainService, info.keychainAccount)
+        if status == errSecSuccess, let password {
+            backend.save(Data(password.utf8), "key:\(browser.rawValue)")
+            return .key(password)
+        }
+        // Deny (or Cancel) on macOS's prompt: kept, so it isn't asked again.
+        if status == errSecAuthFailed || status == errSecUserCanceled {
+            backend.save(Data("denied".utf8), "denied:\(browser.rawValue)")
+            return .denied
+        }
+        return .unavailable // no such item (the browser isn't set up), a locked Keychain: nothing is kept
+    }
+
+    /// The remembered key no longer works: asked again next time.
+    public func forget(_ browser: CookieBrowser) {
+        lock.lock()
+        defer { lock.unlock() }
+        backend.delete("key:\(browser.rawValue)")
+    }
+
+    /// For Settings: on when a key is kept, off when one was denied, otherwise not asked yet.
+    public func state() -> MacPermission.State {
+        let all = CookieBrowser.allCases.filter { $0 != .safari }
+        if all.contains(where: { backend.load("key:\($0.rawValue)") != nil }) { return .on }
+        if all.contains(where: { backend.load("denied:\($0.rawValue)") != nil }) { return .off }
+        return .notAsked
+    }
+
+    /// Settings' switch. On: the denials go, and Chrome's key is asked for now. Off: the kept keys go, and it's denied.
+    @discardableResult
+    public func set(on: Bool) -> Answer {
+        let all = CookieBrowser.allCases.filter { $0 != .safari }
+        lock.lock()
+        for b in all {
+            backend.delete(on ? "denied:\(b.rawValue)" : "key:\(b.rawValue)")
+            if !on { backend.save(Data("denied".utf8), "denied:\(b.rawValue)") }
+        }
+        lock.unlock()
+        return on ? key(.chrome) : .denied
     }
 }
 
@@ -186,11 +296,14 @@ enum ChromiumCookies {
         guard sqlite3_prepare_v2(h, sql, -1, &stmt, nil) == SQLITE_OK else { throw CookieReader.Failure.unreadable(String(cString: sqlite3_errmsg(h))) }
         defer { sqlite3_finalize(stmt) }
         var out: [Cookie] = []
+        var encrypted = 0
+        var opened = 0
         while sqlite3_step(stmt) == SQLITE_ROW {
             let host = text(stmt, 0)
             guard CookieReader.matches(host, site) else { continue }
             var value = text(stmt, 2)
             if value.isEmpty, let enc = blob(stmt, 3), !enc.isEmpty {
+                encrypted += 1
                 guard let plain = decrypt(enc, key: key) else { continue }
                 // Since database version 24 the plaintext starts with SHA-256(host_key); it also tells a
                 // wrong key (garbage) from a right one.
@@ -199,6 +312,7 @@ enum ChromiumCookies {
                     guard plain.count >= 32, plain.prefix(32) == Data(SHA256.hash(data: Data(host.utf8))) else { continue }
                     body = plain.dropFirst(32)
                 }
+                opened += 1
                 value = String(decoding: body, as: UTF8.self)
             }
             let expiresUtc = sqlite3_column_int64(stmt, 5)
@@ -213,6 +327,8 @@ enum ChromiumCookies {
                 httpOnly: sqlite3_column_int(stmt, 7) != 0, secure: sqlite3_column_int(stmt, 6) != 0 || sameSite == .none,
                 sameSite: sameSite))
         }
+        // Not one value opened: the key isn't this browser's any more.
+        if encrypted > 0 && opened == 0 && version >= 24 { throw CookieReader.Failure.wrongKey }
         return out
     }
 

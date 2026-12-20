@@ -306,13 +306,29 @@ public struct HTTPGatewayVouchers: GatewayVouchers {
 
 struct KeychainAttestStore: AttestStore {
     static let account = "relay-attest"
+    /// The last list read or written: a read that times out (a Keychain prompt open) answers with it, and a save after such
+    /// a read can't drop the other relays' passes it didn't see.
+    private static let last = NSLock()
+    nonisolated(unsafe) private static var known: [String: StoredAttest]?
+
     func load() -> [String: StoredAttest] {
-        guard let data = try? RelayKeychain.read(account: Self.account) else { return [:] }
-        return (try? JSONDecoder().decode([String: StoredAttest].self, from: data)) ?? [:]
+        do {
+            let data = try RelayKeychain.read(account: Self.account)
+            let all = data.flatMap { try? JSONDecoder().decode([String: StoredAttest].self, from: $0) } ?? [:]
+            Self.last.withLock { Self.known = all }
+            return all
+        } catch {
+            return Self.last.withLock { Self.known } ?? [:]
+        }
     }
 
     func save(_ all: [String: StoredAttest]) {
         guard let data = try? JSONEncoder().encode(all) else { return }
+        // Never read: the stored list is unknown (still behind a prompt), so don't overwrite it with a partial one.
+        if Self.last.withLock({ Self.known }) == nil {
+            do { _ = try RelayKeychain.read(account: Self.account) } catch { return }
+        }
+        Self.last.withLock { Self.known = all }
         try? RelayKeychain.write(data, account: Self.account)
     }
 }

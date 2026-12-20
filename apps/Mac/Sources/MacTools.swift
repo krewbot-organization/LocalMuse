@@ -130,7 +130,11 @@ final class MacToolsHost: MacHost {
         _ = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: config)
     }
 
-    func setPermission(_ id: String, on: Bool) async { MacPermissions.set(id, on: on) }
+    func setPermission(_ id: String, on: Bool) async {
+        // Turning it on asks macOS for Chrome's key, which blocks while its prompt is up: off the main actor.
+        if id == "keychain-browsers" { _ = await Task.detached { BrowserKeys.shared.set(on: on) }.value; return }
+        MacPermissions.set(id, on: on)
+    }
 
     func readCookies(from browser: CookieBrowser, site: String?) async throws -> [Cookie] {
         try await readCookies(from: browser, site: site, profile: nil)
