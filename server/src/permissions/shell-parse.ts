@@ -13,6 +13,8 @@ export interface ParsedCommand {
   /** The files `source FILE` / `. FILE` runs, as written, when the name is literal (no variable or pattern): the only
    * unreadable code that can have an Always, for that one file. A name that isn't literal is in `opaque` only. */
   sourced?: string[];
+  /** Variables the line sets with `NAME=value` (`HOME=/x; . ~/y`): those words aren't in `commands`. */
+  assigned?: string[];
 }
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
@@ -23,7 +25,7 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until"])
  * Anything else (a shell, `source`, `xargs`, `exec`, `done` of a loop) may run it, so its body is checked as commands.
  */
 const DATA_READERS = new Set(
-  "cat tee grep egrep fgrep wc sort uniq head tail tr cut jq base64 md5sum sha1sum sha256sum shasum column fold nl rev diff cmp od xxd iconv paste fmt".split(
+  "cat tee grep egrep fgrep wc uniq head tail tr cut jq base64 md5sum sha1sum sha256sum shasum column fold nl rev od xxd iconv paste fmt".split(
     " ",
   ),
 );
@@ -46,6 +48,10 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
   if (pipedIntoShell) out.opaque.push("piped into a shell");
   for (const sub of substitutions) merge(out, parseShell(sub, depth + 1));
   for (const seg of segments) {
+    for (const w of seg) {
+      const m = /^([A-Za-z_]\w*)\+?=/.exec(w);
+      if (m) (out.assigned ??= []).push(m[1]!);
+    }
     const words = stripPrefixes(seg);
     if (words.length === 0) continue;
     out.commands.push(words.join(" "));
@@ -129,6 +135,7 @@ function merge(into: ParsedCommand, from: ParsedCommand) {
   into.commands.push(...from.commands);
   into.opaque.push(...from.opaque);
   if (from.sourced) (into.sourced ??= []).push(...from.sourced);
+  if (from.assigned) (into.assigned ??= []).push(...from.assigned);
 }
 
 function basename(word: string): string {
@@ -151,6 +158,16 @@ function stripPrefixes(words: string[]): string[] {
       if (words[i] === "--") i++;
       if (w === "timeout" && i < words.length) i++;
     } else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || w === "(" || w === "{" || w === "!" || KEYWORDS.has(w)) i++;
+    // A function's definition (`f() {`, `function f {`): its body is the command.
+    else if (/^[^\s()$`]+\(\)$/.test(w)) i++;
+    else if (w === "function") i += 2;
+    // `coproc cmd`, `coproc NAME { cmd; }`.
+    else if (w === "coproc") i += words[i + 2] === "{" ? 2 : 1;
+    // `case x in` and an arm's pattern (`x)`, `(x|y)`): the command follows.
+    else if (w === "case") {
+      const at = words.indexOf("in", i);
+      i = at < 0 ? words.length : at + 1;
+    } else if (/^\(?[^()]*\)$/.test(w)) i++;
     else break;
   }
   return words.slice(i).filter((w) => w !== ")" && w !== "}");
@@ -194,6 +211,8 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
 
   let i = 0;
   const n = input.length;
+  /** Where the current line starts: a heredoc's line with a pipe or a process substitution may hand its body on. */
+  let lineStart = 0;
   while (i < n) {
     const c = input[i]!;
     if (c === "\\" && i + 1 < n) {
@@ -315,6 +334,8 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
     if (c === ";" || c === "\n") {
       endSegment();
       i++;
+      // A pipe or `>(…)`/`<(…)` on the heredoc's line: the body may go on to a shell (`cat <<EOF | bash`, `tee >(sh)`).
+      const handsOn = c === "\n" && /\||[<>]\(/.test(input.slice(lineStart, i));
       if (c === "\n" && heredocs.length) {
         for (const h of heredocs) {
           let body = "";
@@ -331,12 +352,13 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
           }
           // Data only for a data reader, with a plain delimiter that was found; otherwise all of it is checked as commands
           // (`bash <<EOF` runs it; a body that never ends may be the shell's own lines).
-          if (!ended || !/^[A-Za-z_][\w.-]*$/.test(h.delimiter) || !readsData(h.owner))
+          if (!ended || handsOn || !/^[A-Za-z_][\w.-]*$/.test(h.delimiter) || !readsData(h.owner))
             substitutions.push(body, ...xargsLine(h.owner, body));
           else if (!h.quoted) substitutions.push(...bodySubstitutions(body));
         }
         heredocs = [];
       }
+      if (c === "\n") lineStart = i;
       continue;
     }
     if (c === "&") {
@@ -354,7 +376,10 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
       continue;
     }
     if (c === "|") {
-      if (input[i + 1] === "|") {
+      if (input[i + 1] === "&") {
+        endSegment(true); // |&: stdout and stderr into the next command
+        i += 2;
+      } else if (input[i + 1] === "|") {
         endSegment();
         i += 2;
       } else {

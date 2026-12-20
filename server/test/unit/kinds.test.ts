@@ -166,6 +166,12 @@ describe("Always can't reach further than its scope (the ponytail review)", () =
       "source /dev/stdin <<< 'ls'",
       "source ~bob/x",
       ". -- x",
+      "c''d /other; . ./x",
+      "c\\d /other; . ./x",
+      "printf -v H''OME /h; . ~/x",
+      "H''OME=/h; . ~/x",
+      "shopt -u sourcepath; . ./x",
+      "cat <<EOF > x.sh\ngit push\nEOF\n. ./x.sh",
     ])
       expect(bash(line)).toMatchObject({ tier: "ask", kind: "shell-code", scope: "" });
     // A line that also asks for something else: both asks, and Always covers both or isn't offered.

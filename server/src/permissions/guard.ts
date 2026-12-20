@@ -223,14 +223,28 @@ function reasonFor(tier: Tier, what: string): string {
  * the line's only unreadable code and each is named literally; else undefined. A relative name on a line that changes
  * folder (`cd x; . ./env`) can't be told for sure: no Always.
  */
+/** Builtins that change the shell's variables, options or commands: a line with one gets no Always for a sourced file. */
+const SHELL_STATE = new Set(
+  "printf read declare typeset export local readonly mapfile readarray eval set unset shopt alias enable builtin command hash let".split(
+    " ",
+  ),
+);
+
 function sourcedFiles(command: string, parsed: ParsedCommand, ctx: GuardContext): string[] | undefined {
   const sourced = parsed.sourced ?? [];
   if (!sourced.length || parsed.opaque.some((o) => o !== "source" && o !== ".") || sourced.length !== parsed.opaque.length)
     return undefined;
-  // Anything on the line that may change the folder or HOME: only a full path is sure (`if x; then cd y; fi; . ./z`).
-  const movesFolder = /\b(cd|pushd|popd)\b|CDPATH/.test(command);
-  const setsHome = /HOME/.test(command);
+  // Anything on the line that may change the folder, HOME or how `source` works: only a full path is sure
+  // (`if x; then cd y; fi; . ./z`), and a line that sets variables or the shell's options gets no Always at all. Checked on
+  // the parsed words too, so quoting (`c''d`, `H''OME`) hides nothing.
+  const programs = parsed.commands.map((c) => c.split(" ")[0]!.split("/").pop()!);
+  if (programs.some((p) => SHELL_STATE.has(p))) return undefined;
+  const movesFolder = /\b(cd|pushd|popd)\b|CDPATH/.test(command) || programs.some((p) => p === "cd" || p === "pushd" || p === "popd");
+  const setsHome = /HOME/.test(command) || parsed.commands.some((c) => c.includes("HOME")) || !!parsed.assigned?.includes("HOME");
   if (sourced.some((f) => (f.startsWith("~/") ? setsHome : !isAbsolute(f) && movesFolder))) return undefined;
+  // A file the same line writes (`cat > x.sh <<EOF …; . ./x.sh`): its content is new each time.
+  const others = parsed.commands.filter((c) => !/^(source|\.) /.test(c));
+  if (sourced.some((f) => others.some((c) => c.includes(f.split("/").pop()!)))) return undefined;
   const home = ctx.policy.home;
   return sourced.map((f) => {
     const p = absolutePath(f, ctx);

@@ -167,6 +167,14 @@ describe("heredocs and here-strings are data", () => {
       "cat $[1<<EOF ]\ngit push\nEOF",
       "cat <<EOF\ngit push",
       "cat <<E.F!\ngit push\nE.F!",
+      // Second review: a data reader's body handed on to a shell, and sort's code runner.
+      "tee >(bash) <<EOF\ngit push\nEOF",
+      "cat <<EOF > >(bash)\ngit push\nEOF",
+      "cat <<EOF |& bash\ngit push\nEOF",
+      "cat <<EOF |\ngit push\nEOF\nbash",
+      "cat <<EOF | env bash\ngit push\nEOF",
+      "cat <<EOF | sh -c bash\ngit push\nEOF",
+      "sort -S 1K --compress-program=sh <<EOF\ngit push\nEOF",
     ])
       expect([line, bash(line)]).toEqual([line, "ask"]);
   });
@@ -176,5 +184,9 @@ describe("heredocs and here-strings are data", () => {
     expect(bash("for x in a; do sudo ls; done")).toBe("deny");
     expect(bash("while false; do git push; done")).toBe("ask");
     expect(bash("if git push; then ls; else ls; fi")).toBe("ask");
+    expect(bash("case x in x) git push;; esac")).toBe("ask");
+    expect(bash("f() { git push; }; f")).toBe("ask");
+    expect(bash("function f { git push; }; f")).toBe("ask");
+    expect(bash("coproc git push")).toBe("ask");
   });
 });

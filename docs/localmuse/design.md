@@ -1217,12 +1217,13 @@ Full detail is in [permissions.md](permissions.md).
   `osascript` asks. A heredoc's body (`<<EOF`, `<<-EOF`, `<<'EOF'`) and a here-string (`<<<`) given to
   a command that only reads data (`cat`, `tee`, `grep`, `jq`…) are data, never commands: only the line that starts
   them is checked, plus the `$(…)` and backticks an unquoted body runs. Given to anything else (`bash <<EOF`,
-  `xargs git <<< push`, a loop's `done <<EOF`), with a delimiter that isn't a plain word, or never ended, the body is
-  checked as commands. `source FILE` / `. FILE` with a literal name that has a slash, on the line itself, when it is
+  `xargs git <<< push`, a loop's `done <<EOF`), on a line with a pipe or `>(…)`, with a delimiter that isn't a plain
+  word, or never ended, the body is checked as commands. `source FILE` / `. FILE` with a literal name that has a slash, on the line itself, when it is
   the line's only unreadable code, offers an Always for that one file (`source-file`, "Run the shell script
   ~/proj/.venv/bin/activate"). A name with a variable or pattern, a device file (`/dev/stdin`), a `~/` name on a line
-  that mentions HOME, a relative name on a line that changes folder, or a source inside `bash -c`, `env` or `find`
-  stays Ask-only. Compound-command keywords (`then`, `do`, `else`…) never hide the command after them.
+  that mentions HOME, a relative name on a line that changes folder, a file the line also writes, a line that sets
+  variables or shell options (`printf -v`, `shopt`…), or a source inside `bash -c`, `env` or `find` stays Ask-only. Compound-command keywords (`then`, `do`, `else`…), `case` patterns and function definitions never hide the
+  command after them.
 - **Vault secrets** go freely to their own site; any other host asks, and is remembered (or set to Always).
   Only a plain `curl` can go freely (security review 2026-11-25, three adversarial passes;
   `vault/plain-send.ts`). Each pass found a leak in a wider rule, so the rule is a short list. The command is
