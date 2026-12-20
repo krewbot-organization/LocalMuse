@@ -225,7 +225,7 @@ function reasonFor(tier: Tier, what: string): string {
  */
 /** Builtins that change the shell's variables, options or commands: a line with one gets no Always for a sourced file. */
 const SHELL_STATE = new Set(
-  "printf read declare typeset export local readonly mapfile readarray eval set unset shopt alias enable builtin command hash let".split(
+  "printf read declare typeset export local readonly mapfile readarray eval set unset shopt alias enable builtin command hash let trap".split(
     " ",
   ),
 );

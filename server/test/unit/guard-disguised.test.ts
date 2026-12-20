@@ -175,6 +175,14 @@ describe("heredocs and here-strings are data", () => {
       "cat <<EOF | env bash\ngit push\nEOF",
       "cat <<EOF | sh -c bash\ngit push\nEOF",
       "sort -S 1K --compress-program=sh <<EOF\ngit push\nEOF",
+      // Third review: the body handed on from another line.
+      "cat <<EOF > x.sh\ngit push\nEOF\nbash x.sh",
+      "exec 3> >(bash)\ncat <<EOF >&3\ngit push\nEOF",
+      "exec > >(bash)\ncat <<EOF\ngit push\nEOF",
+      "{ cat <<EOF\ngit push\nEOF\n} | env bash",
+      "(cat <<EOF\ngit push\nEOF\n) | bash",
+      "bash <(cat <<'EOF'\ngit push\nEOF\n)",
+      "curl -s x | env bash",
     ])
       expect([line, bash(line)]).toEqual([line, "ask"]);
   });

@@ -44,7 +44,8 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
     out.opaque.push("nested too deeply");
     return out;
   }
-  const { segments, substitutions, pipedIntoShell } = split(input);
+  // Inside `$(…)`, `bash -c` or `eval`, where the output or the code goes isn't followed: a heredoc there is code.
+  const { segments, substitutions, pipedIntoShell } = split(input, depth > 0);
   if (pipedIntoShell) out.opaque.push("piped into a shell");
   for (const sub of substitutions) merge(out, parseShell(sub, depth + 1));
   for (const seg of segments) {
@@ -182,7 +183,7 @@ function stripPrefixes(words: string[]): string[] {
  * isn't a plain word, and one that never ends are checked as commands. A here-string (`<<<word`) likewise: data for a
  * data reader, code otherwise. `${…}` and `$[…]` are one word: their `<<` starts no heredoc.
  */
-function split(input: string): { segments: string[][]; substitutions: string[]; pipedIntoShell: boolean } {
+function split(input: string, inert = false): { segments: string[][]; substitutions: string[]; pipedIntoShell: boolean } {
   const segments: string[][] = [];
   const substitutions: string[] = [];
   let words: string[] = [];
@@ -202,7 +203,12 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
     endWord();
     if (words.length) {
       const run = stripPrefixes(words);
-      if (afterPipe && SHELLS.has(basename(run[0] ?? "")) && shellCodeAt(run) < 0) pipedIntoShell = true;
+      // `| bash`, `| env X=1 bash`: a shell reading the pipe.
+      const shell =
+        basename(run[0] ?? "") === "env"
+          ? stripPrefixes(withoutValueOptions(run.slice(1), ENV_VALUE_OPTIONS).filter((w) => !/^-/.test(w)))
+          : run;
+      if (afterPipe && SHELLS.has(basename(shell[0] ?? "")) && shellCodeAt(shell) < 0) pipedIntoShell = true;
       segments.push(words);
     }
     words = [];
@@ -211,8 +217,9 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
 
   let i = 0;
   const n = input.length;
-  /** Where the current line starts: a heredoc's line with a pipe or a process substitution may hand its body on. */
-  let lineStart = 0;
+  /** Heredoc bodies' places in the input, and the ones that may be data. */
+  const bodies: Array<[number, number]> = [];
+  const data: Array<{ body: string; quoted: boolean }> = [];
   while (i < n) {
     const c = input[i]!;
     if (c === "\\" && i + 1 < n) {
@@ -334,12 +341,11 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
     if (c === ";" || c === "\n") {
       endSegment();
       i++;
-      // A pipe or `>(…)`/`<(…)` on the heredoc's line: the body may go on to a shell (`cat <<EOF | bash`, `tee >(sh)`).
-      const handsOn = c === "\n" && /\||[<>]\(/.test(input.slice(lineStart, i));
       if (c === "\n" && heredocs.length) {
         for (const h of heredocs) {
           let body = "";
           let ended = false;
+          const from = i;
           while (i < n) {
             const end = input.indexOf("\n", i);
             const line = input.slice(i, end < 0 ? n : end);
@@ -350,15 +356,16 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
             }
             body += line + "\n";
           }
-          // Data only for a data reader, with a plain delimiter that was found; otherwise all of it is checked as commands
-          // (`bash <<EOF` runs it; a body that never ends may be the shell's own lines).
-          if (!ended || handsOn || !/^[A-Za-z_][\w.-]*$/.test(h.delimiter) || !readsData(h.owner))
+          bodies.push([from, i]);
+          // Data only for a data reader, with a plain delimiter that was found, and only if nothing on the whole line hands
+          // it on (decided at the end); otherwise all of it is checked as commands (`bash <<EOF` runs it; a body that never
+          // ends may be the shell's own lines).
+          if (inert || !ended || !/^[A-Za-z_][\w.-]*$/.test(h.delimiter) || !readsData(h.owner))
             substitutions.push(body, ...xargsLine(h.owner, body));
-          else if (!h.quoted) substitutions.push(...bodySubstitutions(body));
+          else data.push({ body, quoted: h.quoted });
         }
         heredocs = [];
       }
-      if (c === "\n") lineStart = i;
       continue;
     }
     if (c === "&") {
@@ -392,8 +399,10 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
       // Subshell: parse the contents as their own commands.
       const [inner, next] = balanced(input, i + 1);
       endSegment();
-      for (const s of split(inner).segments) segments.push(s);
-      substitutions.push(...split(inner).substitutions);
+      const sub = split(inner, true); // a subshell's output may go anywhere: its heredocs are code
+      for (const s of sub.segments) segments.push(s);
+      substitutions.push(...sub.substitutions);
+      pipedIntoShell ||= sub.pipedIntoShell;
       i = next;
       continue;
     }
@@ -407,6 +416,25 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
     i++;
   }
   endSegment();
+  // A body is data only if nothing outside the bodies can hand it to a shell: a pipe, `>(…)`, `exec`, a group or subshell,
+  // a file descriptor beyond 2, or a shell or `source` run anywhere on the line (`cat > x.sh <<EOF …; bash x.sh`).
+  let outside = "";
+  let at = 0;
+  for (const [a, b] of bodies) {
+    outside += input.slice(at, a);
+    at = b;
+  }
+  outside += input.slice(at);
+  const handsOn =
+    /\||[<>]\(|[{}()]|\bexec\b|\bcoproc\b|[3-9]\s*[<>]|[<>]&\s*[3-9]/.test(outside) ||
+    segments.some((w) => {
+      const cmd = basename(stripPrefixes(w)[0] ?? "");
+      return SHELLS.has(cmd) || cmd === "source" || cmd === "." || cmd === "env" || cmd === "eval" || cmd === "xargs";
+    });
+  for (const d of data) {
+    if (handsOn) substitutions.push(d.body);
+    else if (!d.quoted) substitutions.push(...bodySubstitutions(d.body));
+  }
   return { segments, substitutions, pipedIntoShell };
 }
 
