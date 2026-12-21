@@ -63,6 +63,7 @@ async function withModelServer(
 const serial = process.env.ANDROID_SERIAL;
 if (!serial?.match(/^emulator-\d+$/))
   throw Error("Set ANDROID_SERIAL to the dedicated test emulator");
+const isolatedMac = process.argv.includes("--isolated-mac");
 const t = await startTestServer({
   // Use only the scripted model and a fresh test home. Nested sandbox-exec is unavailable on some runners.
   ...(process.env.KREWBOT_SCRIPTED_TEST === "1" ? { sandbox: false } : {}),
@@ -185,6 +186,17 @@ try {
     "showcase",
     "macAndBuy",
   ]) {
+    // The tool dispatcher belongs to the most recently opened server. The
+    // showcase server has already shut down, so give the Mac tool fixture its
+    // own process and database. Keep the same engine and device.
+    if (isolatedMac && method !== "macAndBuy") continue;
+    if (!isolatedMac && method === "macAndBuy") {
+      const child = Bun.spawn([process.execPath, import.meta.path, "--isolated-mac"], {
+        stdout: "inherit", stderr: "inherit",
+      });
+      if (await child.exited) throw Error("Mac connector fixture failed");
+      continue;
+    }
     if (method === "assistantContinuity") {
       const fresh = async (name: string) => {
         const server = await startTestServer({
@@ -868,39 +880,41 @@ try {
         throw Error("Browser request was not resolved");
     }
   }
-  await t.app.services.turns.idle(chat.id);
-  const history = await t.host.call("messages.list", { chatId: chat.id });
-  const sent = history.messages.filter((m) => m.author === "user");
-  if (sent.length !== 1 || !sent[0]?.clientMsgId)
-    throw Error("Missing send identity");
-  if (!t.host.events.some((e) => e.type === "feed.seen"))
-    throw Error("Feed still unseen");
-  if (approvals.get(approved).status !== "approved") throw Error("No approval");
-  const tasks = await t.host.call("tracking.list", {});
-  if (!tasks.items.some((item) => item.title === "Train timetable"))
-    throw Error("Feed item missing from To-do");
-  if (
-    !tasks.items.some(
-      (i) =>
-        i.title === "Check tickets" && i.state === "open" && i.snoozedUntil,
+  if (!isolatedMac) {
+    await t.app.services.turns.idle(chat.id);
+    const history = await t.host.call("messages.list", { chatId: chat.id });
+    const sent = history.messages.filter((m) => m.author === "user");
+    if (sent.length !== 1 || !sent[0]?.clientMsgId)
+      throw Error("Missing send identity");
+    if (!t.host.events.some((e) => e.type === "feed.seen"))
+      throw Error("Feed still unseen");
+    if (approvals.get(approved).status !== "approved") throw Error("No approval");
+    const tasks = await t.host.call("tracking.list", {});
+    if (!tasks.items.some((item) => item.title === "Train timetable"))
+      throw Error("Feed item missing from To-do");
+    if (
+      !tasks.items.some(
+        (i) =>
+          i.title === "Check tickets" && i.state === "open" && i.snoozedUntil,
+      )
     )
-  )
-    throw Error("Snooze failed");
-  if (feed.list().length) throw Error("Post still visible");
-  if (approvals.get(workerRequest).status !== "rejected")
-    throw Error("Worker decision lost");
-  if (
-    !(await t.host.call("memory.get", { page: "soul" })).text
-      .trim()
-      .endsWith("- Use metric units.") ||
-    !(await t.host.call("memory.get", { page: "memory" })).text.includes(
-      "What I know about you",
+      throw Error("Snooze failed");
+    if (feed.list().length) throw Error("Post still visible");
+    if (approvals.get(workerRequest).status !== "rejected")
+      throw Error("Worker decision lost");
+    if (
+      !(await t.host.call("memory.get", { page: "soul" })).text
+        .trim()
+        .endsWith("- Use metric units.") ||
+      !(await t.host.call("memory.get", { page: "memory" })).text.includes(
+        "What I know about you",
+      )
     )
-  )
-    throw Error("Soul edit lost");
-  const space = await t.host.call("spaces.get", { name: "example" });
-  if (space.state !== '{"done":true}') throw Error("Space did not persist");
-  console.log("Server confirmed the send identity and Feed read state.");
+      throw Error("Soul edit lost");
+    const space = await t.host.call("spaces.get", { name: "example" });
+    if (space.state !== '{"done":true}') throw Error("Space did not persist");
+    console.log("Server confirmed the send identity and Feed read state.");
+  }
 } finally {
   await adb("reverse", "--remove", port).exited;
   await t.stop();
