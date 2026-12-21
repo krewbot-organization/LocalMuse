@@ -400,7 +400,7 @@ export class OpenCodeEngine implements ModelRuntime {
   async runTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
     if (req.stateDir && resolve(req.stateDir) !== resolve(this.opts.stateDir))
       return this.apartFor(req.stateDir).runTurn({ ...req, stateDir: undefined }, sink);
-    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
     if (req.live?.wake) {
       const chat = [...this.chats.values()].find((c) => c.chatId === req.chatId);
       const w = chat?.wake;
@@ -420,7 +420,7 @@ export class OpenCodeEngine implements ModelRuntime {
     try {
       oc = await this.ensureRunning(req, sink);
     } catch (err) {
-      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
       return { ok: false, cancelled: false, error: `OpenCode didn't start: ${err instanceof Error ? err.message : String(err)}` };
     }
     if (this.opts.signInFrom) {
@@ -481,7 +481,7 @@ export class OpenCodeEngine implements ModelRuntime {
         return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
       }
     }
-    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
     sink.session(sessionId);
     // One OpenCode process serves every chat: its tree is this turn's (and any other running now).
     if (oc.proc.pid !== undefined) req.onProcess?.(oc.proc.pid, oc.proc.exited);

@@ -926,3 +926,55 @@ for (const [sent, words] of [
       rmSync(home, { recursive: true, force: true });
     }
   }, 60_000);
+
+for (const how of ["the person stopped it just before", "the reply's first words come as the server stops"] as const)
+  test(`a message waiting behind the reply to a worker's result, at a restart: ${how}`, async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-behind-")));
+    const stoppedByPerson = how.startsWith("the person");
+    try {
+      const first = await startTestServer({ onMac: false, home });
+      let chatId: string;
+      try {
+        await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+        chatId = (await first.host.call("chats.create", { title: "Behind" })).chat.id;
+        const brief = { description: "Count", prompt: "Count.", subagent_type: "worker", run_in_background: true };
+        const { turns } = first.app.services;
+        first.fake.enqueue(
+          { tools: [{ name: "Agent", input: brief }] },
+          { text: "Counting.", ...(stoppedByPerson ? { hangMs: 2_000 } : {}) },
+          { text: "never", hangMs: 20_000 },
+          { text: "never", hangMs: 20_000 },
+        );
+        first.fake.enqueueWorker({ text: "Three.", hangMs: 500 });
+        await first.host.call("messages.send", { chatId, text: "count in the background" });
+        const calls = (n: number) => until("the model's call", () => first.fake.mainRequests.length === n, 15_000);
+        await calls(stoppedByPerson ? 2 : 3);
+        await first.host.call("messages.send", { chatId, text: "and this?" });
+        await calls(3);
+        await Bun.sleep(300);
+        if (stoppedByPerson) turns.cancel(chatId);
+        else {
+          const runner = turns as unknown as { discardQueue(id: string): void; env: { runtime(): { lives: Map<string, any> } } };
+          const discard = runner.discardQueue.bind(turns);
+          runner.discardQueue = (id) => {
+            discard(id);
+            if (id === chatId) runner.env.runtime().lives.get(id).cur.sink.textDelta("words", "Coun");
+          };
+        }
+      } finally {
+        await first.stop();
+      }
+      const t = await startTestServer({ onMac: false, home });
+      try {
+        t.fake.fallback = () => ({ text: "Mine." });
+        if (stoppedByPerson) await Bun.sleep(2_000);
+        else await until("the message's own answer", () => t.fake.mainRequests.length > 0, 15_000);
+        await t.app.services.turns.idle(chatId);
+        expect(t.fake.mainRequests.map((r) => wordsOf(r).includes("and this?"))).toEqual(stoppedByPerson ? [] : [true]);
+      } finally {
+        await t.stop();
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);

@@ -563,6 +563,15 @@ export class TurnRunner {
   /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
   private unsent = new Map<string, Message[]>();
 
+  /** At shutdown: each chat's first waiting message, and the chats whose turn it stopped. */
+  private waitedAtStop = new Map<string, string | undefined>();
+  private cutOff = new Set<string>();
+
+  /** The oldest message waiting in the chat's queue. */
+  private firstWaiting(chatId: string): string | undefined {
+    return oldest((this.queues.get(chatId) ?? []).flatMap((i) => (i.kind === "wake" ? [] : [i.message.id])));
+  }
+
   /** Chats whose running turn is a reply the agent started on its own (runWake). */
   private waking = new Set<string>();
 
@@ -679,6 +688,9 @@ export class TurnRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    // What waited, and the turns this stops (not those the person stopped just before): they run after a restart.
+    for (const id of this.queues.keys()) this.waitedAtStop.set(id, this.firstWaiting(id));
+    for (const [id, ctl] of this.running) if (!ctl.signal.aborted) this.cutOff.add(id);
     for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const id of this.queues.keys()) this.discardQueue(id);
     for (const ctl of this.running.values()) ctl.abort();
@@ -1639,9 +1651,9 @@ export class TurnRunner {
     const out = () => {
       if (stream) return stream;
       const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
-      const first = this.queues.get(chatId)?.find((i) => i.kind !== "wake");
+      const first = this.firstWaiting(chatId) ?? this.waitedAtStop.get(chatId);
       if (first) {
-        this.chats.setWaiting(reply.id, first.message.id);
+        this.chats.setWaiting(reply.id, first);
         // It answers its results, whose notes may have come after that message: a restart doesn't resume them with it.
         for (const n of [...notes, ...notesOf()]) this.chats.markTaken(n.message.id);
       }
@@ -2034,7 +2046,14 @@ export class TurnRunner {
       else {
         this.unsent.set(chatId, [...unsent, ...items.map((i) => i.message)]);
         // Cut off by the server stopping: it runs after the restart.
-        if (this.shuttingDown) this.chats.setWaiting(reply.id, firstId);
+        if (this.cutOff.has(chatId)) this.chats.setWaiting(reply.id, oldest(items.map((i) => i.message.id))!);
+        // A new session that got nothing knows nothing of the chat: the next turn starts one that's told.
+        const made = this.chats.engineSession(chatId, runtime.engine);
+        if (!sessionId && made) {
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(made);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
       }
       if (sent && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
@@ -2365,6 +2384,9 @@ export class TurnRunner {
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
+
+/** Ids sort by when they were made. */
+const oldest = (ids: string[]): string | undefined => ids.reduce<string | undefined>((a, b) => (a && a < b ? a : b), undefined);
 
 /** A link's path as the person would read it: `John%20Smith` is “John Smith”. */
 function readable(s: string): string {

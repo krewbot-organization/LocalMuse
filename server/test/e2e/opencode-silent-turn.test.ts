@@ -68,3 +68,46 @@ test("a message stopped behind a worker's result: the next one tells the agent o
   expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
 }, 90_000);
+
+const runtime = () =>
+  (t.app.services.turns as unknown as { env: { runtime(): object } }).env.runtime() as {
+    guardOn(oc: unknown): Promise<boolean>;
+    running: { client: { session: { switchModel(o: unknown): Promise<unknown> } } };
+  };
+
+test("a message stopped while its turn is set up: the next one tells the agent of it", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Stopped in setup" });
+  await t.ask(chat.id, "hi there");
+  const engine = runtime();
+  const guardOn = engine.guardOn;
+  engine.guardOn = async (oc) => {
+    engine.guardOn = guardOn;
+    t.app.services.turns.cancel(chat.id);
+    return guardOn.call(engine, oc);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
+}, 60_000);
+
+test("a message stopped as its new session is set up: the next one tells of it and of the chat before", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Stopped in a new session" });
+  await t.ask(chat.id, "hi there");
+  t.app.services.chats.clearEngineSession(chat.id, "opencode");
+  const { session } = runtime().running.client;
+  const switchModel = session.switchModel;
+  session.switchModel = async (o) => {
+    session.switchModel = switchModel;
+    t.app.services.turns.cancel(chat.id);
+    return switchModel.call(session, o);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  const last = JSON.stringify(t.fake.mainRequests.at(-1));
+  expect(last).toContain("hi there");
+  expect(last).toContain("and this?");
+}, 60_000);
