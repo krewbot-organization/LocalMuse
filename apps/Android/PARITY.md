@@ -30,6 +30,8 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testChatSendsAndStreamsTheReply` | Covered | sleepAndStream | Assert a partial response before the final words appear |
 | `PhoneUITests.testTaskConsentResumesInChat` | Covered | taskConsent | Decline browser checks and see the paused worker resume in chat |
 | `PhoneUITests.testWorkStaysInChat` | Covered | workerApproval | Stop the worker from its parent chat and inspect the read-only work log |
+| `PhoneUITests.testABuyCardSaysWhatTheButtonDoes` | Covered | macAndBuy | Check plain assistant text, one-time approval and server-side rejection of a synthetic purchase |
+| `PhoneUITests.testServerOnTheMac` | Covered | macAndBuy | Mac name and tool count, connection details, setup help, an approved search and the disconnected Mac response |
 | `PhoneUITests.testAWorkersApprovalShowsInItsChat` | Covered | workerApproval | Decline the request in its parent chat and verify rejection on the server |
 | `PhoneUITests.testFeedCardsMenuAndTrackThis` | Covered | approvalAndFeed | Long press, search disclosure, actions, move to To-do and verify persistence. Gmail labels covered in alertsAndFeed |
 | `PhoneUITests.testFeedSwipeHides` | Covered | alertsAndFeed | Swipe and hide two posts, then verify an empty Feed |

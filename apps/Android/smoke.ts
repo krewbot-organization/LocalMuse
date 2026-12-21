@@ -1,5 +1,6 @@
 // Run only against a fresh Android emulator with the debug and test APKs installed.
 import {
+  wordsOf,
   standInBrowser,
   startTestServer,
 } from "../../server/test/support/harness.ts";
@@ -182,6 +183,7 @@ try {
     "lockAndShare",
     "asleepWhileLocked",
     "showcase",
+    "macAndBuy",
   ]) {
     if (method === "assistantContinuity") {
       const fresh = async (name: string) => {
@@ -502,6 +504,46 @@ try {
       );
       t.app.services.turns.fillSlots();
     }
+    let purchase = 0;
+    if (method === "macAndBuy") {
+      const devices = t.app.services.devices as unknown as {
+        addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;
+      };
+      const { device } = await devices.addDevice("Lee's MacBook", "mac", false);
+      t.app.services.connectors.setMac(
+        { account: "", deviceId: device.id, deviceName: "Lee's MacBook" },
+        {
+          name: "Recipes",
+          tools: [
+            {
+              name: "search_recipes",
+              title: "Search recipes",
+              description: "Search your recipes",
+              inputSchema: { type: "object" },
+              readOnly: true,
+            },
+            { name: "add_recipe", title: "Add a recipe", description: "Save a new recipe", inputSchema: { type: "object" } },
+          ],
+        },
+      );
+      const parent = await t.host.call("chats.create", { title: "Kitchen test" });
+      const w = chats.createWorker(parent.chat.id, "Buy a desk lamp", { waiting: true });
+      purchase = approvals.queue(w.id, "browser_click", "buycard", "Click “button” on shop.example.org\nDesk lamp × 1", {
+        kind: "purchase",
+        scope: "",
+        says: "Pays 120.00 for a [desk lamp](https://x.example)",
+      }).id;
+      t.fake.reset();
+      t.fake.fallback = (req) => {
+        const text = wordsOf(req);
+        if (text.includes("usetool:recipes__search_recipes") || text.includes("approved, do it now"))
+          return {
+            text: "Looking.",
+            tools: [{ name: "mcp__krewbot__run_tool", input: { name: "recipes__search_recipes", input: { query: "tomato" } } }],
+          };
+        return { text: req.toolResults.at(-1)?.text || "You said: " + text };
+      };
+    }
     if (method === "workerApproval") {
       const w = chats.createWorker(chat.id, "Synthetic worker");
       chats.addMessage(w.id, "agent", [
@@ -750,6 +792,10 @@ try {
         texts.filter((q) => q === "Locked question").length !== 1
       )
         throw Error("Locked shortcut sent an unexpected message");
+    }
+    if (purchase) {
+      if (approvals.get(purchase).status !== "rejected") throw Error("Buy card rejection lost");
+      console.log("Server verified Buy card rejection");
     }
     if (voiceId) {
       if (

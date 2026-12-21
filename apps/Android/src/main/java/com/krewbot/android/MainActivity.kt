@@ -1787,6 +1787,9 @@ class MainActivity : ComponentActivity() {
             Text("Okay to go ahead?",style=MaterialTheme.typography.titleMedium)
         }
         Text(row.getString("action"),Modifier.fillMaxWidth().background(scheme.background,RoundedCornerShape(10.dp)).padding(10.dp))
+        // Assistant-provided explanations must remain plain text, separate from the page action.
+        if(!row.isNull("says")) Text("KrewBot says: "+row.getString("says"),
+            style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
         var edit by remember(row.optInt("id")) { mutableStateOf(row.optString("draft")) }
         if (row.has("draft")) OutlinedTextField(edit, { edit = it }, label = { Text("Draft") })
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1826,6 +1829,13 @@ class MainActivity : ComponentActivity() {
             runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
                 .onFailure { warning = "No browser available" }
         }) { Text(row.optString("sourceLabel", "Open source")) }
+    }
+
+    @Composable
+    private fun MacSummary(row:JSONObject) {
+        val count=row.rows("tools").size
+        Text("On "+row.getString("url")+" · "+count+if(count==1) " tool" else " tools",
+            style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
     }
 
     @Composable
@@ -1942,6 +1952,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Column(Modifier.weight(1f)) {
                                                 Text(connector.getString("name"),style=MaterialTheme.typography.titleMedium)
+                                                if(connector.optString("kind")=="mac") MacSummary(connector)
                                                 if(connector.optString("status")=="error") Text("Couldn't connect just now. Try again in a moment.",
                                                     color=scheme.error,style=MaterialTheme.typography.bodySmall)
                                             }
@@ -2185,19 +2196,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Page.Connectors -> {
+                val mac=row.optString("kind")=="mac"
+                val host=row.optString("url")
                 TextButton(onClick = {
                     popup = {
                         AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
-                            text = { Column {
-                                Text(row.optString("url"))
-                                Text(row.optString("status"))
-                                TextButton(onClick = { prompt("Remove $name?") { act("connectors.remove", params) } }) { Text("Remove app") }
+                            text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                if(mac) {
+                                    Text("Runs on",style=MaterialTheme.typography.titleMedium)
+                                    Text(host)
+                                    Text("Works while that Mac is awake with KrewBot open, and only in your own chats.")
+                                } else {
+                                    Text(host)
+                                    Text(row.optString("status"))
+                                }
+                                TextButton(onClick = {
+                                    val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"
+                                    prompt(title) { act("connectors.remove", params) }
+                                }) { Text("Remove app") }
                             } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
                     }
                 }) { Text(name) }
                 if (row.optString("status") == "error") Text("Couldn't connect just now")
-                Text(row.optString("url"))
-                Text(row.optString("status"))
+                if(mac) MacSummary(row) else {
+                    Text(host)
+                    Text(row.optString("status"))
+                }
                 Command(toggle, "connectors.setEnabled", obj("id" to id, "enabled" to !enabled), true)
                 if (row.has("tools")) for (tool in row.rows("tools")) {
                     Text(tool.optString("title", tool.optString("name")))
@@ -2205,7 +2229,7 @@ class MainActivity : ComponentActivity() {
                     Command(if (allowed) "Disallow" else "Allow", "connectors.setToolAllowed",
                         obj("id" to id, "tool" to tool.getString("name"), "allowed" to !allowed), true)
                 }
-                Command("Remove connector", "connectors.remove", params, true)
+                if(!mac) Command("Remove connector", "connectors.remove", params, true)
             }
             Page.Accounts -> {
                 Text(row.optString("email"))
@@ -2539,6 +2563,7 @@ class MainActivity : ComponentActivity() {
                     var query by remember { mutableStateOf("") }
                     LazyColumn {
                         item { OutlinedTextField(query, { query = it }, label = { Text("Search apps") }) }
+                        item { Text("An MCP server that runs on your Mac is added in KrewBot on that Mac.",style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant) }
                         item { Text("Most popular", style = MaterialTheme.typography.titleMedium) }
                         items(if (query.isBlank()) apps.take(8) else emptyList()) { app -> Text(app.getString("name")) }
                         item { Text("All apps", style = MaterialTheme.typography.titleMedium) }

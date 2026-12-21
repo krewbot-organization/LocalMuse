@@ -127,11 +127,13 @@ class PhoneTest {
         override fun legal(privacy: Boolean) = Unit
     }
 
-    private fun captureSetup(screen: String) {
+    private fun captureSetup(screen: String, open:()->Unit = {}) {
         ui.waitForIdle()
         val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
         ui.runOnUiThread { ui.activity.window.clearFlags(flag) }
         val bitmap = try {
+            open()
+            ui.waitForIdle()
             android.os.SystemClock.sleep(450)
             checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         } finally { ui.runOnUiThread { ui.activity.window.addFlags(flag) } }
@@ -1256,6 +1258,53 @@ class PhoneTest {
         find("Forget").performClick()
         find("Use it with your Mac")
         ui.waitUntil(5000) { manager.activeNotifications.none { it.id == 1 } }
+    }
+
+    @Test fun macAndBuy() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        find("Use it with your Mac").performClick()
+        find("Pairing link").performTextInput(link!!)
+        connectPairingLink()
+        enterCode("2468")
+        menu("Connectors")
+        find("‹ Chats  /  Connectors")
+        ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Recipes"))
+        find("On Lee's MacBook · 2 tools").assertIsDisplayed()
+        captureSetup("MacApps")
+        captureSetup("MacDetails") {
+            find("Recipes").performClick()
+            find("Runs on")
+            find("Remove app")
+            ui.onNodeWithText("Add account").assertDoesNotExist()
+        }
+        find("Back").performClick()
+        menu("Settings")
+        find("Connections").performScrollTo().performClick()
+        captureSetup("MacHelp") {
+            find("＋  Add an app…").performScrollTo().performClick()
+            find("An MCP server that runs on your Mac is added in KrewBot on that Mac.")
+        }
+        find("Back").performClick()
+        menu("Chats")
+        ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Kitchen test"))
+        find("Kitchen test").performClick()
+        find("KrewBot says: Pays 120.00 for a [desk lamp](https://x.example)").assertIsDisplayed()
+        find("Allow once")
+        ui.onNodeWithText("Always allow").assertDoesNotExist()
+        captureSetup("BuyCard")
+        find("Don't allow").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Don't allow").fetchSemanticsNodes().isEmpty() }
+        find("Message").performTextInput("usetool:recipes__search_recipes")
+        find("Send").performClick()
+        find("Allow once")
+        captureSetup("MacApproval")
+        find("Allow once").performClick()
+        ui.waitUntil(30000) { ui.onAllNodesWithText("which isn't connected now",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        captureSetup("MacAway")
+        menu("Forget device")
+        find("Forget").performClick()
+        find("Use it with your Mac")
     }
 
     @Test fun workerApproval() {
