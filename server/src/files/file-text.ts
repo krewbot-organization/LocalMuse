@@ -118,7 +118,8 @@ export async function fileText(data: Uint8Array, kind: FileKind, ms: number, end
     if ((got.problem !== "memory" && got.problem !== "hungry") || left() < 2 * AGAIN) return got;
     // Something else may only have needed it for a moment.
     await Bun.sleep(AGAIN);
-    return readIn(command(kind), data, left());
+    const again = await readIn(command(kind), data, left());
+    return again.problem === "slow" ? got : again;
   });
   last = run.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;

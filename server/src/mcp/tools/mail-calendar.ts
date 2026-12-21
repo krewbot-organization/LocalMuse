@@ -620,7 +620,7 @@ function whyNot(f: OpenedFile): string {
     case "memory":
       return "the assistant's computer had too little free memory just now; ask again later";
     case "hungry":
-      return "it needs more memory than the assistant's computer had free just now; ask again later";
+      return "it needs more memory than the assistant's computer had free just now; opening it with mail_read tries again";
     case "mail":
       return "it has some of the words, but its email's text, to look for the others, didn't come";
     default:

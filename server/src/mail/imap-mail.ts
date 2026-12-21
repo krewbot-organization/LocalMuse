@@ -460,6 +460,8 @@ export class ImapMail {
     let [none, many] = [0, search.since ? until - new Date(search.since).getTime() : 7_300 * 86_400_000];
     for (let i = 0; i < 14 && many - none > 86_400_000; i++) {
       const back = (none + many) / 2;
+      // So many in a day or two: nothing could be said of what was left out.
+      if (back < 2 * 86_400_000) break;
       const some = await ask({ since: new Date(until - back) });
       // A day later than asked: servers cut days by their own clock.
       if (some.length && some.length <= this.fileLimits.dated) return { uids: some, from: until - back + 86_400_000 };
