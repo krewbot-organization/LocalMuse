@@ -9,7 +9,14 @@ import { oneLine } from "./tool-display.ts";
 /** Roughly how much earlier conversation a new session is seeded with. */
 const SEED_BUDGET_CHARS = 60_000;
 
-export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string): string | undefined {
+/** `noticesUpTo`: the last notice the session just replaced after its compaction was told of (its summary holds none since). */
+export function buildSeed(
+  chats: ChatStore,
+  chatId: string,
+  engine: string,
+  beforeMessageId: string,
+  noticesUpTo?: string,
+): string | undefined {
   const sessionId = chats.engineSession(chatId, engine);
   if (sessionId) {
     const seen = chats.engineSeen(chatId, engine);
@@ -25,8 +32,10 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
+  const from = checkpoint?.upToMessageId ?? "";
+  const notices = noticesUpTo && noticesUpTo < from ? noticesUpTo : from;
   const since = latestNotices(
-    chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined).filter((m) => sent(m) && (m.id < beforeMessageId || noticeOf(m))),
+    chats.messagesBetween(chatId, notices).filter((m) => sent(m) && (noticeOf(m) || (m.id > from && m.id < beforeMessageId))),
   );
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;

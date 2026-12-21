@@ -1820,6 +1820,7 @@ export class TurnRunner {
     let checkingInput = false;
     /** The chat's last message when this turn was told what it missed. */
     let told: string | undefined;
+    let noticesUpTo: string | undefined;
 
     try {
       const base = {
@@ -1855,7 +1856,8 @@ export class TurnRunner {
         signal.throwIfAborted();
         if (plan === "split") throw new Error(SPLIT_MESSAGE);
         if (plan === "compact" && prior) {
-          const through = this.chats.engineSeen(chatId, runtime.engine)?.upTo;
+          const seen = this.chats.engineSeen(chatId, runtime.engine);
+          const through = seen?.upTo;
           if (
             this.env.runtime() !== runtime ||
             this.chats.engineSession(chatId, runtime.engine) !== prior ||
@@ -1872,12 +1874,13 @@ export class TurnRunner {
           runtime.closeChat?.(chatId);
           this.sessionChats.delete(prior);
           this.chats.clearEngineSession(chatId, runtime.engine);
+          noticesUpTo = seen?.notices;
         }
       }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
-        return buildSeed(this.chats, chatId, runtime.engine, firstId);
+        return buildSeed(this.chats, chatId, runtime.engine, firstId, noticesUpTo);
       };
       const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
