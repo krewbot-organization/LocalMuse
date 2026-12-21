@@ -53,7 +53,12 @@ class Connection(
     private class Reply(val success: (JSONObject) -> Unit, val failure: (String) -> Unit)
     private val pending = mutableMapOf<Int, Reply>()
 
+    private val exports=mutableSetOf<Call>()
+    private val exportCompletion=Handler(Looper.getMainLooper())
+
     fun close() {
+        exports.forEach { it.cancel() }
+        exports.clear()
         closed = true
         main.removeCallbacksAndMessages(null)
         exchange?.cancel()
@@ -190,16 +195,25 @@ class Connection(
     // a read-only grant for one URI, never the server URL or credentials.
     fun exportSystemFile(path:String, target:java.io.File, finish:(Boolean)->Unit) {
         val request=authenticated("$address/files/"+android.net.Uri.encode(path)).build()
+        val call=transport.newCall(request)
+        exports.add(call)
         transport.dispatcher.executorService.execute {
             val ok=runCatching {
-                transport.newCall(request).execute().use { response ->
+                call.execute().use { response ->
                     check(response.isSuccessful)
                     val body=checkNotNull(response.body)
                     target.outputStream().use { body.byteStream().copyTo(it) }
                 }
             }.isSuccess
-            if(!ok) target.delete()
-            dispatch { finish(ok) }
+            // Connection shutdown clears normal callbacks. Always clean up undelivered files.
+            exportCompletion.post {
+                exports.remove(call)
+                if(closed || !ok) {
+                    target.delete()
+                    target.parentFile?.delete()
+                }
+                if(!closed) finish(ok)
+            }
         }
     }
 

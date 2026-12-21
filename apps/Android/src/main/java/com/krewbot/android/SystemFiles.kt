@@ -39,9 +39,11 @@ fun LibraryOptions(byTitle:Boolean, sort:(Boolean)->Unit, open:()->Unit) {
     }
 }
 
-// Keep the file and any unsaved text in this connection's composition only.
+// Activity-owned, memory only. Keep the original revision through reconnects.
+class FileDraft(val server:String,val path:String,val original:JSONObject,val text:String)
+
 @Composable
-fun SystemFiles(client:Connection, close:()->Unit, export:(String)->Unit) {
+fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(FileDraft?)->Unit, close:()->Unit, export:(String)->Unit) {
     val context=LocalContext.current
     val temp=remember { java.io.File(context.cacheDir,"file-exports") }
     var active by remember { mutableStateOf(true) }
@@ -52,8 +54,8 @@ fun SystemFiles(client:Connection, close:()->Unit, export:(String)->Unit) {
         onDispose { active=false }
     }
     var loaded by remember { mutableStateOf(false) }
-    var path by remember { mutableStateOf("") }
-    var folder by remember { mutableStateOf(true) }
+    var path by remember { mutableStateOf(draft?.path.orEmpty()) }
+    var folder by remember { mutableStateOf(draft==null) }
     var byName by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     var discard by remember { mutableStateOf(false) }
@@ -90,6 +92,7 @@ fun SystemFiles(client:Connection, close:()->Unit, export:(String)->Unit) {
     val changed=file?.optBoolean("editable")==true && file?.optString("text")!=text
     val name=path.substringAfterLast('/')
     fun navigate(next:String, directory:Boolean) {
+        update(null)
         path=next
         folder=directory
         loaded=false
@@ -110,10 +113,25 @@ fun SystemFiles(client:Connection, close:()->Unit, export:(String)->Unit) {
         loaded=false
         error=""
         client.call(if(folder) "files.list" else "files.get",obj("path" to path),
-            failure={ if(current) error=it }) { data ->
+            failure={ reason ->
+                if(current) {
+                    error=reason
+                    if(draft!=null && draft.path==path) {
+                        file=draft.original
+                        text=draft.text
+                    }
+                }
+            }) { data ->
             if(current) {
                 loaded=true
                 if(folder) files=data.rows("files")
+                else if(draft!=null && draft.path==path) {
+                    file=draft.original
+                    text=draft.text
+                    if(data.optString("revision")!=draft.original.optString("revision") ||
+                        data.optLong("modifiedAt")!=draft.original.optLong("modifiedAt"))
+                        error="This file changed while you were away. Copy your edits before reloading."
+                }
                 else { file=data;text=data.optString("text") }
             }
         }
@@ -177,16 +195,19 @@ fun SystemFiles(client:Connection, close:()->Unit, export:(String)->Unit) {
     } else file?.let { original ->
         if(original.optBoolean("editable")) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                Button(enabled=changed && !busy && text.length<=1_000_000,onClick={
+                Button(enabled=loaded && changed && !busy && text.length<=1_000_000,onClick={
                     val params=obj("path" to path,"text" to text,"modifiedAt" to original.getLong("modifiedAt"))
                     if(!original.isNull("revision")) params.put("revision",original.getString("revision"))
                     busy=true
                     client.call("files.set",params,failure={busy=false;error=it}) { saved ->
-                        busy=false;error="";file=saved;text=saved.optString("text")
+                        update(null);busy=false;error="";file=saved;text=saved.optString("text")
                     }
                 }) { Text("Save changes") }
             }
-            OutlinedTextField(text,{text=it},Modifier.fillMaxSize().semantics { contentDescription="File contents" },enabled=!busy,
+            OutlinedTextField(text,{
+                text=it
+                update(if(it==original.optString("text")) null else FileDraft(server,path,original,it))
+            },Modifier.fillMaxSize().semantics { contentDescription="File contents" },enabled=!busy,
                 shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                 textStyle=MaterialTheme.typography.bodyMedium.copy(fontFamily=FontFamily.Monospace))
         } else if(original.has("text")) SelectionContainer {

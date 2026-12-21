@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private var draft by mutableStateOf("")
     private var setupStep by mutableStateOf(0)
     private var subscription by mutableStateOf<Subscription?>(null)
+    private var fileDraft:FileDraft? = null
     private var activeServer = ""
     private var assistants by mutableStateOf<Map<String,String>>(emptyMap())
     private val drafts = mutableMapOf<String, Pair<String,String>>()
@@ -727,6 +728,7 @@ class MainActivity : ComponentActivity() {
         unlocked = false
         backgrounded = null
         getSystemService(NotificationManager::class.java).cancelAll()
+        fileDraft=null
         activeServer = ""
         initialChat = true
         counts.clear()
@@ -858,11 +860,12 @@ class MainActivity : ComponentActivity() {
                     val palette = info.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
                     val primary = page in listOf(Page.Thread,Page.Chats,Page.Tasks,Page.Library,Page.Feed,Page.Ideas)
                     var byTitle by remember(page,connection) { mutableStateOf(false) }
-                    var systemFiles by remember(page,connection) { mutableStateOf(false) }
+                    val recovery=fileDraft?.takeIf { it.server==activeServer }
+                    var systemFiles by remember(page,connection) { mutableStateOf(recovery!=null) }
                     val currentClient=connection
                     if(page==Page.Library && systemFiles && currentClient!=null) {
                         key(currentClient) {
-                            SystemFiles(currentClient,{systemFiles=false;refresh()}) { path ->
+                            SystemFiles(currentClient,activeServer,recovery,{fileDraft=it},{systemFiles=false;refresh()}) { path ->
                                 systemDownload=path
                                 downloadId=""
                                 saveFile.launch(path.substringAfterLast('/'))
