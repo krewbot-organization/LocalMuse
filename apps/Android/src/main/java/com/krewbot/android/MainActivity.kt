@@ -1804,7 +1804,17 @@ class MainActivity : ComponentActivity() {
         val id=request.getInt("id")
         fun decide(decision:String) {
             if(callChat!=chat || !unlocked || !foregroundVerified || requests.none { it.optInt("id")==id }) return
-            act("approvals.decide",obj("id" to id,"decision" to decision))
+            val client=connection ?: return
+            if(busy) return
+            warning=""
+            busy=true
+            fun completed(message:String) {
+                busy=false
+                warning=message
+                refresh()
+            }
+            client.call("approvals.decide",obj("id" to id,"decision" to decision),
+                failure={ completed(it) }) { completed("") }
         }
         Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(14.dp)).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -1920,21 +1930,78 @@ class MainActivity : ComponentActivity() {
         }) { Text(row.optString("sourceLabel", "Open source")) }
     }
 
+    @Composable
+    private fun ConnectorPermission(title:String,choice:String,automatic:String,update:(Any)->Unit) {
+        var choosing by remember { mutableStateOf(false) }
+        val options=mapOf("allow" to "Always","ask" to "Ask","deny" to "Off")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text(title,Modifier.weight(1f))
+            Box {
+                TextButton(enabled=!busy,onClick={choosing=true},modifier=Modifier.testTag("permission-$title")) {
+                    Text(options[choice] ?: automatic)
+                }
+                DropdownMenu(expanded=choosing,onDismissRequest={choosing=false}) {
+                    DropdownMenuItem(text={Text(automatic)},onClick={choosing=false;update(JSONObject.NULL)})
+                    for((value,label) in options) DropdownMenuItem(text={Text(label)},onClick={choosing=false;update(value)})
+                }
+            }
+        }
+    }
+
     private fun connectorDetails(row:JSONObject) {
         val mac=row.optString("kind")=="mac"
         val name=row.getString("name")
         val host=row.optString("url")
         val params=obj("id" to row.getString("id"))
         popup = {
+            var current by remember(row) { mutableStateOf(row) }
+            var problem by remember(row) { mutableStateOf("") }
+            fun change(method:String,arguments:JSONObject) {
+                val client=connection ?: return
+                if(busy) return
+                busy=true
+                problem=""
+                client.call(method,arguments,failure={busy=false;problem=it}) {
+                    current=it.getJSONObject("connector")
+                    busy=false
+                    refresh()
+                }
+            }
             AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
                 text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     if(mac) {
                         Text("Runs on",style=MaterialTheme.typography.titleMedium)
                         Text(host)
-                        Text("Works while that Mac is awake with KrewBot open, and only in your own chats.")
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("On",Modifier.weight(1f))
+                            Switch(checked=current.getBoolean("enabled"),enabled=!busy,modifier=Modifier.testTag("connector-on"),
+                                onCheckedChange={change("connectors.setEnabled",obj("id" to row.getString("id"),"enabled" to it))})
+                        }
+                        Text("Works while that Mac is awake with KrewBot open, and only in your own chats.",
+                            style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
                     } else {
                         Text(host)
                         Text(row.optString("status"))
+                    }
+                    if(problem.isNotEmpty()) Text(problem,color=scheme.error)
+                    if(mac) {
+                        Text("Tools",style=MaterialTheme.typography.titleMedium)
+                        ConnectorPermission("All tools",current.optString("choice"),"Each tool's default") {
+                            change("connectors.setPermission",obj("id" to row.getString("id"),"permission" to it))
+                        }
+                        for(tool in current.rows("tools")) key(tool.getString("name")) {
+                            val effective=when(tool.optString("permission",if(tool.optBoolean("allowed")) "allow" else "ask")) {
+                                "allow" -> "Always"
+                                "ask" -> "Ask"
+                                else -> "Off"
+                            }
+                            ConnectorPermission(tool.optString("title",tool.getString("name")),tool.optString("choice"),"Auto · $effective") {
+                                change("connectors.setPermission",obj("id" to row.getString("id"),"tool" to tool.getString("name"),"permission" to it))
+                            }
+                            if(!tool.isNull("description")) Text(tool.optString("description"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                        }
+                        Text("Auto runs reads and ordinary changes. Deleting, sending, posting, sharing, paying and deploying require approval. Off hides the tool.",
+                            style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                     }
                     TextButton(onClick = {
                         val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"

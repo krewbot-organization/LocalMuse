@@ -572,7 +572,15 @@ class PhoneTest {
         ui.onNodeWithText("Locked question").assertDoesNotExist()
         ui.onNodeWithText("You said: Locked question").assertDoesNotExist()
         enterCode("2468")
-        find("You said: Locked question")
+        // Worker and approval cards can fill a compact viewport. Verify the actual
+        // response in the history even when reaching it requires a scroll.
+        val reply=hasText("You said: Locked question")
+        try {
+            ui.waitUntil(15000) { ui.onAllNodes(reply).fetchSemanticsNodes().isNotEmpty() }
+        } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
+            ui.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToNode(reply)
+        }
+        ui.onNode(reply).performScrollTo().assertIsDisplayed()
         menu("Chats")
         ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Test conversation"))
         find("Test conversation").performClick()
@@ -1278,6 +1286,23 @@ class PhoneTest {
             find("Remove app")
             ui.onNodeWithText("Add account").assertDoesNotExist()
         }
+        val toggle=ui.onNodeWithTag("connector-on")
+        toggle.assertIsOn().performClick()
+        ui.waitUntil(10000) { ui.onAllNodes(hasTestTag("connector-on") and isOff() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        toggle.performClick()
+        ui.waitUntil(10000) { ui.onAllNodes(hasTestTag("connector-on") and isOn() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun permission(name:String,option:String,expected:String) {
+            val tag="permission-$name"
+            ui.onNodeWithTag(tag).performScrollTo().assertIsEnabled().performClick()
+            ui.onNode(hasText(option,substring=option=="Auto ·") and hasAnyAncestor(isPopup())).performClick()
+            ui.waitUntil(10000) { ui.onAllNodes(hasTestTag(tag) and hasText(expected,substring=true) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        }
+        ui.onNodeWithTag("permission-All tools").assertTextEquals("Ask")
+        permission("All tools","Each tool's default","Each tool's default")
+        permission("All tools","Ask","Ask")
+        val initial=ui.onNodeWithTag("permission-Search recipes").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text
+        permission("Search recipes","Off","Off")
+        permission("Search recipes","Auto ·",initial)
         find("Back").performClick()
         captureSetup("MacHelp") {
             find("＋  Add an app…").performScrollTo().performClick()
