@@ -200,8 +200,9 @@ private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit, 
         Column(Modifier.fillMaxWidth().heightIn(min=320.dp).verticalScroll(rememberScrollState()).padding(horizontal=20.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                Text(title,style=MaterialTheme.typography.titleMedium)
-                TextButton(onClick=onClose,modifier=Modifier.align(if(adding) Alignment.CenterStart else Alignment.CenterEnd)) {
+                Text(title,Modifier.fillMaxWidth(.50f),textAlign=TextAlign.Center,style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick=onClose,modifier=Modifier.fillMaxWidth(.25f).align(if(adding) Alignment.CenterStart else Alignment.CenterEnd),
+                    contentPadding=PaddingValues(horizontal=2.dp)) {
                     Text(if(adding) "Cancel" else "Done")
                 }
             }

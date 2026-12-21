@@ -812,7 +812,7 @@ class MainActivity : ComponentActivity() {
                     if (!busy && incoming != null) LaunchedEffect(incoming) { route() }
                     if(addingAssistant) {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                            DirectPair { addingAssistant=false; menu=true }
+                            DirectPair { addingAssistant=false; menu=page!=Page.Settings }
                         }
                         return@Column
                     }
