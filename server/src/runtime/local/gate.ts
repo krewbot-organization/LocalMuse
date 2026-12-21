@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { randomToken } from "../../core/ids.ts";
 import type { Chat } from "../../protocol/models.ts";
 import { logger } from "../../core/log.ts";
+import { SUMMARY_RETRY_TOKENS } from "./summary.ts";
 
 const log = logger("local-model");
 export const CONTEXT_EXCEEDED = "The prompt exceeds the context window.";
@@ -1028,7 +1029,8 @@ export class LocalGate {
       );
     const requested = body.max_tokens ?? body.max_completion_tokens ?? 8192;
     if (typeof requested !== "number" || !Number.isSafeInteger(requested) || requested <= 0) return modelError("Invalid output length.");
-    const max = Math.min(8192, context - count, requested);
+    // A summary's retry gets its longer answer: with the prompt it still ends within the context, as a full reply does.
+    const max = Math.min(requested === SUMMARY_RETRY_TOKENS ? requested : 8192, context - count, requested);
     const chat: Record<string, unknown> = {
       ...request,
       max_tokens: max,
