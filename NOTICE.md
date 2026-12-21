@@ -13,6 +13,16 @@ belong to their owners.
 The server turns SVG app logos into PNG with [@resvg/resvg-js](https://github.com/thx/resvg-js) 2.6.2
 (MPL-2.0), used unmodified as a dependency. Its source is at that address.
 
+## Reading attachments
+
+The server reads the text of files people get by email with these, used unmodified as dependencies. Their license
+texts are in [`third-party/file-reader/`](third-party/file-reader).
+
+- [unpdf](https://github.com/unjs/unpdf) 3.1.0 (MIT), which contains [PDF.js](https://github.com/mozilla/pdf.js)
+  (Apache-2.0) and the image decoders PDF.js uses (their texts are the `unpdf-3.1.0.LICENSE_*` files)
+- [fflate](https://github.com/101arrowz/fflate) 0.8.4 (MIT)
+- [sax](https://github.com/isaacs/sax-js) 1.6.1 (BlueOak-1.0.0)
+
 ## browser-harness
 
 The assistant drives the browser with [browser-harness](https://github.com/browser-use/browser-harness)

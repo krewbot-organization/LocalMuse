@@ -11,6 +11,9 @@ export class ImapProxy {
   readonly flags = new Map<string, string>();
   readonly failing = new Set<string>();
   readonly hanging = new Set<string>();
+  /** What's asked for that is refused ("BODY.PEEK[1]"), and everything the client sent. */
+  refused?: string;
+  readonly sent: string[] = [];
   /** What happens to a connection made while another is open. */
   second?: "refuse" | "hang";
   /** Milliseconds each thing the client sends takes to arrive. */
@@ -52,6 +55,11 @@ export class ImapProxy {
         const [, tag, box] = line.match(/^(\S+) (?:SELECT|EXAMINE) "?(.+?)"?\r\n$/i) ?? [];
         if (box) this.opened.push(box);
         if (/^\S+ LIST /i.test(line)) this.lists++;
+        this.sent.push(line);
+        if (this.refused && line.includes(this.refused)) {
+          client.write(`${line.split(" ")[0]} NO not now\r\n`);
+          return;
+        }
         hung ||= !!box && this.hanging.has(box);
         if (hung) return;
         setTimeout(() => {
@@ -79,7 +87,8 @@ export class ImapProxy {
   reset(): void {
     this.failing.clear();
     this.hanging.clear();
-    this.second = undefined;
+    this.second = this.refused = undefined;
+    this.sent.length = 0;
     this.delay = this.peak = this.total = this.lists = this.opened.length = 0;
   }
 
