@@ -16,6 +16,8 @@ afterEach(() => settle(t), 30_000);
 beforeEach(() => {
   t.fake.reset();
   t.fake.fallback = () => ({ text: "Done." });
+  // OpenCode may still tell a deleted chat's agent of its stopped worker: not with a reply this test queued.
+  t.fake.route = (req) => (req.lastUser.includes("Subagent cancelled") ? { text: "Stopped." } : undefined);
 });
 
 const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
