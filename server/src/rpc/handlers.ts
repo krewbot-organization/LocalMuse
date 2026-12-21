@@ -6,7 +6,7 @@ import { completeCard, declineCard, findCard } from "../chats/cards.ts";
 import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
-import type { Connector } from "../protocol/models.ts";
+import type { Connector, Device } from "../protocol/models.ts";
 import { PAGE_FILES } from "../memory/wiki.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { COMPILED, NO_CHROMIUM_MAC } from "../browser/browsers.ts";
@@ -24,7 +24,8 @@ import { applyChange, merge, submitSecret, undoChange, type SettingsChange } fro
 import { removeAccount } from "../mcp/tools/configure.ts";
 import { RpcRouter } from "./router.ts";
 import { checkKeyProof } from "../relay/gate.ts";
-import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
+import { isAppAction } from "../approvals/approvals.ts";
+import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, OTHERS_MAC, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { ownerOnlyChanges, sharingWidened } from "../security/critical.ts";
 import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
@@ -111,7 +112,10 @@ export function buildRouter(s: Services): RpcRouter {
     setTimeout(() => void s.erase(), 250);
     return { ok: true as const };
   });
-  r.on("sync.since", ({ seq }) => s.events.since(seq));
+  r.on("sync.since", ({ seq }, { device }) => {
+    const r = s.events.since(seq);
+    return { ...r, events: r.events.map((e) => s.eventFor(e, device.id)) };
+  });
 
   r.on("chats.list", ({ includeArchived }) => ({ chats: s.chats.list(includeArchived) }));
   r.on("chats.create", ({ title }) => ({ chat: s.chats.create(title) }));
@@ -230,6 +234,22 @@ export function buildRouter(s: Services): RpcRouter {
       const now = s.settings.file.value;
       if (!change || ownerOnlyChanges(now, merge(now, change)).length) throw RpcError.forbidden(GUEST_OWNER_ONLY);
     }
+    // An MCP server on someone's Mac: only that person lets it run, or changes what it may do.
+    if (decision === "approve") {
+      const account = s.account.macAccount(device);
+      const now = s.settings.file.value;
+      const change = a.tool === "settings_update" ? (s.approvals.argsOf(id) as SettingsChange | undefined) : undefined;
+      if (
+        (a.tool.includes("__") && !s.connectors.mayAllow(a.tool.replace("__", "/"), account)) ||
+        (change &&
+          s.connectors.changesOthersMac(
+            now,
+            merge(now, s.connectors.keepOthersMacs(now, change, s.approvals.askerOf(id) ?? s.chats.askerOf(a.chatId))),
+            account,
+          ))
+      )
+        throw RpcError.forbidden(OTHERS_MAC);
+    }
     if (fullAccess) ownerOnly(device);
     if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
       throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
@@ -250,10 +270,13 @@ export function buildRouter(s: Services): RpcRouter {
     });
     return { approval };
   });
-  r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
-  r.on("always.backToAsk", ({ kind, scope }) => {
+  const alwaysFor = (device: Device) =>
+    s.approvals.alwaysList().filter((x) => !isAppAction(x.kind) || s.connectors.mayAllow(x.scope, s.account.macAccount(device)));
+  r.on("always.list", (_, { device }) => ({ always: alwaysFor(device) }));
+  r.on("always.backToAsk", ({ kind, scope }, { device }) => {
+    if (isAppAction(kind) && !s.connectors.mayAllow(scope, s.account.macAccount(device))) throw RpcError.notFound("Always choice");
     s.approvals.backToAsk(kind, scope);
-    return { always: s.approvals.alwaysList() };
+    return { always: alwaysFor(device) };
   });
 
   r.on("schedules.list", () => ({ schedules: s.schedules.list() }));
@@ -812,7 +835,16 @@ export function buildRouter(s: Services): RpcRouter {
     if (s.connections.get(id).usesAccounts) s.critical.announce(device, "Disconnecting accounts");
     return { connection: await s.connections.disconnect(id) };
   });
-  r.on("connectors.list", () => ({ connectors: s.connectors.list() }));
+  r.on("connectors.list", (_, { device }) => ({ connectors: s.connectors.list(s.account.macAccount(device)) }));
+  /** An MCP server on someone else's Mac isn't this person's to see or change. */
+  const theirs = (id: string, device: Device): string => {
+    if (!s.connectors.isFor(id, s.account.macAccount(device))) throw RpcError.notFound("Connector");
+    return id;
+  };
+  r.on("connectors.setMac", (p, { device }) => {
+    if (device.platform !== "mac") throw RpcError.forbidden("Only the Mac app adds a server that runs on a Mac");
+    return { connector: s.connectors.setMac({ account: s.account.macAccount(device), deviceId: device.id, deviceName: device.name }, p) };
+  });
   // An external result may arrive after dismissal, a worker stop, or another device's answer.
   const currentConnectorCard = (id: string) => {
     const current = findCard(s.chats, id, "connector_request");
@@ -825,7 +857,7 @@ export function buildRouter(s: Services): RpcRouter {
     if (card) cardAdded(card.message.id, out.connector);
     return out;
   });
-  r.on("connectors.signIn", ({ id }) => s.connectors.signIn(id));
+  r.on("connectors.signIn", ({ id }, { device }) => s.connectors.signIn(theirs(id, device)));
   // The agent's connector cards are done once the app works, not when it's added: until the user has
   // signed in, the card offers "Sign in…" (a cancelled or failed sign-in leaves it there).
   const settleCards = (c: Connector) => {
@@ -866,7 +898,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("connectors.addAccount", async ({ id, values, messageId }, { device }) => {
     checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
-    const out = await s.connectors.addAccount(id, values);
+    const out = await s.connectors.addAccount(theirs(id, device), values);
     if ("fields" in out) return { fields: out.fields };
     const current = card && currentConnectorCard(card.message.id);
     if (current) {
@@ -886,13 +918,17 @@ export function buildRouter(s: Services): RpcRouter {
     }
     return { connector };
   });
-  r.on("connectors.setEnabled", ({ id, enabled }) => {
-    const connector = s.connectors.setEnabled(id, enabled);
+  r.on("connectors.setEnabled", ({ id, enabled }, { device }) => {
+    const connector = s.connectors.setEnabled(theirs(id, device), enabled);
     settleCards(connector);
     return { connector };
   });
-  r.on("connectors.setToolAllowed", ({ id, tool, allowed }) => ({ connector: s.connectors.setToolAllowed(id, tool, allowed) }));
-  r.on("connectors.setPermission", ({ id, tool, permission }) => ({ connector: s.connectors.setPermission(id, tool, permission) }));
+  r.on("connectors.setToolAllowed", ({ id, tool, allowed }, { device }) => ({
+    connector: s.connectors.setToolAllowed(theirs(id, device), tool, allowed),
+  }));
+  r.on("connectors.setPermission", ({ id, tool, permission }, { device }) => ({
+    connector: s.connectors.setPermission(theirs(id, device), tool, permission),
+  }));
   r.on("apps.directory", async ({ query }) => ({ apps: await s.directory.list(query) }));
   r.on("apps.connect", async ({ id, values, messageId }, { device }) => {
     checkRequest(messageId, s.account.macAccount(device));
@@ -978,8 +1014,8 @@ export function buildRouter(s: Services): RpcRouter {
     if (!logo) throw RpcError.notFound("Logo");
     return { mime: logo.mime, data: logo.data.toString("base64") };
   });
-  r.on("connectors.remove", async ({ id }) => {
-    await s.connectors.remove(id);
+  r.on("connectors.remove", async ({ id }, { device }) => {
+    await s.connectors.remove(theirs(id, device));
     return { ok: true as const };
   });
   r.on("browsers.list", () => ({ browsers: s.browsers.list() }));

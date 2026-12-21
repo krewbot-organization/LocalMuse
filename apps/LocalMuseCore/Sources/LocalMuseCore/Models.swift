@@ -611,9 +611,13 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
     public var logo: String?
     /// A logo the server keeps (`apps.logo`).
     public var logoKey: String?
-    /// "composio": through the user's Composio project (url is `composio:<toolkit>`); absent: an MCP server.
+    /// "composio": through the user's Composio project (url is `composio:<toolkit>`); "mac": a program on the user's
+    /// Mac (url is that Mac's name); absent: an MCP server on the web.
     public var kind: String?
     public var isComposio: Bool { kind == "composio" }
+    public var isOnMac: Bool { kind == "mac" }
+    /// The Mac it runs on.
+    public var macDeviceId: String?
     /// The user's choice for all its tools.
     public var choice: PermissionValue?
     public var tools: [ConnectorTool]
@@ -811,6 +815,9 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var alwaysLabel: String?
     /// The user's details this form sends: the card can let them go in forms on any site.
     public var offersDetails: [String]?
+    /// A Buy card for a button without a label: what the assistant says it does, shown as its words.
+    public var says: String?
+    public var saysLine: String? { says.map { "KrewBot says: \($0)" } }
 }
 
 /// A kind the user set to Always (Settings → Privacy & Security, with "Back to Ask").

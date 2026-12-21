@@ -262,6 +262,21 @@
     "tool": "create_issue",
     "permission": "deny"
   },
+  "connectors.setMac": {
+    "id": "0mh8x2k1e0abcdefghijkl",
+    "name": "Notes",
+    "tools": [
+      {
+        "name": "search_notes",
+        "title": "Search notes",
+        "description": "Search the notes on this Mac",
+        "inputSchema": {
+          "type": "object"
+        },
+        "readOnly": true
+      }
+    ]
+  },
   "connectors.remove": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },

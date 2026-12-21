@@ -327,6 +327,13 @@ Offer these, one at a time. Skip any the person doesn't want.
   their own apps through it, and a guest who asks before then is told to ask the owner.
   What the assistant may do in each app (Allow / Ask / Deny) is on its page, or in
   `"connectors.permissions"` in `settings.json`.
+- **An MCP server that runs on the person's Mac** (a program with a `{"mcpServers": {…}}` setup). Only the person
+  adds one, in the Mac app: Settings → Connections → Add an app → Add from this Mac. They paste the setup, see the
+  exact command and approve it; the command and its environment stay in that Mac's Keychain. It isn't in
+  `settings.json` and neither `krewbot` nor the assistant can add one, since approving it runs a program. "Let
+  <name> use this Mac" (Settings → This Mac) has to be on. Its tools ask before each use until the person sets them
+  to Allow (or `"connectors.permissions"`), work only in that person's chats, and only while that Mac is awake with
+  KrewBot open. Check-ins don't read it unless `"connectors.feed"` turns it on.
 - **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
   built-in WebSearch) or an Anthropic, OpenAI or Gemini key (their own search). Other providers (a ChatGPT
   plan, OpenRouter, the free models) search with Exa, which needs no key; Tavily is used when Exa fails.

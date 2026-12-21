@@ -4,6 +4,8 @@
 
 export interface MailSummary {
   id: string;
+  /** The folder it's in ("Inbox", "Sent", "Archive"…), as the person's mail app shows it. */
+  folder?: string;
   threadId: string;
   from: string;
   to: string;
@@ -19,12 +21,20 @@ export interface MailMessage extends MailSummary {
   body: string;
 }
 
+/** What a search or a thread read found, and the folders it couldn't look in (the server failed, or the time was up). */
+export interface Found<T> {
+  messages: T[];
+  unsearched: string[];
+}
+
 export interface CalendarEvent {
   id: string;
   summary: string;
   start: string;
   end: string;
   allDay: boolean;
+  /** The times as written, for an event without a time zone (09:00 wherever the person is): start and end read them in the server's. */
+  wall?: { start: string; end: string };
   location?: string;
   description?: string;
   attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
@@ -61,8 +71,9 @@ export interface NewEvent {
 
 /** One account's mail and calendar. */
 export interface AccountProvider {
-  searchMail(query: string, max: number): Promise<MailSummary[]>;
-  readThread(threadId: string): Promise<MailMessage[]>;
+  searchMail(query: string, max: number): Promise<Found<MailSummary>>;
+  /** With `messageId`, only that message's text is read; the others come without. */
+  readThread(threadId: string, messageId?: string): Promise<Found<MailMessage>>;
   threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;

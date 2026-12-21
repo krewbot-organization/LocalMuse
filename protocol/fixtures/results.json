@@ -379,6 +379,20 @@
         "draft": "Thursday works, after 7."
       },
       {
+        "id": 8,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "browser_click",
+        "action": "Click “button” on shop.example.org",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "critical": true,
+        "kind": "purchase",
+        "scope": "",
+        "kindLabel": "Buy something",
+        "says": "Pays ₪120.00 for a desk lamp"
+      },
+      {
         "id": 7,
         "chatId": "0mh8x2k1a0abcdefghijkl",
         "tool": "Bash",
@@ -2373,6 +2387,29 @@
           "readOnly": true,
           "permission": "allow",
           "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.setMac": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Notes",
+      "url": "Lee's Mac",
+      "enabled": true,
+      "status": "ok",
+      "kind": "mac",
+      "macDeviceId": "0mh8x2k1d0abcdefghijkl",
+      "choice": "ask",
+      "tools": [
+        {
+          "name": "search_notes",
+          "title": "Search notes",
+          "description": "Search the notes on this Mac",
+          "readOnly": true,
+          "permission": "ask",
+          "allowed": false
         }
       ],
       "createdAt": 1762534800000

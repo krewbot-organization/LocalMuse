@@ -59,6 +59,7 @@ export class CheckedFeedSources implements FeedSources {
         ? `Mail and calendars here come through ${apps.join(", ")} (an app, not an account), so "${kind}:" ids aren't looked up: post with app:<the item's own link from a read in this run>. A Gmail thread's link is https://mail.google.com/mail/#all/<threadId>, once this run has read it.`
         : "No mail or calendar account or app is connected.";
     }
+    let failed: AccountApiError | undefined;
     for (const a of accounts) {
       try {
         if (kind === "gmail") {
@@ -69,10 +70,13 @@ export class CheckedFeedSources implements FeedSources {
         const e = await this.api.getEvent(a.id, id);
         return { sourceType: "calendar", sourceRef, ...(e.htmlLink ? { sourceUrl: e.htmlLink } : {}), sourceLabel: a.email };
       } catch (err) {
-        if (!(err instanceof AccountApiError && (err.status === 404 || err.status === 400))) throw err;
+        if (!(err instanceof AccountApiError && [400, 404, 504].includes(err.status))) throw err;
+        // Not found, but not everywhere was looked: it may be another account's or an app's.
+        if (err.status === 504) failed = err;
       }
     }
     if (viaApp) return fromApp(viaApp);
+    if (failed) throw failed;
     return `There's no ${kind === "gmail" ? "mail thread" : "calendar event"} "${id}" in the connected accounts.`;
   }
 

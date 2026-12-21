@@ -1,3 +1,4 @@
+import { OTHERS_MAC } from "../../devices/device-registry.ts";
 import { z } from "zod";
 import type { Services } from "../../app.ts";
 import { recentProblems } from "../../core/log.ts";
@@ -91,8 +92,8 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets and records (accounts, devices, connectors) are never in it. Your file tools can't reach the file, on purpose: it controls the sandbox. The apps' Settings and edits to the file on the server change the same file. Keys a hosting policy enforces can't be changed: the service that hosts the assistant manages them.",
       input: {},
       readOnly: true,
-      handler: () => ({
-        text: `Current settings (defaults filled in):\n${JSON.stringify(withDefaults(s.settings.file.value), null, 2)}\n\nKeys:\n${describeSettings()}\n\n${NOT_SETTINGS}`,
+      handler: (ctx) => ({
+        text: `Current settings (defaults filled in):\n${JSON.stringify(withDefaults(s.connectors.settingsFor(s.settings.file.value, s.chats.askerOf(ctx.chatId))), null, 2)}\n\nKeys:\n${describeSettings()}\n\n${NOT_SETTINGS}`,
       }),
     }),
     defineTool({
@@ -104,12 +105,13 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       },
       handler: async (ctx, { change }) => {
         const c = change as SettingsChange;
-        const errors = checkChange(s.settings.file.value, c);
+        const prev = s.settings.file.value;
+        const whole = s.connectors.keepOthersMacs(prev, c, s.chats.askerOf(ctx.chatId));
+        const errors = checkChange(prev, whole);
         if (errors.length) return { text: `Not changed: ${errors.join("; ")}`, isError: true };
         if (!s.onMac && (c as { fullAccess?: unknown }).fullAccess === false)
           return { text: "A server without a Mac (a container, VPS or cloud machine) always works with full access.", isError: true };
-        const prev = s.settings.file.value;
-        const next = merge(prev, c);
+        const next = merge(prev, whole);
         const diff = differences(prev, next);
         if (!diff.length) return { text: "Nothing to change: that's how it's set already." };
         const forbidden = forbiddenChanges(prev, next);
@@ -125,7 +127,9 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
             text: `Refused: only the assistant's owner can change this (${ownerOnly.join("; ")}). Tell the user to ask the owner.`,
             isError: true,
           };
-        const critical = criticalChanges(prev, next);
+        if (s.connectors.changesOthersMac(prev, next, s.chats.askerOf(ctx.chatId)))
+          return { text: `Refused: ${OTHERS_MAC}`, isError: true };
+        const critical = [...criticalChanges(prev, next), ...s.connectors.macFeedTurnedOn(prev, next)];
         const summary =
           diff.map((d) => `${d.key}: ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}`).join("; ") +
           (next.alpha?.cua && !prev.alpha?.cua
@@ -230,13 +234,13 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "How KrewBot is running right now: version, model and its status, first run, the guided setup's steps, passcode, Tailscale, addresses, paired devices, accounts and their health, connectors, settings.json validity, and the last warnings and errors from the server log (secrets removed). Use it before troubleshooting.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const info = s.info();
         const file = s.settings.file.path;
         const fileErrors = existsSync(file) ? checkSettings(readFileSync(file, "utf8")) : [];
         const devices = s.devices.list();
         const accounts = s.accountsApi.all();
-        const connectors = s.connectors.list();
+        const connectors = s.connectors.list(s.chats.askerOf(ctx.chatId));
         const problems = recentProblems(50);
         const lines = [
           `KrewBot ${info.version}${info.hosted ? " (hosted: devices are added from the user's KrewBot account)" : info.headless ? " (server without a Mac)" : ""}; assistant name "${info.assistantName}"`,
@@ -320,7 +324,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "Remove a connector (a remote MCP server; ids from krewbot_status) and its sign-in. Needs the user's approval. To turn one off instead, use settings_update on connectors.disabled.",
       input: { id: z.string() },
       handler: async (ctx, { id }) => {
-        const c = s.connectors.list().find((x) => x.id === id);
+        const c = s.connectors.list(s.chats.askerOf(ctx.chatId)).find((x) => x.id === id);
         if (!c) return { text: "No such connector.", isError: true };
         return withApproval(
           s.approvals,

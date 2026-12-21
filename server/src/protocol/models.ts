@@ -113,8 +113,12 @@ export const Connector = Type.Object({
   logo: Type.Optional(Type.String({ description: "A bundled logo: the asset logo-<logo> in the apps" })),
   logoKey: Type.Optional(Type.String({ description: "A logo the server keeps: apps.logo" })),
   kind: Type.Optional(
-    Type.Literal("composio", { description: "Through the user's Composio project (url is composio:<toolkit>); absent: an MCP server" }),
+    Type.Union([Type.Literal("composio"), Type.Literal("mac")], {
+      description:
+        "composio: through the user's Composio project (url is composio:<toolkit>); mac: an MCP server that runs on the user's Mac (url is that Mac's name); absent: a remote MCP server",
+    }),
   ),
+  macDeviceId: Type.Optional(Type.String({ description: "kind mac: the Mac it runs on" })),
   choice: Type.Optional(
     Type.Union([Type.Literal("allow"), Type.Literal("ask"), Type.Literal("deny")], { description: "The user's choice for all its tools" }),
   ),
@@ -782,6 +786,11 @@ export const Approval = Type.Object({
   ),
   alwaysLabel: Type.Optional(
     Type.String({ description: "The Always button's own words, when “Always allow” would undersell what it covers" }),
+  ),
+  says: Type.Optional(
+    Type.String({
+      description: "The assistant's own words on what a button without a label does (Buy cards): shown apart from the action, as its words",
+    }),
   ),
   offersDetails: Type.Optional(
     Type.Array(Type.String(), {

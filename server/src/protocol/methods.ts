@@ -581,6 +581,27 @@ export const Methods = {
     }),
     result: one("connector", Connector),
   },
+  /**
+   * An MCP server that runs on the calling Mac (design §15), approved there: only its name and tools come here, never
+   * its command. With `id`, its tools as they are now. Its calls go to that Mac as mac.call `mac_mcp`.
+   */
+  "connectors.setMac": {
+    params: Type.Object({
+      id: Type.Optional(Id),
+      name: Type.String({ minLength: 1, maxLength: 40 }),
+      tools: Type.Array(
+        Type.Object({
+          name: Type.String({ minLength: 1, maxLength: 200 }),
+          title: Type.Optional(Type.String({ maxLength: 200 })),
+          description: Type.Optional(Type.String({ maxLength: 20_000 })),
+          inputSchema: Type.Record(Type.String(), Type.Unknown()),
+          readOnly: Type.Optional(Type.Boolean()),
+        }),
+        { maxItems: 300 },
+      ),
+    }),
+    result: one("connector", Connector),
+  },
   /** An app, or one of its accounts (removing the app's own account keeps the others). */
   "connectors.remove": { params: Type.Object({ id: Id }), result: Ok },
   "apps.directory": {

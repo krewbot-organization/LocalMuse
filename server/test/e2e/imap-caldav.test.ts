@@ -185,10 +185,10 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     await servers.imap(me, (c) => c.mailboxCreate("Promos"));
     const api = t.app.services.accountsApi;
     const id = await accountId();
-    const [hit] = await api.searchMail(id, 'subject:"Flash sale"', 5);
+    const [hit] = (await api.searchMail(id, 'subject:"Flash sale"', 5)).messages;
     const moved = await api.moveMail(id, hit!.id, "Promos");
     expect(moved.id).toMatch(/^Promos:\d+$/);
-    expect(await api.searchMail(id, 'subject:"Flash sale"', 5)).toEqual([]);
+    expect((await api.searchMail(id, 'subject:"Flash sale"', 5)).messages.map((m) => m.folder)).toEqual(["Promos"]);
     const subjects = await servers.imap(me, async (c) => {
       const lock = await c.getMailboxLock("Promos");
       try {
@@ -205,7 +205,7 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     await servers.deliver(anna, { to: me.email, subject: "Overdue bill", text: "Please pay." });
     const api = t.app.services.accountsApi;
     const id = await accountId();
-    const [hit] = await api.searchMail(id, 'subject:"Overdue bill"', 5);
+    const [hit] = (await api.searchMail(id, 'subject:"Overdue bill"', 5)).messages;
     const flags = () =>
       servers.imap(me, async (c) => {
         const lock = await c.getMailboxLock("INBOX");

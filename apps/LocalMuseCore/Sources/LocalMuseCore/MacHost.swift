@@ -9,6 +9,8 @@ public protocol MacHost: AnyObject {
     var availableTools: [String] { get }
     func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult
     func revokeDesktop(_ owner: String)
+    /// An assistant has the screen, keyboard and pointer now, or waits for them (computer use).
+    var desktopInUse: Bool { get }
     func lockDesktop(_ locked: Bool)
     /// macOS lets KrewBot read Messages (Full Disk Access).
     var messagesReadable: Bool { get }
@@ -86,6 +88,7 @@ public enum AppleAccess: Sendable {
 public extension MacHost {
     func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult { .error("Desktop unavailable") }
     func revokeDesktop(_ owner: String) {}
+    var desktopInUse: Bool { false }
     func lockDesktop(_ locked: Bool) {}
     func appleAccess(_ connection: String) -> AppleAccess { .notDetermined }
     func requestAppleAccess(_ connection: String) async -> Bool { false }

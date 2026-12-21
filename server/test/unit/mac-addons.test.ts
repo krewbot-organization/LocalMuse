@@ -22,6 +22,11 @@ describe("the Mac server's native addons", () => {
       }
   });
 
+  test("the compiled server's entry loads nothing before it knows which process it is", () => {
+    const entry = readFileSync(join(import.meta.dir, "../../src/compiled.ts"), "utf8");
+    expect(entry).not.toMatch(/^import\s(?!\()/m);
+  });
+
   test("the app bundles them next to the server and signs them", () => {
     const bundle = readFileSync(join(apps, "scripts/bundle-server.sh"), "utf8");
     for (const file of Object.values(BESIDE)) expect(bundle).toContain(`join ${file} `);

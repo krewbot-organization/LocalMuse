@@ -20,6 +20,7 @@ final class MacToolsHost: MacHost {
     }
 
     func revokeDesktop(_ owner: String) { CuaDesktop.shared.revoke(owner) }
+    var desktopInUse: Bool { CuaDesktop.shared.inUse }
     func lockDesktop(_ locked: Bool) { CuaDesktop.shared.lock(locked) }
 
     private let events = EKEventStore()
@@ -51,6 +52,8 @@ final class MacToolsHost: MacHost {
         // Not an agent tool: the names in an upload to the KrewBot team, so the server masks them before it leaves
         // (design §21, "Redaction"). Only the server this app runs asks.
         "mac_find_names",
+        // Not an agent tool: a call of an MCP server the person added on this Mac (Session runs it, MacMCP).
+        "mac_mcp",
     ]
     /// What each tool needs from macOS (a mac_access kind). Checked before it runs: without it the tool
     /// doesn't run and the server asks with a card, rather than macOS prompting mid-task (design §13).

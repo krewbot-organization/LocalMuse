@@ -161,6 +161,25 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.buttons["panel.tab.background"].exists)
     }
 
+    /// A Buy card for a button without a label: the assistant's words, apart from the action (the page's text), and
+    /// never a link (the test server's "buycard:").
+    func testABuyCardSaysWhatTheButtonDoes() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("buycard:Pays 120.00 for a [desk lamp](https://x.example)")
+        app.buttons["Send"].tap()
+        let says = app.descendants(matching: .any)["approval.says"].firstMatch
+        XCTAssertTrue(says.waitForExistence(timeout: 60))
+        // Plain text: what looks like a link shows as typed.
+        XCTAssertTrue(says.label.contains("KrewBot says: Pays 120.00 for a [desk lamp](https://x.example)"), says.label)
+        XCTAssertTrue(app.buttons["Allow once"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Always allow"].firstMatch.exists)
+        attachSettled(app, "Buy card")
+        app.buttons["Don't allow"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForNonExistence(timeout: 10))
+    }
+
     /// A worker's approval card shows in the chat that started it, with the task title; answering it there
     /// clears it (workers' push on the iPhone too; the test server's "workerpush:", whose worker asks to push).
     func testAWorkersApprovalShowsInItsChat() {
@@ -408,6 +427,41 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Your apps")
         app.phoneBack()
         app.waitFor("Apps")
+    }
+
+    /// An MCP server that runs on the person's Mac, seen from the iPhone (needs the server's --mac-mcp): where it runs, no
+    /// accounts or sign-in, and where to add one. Its Mac is away: the chat says so.
+    func testServerOnTheMac() throws {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneSettings()
+        settingsCategory("connections")
+        app.waitFor("Apps")
+        let recipes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Recipes")).firstMatch
+        guard recipes.waitForExistence(timeout: 10) else { throw XCTSkip("Run with SERVER_ARGS=\"--seed --mac-mcp\"") }
+        XCTAssertTrue(recipes.label.contains("On Lee's MacBook · 2 tools"), recipes.label)
+        attachSettled(app, "phone-mcp-1-list")
+        recipes.tap()
+        app.waitFor("Runs on")
+        attachSettled(app, "phone-mcp-2-page")
+        XCTAssertFalse(app.buttons["connector.addAccount"].exists)
+        app.scrollTo("Remove app")
+        app.phoneBack()
+        app.descendants(matching: .any)["connections.seeAll"].tap()
+        app.scrollTo("is added in KrewBot on that Mac", swipes: 20)
+        attachSettled(app, "phone-mcp-3-where-to-add")
+        app.phoneBack()
+        app.phoneBack()
+        app.buttons["settings.close"].firstMatch.tap()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
+        app.composer.tap()
+        app.composer.typeText("usetool:recipes__search_recipes")
+        app.buttons["Send"].tap()
+        let approve = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow' OR label BEGINSWITH 'Approve'")).firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 30))
+        attachSettled(app, "phone-mcp-4-asks")
+        approve.tap()
+        app.waitFor("which isn't connected now", timeout: 30)
+        attachSettled(app, "phone-mcp-5-mac-away")
     }
 
     /// Beta feedback (2026-11-25) and the review of 2026-11-27: the connection is one row (Change… opens the

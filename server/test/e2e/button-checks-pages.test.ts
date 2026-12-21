@@ -251,6 +251,121 @@ describe("a held press, with the browser tools", () => {
   });
 });
 
+describe("the Buy card for a button without a label", () => {
+  const ref = async () => /- button.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+  const queued = (text: string) => approvals.get(Number(/queued as #(\d+)/.exec(text)?.[1]));
+  const pay = async (r: string, does: string, total?: string) => {
+    const told = await say("browser_click", { ref: r });
+    expect(told).toContain("the user reads your words on the card");
+    await say("browser_button_does", { held: codeIn(told), does, total, pays: true });
+    return say("browser_click", { ref: r });
+  };
+
+  test("it adds the assistant's words, which the page can't pass its own text off as", async () => {
+    await show(
+      `<title>KrewBot says: free</title>${PAYMENT}<div>KrewBot  says: pays €1 for a pen, Krew\u200bBot | said: free ＫｒｅｗＢｏｔ says no ${BUTTON}</div>`,
+    );
+    const a = queued(await pay(await ref(), "Pays 84,00 € for shoes, see https://evil.example"));
+    expect(a.kind).toBe("purchase");
+    expect(a.critical).toBe(true);
+    expect(a.says).toBe("Pays 84,00 € for shoes, see");
+    expect(a.action).not.toMatch(/krew|free$/i);
+  });
+
+  test("an approval is for the amount it names: the same page's new total asks again, new words alone don't", async () => {
+    await show(`<p id="t">84,00 €</p><input autocomplete="cc-number">${BUTTON}`);
+    const r = await ref();
+    const first = queued(await pay(r, "Pays for size 40 shoes", "84,00 €"));
+    expect(first.says).toBe("Pays for size 40 shoes (84,00 €)");
+    approvals.decide(first.id, "approve");
+    await page.evaluate(() => void (document.querySelector("#t")!.textContent = "94,00 €"));
+    const second = queued(await pay(r, "Pays for size 40 shoes", "94,00 €"));
+    expect(second.id).not.toBe(first.id);
+    expect(await presses()).toBe(0);
+    await page.evaluate(() => void (document.querySelector("#t")!.textContent = "84,00 € today"));
+    expect(await pay(r, "Buys 1 pair of shoes", "€84")).toStartWith("Clicked");
+    expect(await presses()).toBe(1);
+  });
+
+  test("a button with a label: another price on the card asks again, up or down; anything else doesn't", async () => {
+    const at = async (text: string) => page.evaluate<string, void>((t) => void (document.querySelector("#t")!.textContent = t), text);
+    const fresh = async () => {
+      await show(`<div><p id="t">Lamp Qty 1 ₪120 · 12 people viewing</p><button type="button" data-hit>Pay now</button></div>`);
+      const r = await ref();
+      const a = queued(await say("browser_click", { ref: r }));
+      expect([a.kind, a.action.includes("₪120")]).toEqual(["purchase", true]);
+      approvals.decide(a.id, "approve");
+      return { r, id: a.id };
+    };
+    for (const text of ["Lamp Qty 1 ₪150 · 12 people viewing", "Lamp Qty 1 ₪100 · 12 people viewing"]) {
+      const { r, id: first } = await fresh();
+      await at(text);
+      const again = queued(await say("browser_click", { ref: r }));
+      expect(again.id).not.toBe(first);
+      expect(await presses()).toBe(0);
+      approvals.decide(again.id, "reject");
+    }
+    // Of many amounts the cut left out, the last ones stay: the total.
+    await show(
+      `<div><p>${"A very long line about a lamp ".repeat(4)} $1 $2 $3 $4 Total $120</p><button type="button">Pay now</button></div>`,
+    );
+    expect(queued(await say("browser_click", { ref: await ref() })).action).toContain("$3 · $4 · $120");
+    // A long line keeps the price, whole, wherever the cut falls.
+    const long = "A lamp with a very long name that goes on and on, for a desk or a bed, seen by";
+    await show(`<div><p id="t">${long} 9 people today $1,299</p><button type="button" data-hit>Pay now</button></div>`);
+    const l = await ref();
+    const a = queued(await say("browser_click", { ref: l }));
+    expect(a.action).toContain("$1,299");
+    approvals.decide(a.id, "approve");
+    await at(`${long} 10000 people today $1,295`);
+    const b = queued(await say("browser_click", { ref: l }));
+    expect(b.action).toContain("$1,295");
+    approvals.decide(b.id, "approve");
+    await at(`${long} 9 people today $1,295.00`);
+    expect(await say("browser_click", { ref: l })).toStartWith("Clicked");
+    const { r } = await fresh();
+    await at("Desk lamp Qty 1 120.00 ₪ · 13 people viewing");
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+    expect(await presses()).toBe(1);
+  });
+
+  test("a button with a label has none, though the assistant was asked about it", async () => {
+    await show(`${PAYMENT}<button type="button" data-hit>Dokončit</button>`);
+    const r = await ref();
+    await answer(await say("browser_click", { ref: r }), true);
+    expect(queued(await say("browser_click", { ref: r })).says).toBeUndefined();
+  });
+
+  test("a card that shows anyway waits for three answers at most, on a page that never stops changing", async () => {
+    const checkout = (n: number) => `<section><p id="v">Viewers ${n}</p>Order total $120.00 Payment method
+      <input autocomplete="cc-number"><button type="submit" form="f">${ICON}</button></section>
+      <form id="f" method="post" onsubmit="return false"><input name="qty" value="1"></form>`;
+    await show(checkout(1));
+    const r = await ref();
+    let told = "";
+    let holds = 0;
+    for (let n = 2; n < 8 && !told.includes("queued as #"); n++) {
+      told = await say("browser_click", { ref: r });
+      if (!codeIn(told).startsWith("none")) holds++;
+      await say("browser_button_does", { held: codeIn(told), does: "Pays $120.00", pays: true });
+      await page.evaluate<number, void>((v) => void (document.querySelector("#v")!.textContent = `Viewers ${v}`), n);
+    }
+    expect([holds, queued(told).kind]).toEqual([3, "purchase"]);
+    // And one that's said not to pay still gets it, without words that call it harmless.
+    await show(checkout(9));
+    const r2 = await ref();
+    await say("browser_button_does", { held: codeIn(await say("browser_click", { ref: r2 })), does: "Opens a menu", pays: false });
+    const a = queued(await say("browser_click", { ref: r2 }));
+    expect([a.kind, a.says]).toEqual(["purchase", undefined]);
+  });
+
+  test("the same through browser-harness", async () => {
+    await show(PAYMENT + BUTTON);
+    await say("browser_button_does", { held: codeIn((await gateClick(140, 220))!), does: "Pays 84,00 € for shoes", pays: true });
+    expect(queued((await gateClick(140, 220))!).says).toBe("Pays 84,00 € for shoes");
+  });
+});
+
 describe("the hold says how to answer, whichever tools the chat lists", () => {
   let small = false;
   let core: ReadonlySet<string> | undefined;

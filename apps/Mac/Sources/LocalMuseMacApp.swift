@@ -281,7 +281,11 @@ final class AppModel {
         let cache = test ? UITestServer.cacheDirectory
             : FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")
         let s = Session(credentials: creds, cacheDirectory: cache, draftStore: test ? nil : .standard)
-        guard !test else { return s }
+        guard !test else {
+            // A UI test gets this Mac's tools only if it asks: they're the real ones.
+            if ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_MAC_TOOLS"] == "1" { s.macHost = macTools }
+            return s
+        }
         s.onReminder = { [weak self, weak s] a, reason in
             guard let self, let s else { return }
             LocalNotifications.approval(a, reminder: reason, from: self.assistants.source(for: s))

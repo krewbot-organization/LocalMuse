@@ -21,6 +21,8 @@ export const NAMES_TOOL = "mac_find_names";
  * owner's devices (and every device of an assistant on no account) share OWNER; a guest's are its own account.
  */
 export const OWNER = "";
+/** Not an agent tool: a call of an MCP server the person added on that Mac (connectors of kind "mac"). */
+export const MAC_MCP_TOOL = "mac_mcp";
 
 interface Provider {
   deviceId: string;
@@ -170,6 +172,11 @@ export class MacBridge {
 
   has(tool: string, account = OWNER): boolean {
     return !!this.provider(account)?.tools.has(tool);
+  }
+
+  /** One Mac of the account's: undefined while it isn't connected, else whether it runs `tool`. */
+  deviceHas(tool: string, account: string, deviceId: string): boolean | undefined {
+    return this.macs.findLast((m) => m.deviceId === deviceId && m.account === account)?.tools.has(tool);
   }
 
   /** The Mac app running this server can run `tool` now. */

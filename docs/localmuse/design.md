@@ -1447,6 +1447,14 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   The account is recognised under all its addresses: an iCloud address's aliases at icloud.com, me.com and
   mac.com, and whatever the server lists in the principal's `calendar-user-address-set` (fetched once per
   server and login, kept for the process).
+- **Folders a search covers:** `mail_search` and `mail_read` look in every folder but Trash, Junk and Drafts (and
+  what's inside them), found by the server's flags, and by name for a folder without one; `in:inbox` searches the
+  Inbox only. Folders are read two at a time, on two connections (one where the server refuses a second), one search
+  or thread at a time per account; one the server lists as empty isn't opened. From its turn on, the folders get at
+  most 20 seconds, and one folder at most a third of what's left (the Inbox three quarters; 5 seconds at least);
+  then the text at most 10 more, or 30 for a thread, where a message whose text didn't come says so. A folder that
+  fails or isn't reached is named in the result, so an empty one never reads as "no such mail". A mail in several
+  folders is listed once, not from All Mail when it's elsewhere too.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
   other way to learn them.
@@ -1921,6 +1929,11 @@ from the default Mac browser.
   that nor a plain step is held until the agent says what it does (`browser_button_does`).
   The answer holds while the page stays the same, or only a countdown on it moves. Known limit: on a page with a
   number that keeps going up ("updated 5 seconds ago"), such a button can be held again each time.
+  A Buy card for a button without a label adds the assistant's description, apart from the page's text and marked as its
+  words ("KrewBot says: Pays ₪120 for a desk lamp"): one short line, no links (2026-12-21). A button that gets the card
+  anyway is held for it too, three times at most, on a page that takes a payment. The approval covers the total the assistant gave:
+  another total asks again. On every Buy card the approval covers the amounts of money it shows: a changed amount asks
+  again, up or down; the same amount written another way, and numbers that aren't prices, don't.
   **What a browser card says** (2026-12-19): the action and its control ("Click “Cancel booking”"), then
   where, then a line naming what it acts on (the row or card around the control; when it stands alone, as a
   Cancel button alone in its form, the smallest block around it that says more, such as the booking's
@@ -2273,6 +2286,27 @@ from the default Mac browser.
     Composio's default when the second is added, and a new account is the one that appears after Composio's
     page. Check-in probes and a friend's calendar read cover every account. Removing the app's own account
     hands the app to the next, under the same slug.
+  - **MCP servers on the person's Mac (2026-12-21).** Any MCP server that runs as a local program (stdio), as a
+    connector of kind `mac`.
+    - *Adding one:* only in the Mac app (Add from this Mac): the person pastes its `mcpServers` setup, sees the
+      command and approves it. The agent, the CLI, `settings.json` and other devices can't, as approving one runs a
+      program; and not while an assistant has the Mac's screen (computer use), which could click the approval. The iPhone shows it, sets its tools to Allow, Ask or Deny, and removes it.
+    - *What stays on the Mac:* the command, its arguments and environment, in the Keychain. The server gets the
+      name and tools (`connectors.setMac`). A call goes to that Mac as `mac.call` `mac_mcp`; with the Mac away the
+      agent is told so, never an empty answer.
+    - *Running:* `MacMCP` starts it on its first use through `krewbot-disclaim`, so it has none of KrewBot's macOS
+      permissions, with only the usual variables, the person's terminal `PATH` and its own environment. One that
+      hangs is stopped and starts again on the next call. If it then offers other tools, the server gets them
+      first and nothing runs; a tool that's new or changed asks again, also with the whole server on Allow. Calls that
+      arrive while it starts wait for that one start. Stopping one stops what it started too (npx, uvx). They stop when
+      the person turns off "use this Mac", and their setups go when the Mac forgets the assistant.
+    - *Whose:* one person's (the Mac's account). Others on the assistant don't see it in lists or live updates
+      (they get `connector.removed` with the same `seq`, so nothing looks missed), can't change it (nor through the assistant's
+      settings tools, a card or Undo), can't allow its cards, and their turns neither list nor run its tools. When its
+      Mac is no longer a device of the assistant (unpaired, or the assistant moved to the cloud), it goes; the person
+      adds it again.
+    - *Approvals:* as for an app added by its address: everything asks until the person says otherwise. Results
+      count as outside input. Check-ins skip it until `connectors.feed` turns it on, which the assistant can only do with a card, and never read a guest's.
   - **Build order:** (1) per-chat MCP sessions, the revealed set and its expiry, `find_tools`/`run_tool`
     and OpenCode's per-turn tools map, first on large MCP connectors; (2) the action classifier ("What asks") for
     connectors; (3) Connections: search, "Add an app", the curated list and logo cache; (4) the MCP Registry
