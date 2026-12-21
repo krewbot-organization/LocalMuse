@@ -560,8 +560,8 @@ export class TurnRunner {
     return this.running.get(chatId)?.signal ?? this.desktopWorkers.get(chatId)?.signal;
   }
 
-  /** Chats whose last message never reached the engine: it counts as unseen until a turn's does. */
-  private unsent = new Set<string>();
+  /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
+  private unsent = new Map<string, Message[]>();
 
   /** The chat's last message its engine session knows of: what a summary of it covers. */
   private toldThrough(chatId: string, engine: EngineId): string | null {
@@ -1747,7 +1747,9 @@ export class TurnRunner {
       const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
       this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
     }
-    if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
+    // Attachments of messages that never reached the engine come with this turn too.
+    const unsent = this.unsent.get(chatId) ?? [];
+    if ([...unsent.flatMap((m) => m.parts), ...said].some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
     // A resumed result of a worker or a scheduled run, or one answered apart for its person, carries what it read from
     // outside (as it did live).
     if (items.some((i) => i.kind === "system" && (i.resumed || i.result) && RESULT_NOTE.test(textOf(i.message))))
@@ -1895,9 +1897,14 @@ export class TurnRunner {
         }
       }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
+      /** The pictures of unsent messages the seed tells of: they go with it. */
+      let missed: ImageInput[] = [];
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
-        return buildSeed(this.chats, chatId, runtime.engine, firstId);
+        missed = [];
+        return buildSeed(this.chats, chatId, runtime.engine, firstId, (m, p) =>
+          unsent.some((u) => u.id === m.id) ? this.missedAttachment(p, missed) : undefined,
+        );
       };
       const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
@@ -1927,7 +1934,12 @@ export class TurnRunner {
             closed: () => this.closed(runtime.engine, chatId, token),
             ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
           });
-          const attempt = async (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
+          const attempt = async (
+            sessionId: string | undefined,
+            seed: string | undefined,
+            prompt = base.prompt,
+            images = [...missed, ...base.images],
+          ) => {
             const mcp = mcpFor();
             const guard = (g: GuardRequest) => this.guard(g, stream);
             const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
@@ -1998,7 +2010,7 @@ export class TurnRunner {
       // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
       // Never sent: the next turn is told of it.
       if (sent) this.unsent.delete(chatId);
-      else this.unsent.add(chatId);
+      else this.unsent.set(chatId, [...unsent, ...items.map((i) => i.message)]);
       if (sent && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
@@ -2307,6 +2319,16 @@ export class TurnRunner {
     const note = `<context>\n${context.join("\n\n")}\n</context>`;
     if (stable) return { prompt: stableLayout(others, body.join("\n\n"), context, this.env.notesLast?.()), images };
     return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
+  }
+
+  /** An unsent message's attachment; one that can't be read any more is only named, so the chat can go on. */
+  private missedAttachment(p: AttachmentPart, images: ImageInput[]): string | undefined {
+    try {
+      return this.attachmentLine(p, images);
+    } catch (err) {
+      log.warn("an earlier attachment couldn't be read", { error: String(err) });
+      return undefined;
+    }
   }
 
   private attachmentLine(p: AttachmentPart, images: ImageInput[]): string {
