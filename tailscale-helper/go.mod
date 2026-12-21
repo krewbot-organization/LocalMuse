@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	golang.org/x/net v0.65.0
-	tailscale.com v1.106.4
+	tailscale.com v1.106.7
 )
 
 require (
