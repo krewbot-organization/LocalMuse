@@ -172,6 +172,22 @@ test("a worker's result the agent never answers: its report is shown, with Retry
   expect(last.parts[0]).toMatchObject({ type: "card", card: "stuck" });
 }, 90_000);
 
+test("a scheduled run under way in the chat doesn't hold back a worker's report the agent never answers", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent wake, a scheduled run" });
+  const run = t.app.services.chats.createWorker(chat.id, "Daily", { scheduleId: "daily" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chat.id, "count in the background");
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  const from = Date.now();
+  await t.app.services.turns.idle(chat.id);
+  expect(Date.now() - from).toBeLessThan(10_000);
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Three.");
+  expect(t.app.services.chats.unendedWorkers().some((w) => w.id === run.id)).toBe(true);
+  await t.host.call("chats.delete", { chatId: chat.id });
+}, 60_000);
+
 test("a worker's result slow to be answered doesn't cut off the chat's other workers", async () => {
   t.fake.reset();
   const { chat } = await t.host.call("chats.create", { title: "Two workers" });
@@ -323,4 +339,28 @@ test("Stop the instant a message is handed over: it ends at once, the process st
     await t.ask(chat.id, "go on");
     expect(timesSeen(text)).toBe(1);
   }
+}, 60_000);
+
+test("a message stopped while its process is set up: the next one tells the agent of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped in setup" });
+  await t.ask(chat.id, "hi there");
+  const { turns } = t.app.services;
+  const engine = (turns as unknown as { env: { runtime(): object } }).env.runtime() as {
+    options(req: unknown): Promise<unknown>;
+    closeChat(id: string): void;
+  };
+  engine.closeChat(chat.id);
+  const options = engine.options;
+  engine.options = async (req) => {
+    engine.options = options;
+    turns.cancel(chat.id);
+    return options.call(engine, req);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
+  await t.host.call("chats.delete", { chatId: chat.id });
 }, 60_000);
