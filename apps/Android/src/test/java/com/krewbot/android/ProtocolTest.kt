@@ -73,6 +73,16 @@ class ProtocolTest {
         assertEquals(wire.toString(), request(7, "messages.send", fixture("params").getJSONObject("messages.send")).toString())
     }
 
+    @Test fun olderCardUpdateSurvivesRefreshWithoutAppendingUnseenMessages() {
+        val old = obj("id" to "old")
+        val removed = obj("id" to "old", "undone" to true)
+        val newer = obj("id" to "new")
+        val page = listOf(old)
+        assertSame(page, replaceLoadedMessage(page, newer))
+        val updated = replaceLoadedMessage(page, removed)
+        assertEquals(listOf(removed, newer), mergeMessages(updated, listOf(newer)))
+    }
+
     @Test fun recentSnapshotsReplaceOlderStreamingRows() {
         val old = obj("id" to "a")
         val pending = obj("id" to "b", "status" to "streaming")

@@ -330,6 +330,7 @@ class MainActivity : ComponentActivity() {
                     if (callChat.isNotEmpty() && !feature("voiceCalls")) endSpeech()
                     if (page == Page.Friends && !feature("friends")) show(Page.Chats)
                 }
+                if (type == "message.upserted") updateLoadedMessage(event.getJSONObject("message"))
                 if (type == "part.delta" && page == Page.Thread && event.optString("chatId") == chat) {
                     val message = rows.firstOrNull { it.optString("id") == event.optString("messageId") }
                     val part = message?.optJSONArray("parts")?.optJSONObject(event.optInt("partIndex"))
@@ -663,6 +664,12 @@ class MainActivity : ComponentActivity() {
             done(it)
             refresh()
         }
+    }
+
+    private fun updateLoadedMessage(message: JSONObject) {
+        if (page != Page.Thread || message.optString("chatId") != chat) return
+        history = replaceLoadedMessage(history, message)
+        rows = replaceLoadedMessage(rows, message)
     }
 
     private fun olderMessages() {
@@ -2884,15 +2891,18 @@ class MainActivity : ComponentActivity() {
             }
             "skill_created" -> {
                 val skill = part.optString("skill")
-                if (part.optBoolean("undone")) Text("Removed skill $skill")
-                else {
-                    Text("Learned a new skill: $skill", fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("I'll use it whenever it fits. Changed your mind?", Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = { act("skills.undo", params) }) { Text("Undo") }
-                    }
+                val removed = part.optBoolean("undone")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Glyph("Wand", scheme.primary, 20)
+                    Text(if (removed) "Removed skill $skill" else "Learned a new skill: $skill",
+                        fontWeight = FontWeight.SemiBold)
                 }
-                TextButton(onClick = { show(Page.Skills) }) { Text("Manage skills") }
+                if (!removed) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("I'll use it whenever it fits. Changed your mind?", Modifier.weight(1f))
+                    TextButton(enabled = !busy, onClick = {
+                        act("skills.undo", params) { updateLoadedMessage(it.getJSONObject("message")) }
+                    }) { Text("Undo") }
+                }
             }
             "made" -> if (part.has("made")) for (item in part.rows("made")) {
                 Text(item.getString("title"))

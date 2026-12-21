@@ -79,6 +79,13 @@ fun JSONObject.summary(): String = rows("parts").joinToString("\n") { part ->
 fun request(id: Int, method: String, params: JSONObject) =
     obj("jsonrpc" to "2.0", "id" to id, "method" to method, "params" to params)
 
+// Update older pages without inserting unseen messages or changing the transcript order.
+internal fun replaceLoadedMessage(loaded: List<JSONObject>, message: JSONObject): List<JSONObject> {
+    val index = loaded.indexOfFirst { it.optString("id") == message.getString("id") }
+    if (index < 0) return loaded
+    return loaded.toMutableList().apply { set(index, message) }
+}
+
 // LinkedHashMap replaces overlapping snapshots without moving their transcript positions.
 fun mergeMessages(history: List<JSONObject>, recent: List<JSONObject>): List<JSONObject> =
     (history + recent).associateBy { it.getString("id") }.values.toList()
