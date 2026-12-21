@@ -871,3 +871,58 @@ test("resuming runs a few chats at a time, the latest active first; the others s
     await t.stop();
   }
 }, 60_000);
+
+for (const [sent, words] of [
+  ["after the result came in", 12],
+  ["before the result came in", 12],
+  ["after the result came in, the reply to it over", 1],
+] as const)
+  test(`a message waiting behind the reply to a worker's result runs after a restart, that result not again: sent ${sent}`, async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-behind-")));
+    const before = sent.startsWith("before");
+    try {
+      const first = await startTestServer({ onMac: false, home });
+      let chatId: string;
+      try {
+        await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+        chatId = (await first.host.call("chats.create", { title: "Behind" })).chat.id;
+        const brief = { description: "Count", prompt: "Count.", subagent_type: "worker", run_in_background: true };
+        first.fake.enqueue(
+          { tools: [{ name: "Agent", input: brief }] },
+          { text: "Counting.", ...(before ? { hangMs: 2_000 } : {}) },
+          { text: Array(words).fill("counted").join(" "), chunkDelayMs: 1_500, hangMs: 1_500 },
+          { text: "never", hangMs: 20_000 },
+        );
+        first.fake.enqueueWorker({ text: "Three.", hangMs: 500 });
+        await first.host.call("messages.send", { chatId, text: "count in the background" });
+        const calls = (n: number) => until("the model's call", () => first.fake.mainRequests.length === n, 15_000);
+        await calls(before ? 2 : 3);
+        await first.host.call("messages.send", { chatId, text: "and this?" });
+        await until(
+          "the reply to the result",
+          async () =>
+            (await first.host.call("messages.list", { chatId })).messages.some(
+              (m) => m.author === "agent" && textOf(m).startsWith("counted"),
+            ),
+          15_000,
+        );
+        expect(first.fake.mainRequests).toHaveLength(3);
+      } finally {
+        await first.stop();
+      }
+      const t = await startTestServer({ onMac: false, home });
+      try {
+        t.fake.fallback = () => ({ text: "Mine." });
+        await until("the message's own answer", () => t.fake.mainRequests.length > 0, 15_000);
+        await t.app.services.turns.idle(chatId);
+        expect(t.fake.mainRequests).toHaveLength(1);
+        expect(wordsOf(t.fake.mainRequests[0]!)).toContain("and this?");
+        expect(wordsOf(t.fake.mainRequests[0]!)).not.toContain("Three.");
+        expect(t.app.services.chats.unansweredMessages(chatId)).toHaveLength(0);
+      } finally {
+        await t.stop();
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);

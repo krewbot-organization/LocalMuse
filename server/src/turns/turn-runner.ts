@@ -563,6 +563,9 @@ export class TurnRunner {
   /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
   private unsent = new Map<string, Message[]>();
 
+  /** Chats whose running turn is a reply the agent started on its own (runWake). */
+  private waking = new Set<string>();
+
   /** The chat's last message its engine session knows of: what a summary of it covers. */
   private toldThrough(chatId: string, engine: EngineId): string | null {
     return (this.unsent.has(chatId) ? this.chats.engineSeen(chatId, engine)?.upTo : this.chats.lastMessageId(chatId)) ?? null;
@@ -1108,8 +1111,11 @@ export class TurnRunner {
         this.enqueue(chatId, { kind: "wake", results, ...(asker !== undefined ? { asker } : {}) }, true);
       },
       // A command's that read from outside (a curl or wget): what the turn sends out asks first, as after a foreground one.
+      // A person's turn has its reply already: the note is answered there. A wake's, once its reply appears (runWake).
       taken: (results) => {
-        for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        for (const r of results)
+          if (this.waking.has(chatId)) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+          else this.took(chatId, r.taskId);
         if (results.some((r) => r.untrusted)) this.approvals.readUntrusted(chatId);
       },
       // Into a turn of the same person's (or no one's results): answered there, so its note isn't resumed after a
@@ -1626,10 +1632,21 @@ export class TurnRunner {
     if (!runtime || !open || !this.chats.exists(chatId)) return;
     const stable = this.env.stable?.(chatId) ?? false;
     const through = this.toldThrough(chatId, runtime.engine);
+    const notesOf = () => results.flatMap((r) => this.resultNotes.get(`${chatId} ${r.taskId}`) ?? []);
+    const notes = notesOf(); // the engine's `taken` drops them
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
-    const out = () =>
-      (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, this.mcp));
+    const out = () => {
+      if (stream) return stream;
+      const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+      const first = this.queues.get(chatId)?.find((i) => i.kind !== "wake");
+      if (first) {
+        this.chats.setWaiting(reply.id, first.message.id);
+        // It answers its results, whose notes may have come after that message: a restart doesn't resume them with it.
+        for (const n of [...notes, ...notesOf()]) this.chats.markTaken(n.message.id);
+      }
+      return (stream = new ReplyStream(reply, this.chats, this.events, this.mcp));
+    };
     const watched = this.watch(stop);
     if (watched) {
       watched.session = this.chats.engineSession(chatId, runtime.engine);
@@ -1648,6 +1665,7 @@ export class TurnRunner {
       waiting: (on) => out().waiting(on),
     });
     const sink: TurnSink = gone ? { ...shown, textDelta: stop, toolStarted: stop, toolFinished: () => {}, waiting: () => {} } : shown;
+    this.waking.add(chatId);
     try {
       const o = this.limited(
         await runtime.runTurn(
@@ -1692,6 +1710,7 @@ export class TurnRunner {
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
       else this.finishFailure(chatId, stream, o);
     } finally {
+      this.waking.delete(chatId);
       this.unwatch(watched);
     }
   }
@@ -2010,7 +2029,11 @@ export class TurnRunner {
       // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
       // Never sent: the next turn is told of it.
       if (sent) this.unsent.delete(chatId);
-      else this.unsent.set(chatId, [...unsent, ...items.map((i) => i.message)]);
+      else {
+        this.unsent.set(chatId, [...unsent, ...items.map((i) => i.message)]);
+        // Cut off by the server stopping: it runs after the restart.
+        if (this.shuttingDown) this.chats.setWaiting(reply.id, firstId);
+      }
       if (sent && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
