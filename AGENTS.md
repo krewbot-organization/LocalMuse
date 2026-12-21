@@ -7,7 +7,7 @@ read [install.md](install.md) instead.
 
 | Path | What |
 | --- | --- |
-| `server/` | The server: Bun + TypeScript. Entry `src/main.ts` (also the `krewbot` CLI); wiring in `src/app.ts`. |
+| `server/` | The server: Bun + TypeScript. Entry `src/main.ts` (in the Mac binary `src/compiled.ts`, which starts it) (also the `krewbot` CLI); wiring in `src/app.ts`. |
 | `server/src/protocol/` | RPC methods, events and models (TypeBox schemas): the contract with the apps. |
 | `server/src/manual/` | The assistant's own manual, served by its `manual_read` tool. |
 | `protocol/fixtures/` | JSON examples the server and the Swift tests both validate. |
