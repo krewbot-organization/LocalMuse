@@ -83,11 +83,18 @@ class MainActivity : ComponentActivity() {
     internal var speech: AudioSession = Speech(this) { endSpeech(); warning = it }
     private var callState by mutableStateOf("")
     private var callChat by mutableStateOf("")
+    private var muted by mutableStateOf(false)
+    private var callText by mutableStateOf("")
     private var speakAfter = ""
     private var sharedText by mutableStateOf("")
     private fun dictate() {
         val target = chat
         val auto = target == callChat
+        if(auto && requests.isNotEmpty()) {
+            pauseForApproval()
+            return
+        }
+        if(auto && muted) { callState="Muted"; return }
         if (auto) callState = "Listening"
         speech.listen { text ->
             if (auto && (callChat != target || draft.isNotEmpty() || target in attachments || busy)) {
@@ -98,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 draft = (draft + " " + text).trim()
                 draftId = java.util.UUID.randomUUID().toString()
                 if (auto && draft.isNotBlank()) {
+                    callText=text
                     callState = "Thinking…"
                     send()
                 }
@@ -114,8 +122,16 @@ class MainActivity : ComponentActivity() {
     private fun feature(name: String) = info.has("alpha") && info.rows("alpha").any {
         it.optString("id") == name && it.optBoolean("enabled")
     }
+    private fun pauseForApproval() {
+        speech.close()
+        speakAfter=""
+        callState="Waiting for approval"
+    }
+
     private fun endSpeech() {
         speech.close()
+        muted=false
+        callText=""
         callChat = ""
         speakAfter = ""
     }
@@ -580,7 +596,11 @@ class MainActivity : ComponentActivity() {
             connection?.call("approvals.list", obj("status" to "pending")) { result ->
                 if (ticket == revision) requests = result.rows("approvals").filter {
                     it.optString("chatId") == chat || it.optString("parentChatId") == chat
-                }.also { if (it.isNotEmpty() && callChat == chat) endSpeech() }
+                }
+                if(ticket == revision && callChat == chat) {
+                    if(requests.isNotEmpty()) pauseForApproval()
+                    else if(callState=="Waiting for approval" && !busy && foregroundVerified && unlocked) dictate()
+                }
             }
         }
         connection?.call(page.method, params) {
@@ -603,6 +623,7 @@ class MainActivity : ComponentActivity() {
                                     warning = "Call ended. Check the chat for details."
                                     return@let
                                 }
+                                callText=spoken
                                 callState = "Speaking"
                                 speech.read(spoken) {
                                     if (callChat == chat && page == Page.Thread && status == "Ready") dictate()
@@ -873,6 +894,11 @@ class MainActivity : ComponentActivity() {
                         }
                         return@Column
                     }
+                    if(page==Page.Thread && callChat.isNotEmpty() && callChat==chat) {
+                        BackHandler { endSpeech() }
+                        VoiceScreen(name)
+                        return@Column
+                    }
                     val preview = space
                     if (preview != null) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
@@ -1067,7 +1093,6 @@ class MainActivity : ComponentActivity() {
                                     Text(if (callChat == chat) "End voice" else "Voice")
                                 }
                         }
-                        if (callChat == chat) Text(callState)
                     } else if(page!=Page.Chats) BackHandler { if(origin!=null) closePanel() else show(Page.Chats) }
                     if (page == Page.Browsers && !loading && (origin==null || rows.isNotEmpty())) Text(when (rows.size) {
                         0 -> "Nothing open"
@@ -1775,6 +1800,70 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun CallApproval(request:JSONObject) {
+        val id=request.getInt("id")
+        fun decide(decision:String) {
+            if(callChat!=chat || !unlocked || !foregroundVerified || requests.none { it.optInt("id")==id }) return
+            act("approvals.decide",obj("id" to id,"decision" to decision))
+        }
+        Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(14.dp)).padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            val says=request.optString("says","")
+            Text(request.getString("action"),if(says.isBlank()) Modifier else Modifier.background(scheme.background,RoundedCornerShape(12.dp)).padding(10.dp),
+                style=MaterialTheme.typography.bodyMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            if(says.isNotBlank()) Text("KrewBot says: $says",style=MaterialTheme.typography.bodyMedium,
+                color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(enabled=!busy,onClick={decide("reject")}) { Text("Not now") }
+                Button(enabled=!busy,onClick={decide("approve")}) { Text("Approve") }
+            }
+        }
+    }
+
+    @Composable
+    private fun VoiceScreen(name:String) {
+        val pending=requests.minByOrNull { it.getInt("id") }
+        val active=callState=="Listening" && !muted
+        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=12.dp),
+                verticalArrangement=Arrangement.spacedBy(24.dp,Alignment.CenterVertically),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(name,Modifier.testTag("assistant").clickable {
+                        prompt("End the voice call to open the assistant panel?") { panelOrigin=page; show(Page.Schedules) }
+                    },style=MaterialTheme.typography.titleLarge)
+                    Text(callState,color=scheme.onSurfaceVariant)
+                }
+                val levels=speech.levels
+                Row(Modifier.fillMaxWidth().height(64.dp),horizontalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterHorizontally),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    repeat(32) { i ->
+                        Box(Modifier.width(4.dp).height(maxOf(4f,(levels.getOrNull(i)?:0f)*64f).dp)
+                            .background(scheme.primary.copy(alpha=if(active) 1f else .35f),capsule))
+                    }
+                }
+                Text(callText.ifEmpty { " " },maxLines=3,color=scheme.onSurfaceVariant,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                if(pending!=null) key(pending.getInt("id")) { CallApproval(pending) }
+            }
+            Row(Modifier.padding(bottom=32.dp),horizontalArrangement=Arrangement.spacedBy(40.dp)) {
+                IconButton(enabled=callState in listOf("Listening","Muted","Waiting for approval"),onClick={
+                    muted=!muted
+                    if(pending==null) {
+                        if(muted) { speech.close();callState="Muted" } else dictate()
+                    }
+                },modifier=Modifier.size(64.dp).background(scheme.surface,capsule)
+                    .semantics { contentDescription=if(muted) "Unmute" else "Mute" }) {
+                    Glyph("Dictate",scheme.onSurface,24)
+                    if(muted) Text("╲",color=scheme.onSurface,fontSize=24.sp)
+                }
+                IconButton(onClick={endSpeech()},modifier=Modifier.size(64.dp).background(Color(0xffff3b30),capsule)
+                    .semantics { contentDescription="End voice" }) { Glyph("End voice",Color.White,26) }
+            }
+        }
+    }
+
+    @Composable
     private fun ApprovalCard(row: JSONObject) {
         Column(Modifier.fillMaxWidth().raised().padding(start=16.dp,top=16.dp,end=16.dp,bottom=24.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
@@ -1829,6 +1918,30 @@ class MainActivity : ComponentActivity() {
             runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
                 .onFailure { warning = "No browser available" }
         }) { Text(row.optString("sourceLabel", "Open source")) }
+    }
+
+    private fun connectorDetails(row:JSONObject) {
+        val mac=row.optString("kind")=="mac"
+        val name=row.getString("name")
+        val host=row.optString("url")
+        val params=obj("id" to row.getString("id"))
+        popup = {
+            AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    if(mac) {
+                        Text("Runs on",style=MaterialTheme.typography.titleMedium)
+                        Text(host)
+                        Text("Works while that Mac is awake with KrewBot open, and only in your own chats.")
+                    } else {
+                        Text(host)
+                        Text(row.optString("status"))
+                    }
+                    TextButton(onClick = {
+                        val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"
+                        prompt(title) { act("connectors.remove", params) }
+                    }) { Text("Remove app") }
+                } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+        }
     }
 
     @Composable
@@ -1945,7 +2058,10 @@ class MainActivity : ComponentActivity() {
                                 }
                                 if(group=="productivity") RemoteGroup(connection,"connectors.list",revision) { result ->
                                     for(connector in result.rows("connectors")) {
-                                        Row(Modifier.fillMaxWidth().clickable { show(Page.Connectors) }.padding(vertical=8.dp),
+                                        Row(Modifier.fillMaxWidth().clickable {
+                                            if(connector.optString("kind")=="mac") connectorDetails(connector)
+                                            else show(Page.Connectors)
+                                        }.padding(vertical=8.dp),
                                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                             Box(Modifier.background(scheme.primaryContainer,RoundedCornerShape(8.dp)).padding(6.dp)) {
                                                 Glyph("Connections",scheme.primary,20)
@@ -2149,7 +2265,7 @@ class MainActivity : ComponentActivity() {
             Page.Workers -> {
                 Text(row.optString("doing", row.optString("state")))
                 Text(row.optString("result"))
-                TextButton(onClick = { openChat(id, true) }) { Text("Open work") }
+                TextButton(modifier=Modifier.testTag("work-"+row.optString("title")),onClick = { openChat(id, true) }) { Text("Open work") }
                 if (row.optString("state") in listOf("waiting", "running"))
                     Command("Stop work", "workers.stop", params, true)
             }
@@ -2198,25 +2314,7 @@ class MainActivity : ComponentActivity() {
             Page.Connectors -> {
                 val mac=row.optString("kind")=="mac"
                 val host=row.optString("url")
-                TextButton(onClick = {
-                    popup = {
-                        AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
-                            text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                                if(mac) {
-                                    Text("Runs on",style=MaterialTheme.typography.titleMedium)
-                                    Text(host)
-                                    Text("Works while that Mac is awake with KrewBot open, and only in your own chats.")
-                                } else {
-                                    Text(host)
-                                    Text(row.optString("status"))
-                                }
-                                TextButton(onClick = {
-                                    val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"
-                                    prompt(title) { act("connectors.remove", params) }
-                                }) { Text("Remove app") }
-                            } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
-                    }
-                }) { Text(name) }
+                TextButton(onClick = { connectorDetails(row) }) { Text(name) }
                 if (row.optString("status") == "error") Text("Couldn't connect just now")
                 if(mac) MacSummary(row) else {
                     Text(host)

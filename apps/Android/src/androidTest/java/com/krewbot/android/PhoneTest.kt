@@ -1267,20 +1267,18 @@ class PhoneTest {
         find("Pairing link").performTextInput(link!!)
         connectPairingLink()
         enterCode("2468")
-        menu("Connectors")
-        find("‹ Chats  /  Connectors")
-        ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Recipes"))
-        find("On Lee's MacBook · 2 tools").assertIsDisplayed()
+        menu("Settings")
+        find("Connections").performScrollTo().performClick()
+        find("Recipes").performScrollTo()
+        find("On Lee's MacBook · 2 tools").performScrollTo().assertIsDisplayed()
         captureSetup("MacApps")
         captureSetup("MacDetails") {
-            find("Recipes").performClick()
+            find("Recipes").performScrollTo().performClick()
             find("Runs on")
             find("Remove app")
             ui.onNodeWithText("Add account").assertDoesNotExist()
         }
         find("Back").performClick()
-        menu("Settings")
-        find("Connections").performScrollTo().performClick()
         captureSetup("MacHelp") {
             find("＋  Add an app…").performScrollTo().performClick()
             find("An MCP server that runs on your Mac is added in KrewBot on that Mac.")
@@ -1293,7 +1291,31 @@ class PhoneTest {
         find("Allow once")
         ui.onNodeWithText("Always allow").assertDoesNotExist()
         captureSetup("BuyCard")
-        find("Don't allow").performClick()
+        ui.runOnUiThread {
+            ui.activity.speech=object:AudioSession {
+                override var listening=false
+                override fun close() { listening=false }
+                override fun listen(onText:(String)->Unit) { listening=true }
+                override fun read(text:String,finished:()->Unit) { finished() }
+            }
+        }
+        find("Voice").performClick()
+        find("Confirm").performClick()
+        find("Waiting for approval")
+        find("KrewBot says: Pays 120.00 for a [desk lamp](https://x.example)").assertIsDisplayed()
+        find("Approve").assertIsEnabled()
+        check(!ui.activity.speech.listening)
+        captureSetup("CallApproval")
+        find("Not now").performClick()
+        find("Listening")
+        check(ui.activity.speech.listening)
+        find("Mute").performClick()
+        find("Muted")
+        check(!ui.activity.speech.listening)
+        find("Unmute").performClick()
+        find("Listening")
+        check(ui.activity.speech.listening)
+        find("End voice").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("Don't allow").fetchSemanticsNodes().isEmpty() }
         find("Message").performTextInput("usetool:recipes__search_recipes")
         find("Send").performClick()
@@ -1317,14 +1339,15 @@ class PhoneTest {
         menu("Chats")
         find("Test conversation").performClick()
         find("Worker needs permission")
-        find("Don't allow").performClick()
+        find("Don't allow").performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         ui.waitUntil(5000) { ui.onAllNodesWithText("Don't allow").fetchSemanticsNodes().isEmpty() }
         find("Stop work in this chat").performClick()
         find("Confirm").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("Stop work in this chat").fetchSemanticsNodes().isEmpty() }
         menu("Work")
         find("Synthetic worker")
-        find("Open work").performClick()
+        ui.onNodeWithTag("work-Synthetic worker").performScrollTo().performClick()
         find("Read-only work log")
         find("Work log example")
         ui.onNode(hasText("Send") or hasContentDescription("Send")).assertDoesNotExist()

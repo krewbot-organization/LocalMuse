@@ -185,6 +185,10 @@ val capsule = RoundedCornerShape(50)
                 "New chat" -> {rect(3,5,16,16,4f);line(10,14,21,3);line(9,15,12,14)}
                 "Attach" -> {line(2,12,22,12);line(12,2,12,22)}
                 "Send" -> {line(12,21,12,3);line(4,11,12,3);line(12,3,20,11)}
+                "End voice" -> {
+                    drawArc(color,207f,126f,false,Offset(1f,8f),Size(22f,24f),style=stroke)
+                    line(3,14,6,15);line(6,15,7,10);line(21,14,18,15);line(18,15,17,10)
+                }
                 "Dictate" -> {rect(8,1,8,14,4f);drawArc(color,0f,180f,false,Offset(4f,5f),Size(16f,14f),style=stroke);line(12,19,12,23);line(9,23,15,23)}
                 "Back" -> {line(15,4,7,12);line(7,12,15,20)}
                 "Done" -> {line(4,13,10,19);line(10,19,21,5)}

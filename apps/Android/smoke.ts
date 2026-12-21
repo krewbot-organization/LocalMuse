@@ -506,6 +506,9 @@ try {
     }
     let purchase = 0;
     if (method === "macAndBuy") {
+      await t.host.call("settings.setAlpha", { id: "voiceCalls", enabled: true });
+      if (await adb("shell", "pm", "grant", "com.krewbot.android", "android.permission.RECORD_AUDIO").exited)
+        throw Error("Test microphone permission");
       const devices = t.app.services.devices as unknown as {
         addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;
       };

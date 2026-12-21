@@ -11,6 +11,7 @@ import java.util.Locale
 
 // The microphone is active only after a tap, and only with the on-device recognizer.
 interface AudioSession {
+    val levels:List<Float> get()=emptyList()
     val listening: Boolean
     fun close()
     fun listen(onText: (String) -> Unit)
@@ -24,10 +25,13 @@ class Speech(private val context: Context, private val audioSource: (() -> andro
     private var sourcePipe: android.os.ParcelFileDescriptor? = null
     @Volatile internal var microphoneReady = false
         private set
+    override var levels by mutableStateOf(List(32) { 0f })
+        private set
     override var listening by mutableStateOf(false)
         private set
 
     override fun close() {
+        levels=List(32) { 0f }
         generation++
         microphoneReady = false
         sourcePipe?.close()
@@ -86,7 +90,10 @@ class Speech(private val context: Context, private val audioSource: (() -> andro
                 if (generation == attempt && sourcePipe == null) microphoneReady = true
             }
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                if(generation==attempt && rmsdB.isFinite())
+                    levels=levels.drop(1)+((rmsdB+2f)/14f).coerceIn(0f,1f)
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(code: Int) {
