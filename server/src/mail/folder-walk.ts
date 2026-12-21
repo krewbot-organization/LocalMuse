@@ -140,13 +140,16 @@ export interface MailFolders {
 }
 
 const OUT = ["\\Trash", "\\Junk", "\\Drafts"].map((f) => f.toLowerCase());
-/** A folder's use by its name, in many languages. */
-const byName = (b: ListResponse) => (specialUse(false, b).flag ?? "").toLowerCase();
+/** A folder's use by its name, in many languages: at the top (or right under INBOX), where mail apps make theirs. */
+const byName = (b: ListResponse) => {
+  const parent = b.path.slice(0, -(b.name.length + 1));
+  return !parent || parent.toUpperCase() === "INBOX" ? (specialUse(false, b).flag ?? "").toLowerCase() : "";
+};
 
 /**
  * Every folder that holds the person's mail: not Trash, Junk or Drafts nor what's inside them, and not one that only
  * holds other folders. By the server's flags, and by name for a folder with none: an account used from several mail apps
- * can have a "Trash" and a "Deleted Messages", with one of them flagged.
+ * can have a "Trash" and a "Deleted Messages", with one of them flagged. The person's own "Novel/Drafts" is searched.
  */
 export function mailFolders(list: ListResponse[]): MailFolders {
   const has = (b: ListResponse, uses: string[]) =>

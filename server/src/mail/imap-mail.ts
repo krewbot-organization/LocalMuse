@@ -213,16 +213,16 @@ export class ImapMail {
 
   /**
    * A thread's mails, newest first, without their text. `near`: the Inbox and Sent, and the other folders only when it
-   * isn't there; an id that isn't a Message-ID ("<…>") is another app's, not worth looking further for.
+   * isn't there and `far`.
    */
-  private async thread(w: FolderWalk, threadId: string, near: boolean) {
+  private async thread(w: FolderWalk, threadId: string, near: boolean, far = true) {
     const search: SearchObject = {
       or: [{ header: { "message-id": threadId } }, { header: { references: threadId } }, { header: { "in-reply-to": threadId } }],
     };
     const { paths, sent, all } = await w.folders();
     const close = near ? ["INBOX", ...(sent ? [sent] : [])] : [];
     let { hits, missed } = await this.find(w, close, all, search);
-    if (!hits.length && (!near || threadId.startsWith("<"))) {
+    if (!hits.length && far) {
       const rest = await this.find(
         w,
         paths.filter((p) => !close.includes(p)),
@@ -255,7 +255,8 @@ export class ImapMail {
   }
 
   async threadInfo(threadId: string): Promise<{ from: string; subject: string }> {
-    const { hits } = await this.walk((w) => this.thread(w, threadId, true));
+    // An id that isn't a Message-ID ("<…>") is most likely another app's: not worth looking in every folder for.
+    const { hits } = await this.walk((w) => this.thread(w, threadId, true, threadId.startsWith("<")));
     return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject };
   }
 

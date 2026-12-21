@@ -28,6 +28,11 @@ test("a second Trash, Junk or Drafts folder without a flag is left out by its na
   expect(mailFolders(list)).toEqual({ paths: ["INBOX", "Sent", "Junk drawer ideas"], sent: "Sent" });
 });
 
+test("the person's own folder inside another is searched whatever its name; one right under INBOX is an app's", () => {
+  const list = [box("INBOX"), box("INBOX/Trash"), box("Drafts", "\\Drafts"), box("Novel"), box("Novel/Drafts"), box("Novel/Drafts/Ch1")];
+  expect(mailFolders(list).paths).toEqual(["INBOX", "Novel", "Novel/Drafts", "Novel/Drafts/Ch1"]);
+});
+
 test("no flags at all: by name; a folder that can't be opened is left out", () => {
   const list = [box("INBOX"), box("Papierkorb"), box("Work", undefined, ["\\NoSelect"]), box("Work/2026")];
   expect(mailFolders(list)).toEqual({ paths: ["INBOX", "Work/2026"] });
