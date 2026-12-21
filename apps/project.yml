@@ -65,6 +65,10 @@ targets:
         NSRemindersFullAccessUsageDescription: Your assistant reads and adds reminders when you ask it to.
         NSContactsUsageDescription: Your assistant looks people up in Contacts when you ask it to.
         NSAppleEventsUsageDescription: Your assistant reads and creates notes, sends messages you approve, and reads the Finder selection for Quick Ask.
+        # Cua, which KrewBot runs, lists a file's folder after renaming it.
+        NSDesktopFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
+        NSDocumentsFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
+        NSDownloadsFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
     entitlements:
       path: Mac/LocalMuse.entitlements
       properties:

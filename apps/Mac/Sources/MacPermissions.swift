@@ -78,6 +78,15 @@ enum MacPermissions {
                                      howTo: howTo("Privacy & Security → \(pathName)", allowFirst: state == .notAsked),
                                      settingsUrl: pane(anchor), canRequest: state == .notAsked ? true : nil))
         }
+        for f in FolderAccess.folders where want(f.id) {
+            // Opening the folder can wait on macOS: off the main actor.
+            let state = await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: FolderAccess.shared.state(f.id)) } }
+            out.append(MacPermission(id: f.id, name: "\(f.name) folder",
+                                     purpose: "Checks that a file was renamed there in a desktop task.",
+                                     state: state,
+                                     howTo: howTo("Privacy & Security → Files & Folders", allowFirst: state == .notAsked),
+                                     settingsUrl: pane("Privacy_FilesAndFolders"), canRequest: state == .notAsked ? true : nil))
+        }
         if want("screen-recording") {
             out.append(MacPermission(id: "screen-recording", name: "Screen Recording",
                                      purpose: "Takes a screenshot of a window when you ask the assistant to look at it.",
@@ -201,6 +210,9 @@ enum MacPermissions {
         case "login-item":
             SMAppService.openSystemSettingsLoginItems()
             helper()
+            return
+        case _ where request && FolderAccess.folders.contains { $0.id == id }:
+            await withCheckedContinuation { c in DispatchQueue.global().async { FolderAccess.shared.ask(id); c.resume() } }
             return
         default:
             if request, let a = automation.first(where: { $0.id == id }) {

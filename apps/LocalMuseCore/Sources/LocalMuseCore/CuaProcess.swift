@@ -1,28 +1,38 @@
-import Foundation
 #if os(macOS)
 import Darwin
-#else
-import Glibc
-#endif
+import Foundation
 
 /// The app owns the actual input process. Never attach to a user's shared CuaDriver.app.
 @MainActor
-final class CuaProcess {
-    struct Failure: LocalizedError {
+public final class CuaProcess {
+    public struct Failure: LocalizedError, Sendable {
         let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
+        public init(_ message: String) { self.message = message }
+        public var errorDescription: String? { message }
     }
 
+    /// How long a tool may take. set_value is quick, except a Finder rename waiting on a macOS prompt nobody sees: the
+    /// rename is done, and the driver waits to list the folder (2026-12-20). Its own Finder limit is 30 s.
+    public nonisolated static func limit(_ method: String, tool: String?) -> TimeInterval {
+        method != "tools/call" ? 12 : tool == "set_value" ? 20 : 105
+    }
+
+    public nonisolated static func noAnswer(_ tool: String) -> String {
+        "\(tool) did not answer in time, so the desktop driver was restarted. It may have gone through anyway\(tool == "set_value" ? ": a file rename usually has" : ""). macOS may be showing a permission prompt on the Mac, which only the user can answer: tell them."
+    }
+
+    private let limit: (String, String?) -> TimeInterval
+    public init(limit: @escaping (String, String?) -> TimeInterval = { CuaProcess.limit($0, tool: $1) }) { self.limit = limit }
+
     private var child: Process?
-    var ready: Bool { child?.isRunning == true && opening == nil }
+    public var ready: Bool { child?.isRunning == true && opening == nil }
     private var input: FileHandle?
     private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     private var serial = 0
     private var opening: Task<Void, Error>?
     private let writer = DispatchQueue(label: "app.krewbot.desktop.write")
 
-    func start(_ binary: URL) async throws {
+    public func start(_ binary: URL) async throws {
         if let opening { return try await opening.value }
         if child?.isRunning == true { return }
         let process = Process(), stdin = Pipe(), stdout = Pipe()
@@ -70,7 +80,9 @@ final class CuaProcess {
         if child === process { stop() }
     }
 
-    func stop() {
+    public func stop() { stop(because: "Desktop driver stopped. Verify the last action.") }
+
+    private func stop(because reason: String) {
         let process = child
         child = nil
         opening = nil
@@ -78,7 +90,7 @@ final class CuaProcess {
         if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
         let waiting = pending
         pending.removeAll()
-        for request in waiting.values { request.resume(throwing: Failure("Desktop driver stopped. Verify the last action.")) }
+        for request in waiting.values { request.resume(throwing: Failure(reason)) }
     }
 
     private func receive(_ line: Data, from process: Process) {
@@ -94,12 +106,14 @@ final class CuaProcess {
         writer.async { try? input.write(contentsOf: data) }
     }
 
-    func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+    public func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
         serial += 1
         let id = serial
+        let tool = params["name"] as? String
+        let seconds = limit(method, tool)
         let timer = Task {
-            try await Task.sleep(for: .seconds(method == "tools/call" ? 105 : 12))
-            if pending[id] != nil { stop() }
+            try await Task.sleep(for: .seconds(seconds))
+            if pending[id] != nil { stop(because: Self.noAnswer(tool ?? method)) }
         }
         defer { timer.cancel() }
         return try await withCheckedThrowingContinuation { reply in
@@ -110,3 +124,4 @@ final class CuaProcess {
         }
     }
 }
+#endif
