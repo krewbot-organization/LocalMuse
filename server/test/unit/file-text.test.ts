@@ -119,6 +119,7 @@ describe("the reader's process", () => {
       const tries = {
         fetch: `await fetch("http://127.0.0.1:9").then(() => "open", (e) => e.code ?? e.message)`,
         dns: `await require("node:dns").promises.resolve4("example.com").then(() => "open", () => "closed")`,
+        killedFirst: `require("node:fs").readFileSync("/proc/self/oom_score_adj", "utf8").trim() === "1000" ? "closed" : "open"`,
         program: `(() => { try { return Bun.spawnSync(["/bin/true"]).exitCode === 0 ? "open" : "closed" } catch { return "closed" } })()`,
         memory: `(() => { const a = []; try { for (;;) a.push(Buffer.alloc(5e7, 1)) } catch { return a.length * 50 < 1300 ? "closed" : "open" } })()`,
       };

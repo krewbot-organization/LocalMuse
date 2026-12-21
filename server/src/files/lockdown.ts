@@ -2,7 +2,7 @@
 // other programs, and memory beyond a limit. On Linux the process does it to itself, for good; on a Mac the server
 // starts it in macOS's sandbox. On both the server watches the memory it uses (file-text.ts).
 import { dlopen, ptr } from "bun:ffi";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 /**
  * Address space the reader may take on top of what it starts with (Linux). The server stops it well before, by the memory
@@ -19,6 +19,12 @@ export function lockDown(): void {
   const call = x64 ? { prlimit: 302, seccomp: 317 } : { prlimit: 261, seccomp: 277 };
   // socket, socketpair, execve, execveat, io_uring_setup (it can open sockets too), ptrace, process_vm_readv/writev.
   const denied = x64 ? [41, 53, 59, 322, 425, 101, 310, 311] : [198, 199, 221, 281, 425, 117, 270, 271];
+  try {
+    // Out of memory, the kernel ends this first: before the server, the engines and the browser (core/low-priority.ts).
+    writeFileSync("/proc/self/oom_score_adj", "1000");
+  } catch {
+    // Where /proc can't be written, it's as low as the rest of the work.
+  }
   const { symbols: c } = dlopen("libc.so.6", {
     prctl: { args: ["i32", "u64", "u64", "u64", "u64"], returns: "i32" },
     syscall: { args: ["i64", "u64", "u64", "ptr", "ptr"], returns: "i64" },

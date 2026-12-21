@@ -52,7 +52,7 @@ function command(kind: FileKind): string[] {
   const reader = COMPILED
     ? [process.execPath, "read-file", kind]
     : [process.execPath, "--smol", join(import.meta.dir, "read-file.ts"), kind];
-  return process.platform === "darwin" ? disclaimed(["/usr/bin/sandbox-exec", "-p", MAC_PROFILE, ...reader]) : lowPriority(reader);
+  return process.platform === "darwin" ? disclaimed(["/usr/bin/sandbox-exec", "-p", MAC_PROFILE, ...reader]) : reader;
 }
 
 let last: Promise<unknown> = Promise.resolve();
@@ -72,7 +72,7 @@ export async function fileText(data: Uint8Array, kind: FileKind, ms: number): Pr
 
 /** Exported for the tests, which give it a process that misbehaves. */
 export async function readIn(argv: string[], data: Uint8Array, ms: number, memory = READER_MEMORY): Promise<FileText> {
-  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { PATH: process.env.PATH ?? "" } });
+  const proc = Bun.spawn(lowPriority(argv), { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { PATH: process.env.PATH ?? "" } });
   let stopped: FileText["problem"];
   const stop = (why: FileText["problem"]) => {
     stopped ??= why;
@@ -105,6 +105,6 @@ async function overMemory(pid: number, limit: number): Promise<boolean> {
       return false; // it's gone
     }
   }
-  const ps = Bun.spawn(["/bin/ps", "-o", "rss=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
+  const ps = Bun.spawn(lowPriority(["/bin/ps", "-o", "rss=", "-p", String(pid)]), { stdout: "pipe", stderr: "ignore" });
   return Number(await new Response(ps.stdout).text()) * 1024 > limit;
 }
