@@ -254,8 +254,8 @@ private fun ProviderLogo(provider:String, size:Int) {
     Box(Modifier.size(size.dp).clip(shape).background(Color.White).border(1.dp,scheme.outlineVariant,shape),
         contentAlignment=Alignment.Center) {
         val logo=when(provider) {
-            "claude-subscription" -> R.drawable.logo_claude
-            "chatgpt-subscription" -> R.drawable.logo_openai
+            "claude-subscription","anthropic" -> R.drawable.logo_claude
+            "chatgpt-subscription","openai" -> R.drawable.logo_openai
             else -> null
         }
         if(logo!=null) Image(androidx.compose.ui.res.painterResource(logo),null,Modifier.size((size*.72f).dp))
@@ -279,12 +279,31 @@ fun SetupChoice(title:String, description:String, note:String?=null, logos:Boole
     }
 }
 
+// A provider added through More providers stays selected when the server accepts the key.
+internal class SetupProviders(provider: String, status: String) {
+    private val defaults=listOf("claude-subscription","chatgpt-subscription","google")
+    val connected=provider.takeIf { it.isNotBlank() && status in listOf("ok","unknown") }
+    val rows=if(connected!=null && connected !in defaults) defaults+connected else defaults
+    val initial=connected ?: defaults.first()
+}
+
 @Composable
 fun SetupProvider(id:String, picked:Boolean, connected:Boolean, select:()->Unit) {
     val name=when(id) {
         "claude-subscription" -> "Claude"
         "chatgpt-subscription" -> "ChatGPT"
-        else -> "Gemini"
+        "google" -> "Gemini"
+        "anthropic" -> "Anthropic"
+        "openai" -> "OpenAI"
+        "openrouter" -> "OpenRouter"
+        "opencode-free" -> "Free models"
+        else -> id
+    }
+    val detail=when(id) {
+        "claude-subscription" -> "Claude Pro or Max plan"
+        "chatgpt-subscription" -> "ChatGPT Plus or Pro plan"
+        "google" -> "API key · free tier from Google AI Studio"
+        else -> "API key"
     }
     Row(Modifier.fillMaxWidth().background(if(picked) scheme.primaryContainer else scheme.surface)
         .clickable(role=Role.RadioButton,onClick=select).semantics { selected=picked }.padding(14.dp,12.dp),
@@ -293,7 +312,7 @@ fun SetupProvider(id:String, picked:Boolean, connected:Boolean, select:()->Unit)
         ProviderLogo(id,28)
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Text(name,style=MaterialTheme.typography.titleMedium)
-            Text(if(connected) "Connected" else if(id=="google") "Connect with an API key" else "Sign in with $name",
+            Text(if(connected) "Connected" else detail,
                 color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
         }
     }

@@ -2156,11 +2156,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         if(onboarding && !expanded) {
-            val providers=listOf("claude-subscription","chatgpt-subscription","google")
-            val current=model.optString("provider").takeIf { it in providers && model.optString("status") in listOf("ok","unknown") }
-            var picked by remember(current) { mutableStateOf(current ?: providers.first()) }
+            val options=SetupProviders(model.optString("provider"),model.optString("status"))
+            val current=options.connected
+            var picked by remember(current) { mutableStateOf(options.initial) }
             SetupCard {
-                providers.forEachIndexed { index,id ->
+                options.rows.forEachIndexed { index,id ->
                     if(index>0) HorizontalDivider(color=scheme.outlineVariant)
                     SetupProvider(id,picked==id,current==id) { picked=id }
                 }
@@ -2176,8 +2176,8 @@ class MainActivity : ComponentActivity() {
                 Button(enabled=!busy,modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(),onClick={
                     when(picked) {
                         current -> act("setup.finish",obj()) { setupStep=0;show(Page.Chats) }
-                        "google" -> apiKey("google")
-                        else -> signIn(picked)
+                        "claude-subscription","chatgpt-subscription" -> signIn(picked)
+                        else -> apiKey(picked)
                     }
                 }) { Text(if(picked==current) "Next" else "Connect") }
                 FilledTonalButton(modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(),onClick={setupStep=2}) { Text("Back") }
