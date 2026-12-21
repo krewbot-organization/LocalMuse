@@ -258,7 +258,7 @@ test("connecting an app changes nothing a stable chat lists; find_tools' results
     call: async (_ctx, name) => ({ text: `app ran ${name}` }),
   });
   expect(await listed()).toBe(before);
-  expect(mcp.connectedApps()).toEqual(["GitHub", "Slack"]);
+  expect(mcp.connectedApps("")).toEqual(["GitHub", "Slack"]);
   expect((await run("find_tools", { query: "create an issue" })).text).toContain("Connected apps: GitHub, Slack.");
   await c.close();
 });

@@ -76,6 +76,108 @@ final class MacUITests: XCTestCase {
         app?.terminate()
     }
 
+    /// An MCP server that runs on this Mac: its setup pasted, what will run shown, then approved; its tool asks in the
+    /// chat, runs here and answers there.
+    func testAddServerFromThisMac() {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../server/test/support/fake-mac-mcp.sh").standardizedFileURL.path
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_MAC_TOOLS"] = "1"
+        app.launch()
+        open("Settings")
+        // As on someone else's assistant: this Mac hasn't let it.
+        settingsCategory("thisMac")
+        app.waitFor("use this Mac")
+        // The page's first switch (macOS gives a form's switches no label).
+        let use = app.switches.firstMatch
+        XCTAssertTrue(use.waitForExistence(timeout: 10))
+        if "\(use.value ?? "")" == "1" { use.click() }
+        settingsCategory("connections")
+        let add = app.descendants(matching: .any)["connections.addApp"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.click()
+        let fromMac = app.buttons["connections.addFromMac"].firstMatch
+        XCTAssertTrue(fromMac.waitForExistence(timeout: 10))
+        for _ in 0..<20 where !fromMac.isHittable { app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -400) }
+        attachSettled(app.windows.firstMatch, "mac-mcp-1-all-connections")
+        fromMac.click()
+        let setup = app.textViews["macServer.setup"].firstMatch
+        XCTAssertTrue(setup.waitForExistence(timeout: 10))
+        attachSettled(app.windows.firstMatch, "mac-mcp-2-paste")
+        setup.click()
+        setup.typeText("not a setup")
+        app.buttons["Continue"].firstMatch.click()
+        app.waitFor("isn't an MCP server's setup")
+        attachSettled(app.windows.firstMatch, "mac-mcp-3-wrong")
+        setup.click()
+        setup.typeKey("a", modifierFlags: .command)
+        let json = #"{"mcpServers": {"Recipes": {"command": "/bin/sh", "args": ["\#(script)", "my kitchen"], "env": {"RECIPES_KEY": "s3cret"}}}}"#
+        // Pasted, as a person does: typing it would meet smart quotes.
+        copy(json)
+        setup.typeKey("v", modifierFlags: .command)
+        app.buttons["Continue"].firstMatch.click()
+        app.waitFor("Run this on your Mac?")
+        app.waitFor("'my kitchen'")
+        app.waitFor("RECIPES_KEY")
+        XCTAssertFalse(app.element(containing: "s3cret").exists)
+        attachSettled(app.windows.firstMatch, "mac-mcp-4-review")
+        // A Mac that hasn't let the assistant use it: asked right here, and nothing runs before.
+        let allow = app.buttons.matching(NSPredicate(format: "(label BEGINSWITH 'Let ' OR title BEGINSWITH 'Let ') AND (label ENDSWITH 'use this Mac' OR title ENDSWITH 'use this Mac')")).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Run and add"].firstMatch.isEnabled)
+        allow.click()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 10))
+        app.buttons["Run and add"].firstMatch.click()
+        app.waitUntilGone("Run this on your Mac?", timeout: 60)
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'connections.connector.' AND label CONTAINS 'Recipes'")).firstMatch
+        for _ in 0..<20 where !(row.exists && row.isHittable) { app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: 400) }
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        attachSettled(app.windows.firstMatch, "mac-mcp-5-added")
+        row.click()
+        app.waitFor("Runs on")
+        attachSettled(app.windows.firstMatch, "mac-mcp-6-page")
+        XCTAssertFalse(app.buttons["connector.addAccount"].exists)
+
+        open("Chat")
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.composer.click()
+        app.composer.typeText("usetool:recipes__search_recipes\n")
+        let approve = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow' OR label BEGINSWITH 'Approve' OR title BEGINSWITH 'Allow' OR title BEGINSWITH 'Approve'")).firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 30))
+        attachSettled(app.windows.firstMatch, "mac-mcp-7-asks")
+        approve.click()
+        app.waitFor("Tomato soup from my kitchen", timeout: 30)
+        attachSettled(app.windows.firstMatch, "mac-mcp-8-answer")
+
+        // Removed: its setup leaves this Mac's Keychain too.
+        open("Settings")
+        settingsCategory("connections")
+        for _ in 0..<20 where !(row.exists && row.isHittable) { app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -200) }
+        row.click()
+        let remove = app.buttons["Remove app"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        remove.click()
+        let confirm = app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove' OR title BEGINSWITH 'Remove'")).firstMatch
+        if confirm.waitForExistence(timeout: 3) { confirm.click() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+    }
+
+    /// Puts `text` on the clipboard, and what was there back when the test ends.
+    private func copy(_ text: String) {
+        let board = NSPasteboard.general
+        let before = (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } }
+        addTeardownBlock {
+            board.clearContents()
+            board.writeObjects(before.map { contents in
+                let item = NSPasteboardItem()
+                for (type, data) in contents { item.setData(data, forType: type) }
+                return item
+            })
+        }
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+
     private func settingsCategory(_ id: String) {
         let row = app.descendants(matching: .any)["settings.\(id)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(id) category in Settings")

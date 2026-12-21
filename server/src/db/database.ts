@@ -637,6 +637,12 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE checkpoints ADD COLUMN notices_up_to TEXT;
   `,
+  // 2026-12-21: MCP servers that run as a program on a person's Mac (connectors of kind 'mac'): whose Mac (their
+  // account; "" is the owner) and which. The command itself stays on that Mac.
+  `
+  ALTER TABLE connectors ADD COLUMN mac_account TEXT;
+  ALTER TABLE connectors ADD COLUMN mac_device TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

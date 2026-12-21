@@ -498,7 +498,7 @@ export class HttpServers {
     this.s.devices.connected(ws.data.device.id);
     ws.data.connectionId ??= randomToken(8);
     ws.data.unsubscribe = this.s.events.subscribe((e) => {
-      if (this.s.transcripts.sends(e, ws.data.connectionId)) ws.send(notification("event", e));
+      if (this.s.transcripts.sends(e, ws.data.connectionId)) ws.send(notification("event", this.s.eventFor(e, ws.data.device.id)));
     });
     // After a handoff, a device that comes back here learns where the server went (design §17).
     const moved = this.s.migration?.moved();

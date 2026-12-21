@@ -594,6 +594,9 @@ export class Approvals {
   }
 }
 
+/** An app's own tool: its scope is "<slug>/<tool>". */
+export const isAppAction = (kind: string): boolean => kind === "app-action" || kind === "app-message";
+
 function asksOf(r: Row): Array<{ kind: string; scope: string }> {
   if (r.asks) return JSON.parse(r.asks) as Array<{ kind: string; scope: string }>;
   return r.kind ? [{ kind: r.kind, scope: r.scope ?? "" }] : [];

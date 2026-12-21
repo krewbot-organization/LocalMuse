@@ -95,6 +95,7 @@ of personal information is complete.
   its own Mac tools. Driving an app always goes through "Run outside the sandbox" (on the server's side, an app's
   Always runs it with no card); in full access, `use_file` copies a file from a folder macOS guards (Desktop,
   Documents, Downloads, iCloud Drive, other volumes) from the server's side, with no card.
+  The MCP servers a person adds on their Mac (design §15) start through it too, from the app.
 - **D.** A container egress allow-list. **Rejected for v1.**
 
 ## Approval lifecycle

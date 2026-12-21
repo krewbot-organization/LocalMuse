@@ -8,7 +8,8 @@ import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
-import type { SettingsFile } from "../settings/settings-file.ts";
+import type { SettingsData, SettingsFile } from "../settings/settings-file.ts";
+import type { SettingsChange } from "../settings/agent-settings.ts";
 import { withApproval } from "../mcp/approval.ts";
 import { fitResult } from "../mcp/fit-result.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
@@ -28,6 +29,7 @@ import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
 import { VERSION } from "../core/version.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
+import { MAC_MCP_TOOL, type MacBridge } from "../mac/mac-bridge.ts";
 import { COMPOSIO_CONNECT_URL, ComposioConnect, type AccountChoice } from "../apps/composio-connect.ts";
 
 /** Apps through the user's own Composio project (design §15). */
@@ -102,6 +104,8 @@ const COMPOSIO_MISSING = "Composio isn't set up: add it again in Settings → Co
 const BACKGROUND_OUTPUT = 8_000;
 /** How long one call to an app may take. */
 const CALL_TIMEOUT_MS = 20_000;
+/** A call of an MCP server on a Mac: its program may have to start first, or ask macOS for something. */
+const MAC_MCP_TIMEOUT_MS = 110_000;
 /** After this many failures in a row an app isn't called for BREAK_MS (a hung server can't stall every pass). */
 const FAILURES_TO_BREAK = 3;
 const BREAK_MS = 60_000;
@@ -123,7 +127,11 @@ interface Row {
   error: string | null;
   created_at: number;
   updated_at: number;
-  kind: "mcp" | "composio" | "composio_hub";
+  /** mac: a program on a person's Mac, called over that Mac's socket; its url is the Mac's name. */
+  kind: "mcp" | "composio" | "composio_hub" | "mac";
+  /** kind mac: whose Mac ("" is the owner's) and which. */
+  mac_account: string | null;
+  mac_device: string | null;
   /** composio apps: "connect" when they come through the person's Composio sign-in, not a key. */
   via: string | null;
   toolkit: string | null;
@@ -175,6 +183,8 @@ export class Connectors {
    * it with its file tools instead of losing what comes after the cut (a Gmail message's links, 2026-12-02).
    */
   resultsDir?: string;
+  /** Where the MCP servers on people's Macs run, and whose turn a chat's is (each is only its person's). */
+  private macs?: { bridge: MacBridge; askerOf: (chatId: string) => string };
 
   constructor(
     private readonly db: Db,
@@ -307,11 +317,148 @@ export class Connectors {
     }
   }
 
-  /** The apps (the Composio sign-in itself isn't one: Settings shows it under More apps). */
-  list(): Connector[] {
+  /**
+   * The apps `account` sees (the Composio sign-in itself isn't one: Settings shows it under More apps). An MCP server
+   * on someone's Mac is only theirs.
+   */
+  list(account = ""): Connector[] {
     return (
-      this.db.query("SELECT * FROM connectors WHERE kind != 'composio_hub' AND parent_id IS NULL ORDER BY created_at").all() as Row[]
+      this.db
+        .query(
+          "SELECT * FROM connectors WHERE kind != 'composio_hub' AND parent_id IS NULL AND COALESCE(mac_account, ?1) = ?1 ORDER BY created_at",
+        )
+        .all(account) as Row[]
     ).map((r) => this.toConnector(r));
+  }
+
+  /** Whether `account` may see and change this one: everyone's, except an MCP server on someone else's Mac. */
+  isFor(id: string, account: string): boolean {
+    const r = this.db.query("SELECT mac_account FROM connectors WHERE id = ?").get(id) as { mac_account: string | null } | null;
+    return !!r && (r.mac_account ?? account) === account;
+  }
+
+  /** The slugs of MCP servers on someone else's Mac than `account`'s. */
+  private othersMacs(account: string): string[] {
+    const rows = this.db.query("SELECT slug FROM connectors WHERE mac_account IS NOT NULL AND mac_account != ?").all(account);
+    return (rows as Array<{ slug: string }>).map((r) => r.slug);
+  }
+
+  /** Whether `account` may let this app action run ("<slug>/<tool>"): not one on someone else's Mac. */
+  mayAllow(scope: string, account: string): boolean {
+    return !this.othersMacs(account).includes(scope.split("/")[0]!);
+  }
+
+  /** Whether a settings change touches an MCP server on someone else's Mac than `account`'s. */
+  changesOthersMac(prev: SettingsData, next: SettingsData, account: string): boolean {
+    const of = (d: SettingsData, slug: string) =>
+      JSON.stringify([d.connectors?.permissions?.[slug], d.connectors?.feed?.[slug], !!d.connectors?.disabled?.includes(slug)]);
+    return this.othersMacs(account).some((slug) => of(prev, slug) !== of(next, slug));
+  }
+
+  /**
+   * A settings change made in `account`'s chat, with what it would drop unseen put back: a change replaces a whole map
+   * (connectors.permissions), and what it says about other people's Macs is never shown there. Naming one stays in, for
+   * changesOthersMac to refuse.
+   */
+  keepOthersMacs(prev: SettingsData, change: SettingsChange, account: string): SettingsChange {
+    const hidden = this.othersMacs(account);
+    const now = prev.connectors as Record<string, unknown> | undefined;
+    if (!hidden.length || !now || !("connectors" in change)) return change;
+    const asked = (change.connectors ?? Object.fromEntries(Object.keys(now).map((k) => [k, null]))) as Record<string, unknown>;
+    const connectors = { ...asked };
+    for (const key of ["permissions", "feed"]) {
+      if (!(key in asked)) continue;
+      const theirs = Object.entries((now[key] ?? {}) as object).filter(([slug]) => hidden.includes(slug));
+      if (theirs.length) connectors[key] = { ...Object.fromEntries(theirs), ...(asked[key] as object | null) };
+    }
+    if ("disabled" in asked) {
+      const theirs = ((now.disabled ?? []) as string[]).filter((slug) => hidden.includes(slug));
+      if (theirs.length) connectors.disabled = [...new Set([...((asked.disabled ?? []) as string[]), ...theirs])];
+    }
+    return { ...change, connectors };
+  }
+
+  /** The settings without what they say about MCP servers on other people's Macs. */
+  settingsFor(d: SettingsData, account: string): SettingsData {
+    const hidden = new Set(this.othersMacs(account));
+    if (!hidden.size || !d.connectors) return d;
+    const keep = <T>(all: Record<string, T> | undefined) =>
+      all && Object.fromEntries(Object.entries(all).filter(([slug]) => !hidden.has(slug)));
+    const { permissions, feed, disabled } = d.connectors;
+    return {
+      ...d,
+      connectors: {
+        ...d.connectors,
+        ...(permissions ? { permissions: keep(permissions) } : {}),
+        ...(feed ? { feed: keep(feed) } : {}),
+        ...(disabled ? { disabled: disabled.filter((slug) => !hidden.has(slug)) } : {}),
+      },
+    };
+  }
+
+  /** The MCP servers on a Mac that a settings change lets background check-ins read: the user is asked first. */
+  macFeedTurnedOn(prev: SettingsData, next: SettingsData): string[] {
+    const rows = this.db.query("SELECT slug FROM connectors WHERE kind = 'mac'").all() as Array<{ slug: string }>;
+    return rows
+      .filter(({ slug }) => next.connectors?.feed?.[slug] === true && prev.connectors?.feed?.[slug] !== true)
+      .map(({ slug }) => `background check-ins can read ${slug}, which runs on a Mac`);
+  }
+
+  useMacs(bridge: MacBridge, askerOf: (chatId: string) => string): void {
+    this.macs = { bridge, askerOf };
+  }
+
+  /**
+   * An MCP server the person approved on their Mac, or (with `id`) its tools as they are now. Like any server that
+   * hasn't been vetted, everything asks until the user says otherwise.
+   */
+  setMac(
+    from: { account: string; deviceId: string; deviceName: string },
+    input: {
+      id?: string;
+      name: string;
+      tools: Array<{ name: string; title?: string; description?: string; inputSchema: object; readOnly?: boolean }>;
+    },
+  ): Connector {
+    const now = this.now();
+    let id = input.id;
+    if (id) {
+      const row = this.row(id);
+      if (row.kind !== "mac" || row.mac_account !== from.account || row.mac_device !== from.deviceId) throw RpcError.notFound("Connector");
+      this.db.query("UPDATE connectors SET url = ?, updated_at = ? WHERE id = ?").run(from.deviceName, now, id);
+    } else {
+      id = newId();
+      const name = input.name.trim() || "connector";
+      const slug = this.freeSlug(name);
+      this.db
+        .query(
+          `INSERT INTO connectors (id, slug, name, url, enabled, status, created_at, updated_at, kind, mac_account, mac_device)
+           VALUES (?, ?, ?, ?, 1, 'ok', ?, ?, 'mac', ?, ?)`,
+        )
+        .run(id, slug, name, from.deviceName, now, now, from.account, from.deviceId);
+      this.settings.update(
+        (d) => void (d.connectors = { ...d.connectors, permissions: { ...d.connectors?.permissions, [slug]: { "*": "ask" } } }),
+      );
+    }
+    this.saveTools(
+      id,
+      input.tools.map(({ readOnly, ...t }) => ({ ...t, annotations: { readOnlyHint: readOnly ?? false } })),
+    );
+    return this.publish(id);
+  }
+
+  /** Those whose Mac isn't a device any more (the assistant moved to the cloud, so its Mac paired again): nothing can run them. */
+  async dropWithoutMac(): Promise<void> {
+    const rows = this.db
+      .query("SELECT id FROM connectors WHERE kind = 'mac' AND mac_device NOT IN (SELECT id FROM devices WHERE removed_at IS NULL)")
+      .all();
+    for (const { id } of rows as Array<{ id: string }>) await this.remove(id);
+  }
+
+  /** A Mac was unpaired: the MCP servers on it go with it. */
+  async macRemoved(deviceId: string): Promise<void> {
+    const rows = this.db.query("SELECT id FROM connectors WHERE kind = 'mac' AND mac_device = ?").all(deviceId) as Array<{ id: string }>;
+    for (const { id } of rows) await this.remove(id);
   }
 
   /** The app, also when given one of its other accounts. */
@@ -478,11 +625,18 @@ export class Connectors {
     this.db.query("DELETE FROM connectors WHERE id = ?").run(id);
     // Its switches go with it: a later connector may get the same slug.
     const c = this.settings.value.connectors;
-    if (c?.disabled?.includes(slug) || c?.permissions?.[slug])
+    if (c?.disabled?.includes(slug) || c?.permissions?.[slug] || c?.feed?.[slug] !== undefined)
       this.settings.update((d) => {
         const permissions = { ...d.connectors?.permissions };
         delete permissions[slug];
-        d.connectors = { ...d.connectors, disabled: (d.connectors?.disabled ?? []).filter((x) => x !== slug), permissions };
+        const feed = { ...d.connectors?.feed };
+        delete feed[slug];
+        d.connectors = {
+          ...d.connectors,
+          disabled: (d.connectors?.disabled ?? []).filter((x) => x !== slug),
+          permissions,
+          ...(d.connectors?.feed ? { feed } : {}),
+        };
       });
     await this.secrets.delete(ConnectorAuth.key(id));
     this.events.publish({ type: "connector.removed", connectorId: id });
@@ -510,12 +664,21 @@ export class Connectors {
   tools(): ReturnType<ExternalToolSource["list"]> {
     const rows = this.db
       .query(
-        `SELECT t.*, c.slug, c.name AS connector_name, c.via, c.id AS app_id, c.toolkit FROM connector_tools t JOIN connectors c ON c.id = t.connector_id
+        `SELECT t.*, c.slug, c.name AS connector_name, c.via, c.id AS app_id, c.toolkit, c.mac_account FROM connector_tools t JOIN connectors c ON c.id = t.connector_id
          WHERE c.enabled = 1 AND c.kind != 'composio_hub' AND c.parent_id IS NULL
            AND (c.status = 'ok' OR EXISTS (SELECT 1 FROM connectors k WHERE k.parent_id = c.id AND k.status = 'ok'))
          ORDER BY c.created_at, t.name`,
       )
-      .all() as Array<ToolRow & { slug: string; connector_name: string; via: string | null; app_id: string; toolkit: string | null }>;
+      .all() as Array<
+      ToolRow & {
+        slug: string;
+        connector_name: string;
+        via: string | null;
+        app_id: string;
+        toolkit: string | null;
+        mac_account: string | null;
+      }
+    >;
     // Several accounts: one set of tools, each naming the account it's for.
     const labels = new Map<string, string[]>();
     for (const id of new Set(rows.map((r) => r.app_id))) {
@@ -555,6 +718,7 @@ export class Connectors {
           group: `connector:${t.slug}`,
           // Apps through the Composio sign-in have no full list: their tools are found by search only.
           ...(t.via === "connect" ? { searchOnly: true } : {}),
+          ...(t.mac_account !== null ? { account: t.mac_account } : {}),
         };
       });
   }
@@ -579,6 +743,9 @@ export class Connectors {
     const found = this.findTool(name);
     if (!found) return { text: `Unknown connector tool ${name}`, isError: true };
     const { connector, tool } = found;
+    // On someone's own Mac: only in their turns, whatever was listed.
+    if (connector.kind === "mac" && this.macs?.askerOf(ctx.chatId) !== connector.mac_account)
+      return { text: `Unknown connector tool ${name}`, isError: true };
     // Several accounts: the call names one; none is guessed.
     const accounts = this.accountsOf(connector);
     let account = connector;
@@ -605,14 +772,16 @@ export class Connectors {
       if (account.status !== "ok")
         return { text: `${label} needs the user to sign in again (Settings → Connections → ${connector.name}).`, isError: true };
     }
+    // A read's result: where the Feed may link to.
+    const isRead = classify(tool.name, { readOnly: tool.readOnly }) === "read";
     const call = () =>
       connector.via === "connect"
         ? this.callConnect(connector, tool.name, args, account)
         : connector.kind === "composio"
           ? this.callComposio(connector, tool.name, args, account)
-          : this.callRemote(account.id, tool.name, args);
-    // A read's result: where the Feed may link to.
-    const isRead = classify(tool.name, { readOnly: tool.readOnly }) === "read";
+          : connector.kind === "mac"
+            ? this.callMac(connector, tool.name, args, !isRead)
+            : this.callRemote(account.id, tool.name, args);
     const run = async () => {
       const r = await call();
       // What an app returns is from outside: the turn's changes and links carrying data ask from now on.
@@ -659,7 +828,7 @@ export class Connectors {
     return (
       this.db
         .query(
-          `SELECT * FROM connectors c WHERE enabled = 1 AND parent_id IS NULL
+          `SELECT * FROM connectors c WHERE enabled = 1 AND parent_id IS NULL AND COALESCE(mac_account, '') = ''
              AND (status = 'ok' OR EXISTS (SELECT 1 FROM connectors k WHERE k.parent_id = c.id AND k.status = 'ok'))
            ORDER BY created_at`,
         )
@@ -1039,6 +1208,8 @@ export class Connectors {
     if (kindRow.via === "connect" && kindRow.parent_id) return this.connectAnotherViaHub(id);
     if (kindRow.via === "connect") return this.connectViaHub(id);
     if (kindRow.kind === "composio") return this.connectComposio(id);
+    // Nothing to sign in to: the Mac sends its tools (an older app still shows "Sign in").
+    if (kindRow.kind === "mac") return { connector: this.get(id) };
     // A new sign-in or a refresh: calls reconnect with whatever tokens it leaves.
     this.dropClient(id);
     this.broken.delete(id);
@@ -1103,6 +1274,31 @@ export class Connectors {
       log.warn("connector call failed", { id, tool, failures, error: message(err) });
       return { text: `${this.row(id).name} failed: ${message(err)}`, isError: true };
     }
+  }
+
+  /** Runs it on the Mac it was added on, or says why not: the agent must never read that as "nothing there". */
+  private async callMac(row: Row, tool: string, args: Record<string, unknown>, changes: boolean): Promise<ToolResult> {
+    const { bridge } = this.macs!;
+    const can = bridge.deviceHas(MAC_MCP_TOOL, row.mac_account!, row.mac_device!);
+    if (can === undefined)
+      return {
+        text: `${row.name} runs on ${row.url}, which isn't connected now: it may be asleep, or KrewBot isn't open there. Nothing was read or changed. Tell the user; it works again once that Mac is awake with KrewBot open.`,
+        isError: true,
+      };
+    if (!can)
+      return {
+        text: `${row.url} doesn't let this assistant use it (Settings → This Mac, on that Mac), so ${row.name} can't run.`,
+        isError: true,
+      };
+    const r = await bridge.call(
+      MAC_MCP_TOOL,
+      { server: row.id, tool, arguments: args },
+      changes,
+      MAC_MCP_TIMEOUT_MS,
+      row.mac_account!,
+      row.mac_device!,
+    );
+    return { ...r, text: this.fit(r.text || "(no output)", tool) };
   }
 
   /** Calls through the connector's live client, connecting it once (one sign-in check at a time). */
@@ -1278,6 +1474,37 @@ export class Connectors {
     }
   }
 
+  /**
+   * A program on a Mac can change what its tools do: one that's new or says something else asks, also when the whole
+   * server is set to Allow or to each tool's default. What was allowed for a tool that's gone goes too, so it can't come
+   * back as something else.
+   */
+  private askAboutChanged(
+    slug: string,
+    before: ToolRow[],
+    tools: Array<{ name: string; description?: string; inputSchema: object; annotations?: { readOnlyHint?: boolean } }>,
+  ): void {
+    const old = new Map(before.map((t) => [t.name, `${t.read_only}\n${t.description}\n${t.input_schema}`]));
+    const ask = tools
+      .filter((t) => {
+        const read_only = t.annotations?.readOnlyHint ? 1 : 0;
+        if (old.get(t.name) === `${read_only}\n${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`) return false;
+        return this.permission(slug, { name: t.name, read_only, destructive: 0 }, null) === "allow";
+      })
+      .map((t) => t.name);
+    const offered = new Set(tools.map((t) => t.name));
+    const mine = this.settings.value.connectors?.permissions?.[slug] ?? {};
+    const gone = Object.keys(mine).filter((name) => name !== "*" && mine[name] !== "deny" && !offered.has(name));
+    if (!ask.length && !gone.length) return;
+    log.warn("tools changed since they were allowed; they ask again", { connector: slug, tools: ask, gone });
+    this.settings.update((d) => {
+      const levels = { ...d.connectors?.permissions?.[slug] };
+      for (const name of gone) delete levels[name];
+      for (const name of ask) levels[name] = "ask";
+      d.connectors = { ...d.connectors, permissions: { ...d.connectors?.permissions, [slug]: levels } };
+    });
+  }
+
   private saveTools(
     id: string,
     tools: Array<{
@@ -1291,15 +1518,16 @@ export class Connectors {
     }>,
   ) {
     const oldRows = this.db
-      .query("SELECT name, allowed, description, input_schema FROM connector_tools WHERE connector_id = ?")
+      .query("SELECT name, allowed, description, input_schema, read_only FROM connector_tools WHERE connector_id = ?")
       .all(id) as ToolRow[];
     const old = new Map(oldRows.map((t) => [t.name, t.allowed]));
     // A tool the user set to Allow that now says or takes something else asks again (security review): the
     // choice was about what the tool did then.
     const before = new Map(oldRows.map((t) => [t.name, `${t.description}\n${t.input_schema}`]));
-    const { slug } = this.row(id);
+    const { slug, kind } = this.row(id);
+    if (kind === "mac") this.askAboutChanged(slug, oldRows, tools);
     const allowed = this.settings.value.connectors?.permissions?.[slug] ?? {};
-    const changed = tools
+    const changed = (kind === "mac" ? [] : tools)
       .filter((t) => allowed[t.name] === "allow" && before.has(t.name))
       .filter((t) => before.get(t.name) !== `${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`)
       .map((t) => t.name);
@@ -1421,6 +1649,7 @@ export class Connectors {
   ): Promise<(SignInResult & { accountId: string }) | { fields: ComposioField[] }> {
     const app = this.root(id);
     if (app.kind === "composio_hub") throw RpcError.notFound("Connector");
+    if (app.kind === "mac") throw RpcError.conflict(`${app.name} runs on your Mac and has no accounts to add`);
     const keyed = app.kind === "composio" && app.via !== "connect";
     let toolkitInfo: Awaited<ReturnType<ComposioClient["toolkit"]>> | undefined;
     if (keyed) {
@@ -1583,7 +1812,8 @@ export class Connectors {
         .replace(/^_+|_+$/g, "") || "connector";
     for (let i = 1; ; i++) {
       const slug = i === 1 ? base : `${base}${i}`;
-      if (!this.db.query("SELECT 1 FROM connectors WHERE slug = ?").get(slug)) return slug;
+      // "mcp" would read as the engine's own prefix (mcp__…).
+      if (slug !== "mcp" && !this.db.query("SELECT 1 FROM connectors WHERE slug = ?").get(slug)) return slug;
     }
   }
 
@@ -1628,6 +1858,7 @@ export class Connectors {
           ? { logo: BUNDLED_LOGOS[r.toolkit] }
           : {}),
       ...(r.kind === "composio" ? { kind: "composio" as const } : {}),
+      ...(r.kind === "mac" ? { kind: "mac" as const, macDeviceId: r.mac_device! } : {}),
       ...(r.logo_url && this.composio?.logos.keyFor(r.logo_url) ? { logoKey: this.composio!.logos.keyFor(r.logo_url)! } : {}),
       ...(whole ? { choice: whole } : {}),
       tools,

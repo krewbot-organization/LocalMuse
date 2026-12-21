@@ -535,6 +535,9 @@ public extension Connection {
     func importCookies(_ p: ImportCookies) async throws -> ImportCookiesResult { try await call("browser.importCookies", p, as: ImportCookiesResult.self) }
     func connectors() async throws -> [Connector] { try await call("connectors.list", as: ConnectorsResult.self).connectors }
     func addConnector(_ p: ConnectorAdd) async throws -> ConnectorSignIn { try await call("connectors.add", p, as: ConnectorSignIn.self) }
+    #if os(macOS)
+    internal func setMacConnector(_ p: ConnectorSetMac) async throws -> Connector { try await call("connectors.setMac", p, as: ConnectorResult.self).connector }
+    #endif
     func connectorSignIn(_ id: String) async throws -> ConnectorSignIn { try await call("connectors.signIn", ["id": id], as: ConnectorSignIn.self) }
     func completeConnectorSignIn(_ callbackUrl: String) async throws -> Connector {
         try await call("connectors.completeSignIn", ["callbackUrl": callbackUrl], as: ConnectorResult.self).connector
@@ -963,6 +966,15 @@ public struct ConnectorAdd: Encodable, Sendable {
         self.messageId = messageId
     }
 }
+
+#if os(macOS)
+/// `connectors.setMac`: a server on this Mac, or (`id`) its tools as they are now.
+struct ConnectorSetMac: Encodable, Sendable {
+    var id: String?
+    let name: String
+    let tools: [MacMCPTool]
+}
+#endif
 
 struct ConnectorToggle: Encodable {
     let id: String

@@ -19,6 +19,7 @@ final class CuaDesktop {
         var foregroundAllowed = false
     }
     private var queue: [Ticket] = []
+    var inUse: Bool { !queue.isEmpty }
     private var stopped: Set<String> = []
     private var paused = UserDefaults.standard.bool(forKey: "cuaQueuePaused") {
         didSet { UserDefaults.standard.set(paused, forKey: "cuaQueuePaused") }

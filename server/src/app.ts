@@ -10,7 +10,7 @@ import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/htt
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Approvals, PAGE_CLOSED } from "./approvals/approvals.ts";
+import { Approvals, isAppAction, PAGE_CLOSED } from "./approvals/approvals.ts";
 import { AttachmentStore } from "./attachments/attachment-store.ts";
 import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, retireWorkerCards, skipOpenCards } from "./chats/cards.ts";
@@ -76,6 +76,7 @@ import {
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { ModelCatalog } from "./runtime/model-catalog.ts";
 import { keyRefused } from "./runtime/key-check.ts";
+import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
 import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
@@ -478,6 +479,8 @@ export interface Services {
   chats: ChatStore;
   /** Which worker transcript each connection has open. */
   transcripts: Transcripts;
+  /** The event as a device gets it: an MCP server on someone else's Mac reads as removed (its seq still counts). */
+  eventFor: (e: EventEnvelope, deviceId: string) => EventEnvelope;
   approvals: Approvals;
   attachments: AttachmentStore;
   wiki: Wiki;
@@ -1025,6 +1028,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The Mac tools run in the Mac app, over its socket (design §13).
   const mac = new MacBridge();
   relayLate.mac = mac;
+  connectors.useMacs(mac, (id) => chats.askerOf(id));
+  if (!opts.standby) void connectors.dropWithoutMac().catch((err) => log.warn("connectors not removed", { error: String(err) }));
+  devices.onRemoved((id) => void connectors.macRemoved(id).catch((err) => log.warn("connectors not removed", { error: String(err) })));
   // The published Mac app connected (or registered again): it can vouch for this server now.
   mac.onRegistered(() => attestation.kick());
   // Pages can never reach this server's own ports (its MCP endpoint, model proxy and client API).
@@ -1235,6 +1241,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (e.type === "account.upserted" || e.type === "account.removed") mcp.toolsChanged();
   });
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
+  mcp.useAskers((id) => chats.askerOf(id));
   mcp.useUntrusted((id) => approvals.readUntrusted(id));
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
@@ -1563,6 +1570,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const services: Services = {
     cua,
     transcripts,
+    eventFor: (e, deviceId) => {
+      if (e.type !== "always.changed" && e.type !== "connector.upserted") return e;
+      // A device that's being removed still listens for a moment: it's nobody's.
+      const device = devices.list().find((d) => d.id === deviceId);
+      const who = device ? account.macAccount(device) : "removed";
+      if (e.type === "always.changed") {
+        return { ...e, always: e.always.filter((x) => !isAppAction(x.kind) || connectors.mayAllow(x.scope, who)) };
+      }
+      return e.connector.kind === "mac" && !connectors.isFor(e.connector.id, who)
+        ? { type: "connector.removed", connectorId: e.connector.id, seq: e.seq }
+        : e;
+    },
     onMac,
     standby: !!opts.standby,
     auth,
@@ -2057,7 +2076,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           ? [
               { heading: "Memory changes since this chat's memory", notes: chatSnapshots.notes(chatId) },
               // Its tool list never names them (it'd change): told when they change.
-              { heading: "Apps", notes: chatSnapshots.appsNote(chatId, mcp.connectedApps()) },
+              { heading: "Apps", notes: chatSnapshots.appsNote(chatId, mcp.connectedApps(chatId)) },
               {
                 heading: "Where the user is",
                 notes: platformOf(asker) ? [`Writing from their ${PLATFORM_NAMES[platformOf(asker)!]}`] : [],
