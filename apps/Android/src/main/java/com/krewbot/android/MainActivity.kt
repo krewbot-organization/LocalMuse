@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private var draft by mutableStateOf("")
     private var setupStep by mutableStateOf(0)
     private var subscription by mutableStateOf<Subscription?>(null)
-    private var fileDraft:FileDraft? = null
+    private var fileDraft by mutableStateOf<FileDraft?>(null)
     private var activeServer = ""
     private var assistants by mutableStateOf<Map<String,String>>(emptyMap())
     private val drafts = mutableMapOf<String, Pair<String,String>>()
