@@ -12,21 +12,22 @@ const SEED_BUDGET_CHARS = 60_000;
 export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string): string | undefined {
   const sessionId = chats.engineSession(chatId, engine);
   if (sessionId) {
-    const seen = chats.engineSeenUpTo(chatId, engine);
+    const seen = chats.engineSeen(chatId, engine);
     if (!seen) return undefined; // a session from before seen tracking: assume it's current
-    // A notice posted while the last reply was under way (after it began) wasn't in what that turn sent either.
-    const reply = chats.lastReplyId(chatId, beforeMessageId);
+    // A notice may have come during a turn that wasn't told of it: those are tracked apart, and told up to now.
     const missed = latestNotices(
       chats
-        .messagesBetween(chatId, reply && reply < seen ? reply : seen, beforeMessageId)
-        .filter((m) => sent(m) && (m.id > seen || noticeOf(m))),
+        .messagesBetween(chatId, seen.notices < seen.upTo ? seen.notices : seen.upTo)
+        .filter((m) => sent(m) && (noticeOf(m) ? m.id > seen.notices : m.id > seen.upTo && m.id < beforeMessageId)),
     );
     if (!missed.length) return undefined;
     return `While you were away from this chat, it continued:\n\n${transcript(missed)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
-  const since = latestNotices(chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId).filter(sent));
+  const since = latestNotices(
+    chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined).filter((m) => sent(m) && (m.id < beforeMessageId || noticeOf(m))),
+  );
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;
   const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));

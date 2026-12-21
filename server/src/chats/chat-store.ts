@@ -698,16 +698,21 @@ export class ChatStore {
     this.db.query("DELETE FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").run(chatId, engine);
   }
 
-  /** The last message this engine's session for the chat has seen, if recorded. */
-  engineSeenUpTo(chatId: string, engine: string): string | undefined {
-    const r = this.db.query("SELECT seen_up_to FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").get(chatId, engine) as {
-      seen_up_to: string | null;
-    } | null;
-    return r?.seen_up_to ?? undefined;
+  /** The last message this engine's session for the chat has seen, and the last notice it was told of, if recorded. */
+  engineSeen(chatId: string, engine: string): { upTo: string; notices: string } | undefined {
+    const r = this.db
+      .query("SELECT seen_up_to, notices_up_to FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?")
+      .get(chatId, engine) as { seen_up_to: string | null; notices_up_to: string | null } | null;
+    return r?.seen_up_to ? { upTo: r.seen_up_to, notices: r.notices_up_to ?? r.seen_up_to } : undefined;
   }
 
-  setEngineSeenUpTo(chatId: string, engine: string, messageId: string): void {
-    this.db.query("UPDATE chat_engine_sessions SET seen_up_to = ? WHERE chat_id = ? AND engine = ?").run(messageId, chatId, engine);
+  /** `notices`: the last one its turn was told of; none, as before (a turn told of none). */
+  setEngineSeenUpTo(chatId: string, engine: string, messageId: string, notices?: string): void {
+    this.db
+      .query(
+        "UPDATE chat_engine_sessions SET seen_up_to = ?, notices_up_to = COALESCE(?, notices_up_to, seen_up_to) WHERE chat_id = ? AND engine = ?",
+      )
+      .run(messageId, notices ?? null, chatId, engine);
   }
 
   userWroteSince(chatId: string, since: number): boolean {
@@ -724,19 +729,11 @@ export class ChatStore {
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }
 
-  /** The agent's last message before this one. */
-  lastReplyId(chatId: string, before: string): string | undefined {
-    const r = this.db
-      .query("SELECT id FROM messages WHERE chat_id = ? AND author = 'agent' AND id < ? ORDER BY id DESC LIMIT 1")
-      .get(chatId, before) as { id: string } | null;
-    return r?.id;
-  }
-
   /** Messages strictly between two ids (either end open), oldest first. */
-  messagesBetween(chatId: string, afterId: string | undefined, beforeId: string): Message[] {
+  messagesBetween(chatId: string, afterId: string | undefined, beforeId?: string): Message[] {
     const rows = this.db
-      .query("SELECT * FROM messages WHERE chat_id = ? AND id > ? AND id < ? ORDER BY id")
-      .all(chatId, afterId ?? "", beforeId) as MessageRow[];
+      .query("SELECT * FROM messages WHERE chat_id = ?1 AND id > ?2 AND (?3 IS NULL OR id < ?3) ORDER BY id")
+      .all(chatId, afterId ?? "", beforeId ?? null) as MessageRow[];
     return rows.map(toMessage);
   }
 

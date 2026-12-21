@@ -629,6 +629,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN reported TEXT;
   `,
+  // The last notice (a reminder that fired) this engine's session was told of; null: those up to seen_up_to.
+  `
+  ALTER TABLE chat_engine_sessions ADD COLUMN notices_up_to TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

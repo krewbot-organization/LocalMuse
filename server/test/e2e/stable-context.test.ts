@@ -220,4 +220,33 @@ test("a reminder that fired since the chat's last turn, or during it: the agent 
   expect(next).toContain("Reminder: Take the bins out");
   expect(next).not.toContain("long reply");
   expect((await ask(chat.id, "thanks again")).end).not.toContain("Reminder: ");
+
+  /** How many of the chat's requests' last messages tell of the reminder, from the `n`th on. */
+  const tells = (n: number, title: string) => t.fake.mainRequests.slice(n).filter((r) => r.lastUser.includes(`Reminder: ${title}`));
+  // Behind a message that was already queued: that message's turn is told.
+  t.fake.enqueue({ text: "a long reply in several parts", chunkDelayMs: 300 }, { text: "Ok." });
+  let from = t.fake.mainRequests.length;
+  await t.host.call("messages.send", { chatId: chat.id, text: "first" });
+  await until("the reply under way", () => t.fake.mainRequests.length > from);
+  await t.host.call("messages.send", { chatId: chat.id, text: "second" });
+  await fire("Feed the cat");
+  await turns.idle(chat.id);
+  await ask(chat.id, "snooze that");
+  expect(tells(from, "Feed the cat")).toHaveLength(1);
+
+  // While a worker runs, whose result the agent then answers: the person's next message carries it.
+  from = t.fake.mainRequests.length;
+  t.fake.enqueueWorker({ text: "a count in several parts", chunkDelayMs: 500 });
+  t.fake.enqueue(
+    { tools: [{ name: "Agent", input: { subagent_type: "worker", description: "Count", prompt: "Count.", run_in_background: true } }] },
+    { text: "Counting." },
+    { text: "Counted." },
+  );
+  await t.ask(chat.id, "count in the background");
+  await fire("Turn the oven off");
+  expect(chats().some((w) => w.chatId === chat.id && w.state === "running")).toBe(true);
+  await until("the result answered", () => t.fake.mainRequests.length >= from + 3);
+  await turns.idle(chat.id);
+  expect((await ask(chat.id, "snooze that")).end).toContain("Reminder: Turn the oven off");
+  expect(tells(from, "Turn the oven off")).toHaveLength(1);
 }, 90_000);
