@@ -419,6 +419,16 @@ export class Approvals {
     if (row) this.publish(row);
   }
 
+  /** The app actions ("<slug>/<tool>") a card asks about. */
+  appActions(id: number): string[] {
+    const row = this.db.query("SELECT * FROM approvals WHERE id = ?").get(id) as Row | null;
+    return row
+      ? asksOf(row)
+          .filter((x) => isAppAction(x.kind))
+          .map((x) => x.scope)
+      : [];
+  }
+
   /** The arguments a KrewBot tool's card was queued with (mcp/approval.ts's input key), if it's one. */
   argsOf(id: number): Record<string, unknown> | undefined {
     const row = this.db.query("SELECT input_key FROM approvals WHERE id = ?").get(id) as { input_key: string } | null;
@@ -593,6 +603,9 @@ export class Approvals {
     return this.get(id);
   }
 }
+
+/** An app's own tool: its scope is "<slug>/<tool>". */
+export const isAppAction = (kind: string): boolean => kind === "app-action" || kind === "app-message";
 
 function asksOf(r: Row): Array<{ kind: string; scope: string }> {
   if (r.asks) return JSON.parse(r.asks) as Array<{ kind: string; scope: string }>;

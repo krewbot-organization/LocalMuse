@@ -20,6 +20,7 @@ final class MacToolsHost: MacHost {
     }
 
     func revokeDesktop(_ owner: String) { CuaDesktop.shared.revoke(owner) }
+    var desktopInUse: Bool { CuaDesktop.shared.inUse }
     func lockDesktop(_ locked: Bool) { CuaDesktop.shared.lock(locked) }
 
     private let events = EKEventStore()

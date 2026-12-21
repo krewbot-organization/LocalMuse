@@ -24,7 +24,8 @@ import { applyChange, merge, submitSecret, undoChange, type SettingsChange } fro
 import { removeAccount } from "../mcp/tools/configure.ts";
 import { RpcRouter } from "./router.ts";
 import { checkKeyProof } from "../relay/gate.ts";
-import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
+import { isAppAction } from "../approvals/approvals.ts";
+import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, OTHERS_MAC, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { ownerOnlyChanges, sharingWidened } from "../security/critical.ts";
 import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
@@ -233,6 +234,17 @@ export function buildRouter(s: Services): RpcRouter {
       const now = s.settings.file.value;
       if (!change || ownerOnlyChanges(now, merge(now, change)).length) throw RpcError.forbidden(GUEST_OWNER_ONLY);
     }
+    // An MCP server on someone's Mac: only that person lets it run, or changes what it may do.
+    if (decision === "approve") {
+      const account = s.account.macAccount(device);
+      const now = s.settings.file.value;
+      const change = a.tool === "settings_update" ? (s.approvals.argsOf(id) as SettingsChange | undefined) : undefined;
+      if (
+        s.approvals.appActions(id).some((scope) => !s.connectors.mayAllow(scope, account)) ||
+        (change && s.connectors.changesOthersMac(now, merge(now, change), account))
+      )
+        throw RpcError.forbidden(OTHERS_MAC);
+    }
     if (fullAccess) ownerOnly(device);
     if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
       throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
@@ -253,10 +265,13 @@ export function buildRouter(s: Services): RpcRouter {
     });
     return { approval };
   });
-  r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
-  r.on("always.backToAsk", ({ kind, scope }) => {
+  const alwaysFor = (device: Device) =>
+    s.approvals.alwaysList().filter((x) => !isAppAction(x.kind) || s.connectors.mayAllow(x.scope, s.account.macAccount(device)));
+  r.on("always.list", (_, { device }) => ({ always: alwaysFor(device) }));
+  r.on("always.backToAsk", ({ kind, scope }, { device }) => {
+    if (isAppAction(kind) && !s.connectors.mayAllow(scope, s.account.macAccount(device))) throw RpcError.notFound("Always choice");
     s.approvals.backToAsk(kind, scope);
-    return { always: s.approvals.alwaysList() };
+    return { always: alwaysFor(device) };
   });
 
   r.on("schedules.list", () => ({ schedules: s.schedules.list() }));

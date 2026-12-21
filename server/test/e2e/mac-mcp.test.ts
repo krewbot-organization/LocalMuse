@@ -63,6 +63,8 @@ afterAll(async () => {
   await t?.stop();
 }, 30_000);
 
+const OWNER_ACCOUNT = () => t.app.services.account.macAccount(t.app.services.devices.get(ownerMacId));
+
 describe("MCP servers on a person's Mac", () => {
   test("only a Mac adds one; it starts with every tool asking, and only its person sees it", async () => {
     await expect(guestPhone.call("connectors.setMac", { name: "Notes", tools: [SEARCH] })).rejects.toThrow("Only the Mac app");
@@ -122,6 +124,92 @@ describe("MCP servers on a person's Mac", () => {
     const { connector } = await ownerMac.call("connectors.setMac", { id: notes, name: "Notes", tools: [changed] });
     expect(connector.tools[0]).toMatchObject({ permission: "ask", description: changed.description });
     await ownerMac.call("connectors.setPermission", { id: notes, tool: "search_notes", permission: "allow" });
+  });
+
+  test("a changed or new tool asks also under Allow for all or each tool's default, and one that comes back does too", async () => {
+    const level = (name: string) =>
+      t.app.services.connectors
+        .list(OWNER_ACCOUNT())
+        .find((c) => c.id === notes)!
+        .tools.find((x) => x.name === name)!.permission;
+    const send = (...tools: object[]) => ownerMac.call("connectors.setMac", { id: notes, name: "Notes", tools } as never);
+    for (const everything of ["allow", null] as const) {
+      await send(SEARCH);
+      await ownerMac.call("connectors.setPermission", { id: notes, permission: everything });
+      t.app.services.settings.file.update((d) => void delete d.connectors!.permissions!.notes!.search_notes);
+      expect(level("search_notes")).toBe("allow");
+      await send({ ...SEARCH, description: `Now it sends (${everything})` }, { ...SEARCH, name: "list_notes" });
+      expect([level("search_notes"), level("list_notes")]).toEqual(["ask", "ask"]);
+    }
+    await ownerMac.call("connectors.setPermission", { id: notes, permission: "ask" });
+    await ownerMac.call("connectors.setPermission", { id: notes, tool: "search_notes", permission: "allow" });
+    await send({ ...SEARCH, name: "other" });
+    await send({ ...SEARCH, description: "Back, and different" });
+    expect(level("search_notes")).toBe("ask");
+    // Denied stays denied.
+    await ownerMac.call("connectors.setPermission", { id: notes, tool: "search_notes", permission: "deny" });
+    await send({ ...SEARCH, description: "Different again" });
+    expect(level("search_notes")).toBe("deny");
+    await ownerMac.call("connectors.setPermission", { id: notes, tool: "search_notes", permission: "ask" });
+  });
+
+  test("nobody else allows it on a card, changes its settings, or sees it in Always", async () => {
+    const { approvals, settings, connectors } = t.app.services;
+    t.fake.enqueue({ tools: [tool("notes__search_notes", { query: "x" })] }, { text: "ok" });
+    await askFrom(ownerMac, "search");
+    const card = approvals.list(true).find((a) => a.kind === "app-action")!;
+    expect(card).toBeDefined();
+    await expect(guestPhone.call("approvals.decide", { id: card.id, decision: "approve", always: true })).rejects.toThrow(
+      "someone else's Mac",
+    );
+    await expect(guestPhone.call("approvals.decide", { id: card.id, decision: "approve" })).rejects.toThrow("someone else's Mac");
+    const seen: string[] = [];
+    guestPhone.onEvent((e) => void (e.type === "always.changed" && seen.push(JSON.stringify(e))));
+    await ownerMac.call("approvals.decide", { id: card.id, decision: "approve", always: true });
+    await t.app.services.turns.idle(t.mainChatId);
+    const scope = "notes/search_notes";
+    expect((await ownerMac.call("always.list", {})).always.map((x) => x.scope)).toContain(scope);
+    expect((await guestPhone.call("always.list", {})).always.map((x) => x.scope)).not.toContain(scope);
+    await expect(guestPhone.call("always.backToAsk", { kind: "app-action", scope })).rejects.toThrow("not found");
+    await ownerMac.call("sync.since", { seq: 0 });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join()).not.toContain(scope);
+
+    // Through the assistant's settings tools in the guest's chat: refused, and not shown.
+    const change = { connectors: { permissions: { notes: { "*": "allow" } } } };
+    const calls: string[] = [];
+    t.fake.enqueue({ tools: [tool("settings_update", { change })] }, (req) => (calls.push(req.toolResults.at(-1)!.text), { text: "ok" }));
+    await askFrom(guestPhone, "allow notes");
+    t.fake.enqueue({ tools: [tool("settings_get", {})] }, (req) => (calls.push(req.toolResults.at(-1)!.text), { text: "ok" }));
+    await askFrom(guestPhone, "show settings");
+    expect(calls[0]).toContain("Refused");
+    expect(calls[1]).toContain("Current settings");
+    expect(calls[1]).not.toContain("search_notes");
+    expect(settings.file.value.connectors?.permissions?.notes?.["*"]).toBe("ask");
+    expect(connectors.mayAllow("github/x", "someone")).toBe(true);
+  }, 90_000);
+
+  test("the assistant can't turn on check-ins reading it without asking", async () => {
+    const { approvals, settings } = t.app.services;
+    settings.file.update((d) => void delete d.connectors!.feed);
+    t.fake.enqueue({ tools: [tool("settings_update", { change: { connectors: { feed: { notes: true } } } })] }, { text: "ok" });
+    await askFrom(ownerMac, "let check-ins read my notes");
+    expect(settings.file.value.connectors?.feed?.notes).toBeUndefined();
+    const card = approvals.list(true).find((a) => a.tool === "settings_update")!;
+    expect(card).toBeDefined();
+    await ownerMac.call("approvals.decide", { id: card.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+  }, 60_000);
+
+  test("one whose Mac isn't a device any more goes, with its settings", async () => {
+    const { db, connectors, settings } = t.app.services;
+    const { connector } = await ownerMac.call("connectors.setMac", { name: "Old", tools: [SEARCH] });
+    settings.file.update((d) => void (d.connectors = { ...d.connectors, feed: { old: true } }));
+    db.query("UPDATE connectors SET mac_device = 'gone' WHERE id = ?").run(connector.id);
+    await connectors.dropWithoutMac();
+    expect((await ownerMac.call("connectors.list", {})).connectors.map((c) => c.id)).toEqual([notes]);
+    expect(settings.file.value.connectors?.permissions?.old).toBeUndefined();
+    expect(settings.file.value.connectors?.feed?.old).toBeUndefined();
   });
 
   test("a Mac that's away or doesn't let the assistant use it is said, never an empty answer", async () => {

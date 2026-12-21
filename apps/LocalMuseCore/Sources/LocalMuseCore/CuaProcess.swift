@@ -70,8 +70,11 @@ public final class CuaProcess {
         try process.run()
         child = process
         input = stdin.fileHandleForWriting
+        // Writing to a program that just quit is an error here, not a signal that ends the app.
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let stream = stdout.fileHandleForReading
-        Task.detached { [weak self] in
+        // A thread of its own: the reads block for as long as the program runs, and Swift's shared threads are few.
+        Thread.detachNewThread { [weak self] in
             var buffer = Data()
             while true {
                 let bytes = stream.availableData
@@ -81,13 +84,14 @@ public final class CuaProcess {
                 var start = bytes.startIndex
                 while let end = bytes[start...].firstIndex(of: 10) {
                     buffer.append(bytes[start..<end])
-                    await self?.receive(buffer, from: process)
+                    let line = buffer
+                    DispatchQueue.main.sync { MainActor.assumeIsolated { self?.receive(line, from: process) } }
                     buffer.removeAll(keepingCapacity: true)
                     start = bytes.index(after: end)
                 }
                 buffer.append(bytes[start...])
             }
-            await self?.closed(process)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(process) } }
         }
         let task = Task {
             _ = try await request("initialize", ["protocolVersion": "2025-06-18", "capabilities": [:] as [String: String],
@@ -106,11 +110,17 @@ public final class CuaProcess {
     public func stop() { stop(because: words.stopped) }
 
     private func stop(because reason: String) {
-        let process = child
+        let process = child, stdin = input
         child = nil
         opening = nil
         input = nil
-        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        if let process {
+            // Its whole group: npx, uvx or a shell starts the real server as a child of its own.
+            let pid = process.processIdentifier
+            if getpgid(pid) == pid || !process.isRunning { kill(-pid, SIGKILL) }
+            if process.isRunning { kill(pid, SIGKILL) }
+        }
+        writer.async { try? stdin?.close() }
         let waiting = pending
         pending.removeAll()
         for request in waiting.values { request.resume(throwing: Failure(reason)) }

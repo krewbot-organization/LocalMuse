@@ -321,6 +321,7 @@ struct AddMacServerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var setup = ""
     @State private var servers: [MacMCPServer] = []
+    @State private var adding: Task<Void, Never>?
     @State private var busy = false
     @State private var error: String?
     private var name: String { session.info?.assistantName ?? session.credentials.name }
@@ -372,6 +373,7 @@ struct AddMacServerSheet: View {
                     .museCard()
             }
         }
+        .onDisappear { adding?.cancel() } // Cancel while it starts: it isn't added
     }
 
     private func allow() {
@@ -393,7 +395,7 @@ struct AddMacServerSheet: View {
     private func add() {
         busy = true
         error = nil
-        Task {
+        adding = Task {
             defer { busy = false }
             do {
                 // One that's added leaves the list, so trying again after a failure doesn't add it twice.

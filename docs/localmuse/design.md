@@ -2264,19 +2264,23 @@ from the default Mac browser.
     connector of kind `mac`.
     - *Adding one:* only in the Mac app (Add from this Mac): the person pastes its `mcpServers` setup, sees the
       command and approves it. The agent, the CLI, `settings.json` and other devices can't, as approving one runs a
-      program. The iPhone shows it, sets its tools to Allow, Ask or Deny, and removes it.
+      program; and not while an assistant has the Mac's screen (computer use), which could click the approval. The iPhone shows it, sets its tools to Allow, Ask or Deny, and removes it.
     - *What stays on the Mac:* the command, its arguments and environment, in the Keychain. The server gets the
       name and tools (`connectors.setMac`). A call goes to that Mac as `mac.call` `mac_mcp`; with the Mac away the
       agent is told so, never an empty answer.
     - *Running:* `MacMCP` starts it on its first use through `krewbot-disclaim`, so it has none of KrewBot's macOS
       permissions, with only the usual variables, the person's terminal `PATH` and its own environment. One that
       hangs is stopped and starts again on the next call. If it then offers other tools, the server gets them
-      first and nothing runs; a tool that was allowed and changed asks again.
+      first and nothing runs; a tool that's new or changed asks again, also with the whole server on Allow. Calls that
+      arrive while it starts wait for that one start. Stopping one stops what it started too (npx, uvx). They stop when
+      the person turns off "use this Mac", and their setups go when the Mac forgets the assistant.
     - *Whose:* one person's (the Mac's account). Others on the assistant don't see it in lists or live updates
-      (they get `connector.removed` with the same `seq`, so nothing looks missed), can't change it, and their turns
-      neither list nor run its tools.
+      (they get `connector.removed` with the same `seq`, so nothing looks missed), can't change it (nor through the assistant's
+      settings tools, a card or Undo), can't allow its cards, and their turns neither list nor run its tools. When its
+      Mac is no longer a device of the assistant (unpaired, or the assistant moved to the cloud), it goes; the person
+      adds it again.
     - *Approvals:* as for an app added by its address: everything asks until the person says otherwise. Results
-      count as outside input. Check-ins skip it until `connectors.feed` turns it on, and never read a guest's.
+      count as outside input. Check-ins skip it until `connectors.feed` turns it on, which the assistant can only do with a card, and never read a guest's.
   - **Build order:** (1) per-chat MCP sessions, the revealed set and its expiry, `find_tools`/`run_tool`
     and OpenCode's per-turn tools map, first on large MCP connectors; (2) the action classifier ("What asks") for
     connectors; (3) Connections: search, "Add an app", the curated list and logo cache; (4) the MCP Registry

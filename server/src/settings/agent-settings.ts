@@ -5,7 +5,7 @@ import type { Services } from "../app.ts";
 import { actOnCard, completeCard, findCard } from "../chats/cards.ts";
 import { RpcError } from "../core/errors.ts";
 import { sameServers } from "../mail/presets.ts";
-import { GUEST_OWNER_ONLY } from "../devices/device-registry.ts";
+import { GUEST_OWNER_ONLY, OTHERS_MAC } from "../devices/device-registry.ts";
 import { criticalChanges, ownerOnlyChanges } from "../security/critical.ts";
 import type { Device, Message } from "../protocol/models.ts";
 import { checkSettings, CHECK_IN_DEFAULTS, DEFAULT_TELEMETRY_URL, type SettingsData } from "./settings-file.ts";
@@ -149,6 +149,7 @@ export function undoChange(s: Services, messageId: string, device: Pick<Device, 
   if (changedSince.length) throw RpcError.conflict(`Changed since: ${changedSince.join(", ")}. Change it in Settings.`);
   const after = next as SettingsData;
   if (s.account.roleOf(device) === "guest" && ownerOnlyChanges(now, after).length) throw RpcError.forbidden(GUEST_OWNER_ONLY);
+  if (s.connectors.changesOthersMac(now, after, s.account.macAccount(device))) throw RpcError.forbidden(OTHERS_MAC);
   const turnedOn = criticalChanges(now, after);
   if (turnedOn.length) s.critical.announce(device, `Undoing a settings change: ${turnedOn.join("; ")}`);
   s.settings.file.update((d) => {

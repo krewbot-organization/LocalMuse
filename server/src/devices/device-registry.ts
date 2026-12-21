@@ -52,6 +52,7 @@ export const SHARED_ADD_DEVICE = "This assistant is shared with you, so only its
 /** A guest's device removing another device: it can only leave. */
 export const GUEST_REMOVE_DEVICE = "This assistant is shared with you, so only its owner can remove devices. You can leave it.";
 /** A guest's device renaming or erasing the assistant. */
+export const OTHERS_MAC = "That runs on someone else's Mac, so only they can allow or change it.";
 export const GUEST_OWNER_ONLY = "This assistant is shared with you, so only its owner can do that.";
 /** A hosted assistant's invite redeemed without Sign in with Apple, e.g. by a direct pairing. */
 export const HOSTED_INVITE_APPLE = "Sign in with Apple on this device first, then use the code again.";

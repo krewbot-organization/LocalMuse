@@ -801,6 +801,9 @@ public final class Session {
     public func forgetLocalData() {
         stop()
         cache?.remove()
+        #if os(macOS)
+        MacMCP.shared.keep(assistant: credentials.serverId, ids: [])
+        #endif
         guard let draftStore else { return }
         for key in [budgetSeenKey, budgetUsedSeenKey] + unsentKeys { draftStore.removeObject(forKey: key) }
     }
@@ -1082,7 +1085,8 @@ public final class Session {
     /// A Mac tool result the connection refused to send (over the relay channel's 16 MB frame limit, as a full-screen
     /// capture on a large display can be) goes back as a short error the model can act on.
     nonisolated static func undeliverable(_ result: MacToolResult, _ error: Error) -> MacToolResult? {
-        guard case ConnectionError.rpc(code: -32600, _) = error else { return nil }
+        // -32602: more than the server takes in one result.
+        guard case ConnectionError.rpc(let code, _) = error, code == -32600 || code == -32602 else { return nil }
         let images = (result.images?.count ?? 0) + (result.image == nil ? 0 : 1)
         guard images > 0 else { return .error("The result was too large to send to this assistant.") }
         return .error("The result was too large to send to this assistant (\(images) image\(images == 1 ? "" : "s")). "
@@ -2845,7 +2849,12 @@ public final class Session {
     /// "Let <name> use this Mac" (security #27), from Settings → This Mac or the chat's card (`messageId`).
     public func setMacAllowed(_ on: Bool, answering messageId: String? = nil) async throws {
         guard macHost != nil else { return }
-        if !on { macHost?.revokeDesktop(credentials.serverId) }
+        if !on {
+            macHost?.revokeDesktop(credentials.serverId)
+            #if os(macOS)
+            MacMCP.shared.stop(assistant: credentials.serverId)
+            #endif
+        }
         macUse.allowed = on
         macUseChanged += 1
         // Off: no tools from here on (a guest's Mac too, though it only registers once allowed). Offline: on connecting.
@@ -3033,8 +3042,13 @@ public final class Session {
         guard macHost != nil, macUse.allowed else {
             throw ConnectionError.rpc(code: 0, message: "First let \(assistantName) use this Mac, in Settings → This Mac.")
         }
+        // Computer use can click anything on the screen, this approval too: only the person gives it.
+        guard macHost?.desktopInUse != true else {
+            throw ConnectionError.rpc(code: 0, message: "An assistant is using this Mac's screen now, and only you can approve a program. Try again when it's done.")
+        }
         let (process, tools) = try await MacMCP.shared.open(server)
         do {
+            try Task.checkCancellation()
             let c = try await conn().setMacConnector(ConnectorSetMac(name: server.name, tools: tools))
             var saved = server
             saved.toolsDigest = MacMCP.digest(tools)

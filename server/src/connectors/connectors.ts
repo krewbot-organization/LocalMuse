@@ -8,7 +8,7 @@ import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
-import type { SettingsFile } from "../settings/settings-file.ts";
+import type { SettingsData, SettingsFile } from "../settings/settings-file.ts";
 import { withApproval } from "../mcp/approval.ts";
 import { fitResult } from "../mcp/fit-result.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
@@ -336,6 +336,50 @@ export class Connectors {
     return !!r && (r.mac_account ?? account) === account;
   }
 
+  /** The slugs of MCP servers on someone else's Mac than `account`'s. */
+  private othersMacs(account: string): string[] {
+    const rows = this.db.query("SELECT slug FROM connectors WHERE mac_account IS NOT NULL AND mac_account != ?").all(account);
+    return (rows as Array<{ slug: string }>).map((r) => r.slug);
+  }
+
+  /** Whether `account` may let this app action run ("<slug>/<tool>"): not one on someone else's Mac. */
+  mayAllow(scope: string, account: string): boolean {
+    return !this.othersMacs(account).includes(scope.split("/")[0]!);
+  }
+
+  /** Whether a settings change touches an MCP server on someone else's Mac than `account`'s. */
+  changesOthersMac(prev: SettingsData, next: SettingsData, account: string): boolean {
+    const of = (d: SettingsData, slug: string) =>
+      JSON.stringify([d.connectors?.permissions?.[slug], d.connectors?.feed?.[slug], !!d.connectors?.disabled?.includes(slug)]);
+    return this.othersMacs(account).some((slug) => of(prev, slug) !== of(next, slug));
+  }
+
+  /** The settings without what they say about MCP servers on other people's Macs. */
+  settingsFor(d: SettingsData, account: string): SettingsData {
+    const hidden = new Set(this.othersMacs(account));
+    if (!hidden.size || !d.connectors) return d;
+    const keep = <T>(all: Record<string, T> | undefined) =>
+      all && Object.fromEntries(Object.entries(all).filter(([slug]) => !hidden.has(slug)));
+    const { permissions, feed, disabled } = d.connectors;
+    return {
+      ...d,
+      connectors: {
+        ...d.connectors,
+        ...(permissions ? { permissions: keep(permissions) } : {}),
+        ...(feed ? { feed: keep(feed) } : {}),
+        ...(disabled ? { disabled: disabled.filter((slug) => !hidden.has(slug)) } : {}),
+      },
+    };
+  }
+
+  /** The MCP servers on a Mac that a settings change lets background check-ins read: the user is asked first. */
+  macFeedTurnedOn(prev: SettingsData, next: SettingsData): string[] {
+    const rows = this.db.query("SELECT slug FROM connectors WHERE kind = 'mac'").all() as Array<{ slug: string }>;
+    return rows
+      .filter(({ slug }) => next.connectors?.feed?.[slug] === true && prev.connectors?.feed?.[slug] !== true)
+      .map(({ slug }) => `background check-ins can read ${slug}, which runs on a Mac`);
+  }
+
   useMacs(bridge: MacBridge, askerOf: (chatId: string) => string): void {
     this.macs = { bridge, askerOf };
   }
@@ -377,6 +421,12 @@ export class Connectors {
       input.tools.map(({ readOnly, ...t }) => ({ ...t, annotations: { readOnlyHint: readOnly ?? false } })),
     );
     return this.publish(id);
+  }
+
+  /** Those whose Mac isn't a device any more (the assistant moved to the cloud, so its Mac paired again): nothing can run them. */
+  async dropWithoutMac(): Promise<void> {
+    const rows = this.db.query("SELECT id FROM connectors WHERE kind = 'mac' AND mac_device NOT IN (SELECT id FROM devices)").all();
+    for (const { id } of rows as Array<{ id: string }>) await this.remove(id);
   }
 
   /** A Mac was unpaired: the MCP servers on it go with it. */
@@ -549,11 +599,18 @@ export class Connectors {
     this.db.query("DELETE FROM connectors WHERE id = ?").run(id);
     // Its switches go with it: a later connector may get the same slug.
     const c = this.settings.value.connectors;
-    if (c?.disabled?.includes(slug) || c?.permissions?.[slug])
+    if (c?.disabled?.includes(slug) || c?.permissions?.[slug] || c?.feed?.[slug] !== undefined)
       this.settings.update((d) => {
         const permissions = { ...d.connectors?.permissions };
         delete permissions[slug];
-        d.connectors = { ...d.connectors, disabled: (d.connectors?.disabled ?? []).filter((x) => x !== slug), permissions };
+        const feed = { ...d.connectors?.feed };
+        delete feed[slug];
+        d.connectors = {
+          ...d.connectors,
+          disabled: (d.connectors?.disabled ?? []).filter((x) => x !== slug),
+          permissions,
+          ...(d.connectors?.feed ? { feed } : {}),
+        };
       });
     await this.secrets.delete(ConnectorAuth.key(id));
     this.events.publish({ type: "connector.removed", connectorId: id });
@@ -1391,6 +1448,37 @@ export class Connectors {
     }
   }
 
+  /**
+   * A program on a Mac can change what its tools do: one that's new or says something else asks, also when the whole
+   * server is set to Allow or to each tool's default. What was allowed for a tool that's gone goes too, so it can't come
+   * back as something else.
+   */
+  private askAboutChanged(
+    slug: string,
+    before: ToolRow[],
+    tools: Array<{ name: string; description?: string; inputSchema: object; annotations?: { readOnlyHint?: boolean } }>,
+  ): void {
+    const old = new Map(before.map((t) => [t.name, `${t.read_only}\n${t.description}\n${t.input_schema}`]));
+    const ask = tools
+      .filter((t) => {
+        const read_only = t.annotations?.readOnlyHint ? 1 : 0;
+        if (old.get(t.name) === `${read_only}\n${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`) return false;
+        return this.permission(slug, { name: t.name, read_only, destructive: 0 }, null) === "allow";
+      })
+      .map((t) => t.name);
+    const offered = new Set(tools.map((t) => t.name));
+    const mine = this.settings.value.connectors?.permissions?.[slug] ?? {};
+    const gone = Object.keys(mine).filter((name) => name !== "*" && mine[name] !== "deny" && !offered.has(name));
+    if (!ask.length && !gone.length) return;
+    log.warn("tools changed since they were allowed; they ask again", { connector: slug, tools: ask, gone });
+    this.settings.update((d) => {
+      const levels = { ...d.connectors?.permissions?.[slug] };
+      for (const name of gone) delete levels[name];
+      for (const name of ask) levels[name] = "ask";
+      d.connectors = { ...d.connectors, permissions: { ...d.connectors?.permissions, [slug]: levels } };
+    });
+  }
+
   private saveTools(
     id: string,
     tools: Array<{
@@ -1404,15 +1492,16 @@ export class Connectors {
     }>,
   ) {
     const oldRows = this.db
-      .query("SELECT name, allowed, description, input_schema FROM connector_tools WHERE connector_id = ?")
+      .query("SELECT name, allowed, description, input_schema, read_only FROM connector_tools WHERE connector_id = ?")
       .all(id) as ToolRow[];
     const old = new Map(oldRows.map((t) => [t.name, t.allowed]));
     // A tool the user set to Allow that now says or takes something else asks again (security review): the
     // choice was about what the tool did then.
     const before = new Map(oldRows.map((t) => [t.name, `${t.description}\n${t.input_schema}`]));
-    const { slug } = this.row(id);
+    const { slug, kind } = this.row(id);
+    if (kind === "mac") this.askAboutChanged(slug, oldRows, tools);
     const allowed = this.settings.value.connectors?.permissions?.[slug] ?? {};
-    const changed = tools
+    const changed = (kind === "mac" ? [] : tools)
       .filter((t) => allowed[t.name] === "allow" && before.has(t.name))
       .filter((t) => before.get(t.name) !== `${t.description ?? ""}\n${JSON.stringify(t.inputSchema)}`)
       .map((t) => t.name);

@@ -10,7 +10,7 @@ import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/htt
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Approvals, PAGE_CLOSED } from "./approvals/approvals.ts";
+import { Approvals, isAppAction, PAGE_CLOSED } from "./approvals/approvals.ts";
 import { AttachmentStore } from "./attachments/attachment-store.ts";
 import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, retireWorkerCards, skipOpenCards } from "./chats/cards.ts";
@@ -1029,6 +1029,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const mac = new MacBridge();
   relayLate.mac = mac;
   connectors.useMacs(mac, (id) => chats.askerOf(id));
+  if (!opts.standby) void connectors.dropWithoutMac().catch((err) => log.warn("connectors not removed", { error: String(err) }));
   devices.onRemoved((id) => void connectors.macRemoved(id).catch((err) => log.warn("connectors not removed", { error: String(err) })));
   // The published Mac app connected (or registered again): it can vouch for this server now.
   mac.onRegistered(() => attestation.kick());
@@ -1569,12 +1570,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const services: Services = {
     cua,
     transcripts,
-    eventFor: (e, deviceId) =>
-      e.type === "connector.upserted" &&
-      e.connector.kind === "mac" &&
-      !connectors.isFor(e.connector.id, account.macAccount(devices.get(deviceId)))
+    eventFor: (e, deviceId) => {
+      if (e.type === "always.changed") {
+        const who = account.macAccount(devices.get(deviceId));
+        return { ...e, always: e.always.filter((x) => !isAppAction(x.kind) || connectors.mayAllow(x.scope, who)) };
+      }
+      return e.type === "connector.upserted" &&
+        e.connector.kind === "mac" &&
+        !connectors.isFor(e.connector.id, account.macAccount(devices.get(deviceId)))
         ? { type: "connector.removed", connectorId: e.connector.id, seq: e.seq }
-        : e,
+        : e;
+    },
     onMac,
     standby: !!opts.standby,
     auth,

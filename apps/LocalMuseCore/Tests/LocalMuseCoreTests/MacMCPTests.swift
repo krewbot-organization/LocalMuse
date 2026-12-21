@@ -105,7 +105,7 @@ final class MacMCPTests: XCTestCase {
         XCTAssertEqual(refused, .error("Notes: no such thing"))
         XCTAssertEqual(starts(), 1)
         let died = await mcp.call(assistant: "a1", args: call("die"), changed: unchanged)
-        XCTAssertEqual(died, .error("Notes stopped before answering."))
+        XCTAssertEqual(died, .error("Notes stopped before answering. If this changes something, check whether it did before trying again."))
         let again = await mcp.call(assistant: "a1", args: call("search"), changed: unchanged)
         XCTAssertEqual(again.text, first.text)
         XCTAssertEqual(starts(), 2)
@@ -128,6 +128,96 @@ final class MacMCPTests: XCTestCase {
     }
 
     @MainActor
+    private func added(_ mcp: MacMCP, _ url: URL) async throws {
+        let (process, tools) = try await mcp.open(server(url))
+        process.stop()
+        var saved = server(url)
+        saved.toolsDigest = MacMCP.digest(tools)
+        try mcp.save(saved, assistant: "a1", id: "c1")
+    }
+
+    @MainActor
+    func testTwoCallsAtOnceShareOneStart() async throws {
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
+        defer { mcp.remove(assistant: "a1", id: "c1") }
+        try await added(mcp, try fakeServer())
+        let before = starts()
+        async let one = mcp.call(assistant: "a1", args: call("search")) { _, _, _ in }
+        async let two = mcp.call(assistant: "a1", args: call("search")) { _, _, _ in }
+        let both = await [one, two]
+        XCTAssertEqual(both.map(\.isError), [false, false], both.map(\.text).joined())
+        XCTAssertEqual(starts(), before + 1)
+    }
+
+    @MainActor
+    func testChangedToolsNeverRunWhileOrAfterTellingTheAssistantFails() async throws {
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
+        defer { mcp.remove(assistant: "a1", id: "c1") }
+        var saved = server(try fakeServer())
+        saved.toolsDigest = "what it offered when it was added"
+        try mcp.save(saved, assistant: "a1", id: "c1")
+        async let one = mcp.call(assistant: "a1", args: call("search")) { _, _, _ in
+            try await Task.sleep(for: .milliseconds(300))
+            throw CuaProcess.Failure("offline")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        async let two = mcp.call(assistant: "a1", args: call("search")) { _, _, _ in throw CuaProcess.Failure("offline") }
+        let results = await [one, two, mcp.call(assistant: "a1", args: call("search")) { _, _, _ in throw CuaProcess.Failure("offline") }]
+        XCTAssertEqual(results, Array(repeating: .error("offline"), count: 3))
+    }
+
+    @MainActor
+    func testRemovedWhileItStartsItNeverRuns() async throws {
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
+        var saved = server(try fakeServer())
+        saved.toolsDigest = "changed"
+        try mcp.save(saved, assistant: "a1", id: "c1")
+        let r = await mcp.call(assistant: "a1", args: call("search")) { _, _, _ in mcp.remove(assistant: "a1", id: "c1") }
+        XCTAssertTrue(r.text.contains("removed"), r.text)
+        XCTAssertNil(try mcp.saved(assistant: "a1", id: "c1"))
+    }
+
+    /// npx, uvx and shells start the real server as a child of their own, which a kill of the first left running.
+    @MainActor
+    func testStoppingOneStopsWhatItStarted() async throws {
+        let wrapper = dir.appendingPathComponent("wrapper"), pidFile = dir.appendingPathComponent("pid")
+        let real = try fakeServer()
+        try "#!/bin/sh\nsleep 300 & echo $! > '\(pidFile.path)'\n'\(real.path)' \"$@\"\n".write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+        let (process, _) = try await MacMCP(disclaim: try disclaim(), store: memory()).open(server(wrapper))
+        let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(pid, 0), 0)
+        process.stop()
+        for _ in 0..<40 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNotEqual(kill(pid, 0), 0, "still running")
+    }
+
+    @MainActor
+    func testAProgramThatQuitsAtOnceIsAnErrorNotACrash() async throws {
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
+        for _ in 0..<5 {
+            do {
+                _ = try await mcp.open(server(URL(fileURLWithPath: "/usr/bin/false")))
+                XCTFail("opened")
+            } catch {}
+        }
+    }
+
+    func testAResultTooLargeToSendIsCutNotLost() {
+        let r = MacMCP.result(["content": [["type": "text", "text": String(repeating: "é", count: 1_200_000)]]
+            + Array(repeating: ["type": "image", "data": "aGk="], count: 40)])
+        XCTAssertLessThan(r.text.utf16.count, 1_000_000)
+        XCTAssertTrue(r.text.contains("too long to send"))
+        XCTAssertEqual(r.images?.count, 32)
+        XCTAssertNotNil(Session.undeliverable(r, ConnectionError.rpc(code: -32602, message: "")))
+    }
+
+    func testAPortMayBeANumber() throws {
+        let s = try MacMCPServer.parse(#"{"a":{"command":"x","env":{"PORT":3000,"ON":true}}}"#)
+        XCTAssertEqual(s[0].env, ["PORT": "3000", "ON": "true"])
+    }
+
+    @MainActor
     func testWithoutTheLauncherNothingStarts() async throws {
         let mcp = MacMCP(disclaim: dir.appendingPathComponent("missing"), store: memory())
         do {
@@ -143,9 +233,9 @@ final class MacMCPTests: XCTestCase {
         for (a, id) in [("a1", "c1"), ("a1", "c2"), ("a2", "c3")] { try mcp.save(s, assistant: a, id: id) }
         defer { for (a, id) in [("a1", "c1"), ("a1", "c2"), ("a2", "c3")] { mcp.remove(assistant: a, id: id) } }
         mcp.keep(assistant: "a1", ids: ["c2"])
-        XCTAssertNil(mcp.load(assistant: "a1", id: "c1"))
-        XCTAssertEqual(mcp.load(assistant: "a1", id: "c2"), s)
-        XCTAssertEqual(mcp.load(assistant: "a2", id: "c3"), s)
+        XCTAssertNil(try mcp.saved(assistant: "a1", id: "c1"))
+        XCTAssertEqual(try mcp.saved(assistant: "a1", id: "c2"), s)
+        XCTAssertEqual(try mcp.saved(assistant: "a2", id: "c3"), s)
     }
 }
 #endif

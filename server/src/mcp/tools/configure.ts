@@ -1,3 +1,4 @@
+import { OTHERS_MAC } from "../../devices/device-registry.ts";
 import { z } from "zod";
 import type { Services } from "../../app.ts";
 import { recentProblems } from "../../core/log.ts";
@@ -91,8 +92,8 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets and records (accounts, devices, connectors) are never in it. Your file tools can't reach the file, on purpose: it controls the sandbox. The apps' Settings and edits to the file on the server change the same file. Keys a hosting policy enforces can't be changed: the service that hosts the assistant manages them.",
       input: {},
       readOnly: true,
-      handler: () => ({
-        text: `Current settings (defaults filled in):\n${JSON.stringify(withDefaults(s.settings.file.value), null, 2)}\n\nKeys:\n${describeSettings()}\n\n${NOT_SETTINGS}`,
+      handler: (ctx) => ({
+        text: `Current settings (defaults filled in):\n${JSON.stringify(withDefaults(s.connectors.settingsFor(s.settings.file.value, s.chats.askerOf(ctx.chatId))), null, 2)}\n\nKeys:\n${describeSettings()}\n\n${NOT_SETTINGS}`,
       }),
     }),
     defineTool({
@@ -125,7 +126,9 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
             text: `Refused: only the assistant's owner can change this (${ownerOnly.join("; ")}). Tell the user to ask the owner.`,
             isError: true,
           };
-        const critical = criticalChanges(prev, next);
+        if (s.connectors.changesOthersMac(prev, next, s.chats.askerOf(ctx.chatId)))
+          return { text: `Refused: ${OTHERS_MAC}`, isError: true };
+        const critical = [...criticalChanges(prev, next), ...s.connectors.macFeedTurnedOn(prev, next)];
         const summary =
           diff.map((d) => `${d.key}: ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}`).join("; ") +
           (next.alpha?.cua && !prev.alpha?.cua
