@@ -429,7 +429,7 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
         android.text.format.DateUtils.isToday(timestamp) -> android.text.format.DateFormat.getTimeFormat(context).format(date)
         else -> {
             val pattern=if(System.currentTimeMillis()-timestamp < 7L*86400000) "EEE" else "MMMd"
-            val locale=context.resources.configuration.locales[0]
+            val locale=androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
             java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale,pattern),locale).format(date)
         }
     }
