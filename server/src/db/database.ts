@@ -643,6 +643,11 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE connectors ADD COLUMN mac_account TEXT;
   ALTER TABLE connectors ADD COLUMN mac_device TEXT;
   `,
+  // A reply the agent started on its own (a worker's result): the first message that waited behind it, so a restart
+  // doesn't take the reply for that message's answer. Null: none waited.
+  `
+  ALTER TABLE messages ADD COLUMN waiting_id TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

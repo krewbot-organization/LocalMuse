@@ -13,6 +13,7 @@ import { HarnessGate } from "../../src/browser/harness-gate.ts";
 import { HIDDEN_WINDOWS, type Tab } from "../../src/browser/tab.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
+import { until } from "../support/wait.ts";
 
 const PAGE = `<!doctype html><title>Fixture</title>
 <style>body{margin:0;height:20000px;font:16px sans-serif} #b{position:fixed;left:600px;top:380px;width:120px;height:60px}
@@ -168,8 +169,7 @@ test("taking over: the live view keeps coming; scroll, click, typing, hold and d
 
     frames = 0;
     await browsers.input(id, { kind: "scroll", x: 640, y: 450, deltaY: 1 });
-    await Bun.sleep(1000);
-    expect(frames).toBeGreaterThanOrEqual(2);
+    await until("the change's frames", () => frames >= 2);
 
     // A 2 s press and hold arrives as one; a slider dragged to its end gets there (captcha-like).
     await browsers.input(id, { kind: "down", x: 300, y: 530 });

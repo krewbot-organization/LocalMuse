@@ -1,8 +1,9 @@
 // Every WakeClock in this repo against the shared contract, and the gateway clock's own hand-over.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { GatewayClock, InProcessClock, isUserAction } from "../../src/core/wake-clock.ts";
 import { Gateway } from "../../src/relay/gateway.ts";
 import { generateIdentity, verify, type Identity, type Kind } from "../../src/relay/signed.ts";
+import { until } from "../support/wait.ts";
 import { wakeClockContract } from "./wake-clock.contract.ts";
 
 let identity: Identity;
@@ -27,6 +28,9 @@ beforeAll(async () => {
   });
 });
 afterAll(() => void gateway.stop(true));
+// A failed test's clock must not beat into the next one.
+const clocks: GatewayClock[] = [];
+afterEach(() => clocks.splice(0).forEach((c) => c.stop()));
 
 function gatewayClock(
   idleMs = 60_000,
@@ -45,6 +49,7 @@ function gatewayClock(
     flush: async () => {}, // the real sync(2) is flushAll's own test
     ...extra,
   });
+  clocks.push(clock);
   return { clock, link };
 }
 
@@ -432,12 +437,12 @@ describe("the gateway clock", () => {
     const { clock } = gatewayClock(60_000, { heartbeatMs: 30 });
     const release = clock.hold("a turn");
     clock.start();
-    await Bun.sleep(80);
-    expect(heartbeats.at(-1)).toMatchObject({ busy: true });
+    await until("a busy heartbeat", () => heartbeats.at(-1)?.busy === true);
     release();
+    // One sent before the release may still be on its way.
+    await until("one that says nothing of it", () => heartbeats.at(-1)?.busy === undefined);
     heartbeats.length = 0;
-    await Bun.sleep(80);
-    expect(heartbeats.length).toBeGreaterThan(0);
+    await until("the next ones", () => heartbeats.length >= 2);
     expect(heartbeats.every((h) => h.busy === undefined)).toBe(true);
     clock.stop();
   });

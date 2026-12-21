@@ -552,6 +552,11 @@ export class ChatStore {
     if (row && !row.hidden) this.events.publish({ type: "message.upserted", message: { ...message, status: "error", error } });
   }
 
+  /** A reply the agent started on its own while messages waited, from `first` on: it isn't their answer. */
+  setWaiting(replyId: string, first: string): void {
+    this.db.query("UPDATE messages SET waiting_id = ? WHERE id = ?").run(first, replyId);
+  }
+
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
   updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
     this.db
@@ -656,14 +661,21 @@ export class ChatStore {
   unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> {
     // Stop reading at the first reply or divider, even in a long chat. Sender checks cover the whole pending tail.
     const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC").iterate(chatId) as Iterable<
-      MessageRow & { hidden: number; sender: string | null; idea_brief: string | null }
+      MessageRow & { hidden: number; sender: string | null; idea_brief: string | null; waiting_id: string | null }
     >;
     // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
     // ask-again reply came after it (it was told, or resumed and not answered yet: a second restart before it ran).
     const left: Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> = [];
     let askedAgain = false;
+    /** A reply the agent started on its own answered only what came before this message. */
+    let from: string | undefined;
     for (const row of rows) {
+      if (from && row.id < from) break;
       const m = toMessage(row);
+      if (m.author === "agent" && row.waiting_id) {
+        from = row.waiting_id;
+        continue;
+      }
       if (m.author === "agent" && m.error === RESTARTED_NOTE) {
         askedAgain = true;
         continue;
