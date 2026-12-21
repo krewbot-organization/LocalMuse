@@ -69,7 +69,9 @@ struct ConnectorLink: View {
         if !connector.enabled { return "Off" }
         switch connector.status {
         // Apps through Composio find their actions by search, so a count says little.
-        case .ok: return connector.kind == "composio" ? "via Composio" : "\(connector.tools.count) tools"
+        case .ok:
+            let tools = connector.tools.count == 1 ? "1 tool" : "\(connector.tools.count) tools"
+            return connector.isComposio ? "via Composio" : connector.isOnMac ? "On \(connector.url) · \(tools)" : tools
         case .needsSignin: return "Needs sign-in"
         case .error, .unknown: return connector.error ?? "Not working"
         }
@@ -93,6 +95,8 @@ struct ConnectorDetail: View {
                 Section {
                     if c.isComposio {
                         LabeledContent("Connected through", value: "Composio")
+                    } else if c.isOnMac {
+                        LabeledContent("Runs on", value: c.url)
                     } else {
                         LabeledContent("Address", value: c.url).textSelection(.enabled)
                     }
@@ -106,8 +110,10 @@ struct ConnectorDetail: View {
                     }
                     if busy { ProgressView().controlSize(.small) }
                     if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+                } footer: {
+                    if c.isOnMac { Text("Works while that Mac is awake with KrewBot open, and only in your own chats.") }
                 }
-                accountsSection(c)
+                if !c.isOnMac { accountsSection(c) }
                 // Google Calendar and Outlook through Composio are read for friends too (friends.md, 2026-11-25).
                 if c.isComposio, ["googlecalendar", "outlook"].contains(c.url.replacingOccurrences(of: "composio:", with: "").lowercased()),
                    let line = session.calendarSharedWithFriends {
@@ -148,7 +154,8 @@ struct ConnectorDetail: View {
                     }
                 }
             } message: {
-                Text(c.isComposio ? "Its account is disconnected at Composio too." : "Its sign-in is forgotten too.")
+                Text(c.isComposio ? "Its account is disconnected at Composio too."
+                     : c.isOnMac ? "It stops, and \(c.url) forgets its setup. The program itself stays installed." : "Its sign-in is forgotten too.")
             }
             .confirmationDialog("Remove \(removeAccount?.label ?? "")?", isPresented: .init(get: { removeAccount != nil }, set: { if !$0 { removeAccount = nil } }),
                                 titleVisibility: .visible) {
@@ -306,6 +313,81 @@ struct AddConnectorForm: View {
         }
     }
 }
+
+#if os(macOS)
+/// Adding an MCP server that runs as a program on this Mac: paste its setup, then see exactly what will run and approve it.
+struct AddMacServerSheet: View {
+    let session: Session
+    @Environment(\.dismiss) private var dismiss
+    @State private var setup = ""
+    @State private var servers: [MacMCPServer] = []
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        let review = !servers.isEmpty
+        MuseSheet(symbol: "desktopcomputer", title: review ? "Run this on your Mac?" : "Add from this Mac",
+                  note: review
+                      ? "It runs as you, so it can read and change what you can. Only run one you trust. It doesn't get KrewBot's macOS permissions: macOS asks you if it needs one."
+                      : "For an app or tool on this Mac that has an MCP server. Paste the setup from its website; it starts with \u{201C}mcpServers\u{201D}.",
+                  actionTitle: review ? "Run and add" : "Continue",
+                  canAct: review || !setup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy, error: error,
+                  minHeight: 420, action: review ? add : read) {
+            if review {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(servers) { s in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(s.name).font(.headline)
+                            Text(s.commandLine).font(.callout.monospaced()).textSelection(.enabled)
+                                .accessibilityIdentifier("macServer.command")
+                            if !s.env.isEmpty {
+                                Text("With \(s.env.keys.sorted().joined(separator: ", ")), kept in this Mac's Keychain.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Button("Change the setup") { servers = []; error = nil }.buttonStyle(.borderless).disabled(busy)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .museCard()
+            } else {
+                TextEditor(text: $setup)
+                    .font(.callout.monospaced())
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 150)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel("Setup")
+                    .accessibilityIdentifier("macServer.setup")
+                    .museCard()
+            }
+        }
+    }
+
+    private func read() {
+        error = nil
+        // Text copied from a web page may carry curly quotes.
+        let plain = setup.replacingOccurrences(of: "\u{201C}", with: "\"").replacingOccurrences(of: "\u{201D}", with: "\"")
+        do { servers = try MacMCPServer.parse(plain) } catch { self.error = error.localizedDescription }
+    }
+
+    private func add() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                // One that's added leaves the list, so trying again after a failure doesn't add it twice.
+                while let next = servers.first {
+                    try await session.addMacServer(next)
+                    if servers.count == 1 { break }
+                    servers.removeFirst()
+                }
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+#endif
 
 /// The agent's request in a chat ("Connect Linear", design §15): Add opens the add-and-sign-in sheet;
 /// for an app that's added but not working, Reconnect signs in again and Turn on turns it on.

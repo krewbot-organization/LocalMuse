@@ -230,13 +230,13 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "How KrewBot is running right now: version, model and its status, first run, the guided setup's steps, passcode, Tailscale, addresses, paired devices, accounts and their health, connectors, settings.json validity, and the last warnings and errors from the server log (secrets removed). Use it before troubleshooting.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const info = s.info();
         const file = s.settings.file.path;
         const fileErrors = existsSync(file) ? checkSettings(readFileSync(file, "utf8")) : [];
         const devices = s.devices.list();
         const accounts = s.accountsApi.all();
-        const connectors = s.connectors.list();
+        const connectors = s.connectors.list(s.chats.askerOf(ctx.chatId));
         const problems = recentProblems(50);
         const lines = [
           `KrewBot ${info.version}${info.hosted ? " (hosted: devices are added from the user's KrewBot account)" : info.headless ? " (server without a Mac)" : ""}; assistant name "${info.assistantName}"`,
@@ -320,7 +320,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         "Remove a connector (a remote MCP server; ids from krewbot_status) and its sign-in. Needs the user's approval. To turn one off instead, use settings_update on connectors.disabled.",
       input: { id: z.string() },
       handler: async (ctx, { id }) => {
-        const c = s.connectors.list().find((x) => x.id === id);
+        const c = s.connectors.list(s.chats.askerOf(ctx.chatId)).find((x) => x.id === id);
         if (!c) return { text: "No such connector.", isError: true };
         return withApproval(
           s.approvals,

@@ -301,6 +301,13 @@ t.fake.fallback = (req) => {
     return { text: `${sleep[1]!.trim()} `.repeat(40), chunkDelayMs: 60 };
   }
   if (lastText.includes("The Mac went to sleep")) return { text: "Carrying on where I stopped." };
+  // "usetool:<name>": one of a connected app's tools, by its name.
+  const useTool = lastText.match(/usetool:(\S+)$/m);
+  if (useTool)
+    return {
+      text: "Looking.",
+      tools: [{ name: "mcp__krewbot__run_tool", input: { name: useTool[1]!, input: { query: "rent" } } }],
+    };
   const track = lastText.match(/track:(.+)$/m);
   if (track)
     return {
@@ -315,6 +322,26 @@ const devices = t.app.services.devices as unknown as {
   addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;
 };
 const phone = process.argv.includes("--phone") ? await devices.addDevice("UI test iPhone", "iphone", false) : undefined;
+// An MCP server the person added on their Mac, which is away now.
+if (process.argv.includes("--mac-mcp")) {
+  const { device } = await devices.addDevice("Lee's MacBook", "mac", false);
+  t.app.services.connectors.setMac(
+    { account: "", deviceId: device.id, deviceName: "Lee's MacBook" },
+    {
+      name: "Recipes",
+      tools: [
+        {
+          name: "search_recipes",
+          title: "Search recipes",
+          description: "Search your recipes",
+          inputSchema: { type: "object" },
+          readOnly: true,
+        },
+        { name: "add_recipe", title: "Add a recipe", description: "Save a new recipe", inputSchema: { type: "object" } },
+      ],
+    },
+  );
+}
 console.log(
   JSON.stringify({
     baseUrl: t.baseUrl,

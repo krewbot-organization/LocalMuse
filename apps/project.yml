@@ -116,6 +116,12 @@ targets:
             if [ -d "$app/Contents/_CodeSignature" ] && [ -f "$xcent" ]; then
               /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" -o runtime --entitlements "$xcent" --timestamp=none --generate-entitlement-der "$app"
             fi
+          else
+            # A Debug build has no bundled server, but the MCP servers added on this Mac start through this helper.
+            out="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/server"
+            mkdir -p "$out"
+            xcrun clang -mmacosx-version-min=14.0 -o "$out/krewbot-disclaim" "${SRCROOT}/Mac/Helpers/krewbot-disclaim.c"
+            codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$out/krewbot-disclaim"
           fi
   LocalMuseiOS:
     type: application

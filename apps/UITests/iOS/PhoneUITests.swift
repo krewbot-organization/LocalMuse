@@ -410,6 +410,39 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Apps")
     }
 
+    /// An MCP server that runs on the person's Mac, seen from the iPhone (needs the server's --mac-mcp): where it runs, no
+    /// accounts or sign-in, and where to add one. Its Mac is away: the chat says so.
+    func testServerOnTheMac() throws {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneSettings()
+        settingsCategory("connections")
+        app.waitFor("Apps")
+        let recipes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Recipes")).firstMatch
+        guard recipes.waitForExistence(timeout: 10) else { throw XCTSkip("Run with SERVER_ARGS=\"--seed --mac-mcp\"") }
+        XCTAssertTrue(recipes.label.contains("On Lee's MacBook · 2 tools"), recipes.label)
+        attachSettled(app, "phone-mcp-1-list")
+        recipes.tap()
+        app.waitFor("Runs on")
+        attachSettled(app, "phone-mcp-2-page")
+        XCTAssertFalse(app.buttons["connector.addAccount"].exists)
+        app.scrollTo("Remove app")
+        app.phoneBack()
+        app.descendants(matching: .any)["connections.seeAll"].tap()
+        app.scrollTo("is added in KrewBot on that Mac", swipes: 20)
+        attachSettled(app, "phone-mcp-3-where-to-add")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
+        app.composer.tap()
+        app.composer.typeText("usetool:recipes__search_recipes")
+        app.buttons["Send"].tap()
+        let approve = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow' OR label BEGINSWITH 'Approve'")).firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 30))
+        attachSettled(app, "phone-mcp-4-asks")
+        approve.tap()
+        app.waitFor("which isn't connected now", timeout: 30)
+        attachSettled(app, "phone-mcp-5-mac-away")
+    }
+
     /// Beta feedback (2026-11-25) and the review of 2026-11-27: the connection is one row (Change… opens the
     /// providers); on a Claude subscription the chats' model is picked from a menu, applied at once, nothing pasted.
     func testPickAnthropicModelOnTheSubscription() {

@@ -2,7 +2,8 @@
 import Darwin
 import Foundation
 
-/// The app owns the actual input process. Never attach to a user's shared CuaDriver.app.
+/// A program that speaks MCP over stdin and stdout: the desktop driver, or an MCP server the person added on this Mac
+/// (MacMCP). The app owns the driver's process. Never attach to a user's shared CuaDriver.app.
 @MainActor
 public final class CuaProcess {
     public struct Failure: LocalizedError, Sendable {
@@ -21,8 +22,24 @@ public final class CuaProcess {
         "\(tool) did not answer in time, so the desktop driver was restarted. It may have gone through anyway\(tool == "set_value" ? ": a file rename usually has" : ""). macOS may be showing a permission prompt on the Mac, which only the user can answer: tell them."
     }
 
+    /// What a caller reads when it goes wrong.
+    struct Words: Sendable {
+        var stopped = "Desktop driver stopped. Verify the last action."
+        var disconnected = "Desktop driver disconnected."
+        var noAnswer: @Sendable (String) -> String = { CuaProcess.noAnswer($0) }
+        /// The program's own error message.
+        var rejected: @Sendable (String) -> String = { _ in "Cua rejected the request. Check the tool inputs and Mac permissions." }
+    }
+
     private let limit: (String, String?) -> TimeInterval
-    public init(limit: @escaping (String, String?) -> TimeInterval = { CuaProcess.limit($0, tool: $1) }) { self.limit = limit }
+    private let words: Words
+    public convenience init(limit: @escaping (String, String?) -> TimeInterval = { CuaProcess.limit($0, tool: $1) }) {
+        self.init(words: Words(), limit: limit)
+    }
+    init(words: Words, limit: @escaping (String, String?) -> TimeInterval) {
+        self.words = words
+        self.limit = limit
+    }
 
     private var child: Process?
     public var ready: Bool { child?.isRunning == true && opening == nil }
@@ -33,14 +50,20 @@ public final class CuaProcess {
     private let writer = DispatchQueue(label: "app.krewbot.desktop.write")
 
     public func start(_ binary: URL) async throws {
+        try await start(binary, arguments: ["mcp", "--embedded", "--direct", "--host-bundle-id", Bundle.main.bundleIdentifier ?? "app.krewbot"],
+                        environment: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
+    }
+
+    /// `environment` is added to the few variables every program needs; nothing else of the app's own reaches it.
+    func start(_ binary: URL, arguments: [String], environment: [String: String]) async throws {
         if let opening { return try await opening.value }
         if child?.isRunning == true { return }
         let process = Process(), stdin = Pipe(), stdout = Pipe()
         process.executableURL = binary
-        process.arguments = ["mcp", "--embedded", "--direct", "--host-bundle-id", Bundle.main.bundleIdentifier ?? "app.krewbot"]
+        process.arguments = arguments
         process.environment = ProcessInfo.processInfo.environment.filter {
             ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "DISPLAY", "XAUTHORITY"].contains($0.key)
-        }.merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]) { _, new in new }
+        }.merging(environment) { _, new in new }
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
@@ -80,7 +103,7 @@ public final class CuaProcess {
         if child === process { stop() }
     }
 
-    public func stop() { stop(because: "Desktop driver stopped. Verify the last action.") }
+    public func stop() { stop(because: words.stopped) }
 
     private func stop(because reason: String) {
         let process = child
@@ -94,14 +117,23 @@ public final class CuaProcess {
     }
 
     private func receive(_ line: Data, from process: Process) {
-        guard child === process, let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              let id = json["id"] as? Int, let reply = pending.removeValue(forKey: id) else { return }
+        guard child === process, let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        // The program asking us something, with an id of its own that may equal one of ours: a ping is answered, and
+        // nothing else is offered (no roots, sampling or elicitation).
+        if let method = json["method"] as? String {
+            guard let id = json["id"] else { return }
+            let answer: [String: Any] = method == "ping" ? ["result": [:] as [String: String]]
+                : ["error": ["code": -32601, "message": "Method not found"] as [String: Any]]
+            try? write(["jsonrpc": "2.0", "id": id].merging(answer) { a, _ in a })
+            return
+        }
+        guard let id = json["id"] as? Int, let reply = pending.removeValue(forKey: id) else { return }
         if let result = json["result"] as? [String: Any] { reply.resume(returning: result) }
-        else { reply.resume(throwing: Failure("Cua rejected the request. Check the tool inputs and Mac permissions.")) }
+        else { reply.resume(throwing: Failure(words.rejected((json["error"] as? [String: Any])?["message"] as? String ?? "no reason given"))) }
     }
 
     private func write(_ value: [String: Any]) throws {
-        guard let input else { throw Failure("Desktop driver disconnected.") }
+        guard let input else { throw Failure(words.disconnected) }
         let data = try JSONSerialization.data(withJSONObject: value) + Data([10])
         writer.async { try? input.write(contentsOf: data) }
     }
@@ -113,7 +145,7 @@ public final class CuaProcess {
         let seconds = limit(method, tool)
         let timer = Task {
             try await Task.sleep(for: .seconds(seconds))
-            if pending[id] != nil { stop(because: Self.noAnswer(tool ?? method)) }
+            if pending[id] != nil { stop(because: words.noAnswer(tool ?? method)) }
         }
         defer { timer.cancel() }
         return try await withCheckedThrowingContinuation { reply in

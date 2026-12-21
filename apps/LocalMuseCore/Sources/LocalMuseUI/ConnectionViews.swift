@@ -151,6 +151,9 @@ struct AllConnectionsView: View {
     @State private var query = ""
     @State private var directory: Result<[DirectoryApp], Error>?
     @State private var addingURL = false
+    #if os(macOS)
+    @State private var addingFromMac = false
+    #endif
     @State private var busyApp: String?
     @State private var confirming: DirectoryApp?
     @State private var addingKey = false
@@ -208,11 +211,15 @@ struct AllConnectionsView: View {
                 }
                 Button("Add by URL…", systemImage: "plus") { addingURL = true }
                     .accessibilityIdentifier("connections.addByURL")
+                #if os(macOS)
+                Button("Add from this Mac…", systemImage: "desktopcomputer") { addingFromMac = true }
+                    .accessibilityIdentifier("connections.addFromMac")
+                #endif
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             } header: {
                 Text(popularApps.isEmpty ? "Add an app" : "All apps")
             } footer: {
-                Text("You sign in to each app yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys.")
+                Text("You sign in to each app yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys." + Self.onMacNote)
             }
             Section {
                 if hasComposio {
@@ -262,6 +269,9 @@ struct AllConnectionsView: View {
             Text("We haven't tested \(app.name). What it says about its actions reaches the assistant, and every action asks you first until you change that.\n\(app.url)")
         }
         .sheet(isPresented: $addingURL) { AddConnectorForm(session: session, request: nil, messageId: nil) }
+        #if os(macOS)
+        .sheet(isPresented: $addingFromMac) { AddMacServerSheet(session: session) }
+        #endif
         .sheet(isPresented: $addingKey) { ComposioKeySheet(session: session) }
         .sheet(isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             if let a = asking { AppFieldsSheet(session: session, appId: a.app.id, name: a.app.name, fields: a.fields) }
@@ -285,6 +295,12 @@ struct AllConnectionsView: View {
             Text("Apps you added through Composio stop working here. Their accounts stay in your Composio project.")
         }
     }
+
+    #if os(macOS)
+    private static let onMacNote = ""
+    #else
+    private static let onMacNote = " An MCP server that runs on your Mac is added in KrewBot on that Mac."
+    #endif
 
     private func directoryRow(_ app: DirectoryApp) -> some View {
         HStack(spacing: 12) {

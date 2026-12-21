@@ -611,9 +611,13 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
     public var logo: String?
     /// A logo the server keeps (`apps.logo`).
     public var logoKey: String?
-    /// "composio": through the user's Composio project (url is `composio:<toolkit>`); absent: an MCP server.
+    /// "composio": through the user's Composio project (url is `composio:<toolkit>`); "mac": a program on the user's
+    /// Mac (url is that Mac's name); absent: an MCP server on the web.
     public var kind: String?
     public var isComposio: Bool { kind == "composio" }
+    public var isOnMac: Bool { kind == "mac" }
+    /// The Mac it runs on.
+    public var macDeviceId: String?
     /// The user's choice for all its tools.
     public var choice: PermissionValue?
     public var tools: [ConnectorTool]

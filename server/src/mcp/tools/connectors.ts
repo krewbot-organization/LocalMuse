@@ -59,7 +59,7 @@ export function connectorTools(connectors: Connectors, chats: ChatStore, logos: 
           } else if (composioFirst) target = `composio:${want}`;
           else return { text: `${name} isn't available to connect.`, isError: true };
         }
-        const existing = connectors.list().find((c) => c.url === target || plain(c.name) === want);
+        const existing = connectors.list(chats.askerOf(ctx.chatId)).find((c) => c.url === target || plain(c.name) === want);
         // Another account only when the user asked for one: the card adds it.
         if (another_account && existing?.enabled && existing.status === "ok") {
           chats.addMessage(ctx.chatId, "system", [

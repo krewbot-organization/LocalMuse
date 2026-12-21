@@ -97,6 +97,8 @@ export interface ExternalTool {
   group?: string;
   /** Found by search only (an app with no full list): always behind find_tools. */
   searchOnly?: boolean;
+  /** Only this person's ("" is the owner): in no one else's turns (an MCP server on their Mac). Absent: everyone's. */
+  account?: string;
 }
 
 /** Tools that aren't ours (a connector's), described in JSON Schema and called by name. */
@@ -196,6 +198,7 @@ export class McpEndpoint {
   private reveals?: Reveals;
   /** A worker chat's parent chat, for calls the engine says a worker made. */
   private parentOf?: (chatId: string) => string | undefined;
+  private askerOf?: (chatId: string) => string;
   private ownerTurnOf?: (chatId: string) => boolean;
   private readUntrusted?: (chatId: string) => void;
   /** Each scheduled run has its own worker chat. */
@@ -334,6 +337,10 @@ export class McpEndpoint {
     this.readUntrusted = read;
   }
 
+  /** Whose turn a chat's is, for tools that are one person's. */
+  useAskers(askerOf: (chatId: string) => string): void {
+    this.askerOf = askerOf;
+  }
   useWorkers(parentOf: (chatId: string) => string | undefined): void {
     this.parentOf = parentOf;
   }
@@ -423,7 +430,15 @@ export class McpEndpoint {
    * Every external tool, with whether it's behind find_tools: an app with more than HIDE_OVER tools, and then
    * the biggest apps until what's listed fits LISTED_MAX tools and LISTED_TOKENS_MAX tokens.
    */
-  private external(): Array<ExternalTool & { source: ExternalToolSource; hidden: boolean }> {
+  /** With a chat, those of the person whose turn it is; without one, everyone's. */
+  private external(chatId = ""): Array<ExternalTool & { source: ExternalToolSource; hidden: boolean }> {
+    const all = this.everyExternal();
+    if (!chatId || !all.some((t) => t.account !== undefined)) return all;
+    const asker = this.askerOf?.(chatId);
+    return all.filter((t) => t.account === undefined || t.account === asker);
+  }
+
+  private everyExternal(): Array<ExternalTool & { source: ExternalToolSource; hidden: boolean }> {
     const onDemand = this.appsOnDemand?.() ?? false;
     if (this.externalCache && this.cachedOnDemand === onDemand) return this.externalCache;
     this.cachedOnDemand = onDemand;
@@ -473,7 +488,7 @@ export class McpEndpoint {
 
   /** The external tools a chat (or, with chatId "", the catalog) is offered. */
   private offeredExternal(chatId: string) {
-    const all = this.external();
+    const all = this.external(chatId);
     const searchable = this.sources.some((s) => (s.searchable?.() ?? []).length > 0);
     if (!searchable && !all.some((t) => t.hidden)) return { tools: all, anyHidden: false };
     const shown = chatId ? this.reveals!.revealed(chatId) : this.reveals!.revealedAnywhere();
@@ -520,7 +535,10 @@ export class McpEndpoint {
           ...(this.offeredExternal(chatId).anyHidden || this.coreOnlyNow() ? [] : ["find_tools", "run_tool"]),
         ]
       : [];
-    if (!this.reveals) return [...passOnly, ...stableExtra];
+    // Someone else's (on their Mac): the catalog lists everyone's.
+    const mineToUse = new Set(this.external(chatId));
+    const others = this.external().flatMap((t) => (mineToUse.has(t) ? [] : [t.name]));
+    if (!this.reveals) return [...passOnly, ...stableExtra, ...others];
     const mine = this.reveals.revealed(chatId);
     const anywhere = this.reveals.revealedAnywhere();
     return [
@@ -533,6 +551,7 @@ export class McpEndpoint {
         .map((t) => t.name),
       ...passOnly,
       ...stableExtra,
+      ...others,
     ];
   }
 
@@ -722,7 +741,7 @@ export class McpEndpoint {
 
   /** A connector's or app's tool, through its own source (which asks for approval where it must). */
   private async callExternal(ctx: McpCallContext, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const ext = this.external().find((t) => t.name === name);
+    const ext = this.external(ctx.chatId).find((t) => t.name === name);
     if (!ext) return { text: `Unknown tool ${name}`, isError: true };
     // Using a tool keeps it revealed in this chat; calling one by name reveals it there too.
     // Not on the stable context: its list never changes.
@@ -782,7 +801,7 @@ export class McpEndpoint {
         handler: (ctx, { name, input }) => {
           const bare = bareTool(name);
           if (bare.startsWith("cua_") && !this.external().some((t) => t.name === name)) name = bare;
-          const ext = this.external().find((t) => t.name === name);
+          const ext = this.external(ctx.chatId).find((t) => t.name === name);
           if (!ext) return { text: `There's no tool named ${name}. Use find_tools to search.`, isError: true };
           return this.callExternal(ctx, name, input);
         },
@@ -791,9 +810,9 @@ export class McpEndpoint {
   }
 
   /** The connected apps' names (the stable context names them in find_tools' results and in a note when they change). */
-  connectedApps(): string[] {
+  connectedApps(chatId: string): string[] {
     const apps = new Set(
-      this.external()
+      this.external(chatId)
         .map((t) => (t.title ?? t.group ?? "").split(":")[0]!.trim())
         .filter(Boolean),
     );
@@ -804,7 +823,7 @@ export class McpEndpoint {
   private searchableApps(): string {
     const big = new Set(
       this.external()
-        .filter((t) => t.hidden && t.group)
+        .filter((t) => t.hidden && t.group && t.account === undefined)
         .map((t) => (t.title ?? "").split(":")[0]!)
         .filter(Boolean),
     );
@@ -828,7 +847,7 @@ export class McpEndpoint {
         inputSchema: z.toJSONSchema(z.object(t.input)),
         app: undefined as string | undefined,
       }));
-    const apps = this.external().map((t) => ({ ...t, app: (t.title ?? t.group ?? "").split(":")[0]!.toLowerCase() }));
+    const apps = this.external(ctx.chatId).map((t) => ({ ...t, app: (t.title ?? t.group ?? "").split(":")[0]!.toLowerCase() }));
     const words = query
       .toLowerCase()
       .split(/[^a-z0-9]+/)
@@ -857,7 +876,7 @@ export class McpEndpoint {
     const names = scored.map(({ t }) => t.name);
     log.info("find_tools searched", { query, found: names });
     if (ctx.chatId) this.lastFound.set(ctx.chatId, { query, found: names });
-    const connected = this.connectedApps();
+    const connected = this.connectedApps(ctx.chatId);
     const appsLine = connected.length ? `\nConnected apps: ${connected.join(", ")}.` : "\nNo apps are connected.";
     if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.${appsLine}` };
     const lines = scored.map(
@@ -877,7 +896,7 @@ export class McpEndpoint {
           inputSchema: z.toJSONSchema(z.object(t.input)),
           readOnly: t.readOnly ?? false,
         })),
-      ...this.external().filter((t) => t.hidden),
+      ...this.external(ctx.chatId).filter((t) => t.hidden),
     ];
     const words = query
       .toLowerCase()

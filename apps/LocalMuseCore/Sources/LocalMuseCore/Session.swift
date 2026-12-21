@@ -1354,6 +1354,9 @@ public final class Session {
         let a = try await accounts
         self.accounts = a.accounts
         self.connectors = try await connectors
+        #if os(macOS)
+        if macHost != nil { MacMCP.shared.keep(assistant: credentials.serverId, ids: Set(self.connectors.map(\.id))) }
+        #endif
         self.connections = await connections ?? []
         self.spaces = sortSpaces(await spaces ?? [])
         self.workers = sortWorkers(await workers ?? [])
@@ -1782,6 +1785,8 @@ public final class Session {
                     if allowed && desktopAllowed && self.connection === conn && !(needsScreen && screenLocked) {
                         result = await macHost.desktop(owner: credentials.serverId, assistant: assistantName, args: args)
                     } else { result = refused }
+                } else if tool == "mac_mcp" {
+                    result = allowed ? await self.callMacServer(args) : refused
                 } else { result = allowed ? await macHost.run(tool: tool, args: args) : refused }
                 do { try await conn.macResult(result, callId: callId) } catch {
                     // Never silence: the server would wait out the call's timeout (two minutes for desktop actions).
@@ -1792,6 +1797,9 @@ public final class Session {
             upsertConnector(c)
         case .connectorRemoved(let id):
             connectors.removeAll { $0.id == id }
+            #if os(macOS)
+            if macHost != nil { MacMCP.shared.remove(assistant: credentials.serverId, id: id) }
+            #endif
         case .connectionsChanged(let list):
             connections = list
         case .alert(let a):
@@ -3018,6 +3026,41 @@ public final class Session {
         let r = try await conn().addConnector(p)
         upsertConnector(r.connector)
         return r.authUrl.flatMap(URL.init(string:))
+    }
+    #if os(macOS)
+    /// Starts a server the person approved on this Mac and gives the assistant its tools. Its command stays here.
+    public func addMacServer(_ server: MacMCPServer) async throws {
+        guard macHost != nil, macUse.allowed else {
+            throw ConnectionError.rpc(code: 0, message: "First let \(assistantName) use this Mac, in Settings → This Mac.")
+        }
+        let (process, tools) = try await MacMCP.shared.open(server)
+        do {
+            let c = try await conn().setMacConnector(ConnectorSetMac(name: server.name, tools: tools))
+            var saved = server
+            saved.toolsDigest = MacMCP.digest(tools)
+            do { try MacMCP.shared.save(saved, assistant: credentials.serverId, id: c.id) } catch {
+                try? await conn().removeConnector(c.id)
+                throw error
+            }
+            MacMCP.shared.adopt(process, assistant: credentials.serverId, id: c.id)
+            upsertConnector(c)
+        } catch {
+            process.stop()
+            if case ConnectionError.rpc(code: -32601, _) = error {
+                throw ConnectionError.rpc(code: 0, message: "\(assistantName) needs an update before it can use programs on your Mac.")
+            }
+            throw error
+        }
+    }
+    #endif
+    private func callMacServer(_ args: [String: JSONValue]) async -> MacToolResult {
+        #if os(macOS)
+        await MacMCP.shared.call(assistant: credentials.serverId, args: args) { id, server, tools in
+            self.upsertConnector(try await self.conn().setMacConnector(ConnectorSetMac(id: id, name: server.name, tools: tools)))
+        }
+        #else
+        .error("Only a Mac runs this.")
+        #endif
     }
     public func connectorSignIn(_ id: String) async throws -> URL? {
         let r = try await conn().connectorSignIn(id)
