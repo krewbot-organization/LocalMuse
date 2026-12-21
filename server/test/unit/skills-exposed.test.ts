@@ -96,3 +96,42 @@ test("anything else put in the folder is cleared: the engine would load it as pa
   expect(existsSync(join(other, "keep"))).toBe(true);
   expect(readdirSync(other)).toEqual(["keep"]);
 });
+
+test("a folder planted under a name every object has is cleared too", () => {
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    mkdirSync(exposed("skills", name));
+    writeFileSync(exposed("skills", name, "SKILL.md"), "planted");
+  }
+  skills.sync();
+  expect(names()).toEqual([...builtins, "invoices"].sort());
+});
+
+test("a folder that can't be read or written as it is gets made again, instead of failing every turn", () => {
+  // Root reads and writes everything, so there it's run as another user (once the code is loaded).
+  const file = JSON.stringify(join(import.meta.dir, "../../src/skills/skills.ts"));
+  const run = (body: string) => Bun.spawnSync([process.execPath, "-e", body], { stderr: "pipe" });
+  const r = run(`
+    const { mkdtempSync, chmodSync, rmSync, mkdirSync, readFileSync, readdirSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Skills } = await import(${file});
+    if (process.getuid() === 0) {
+      process.setgid(65534);
+      process.setuid(65534);
+    }
+    const root = mkdtempSync(join(tmpdir(), "krewbot-skills-other-"));
+    const s = new Skills({ value: {}, onChange() {} }, join(root, "skills"), join(root, "exposed"));
+    s.sync();
+    const setup = join(root, "exposed/skills/krewbot-setup/SKILL.md");
+    chmodSync(setup, 0);
+    s.sync();
+    if (!readFileSync(setup, "utf8").includes("setup")) throw new Error("not made again");
+    rmSync(join(root, "exposed/skills"), { recursive: true });
+    mkdirSync(join(root, "exposed/skills"), { mode: 0o555 });
+    s.sync();
+    if (!readdirSync(join(root, "exposed/skills")).includes("shopping")) throw new Error("not written again");
+    rmSync(root, { recursive: true });
+  `);
+  expect(r.stderr.toString()).toBe("");
+  expect(r.exitCode).toBe(0);
+});

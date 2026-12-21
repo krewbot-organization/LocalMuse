@@ -198,9 +198,18 @@ export class Skills {
   /**
    * Brings the exposed folder in line with the enabled skills. Run before every turn (the agent may have added one).
    * Only what differs is written: OpenCode may be reading the folder, and would tell the model that a skill missing for
-   * a moment went away and came back.
+   * a moment went away and came back. A folder that can't be read or written as it is gets made again.
    */
   sync(): void {
+    try {
+      this.expose();
+    } catch {
+      remove(this.exposedDir);
+      this.expose();
+    }
+  }
+
+  private expose(): void {
     const skills = this.exposedSkillsDir;
     const plugin = JSON.stringify({ name: "krewbot", description: "The user's KrewBot skills", version: "1.0.0" });
     // Nothing else stays there, nor a link in a folder's place: Claude loads the whole folder as a plugin (its hooks too).
@@ -215,10 +224,10 @@ export class Skills {
     for (const [name, s] of Object.entries(ALPHA_BUILTIN_SKILLS)) if (alphaOn(this.settings.value, s.alpha)) builtins[name] = s.text;
     const links = new Set(
       this.list()
-        .filter((s) => s.enabled && !(s.name in BUILTIN_SKILLS) && !(s.name in ALPHA_BUILTIN_SKILLS))
+        .filter((s) => s.enabled && !Object.hasOwn(BUILTIN_SKILLS, s.name) && !Object.hasOwn(ALPHA_BUILTIN_SKILLS, s.name))
         .map((s) => s.name),
     );
-    for (const name of readdirSync(skills)) if (!links.has(name) && !(name in builtins)) remove(join(skills, name));
+    for (const name of readdirSync(skills)) if (!links.has(name) && !Object.hasOwn(builtins, name)) remove(join(skills, name));
     for (const name of links) {
       const link = join(skills, name);
       const target = join(this.dir, name);
