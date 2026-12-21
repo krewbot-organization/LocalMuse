@@ -193,7 +193,8 @@ export interface Generation {
 export type TurnFailureCode = "free_limit" | "model_limit";
 
 /** `empty`: a wake turn found no reply to take (a user's turn already took it).
- * `unsent`: the previous process ended before this prompt was submitted. Never infer this from a timeout. */
+ * `unsent`: the prompt was never submitted: the previous process ended first, or the turn was stopped while the
+ * engine finished a reply of its own. Never infer this from a timeout. */
 export type TurnOutcome =
   | { ok: true; empty?: boolean }
   | { ok: false; cancelled: boolean; error: string; unsent?: true; code?: TurnFailureCode; limit?: ModelLimit };
