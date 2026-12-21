@@ -2,41 +2,10 @@
 // locked, huge and hostile files get an honest answer and never take the server down.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { strToU8, zipSync } from "fflate";
 import { fileKind, fileText, readIn } from "../../src/files/file-text.ts";
+import { docx as doc, pdf, xlsx as sheet, zip } from "../support/files.ts";
 
 const MS = 20_000;
-const zip = (files: Record<string, string | Uint8Array>) =>
-  zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, typeof v === "string" ? strToU8(v) : v])));
-const doc = (body: string) =>
-  zip({ "word/document.xml": `<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body>${body}</w:body></w:document>` });
-const sheet = (rows: string, extra: Record<string, string> = {}) =>
-  zip({
-    "xl/workbook.xml": `<workbook xmlns:r="urn:r"><sheets><sheet name="Costs" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
-    "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
-    ...extra,
-  });
-
-/** A one-page PDF with this content stream. */
-function pdf(content: string, trailer = ""): Uint8Array {
-  const objects = [
-    "<</Type/Catalog/Pages 2 0 R>>",
-    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
-    `<</Length ${content.length}>>stream\n${content}\nendstream`,
-    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
-  ];
-  let out = "%PDF-1.4\n";
-  const at = objects.map((o, i) => {
-    const start = out.length;
-    out += `${i + 1} 0 obj${o}endobj\n`;
-    return start;
-  });
-  const xref = at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("");
-  return strToU8(`${out}xref\n0 6\n0000000000 65535 f \n${xref}trailer<</Size 6/Root 1 0 R${trailer}>>\nstartxref\n${out.length}\n%%EOF`);
-}
-
 describe("what is read", () => {
   test("PDF", async () => {
     expect(await fileText(pdf("BT /F1 12 Tf 20 200 Td (Quince invoice 42) Tj ET"), "pdf", MS)).toEqual({ text: "Quince invoice 42" });
@@ -57,6 +26,11 @@ describe("what is read", () => {
       },
     );
     expect(await fileText(file, "excel", MS)).toEqual({ text: "Sheet: Costs\nRent\tDue\n12.5\t2026-12-21" });
+  });
+
+  test("a web page without its tags and scripts", async () => {
+    const page = "<html><script>steal()</script><p>Rent &amp; heating</p></html>";
+    expect(await fileText(Buffer.from(page), "html", MS)).toEqual({ text: "Rent & heating" });
   });
 
   test("plain text in UTF-8, UTF-16 and the old Western encoding", async () => {

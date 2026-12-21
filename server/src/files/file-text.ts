@@ -8,7 +8,7 @@ import { disclaimed } from "../runtime/disclaim.ts";
 /** Memory the reader's process may use. */
 const READER_MEMORY = 512 * 1024 * 1024;
 
-export type FileKind = "pdf" | "word" | "excel" | "text";
+export type FileKind = "pdf" | "word" | "excel" | "text" | "html";
 export interface FileText {
   text?: string;
   /** Only the first part: the file has more text than is kept. */
@@ -25,8 +25,8 @@ const KINDS: Record<string, FileKind> = {
   md: "text",
   csv: "text",
   tsv: "text",
-  htm: "text",
-  html: "text",
+  htm: "html",
+  html: "html",
   ics: "text",
 };
 const TYPES: Record<string, FileKind> = {
@@ -35,7 +35,7 @@ const TYPES: Record<string, FileKind> = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "excel",
   "text/plain": "text",
   "text/csv": "text",
-  "text/html": "text",
+  "text/html": "html",
   "text/calendar": "text",
 };
 
@@ -57,11 +57,17 @@ function command(kind: FileKind): string[] {
 
 let last: Promise<unknown> = Promise.resolve();
 
-/** `ms` counts from when its turn comes. */
-export function fileText(data: Uint8Array, kind: FileKind, ms: number): Promise<FileText> {
-  const run = last.then(() => readIn(command(kind), data, ms));
+/** Within `ms`, the wait for its turn included. */
+export async function fileText(data: Uint8Array, kind: FileKind, ms: number): Promise<FileText> {
+  const end = Date.now() + ms;
+  const run = last.then((): FileText | Promise<FileText> => {
+    const left = end - Date.now();
+    return left > 0 ? readIn(command(kind), data, left) : { problem: "slow" };
+  });
   last = run.catch(() => {});
-  return run;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<FileText>((r) => (timer = setTimeout(() => r({ problem: "slow" }), ms + 100)));
+  return Promise.race([run, late]).finally(() => clearTimeout(timer));
 }
 
 /** Exported for the tests, which give it a process that misbehaves. */

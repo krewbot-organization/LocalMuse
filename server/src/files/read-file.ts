@@ -3,6 +3,7 @@
 // and which the server stops at a time limit (file-text.ts). In the compiled server: `krewbot-server read-file <kind>`.
 import { lockDown } from "./lockdown.ts";
 import { Collected, excelText, TooBig, wordText } from "./office-text.ts";
+import { stripHtml } from "./html-text.ts";
 import type { FileKind, FileText } from "./file-text.ts";
 
 /** Characters of text kept of one file. */
@@ -30,7 +31,7 @@ async function read(data: Uint8Array, kind: FileKind): Promise<FileText> {
       if (problem) return { problem };
     } else if (kind === "word") wordText(data, out);
     else if (kind === "excel") excelText(data, out);
-    else out.add(plainText(data));
+    else out.add(kind === "html" ? stripHtml(plainText(data)) : plainText(data));
   } catch (err) {
     if (err instanceof TooBig || err instanceof RangeError) return { problem: "big" };
     return { problem: (err as Error).name === "PasswordException" ? "password" : "broken" };
