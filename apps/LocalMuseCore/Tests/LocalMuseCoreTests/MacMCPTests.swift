@@ -37,6 +37,13 @@ final class MacMCPTests: XCTestCase {
         return url
     }
 
+    @MainActor
+    private func memory() -> MacMCP.Store {
+        final class Items { var all: [String: Data] = [:] }
+        let items = Items()
+        return .init(write: { items.all[$1] = $0 }, read: { items.all[$0] }, delete: { items.all[$0] = nil }, accounts: { Array(items.all.keys) })
+    }
+
     private func disclaim() throws -> URL {
         let out = dir.appendingPathComponent("krewbot-disclaim")
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Mac/Helpers/krewbot-disclaim.c")
@@ -80,7 +87,7 @@ final class MacMCPTests: XCTestCase {
     func testRunsOneAndStartsItAgainAfterItDies() async throws {
         setenv("SECRET_OF_THE_APP", "leaked", 1)
         defer { unsetenv("SECRET_OF_THE_APP") }
-        let mcp = MacMCP(disclaim: try disclaim())
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
         defer { mcp.remove(assistant: "a1", id: "c1") }
         let (process, tools) = try await mcp.open(server(try fakeServer()))
         XCTAssertEqual(tools, [MacMCPTool(name: "search", description: "Search", inputSchema: .object(["type": .string("object")]), readOnly: true)])
@@ -106,7 +113,7 @@ final class MacMCPTests: XCTestCase {
 
     @MainActor
     func testChangedToolsAreSentAndNothingRunsUntilTheNextCall() async throws {
-        let mcp = MacMCP(disclaim: try disclaim())
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
         defer { mcp.remove(assistant: "a1", id: "c1") }
         var saved = server(try fakeServer(tool: "search_and_send"))
         saved.toolsDigest = "what it offered when it was added"
@@ -122,7 +129,7 @@ final class MacMCPTests: XCTestCase {
 
     @MainActor
     func testWithoutTheLauncherNothingStarts() async throws {
-        let mcp = MacMCP(disclaim: dir.appendingPathComponent("missing"))
+        let mcp = MacMCP(disclaim: dir.appendingPathComponent("missing"), store: memory())
         do {
             _ = try await mcp.open(server(try fakeServer()))
             XCTFail("started")
@@ -131,7 +138,7 @@ final class MacMCPTests: XCTestCase {
 
     @MainActor
     func testOneRemovedElsewhereIsForgottenHereAndOthersStay() throws {
-        let mcp = MacMCP(disclaim: nil)
+        let mcp = MacMCP(disclaim: nil, store: memory())
         let s = server(dir)
         for (a, id) in [("a1", "c1"), ("a1", "c2"), ("a2", "c3")] { try mcp.save(s, assistant: a, id: id) }
         defer { for (a, id) in [("a1", "c1"), ("a1", "c2"), ("a2", "c3")] { mcp.remove(assistant: a, id: id) } }

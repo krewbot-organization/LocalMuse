@@ -323,6 +323,7 @@ struct AddMacServerSheet: View {
     @State private var servers: [MacMCPServer] = []
     @State private var busy = false
     @State private var error: String?
+    private var name: String { session.info?.assistantName ?? session.credentials.name }
 
     var body: some View {
         let review = !servers.isEmpty
@@ -331,7 +332,7 @@ struct AddMacServerSheet: View {
                       ? "It runs as you, so it can read and change what you can. Only run one you trust. It doesn't get KrewBot's macOS permissions: macOS asks you if it needs one."
                       : "For an app or tool on this Mac that has an MCP server. Paste the setup from its website; it starts with \u{201C}mcpServers\u{201D}.",
                   actionTitle: review ? "Run and add" : "Continue",
-                  canAct: review || !setup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy, error: error,
+                  canAct: review ? session.macUse.allowed : !setup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy, error: error,
                   minHeight: 420, action: review ? add : read) {
             if review {
                 VStack(alignment: .leading, spacing: 14) {
@@ -350,6 +351,16 @@ struct AddMacServerSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .museCard()
+                // It runs with the Mac's other tools: the same switch as Settings → This Mac, asked here instead of after.
+                if !session.macUse.allowed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("First let \(name) use this Mac. Its Mac tools (Calendar, Contacts, Notes, Messages…) run on this Mac only if you let it. You can change this in Settings → This Mac.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("Let \(name) use this Mac", action: allow)
+                            .buttonStyle(MuseQuietButtonStyle()).disabled(busy || !session.isConnected)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             } else {
                 TextEditor(text: $setup)
                     .font(.callout.monospaced())
@@ -360,6 +371,15 @@ struct AddMacServerSheet: View {
                     .accessibilityIdentifier("macServer.setup")
                     .museCard()
             }
+        }
+    }
+
+    private func allow() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await session.setMacAllowed(true) } catch { self.error = error.localizedDescription }
         }
     }
 

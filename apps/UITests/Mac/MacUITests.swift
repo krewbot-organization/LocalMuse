@@ -81,7 +81,17 @@ final class MacUITests: XCTestCase {
     func testAddServerFromThisMac() {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../server/test/support/fake-mac-mcp.sh").standardizedFileURL.path
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_MAC_TOOLS"] = "1"
+        app.launch()
         open("Settings")
+        // As on someone else's assistant: this Mac hasn't let it.
+        settingsCategory("thisMac")
+        app.waitFor("use this Mac")
+        // The page's first switch (macOS gives a form's switches no label).
+        let use = app.switches.firstMatch
+        XCTAssertTrue(use.waitForExistence(timeout: 10))
+        if "\(use.value ?? "")" == "1" { use.click() }
         settingsCategory("connections")
         let add = app.descendants(matching: .any)["connections.addApp"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10))
@@ -112,6 +122,12 @@ final class MacUITests: XCTestCase {
         app.waitFor("RECIPES_KEY")
         XCTAssertFalse(app.element(containing: "s3cret").exists)
         attachSettled(app.windows.firstMatch, "mac-mcp-4-review")
+        // A Mac that hasn't let the assistant use it: asked right here, and nothing runs before.
+        let allow = app.buttons.matching(NSPredicate(format: "(label BEGINSWITH 'Let ' OR title BEGINSWITH 'Let ') AND (label ENDSWITH 'use this Mac' OR title ENDSWITH 'use this Mac')")).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Run and add"].firstMatch.isEnabled)
+        allow.click()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 10))
         app.buttons["Run and add"].firstMatch.click()
         app.waitUntilGone("Run this on your Mac?", timeout: 60)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'connections.connector.' AND label CONTAINS 'Recipes'")).firstMatch
@@ -133,6 +149,18 @@ final class MacUITests: XCTestCase {
         approve.click()
         app.waitFor("Tomato soup from my kitchen", timeout: 30)
         attachSettled(app.windows.firstMatch, "mac-mcp-8-answer")
+
+        // Removed: its setup leaves this Mac's Keychain too.
+        open("Settings")
+        settingsCategory("connections")
+        for _ in 0..<20 where !(row.exists && row.isHittable) { app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -200) }
+        row.click()
+        let remove = app.buttons["Remove app"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        remove.click()
+        let confirm = app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove' OR title BEGINSWITH 'Remove'")).firstMatch
+        if confirm.waitForExistence(timeout: 3) { confirm.click() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10))
     }
 
     private func settingsCategory(_ id: String) {

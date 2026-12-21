@@ -61,33 +61,44 @@ struct MacMCPTool: Codable, Equatable, Sendable {
 @MainActor
 final class MacMCP {
     static let shared = MacMCP()
-    private static let service = "KrewBot.mac-mcp" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
+    /// Where the setups are kept: this Mac's Keychain (a test's own memory: a build over SSH can't reach the Keychain).
+    struct Store {
+        private static let service = "KrewBot.mac-mcp"
+        var write: (Data, String) throws -> Void = { try RelayKeychain.write($0, account: $1, service: service) }
+        var read: (String) throws -> Data? = { try RelayKeychain.read(account: $0, service: service) }
+        var delete: (String) -> Void = { RelayKeychain.delete(account: $0, service: service) }
+        var accounts: () -> [String] = { RelayKeychain.accounts(service: service) }
+    }
+    private let store: Store
     private var running: [String: CuaProcess] = [:]
     /// The bundled helper that starts a program as itself, without what macOS lets KrewBot do.
     private let disclaim: URL?
     private var shellPath: Task<String, Never>?
 
-    init(disclaim: URL? = Bundle.main.resourceURL?.appendingPathComponent("server/krewbot-disclaim")) { self.disclaim = disclaim }
+    init(disclaim: URL? = Bundle.main.resourceURL?.appendingPathComponent("server/krewbot-disclaim"), store: Store = Store()) {
+        self.disclaim = disclaim
+        self.store = store
+    }
 
     private func key(_ assistant: String, _ id: String) -> String { "\(assistant):\(id)" }
 
     func save(_ server: MacMCPServer, assistant: String, id: String) throws {
-        try RelayKeychain.write(try JSONEncoder().encode(server), account: key(assistant, id), service: Self.service)
+        try store.write(try JSONEncoder().encode(server), key(assistant, id))
     }
 
     func load(assistant: String, id: String) -> MacMCPServer? {
-        guard let data = try? RelayKeychain.read(account: key(assistant, id), service: Self.service) else { return nil }
+        guard let data = try? store.read(key(assistant, id)) else { return nil }
         return try? JSONDecoder().decode(MacMCPServer.self, from: data)
     }
 
     func remove(assistant: String, id: String) {
         running.removeValue(forKey: key(assistant, id))?.stop()
-        RelayKeychain.delete(account: key(assistant, id), service: Self.service)
+        store.delete(key(assistant, id))
     }
 
     /// Forgets those the assistant no longer has (removed from another device while this Mac was away).
     func keep(assistant: String, ids: Set<String>) {
-        for account in RelayKeychain.accounts(service: Self.service) where account.hasPrefix(assistant + ":") {
+        for account in store.accounts() where account.hasPrefix(assistant + ":") {
             let id = String(account.dropFirst(assistant.count + 1))
             if !ids.contains(id) { remove(assistant: assistant, id: id) }
         }

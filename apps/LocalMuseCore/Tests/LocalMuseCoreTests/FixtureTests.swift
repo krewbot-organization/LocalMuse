@@ -491,6 +491,7 @@ final class FixtureTests: XCTestCase {
             "connectors.setEnabled": decode(ConnectorResult.self),
             "connectors.setToolAllowed": decode(ConnectorResult.self),
             "connectors.setPermission": decode(ConnectorResult.self),
+            "connectors.setMac": decode(ConnectorResult.self),
             "apps.directory": decode(DirectoryResult.self),
             "apps.logo": decode(LogoResult.self),
             "apps.connect": decode(AppConnectResult.self),
