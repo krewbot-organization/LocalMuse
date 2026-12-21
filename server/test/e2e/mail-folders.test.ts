@@ -119,6 +119,8 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     const near = performance.now() - start;
     const folders = new Set(proxy.opened).size;
     expect([proxy.total, proxy.peak]).toEqual([2, 2]);
+    // The folders are listed once, not one by one on the second connection.
+    expect(proxy.lists).toBeLessThan(6);
     await Promise.all([mail().searchMail("quince", 10), mail().searchMail("jam", 10), mail().readThread("<pears@example.com>")]);
     expect(proxy.total).toBe(8);
     expect(proxy.peak).toBe(2);

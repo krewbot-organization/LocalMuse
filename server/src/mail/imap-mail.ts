@@ -226,7 +226,7 @@ export class ImapMail {
     if (!uids.length) return [];
     const msgs = await c.fetchAll(
       uids.join(","),
-      { uid: true, envelope: true, flags: true, bodyStructure: true, headers: ["references", "in-reply-to"] },
+      { uid: true, envelope: true, flags: true, internalDate: true, bodyStructure: true, headers: ["references", "in-reply-to"] },
       { uid: true },
     );
     const out: MailSummary[] = [];

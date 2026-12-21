@@ -20,6 +20,8 @@ export class ImapProxy {
   total = 0;
   /** The folders opened, in order. */
   readonly opened: string[] = [];
+  /** The LIST commands sent. */
+  lists = 0;
   port = 0;
   private readonly sockets = new Set<TLSSocket>();
   private readonly server;
@@ -49,6 +51,7 @@ export class ImapProxy {
       lines(client, (line) => {
         const [, tag, box] = line.match(/^(\S+) (?:SELECT|EXAMINE) "?(.+?)"?\r\n$/i) ?? [];
         if (box) this.opened.push(box);
+        if (/^\S+ LIST /i.test(line)) this.lists++;
         hung ||= !!box && this.hanging.has(box);
         if (hung) return;
         setTimeout(() => {
@@ -77,7 +80,7 @@ export class ImapProxy {
     this.failing.clear();
     this.hanging.clear();
     this.second = undefined;
-    this.delay = this.peak = this.total = this.opened.length = 0;
+    this.delay = this.peak = this.total = this.lists = this.opened.length = 0;
   }
 
   stop(): void {

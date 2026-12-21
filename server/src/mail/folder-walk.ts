@@ -78,14 +78,17 @@ class Lane {
 export class FolderWalk {
   private readonly lanes: Lane[];
   /** What the server listed: a connection without it asks again for each folder before opening it. */
-  private listed?: unknown;
+  private listed?: Map<string, unknown>;
   private end: number;
 
   constructor(
     open: () => ImapFlow,
     private readonly limits: Limits,
   ) {
-    this.lanes = Array.from({ length: LANES }, () => new Lane(open, (c) => this.listed && Object.assign(c, { folders: this.listed })));
+    this.lanes = Array.from(
+      { length: LANES },
+      () => new Lane(open, (c) => this.listed && Object.assign(c, { folders: new Map(this.listed) })),
+    );
     this.end = Date.now() + limits.folders;
   }
 
@@ -105,7 +108,8 @@ export class FolderWalk {
       // How many mails each has, only where the server says so in the same answer.
       const status = c.capabilities.has("LIST-STATUS") ? { statusQuery: { messages: true } } : {};
       const list = await within(c.list(status), this.left());
-      this.listed = (c as unknown as { folders: unknown }).folders;
+      // A copy each: a connection empties its own when it closes.
+      this.listed = new Map((c as unknown as { folders: Map<string, unknown> }).folders);
       return mailFolders(list);
     } catch (err) {
       if (err instanceof TimeUp) throw new AccountApiError(504, "The mail server took too long to answer");
