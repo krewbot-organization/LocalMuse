@@ -1795,7 +1795,7 @@ export class TurnRunner {
         outputs?.finish(t);
       },
       checkpoint: (summary) => {
-        this.chats.addCheckpoint(chatId, runtime.engine, summary, items.at(-1)!.message.id);
+        this.chats.addCheckpoint(chatId, runtime.engine, summary, items.at(-1)!.message.id, told);
         this.mcp.compacted(chatId);
         this.env.usage?.compacted(chatId, runtime.engine);
         this.env.compacted?.(chatId);

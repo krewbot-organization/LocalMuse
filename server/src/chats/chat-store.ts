@@ -739,12 +739,19 @@ export class ChatStore {
 
   // A queued message can arrive while a summary is being generated. Only advance
   // through the input of that turn, never to the latest row at completion time.
-  addCheckpoint(chatId: string, engine: string, summary: string, through: string | null = this.lastMessageId(chatId) ?? null): void {
+  // `notices`: the last one the summarized session was told of, when its turn is still under way (else as recorded).
+  addCheckpoint(
+    chatId: string,
+    engine: string,
+    summary: string,
+    through: string | null = this.lastMessageId(chatId) ?? null,
+    notices?: string,
+  ): void {
     this.db
       .query(
         "INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, notices_up_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(newId(), chatId, engine, summary, through, this.engineSeen(chatId, engine)?.notices ?? null, Date.now());
+      .run(newId(), chatId, engine, summary, through, notices ?? this.engineSeen(chatId, engine)?.notices ?? null, Date.now());
   }
 
   /**

@@ -44,7 +44,11 @@ test("a reminder that fired during a reply is told after a compaction, in the sa
   expect(fresh).not.toContain("a long reply");
   expect(fresh).not.toContain("the worker is done");
 
+  // Compacted during the turn that was told of it: a session after that isn't told again.
+  chats.addCheckpoint(chat, "opencode", "They snoozed the bins.", next, chats.lastMessageId(chat)!);
+  expect(seed(say("user", "and now?"))).not.toContain("Reminder: Bins");
+
   chats.setEngineSession(chat, "opencode", "s2");
-  chats.setEngineSeenUpTo(chat, "opencode", next, next);
+  chats.setEngineSeenUpTo(chat, "opencode", chats.lastMessageId(chat)!, chats.lastMessageId(chat)!);
   expect(seed(say("user", "thanks"))).toBe("");
 });
