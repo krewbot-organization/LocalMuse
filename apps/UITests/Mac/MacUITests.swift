@@ -113,8 +113,7 @@ final class MacUITests: XCTestCase {
         setup.typeKey("a", modifierFlags: .command)
         let json = #"{"mcpServers": {"Recipes": {"command": "/bin/sh", "args": ["\#(script)", "my kitchen"], "env": {"RECIPES_KEY": "s3cret"}}}}"#
         // Pasted, as a person does: typing it would meet smart quotes.
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(json, forType: .string)
+        copy(json)
         setup.typeKey("v", modifierFlags: .command)
         app.buttons["Continue"].firstMatch.click()
         app.waitFor("Run this on your Mac?")
@@ -161,6 +160,22 @@ final class MacUITests: XCTestCase {
         let confirm = app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove' OR title BEGINSWITH 'Remove'")).firstMatch
         if confirm.waitForExistence(timeout: 3) { confirm.click() }
         XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+    }
+
+    /// Puts `text` on the clipboard, and what was there back when the test ends.
+    private func copy(_ text: String) {
+        let board = NSPasteboard.general
+        let before = (board.pasteboardItems ?? []).map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } }
+        addTeardownBlock {
+            board.clearContents()
+            board.writeObjects(before.map { contents in
+                let item = NSPasteboardItem()
+                for (type, data) in contents { item.setData(data, forType: type) }
+                return item
+            })
+        }
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 
     private func settingsCategory(_ id: String) {
