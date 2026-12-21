@@ -908,7 +908,7 @@ export class TurnRunner {
     const parent = a.parentChatId;
     const text =
       a.status === "approved"
-        ? `#${a.id} approved, do it now: ${a.action}. Only perform the exact action once if still needed. Check the original page for browser actions.`
+        ? `#${a.id} approved, do it now: ${a.action}${a.says ? ` (you said: ${a.says})` : ""}. Only perform the exact action once if still needed. Check the original page for browser actions.`
         : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.

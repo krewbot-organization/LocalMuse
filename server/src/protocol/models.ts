@@ -787,6 +787,11 @@ export const Approval = Type.Object({
   alwaysLabel: Type.Optional(
     Type.String({ description: "The Always button's own words, when “Always allow” would undersell what it covers" }),
   ),
+  says: Type.Optional(
+    Type.String({
+      description: "The assistant's own words on what a button without a label does (Buy cards): shown apart from the action, as its words",
+    }),
+  ),
   offersDetails: Type.Optional(
     Type.Array(Type.String(), {
       description: "The user's details this form sends: the card offers to let them go to any site (approvals.decide details)",

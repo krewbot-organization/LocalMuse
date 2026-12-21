@@ -606,12 +606,17 @@ export function browserTools(
       input: {
         browser,
         held: z.string().max(20).describe("The code KrewBot gave when it held the press"),
-        does: z.string().min(3).max(200).describe('What pressing it does, from what you see, e.g. "Opens the order\'s details"'),
+        does: z
+          .string()
+          .min(3)
+          .max(200)
+          .describe('What pressing it does, from what you see, e.g. "Opens the order\'s details", "Pays ₪120 for a desk lamp"'),
+        total: z.string().max(40).optional().describe('When it pays: the final total, exactly as the page shows it, e.g. "₪120.00"'),
         pays: z.boolean().describe("Whether pressing it pays, places an order or could charge the user. Not sure: true"),
       },
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => ({
-          text: buttons.answer(ctx, args.browser, page(ctx, args.browser), args.held, args.does, args.pays),
+          text: buttons.answer(ctx, args.browser, page(ctx, args.browser), args.held, args.does, args.pays, args.total),
         })),
     }),
     defineTool({

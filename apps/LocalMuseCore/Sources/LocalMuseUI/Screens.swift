@@ -26,6 +26,13 @@ struct ApprovalCard: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
+            // Outside the action's box: that text is the page's, this is the assistant's.
+            if let says = approval.saysLine {
+                Label { Text(verbatim: says).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "text.bubble") }
+                    .font(.callout)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("approval.says")
+            }
             if approval.status == .pending, let draft = approval.draft {
                 TextField("Answer", text: Binding(get: { text ?? draft }, set: { text = $0 }), axis: .vertical)
                     .lineLimit(2...10)

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { formDetails } from "./details.ts";
-import { paysInWords, type PaymentSigns } from "./pays.ts";
+import { money, moneyIn, type PaymentSigns, paysInWords, saidAmounts } from "./pays.ts";
 import type { Tab } from "./tab.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
 
@@ -94,6 +94,7 @@ export function actionKind(
   kind: "purchase" | "browser-message" | "browser-act";
   scope: string;
   details?: string[];
+  says?: string;
   sensitive?: { what: string[]; to: string };
 } {
   const what = sensitiveSent(info);
@@ -123,7 +124,7 @@ export function sensitiveSent(info: ElementInfo): string[] {
 function actionKindOf(
   page: Tab,
   info: ElementInfo,
-): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[] } {
+): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[]; says?: string } {
   let host = "";
   try {
     host = new URL(page.url()).hostname.replace(/^www\./, "");
@@ -131,7 +132,7 @@ function actionKindOf(
     // no host: Always isn't offered
   }
   const says = (re: RegExp) => re.test(info.name) || re.test(info.context ?? "");
-  if (isPurchase(info)) return { kind: "purchase", scope: "" };
+  if (isPurchase(info)) return { kind: "purchase", scope: "", ...(info.says ? { says: info.says } : {}) };
   // Enter in a box that holds a message sends it, whatever the box is called ("Write a message", "Aa").
   if (says(MESSAGING) || (info.editable && !info.button)) return { kind: "browser-message", scope: host };
   // A form whose only typed values are the user's details: their saved ones send it on any site.
@@ -207,6 +208,10 @@ export interface ElementInfo {
   payment?: PaymentSigns;
   /** Set by the server, never by the page: pressing it pays (its form's button says so, or the assistant did, pays.ts). */
   pays?: boolean;
+  /** Set by the server, never by the page: what the assistant said a button without a label does (pays.ts), for its Buy card. */
+  says?: string;
+  /** With `says`: the total it charges, as the assistant gave it. */
+  total?: string;
   /**
    * For the card only, when there's no row around it: the text of the smallest block around the control (or its
    * form) that says more than the control itself, such as a booking's details above its Cancel button.
@@ -638,16 +643,35 @@ export function keyNeedsApproval(key: string, info: ElementInfo | undefined): st
 
 /** Hidden inputs that are machinery, not what the person decides on: tokens, signatures, long encoded IDs. */
 export const MACHINERY = /csrf|token|nonce|session|signature|auth|state|client|hash|^_/i;
-const PRICE = /[$€£¥]\s?\d+(?:[.,]\d{1,2})?/;
+const PRICE = /[$€£¥]\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d{1,2})?(?!\d)/;
 
-/** The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. */
-function aroundLine(context: string): string {
+/**
+ * The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. On a Buy
+ * card, the last three amounts of money that the cut left out (the total comes last) are added back, and `amounts` is every one it shows.
+ */
+function aroundLine(context: string, buying: boolean): { line: string; amounts: string[] } {
   const words = context.replace(/\s+/g, " ").trim().split(" ");
   const text = words.filter((w, i) => w !== words[i - 1]).join(" ");
   let line = text.split(/\s\d(?:\.\d)?\s*out of 5\b|\s\(\d[\d,]*\)\s/)[0]!.replace(/[\s,;:.-]+$/, "");
   if (line.length > 90) line = `${line.slice(0, 90).replace(/\s\S*$/, "")}…`;
+  if (buying) {
+    const all = money(text);
+    const cut = all.filter((m) => !moneyIn(line).includes(m.amount));
+    const added = cut.slice(-3);
+    return {
+      line: [line, ...added.map((m) => m.written)].join(" · "),
+      amounts: all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
+    };
+  }
   const price = PRICE.exec(text)?.[0].replace(/\s/g, "");
-  return price && !line.includes(price) ? `${line} · ${price}` : line;
+  return { line: price && !line.includes(price) ? `${line} · ${price}` : line, amounts: [] };
+}
+
+/** The card's line on what it's about: the row around the control, or the block that says more than it does. */
+function shownAround(info: ElementInfo): { line: string; amounts: string[] } {
+  if (info.context && info.context !== info.name) return aroundLine(info.context, isPurchase(info));
+  const about = info.name ? info.about?.split(info.name).join(" ") : info.about;
+  return about?.trim() ? aroundLine(about, isPurchase(info)) : { line: "", amounts: [] };
 }
 
 /**
@@ -657,11 +681,8 @@ function aroundLine(context: string): string {
  */
 export function describeAction(page: Tab, verb: string, info: ElementInfo): string {
   const lines = [`${verb} “${info.name || info.tag}” on ${siteOf(page.url(), info.siteName)}`];
-  if (info.context && info.context !== info.name) lines.push(aroundLine(info.context));
-  else if (info.about) {
-    const about = info.name ? info.about.split(info.name).join(" ") : info.about;
-    if (about.trim()) lines.push(aroundLine(about));
-  }
+  const around = shownAround(info).line;
+  if (around) lines.push(around);
   const shown = info.fields.filter(
     (f) => !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
   );
@@ -669,8 +690,19 @@ export function describeAction(page: Tab, verb: string, info: ElementInfo): stri
     lines.push(
       `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.value.length > 60 ? `${f.value.slice(0, 60)}…` : f.value}`).join(", ")}`,
     );
-  return lines.join("\n");
+  // The card's "KrewBot says" line is the assistant's (Approval.says): the page's text can't pass for it.
+  const text = lines.join("\n");
+  const plain = text.normalize("NFKC");
+  return plain.search(IMITATES) < 0 ? text : plain.replace(IMITATES, "…");
 }
+
+/** "KrewBot says" and "KrewBot said", with anything but letters between the letters, and the look-alike Cyrillic and Greek ones. */
+const IMITATES = new RegExp(
+  [..."krewbotsa", "(?:[yу]\\P{L}*[sѕ]|id)"]
+    .map((c) => ({ k: "[kкκ]", e: "[eе]", b: "[bв]", o: "[oоο0]", t: "[tт]", s: "[sѕ]", a: "[aа]" })[c] ?? c)
+    .join("\\P{L}*"),
+  "giu",
+);
 
 /**
  * Where the card says the action happens: the host, which the page can't fake. A loopback or other IP address says
@@ -702,6 +734,8 @@ export function approvalKey(browser: string, page: Tab, info: ElementInfo) {
     method: info.method,
     action: info.action,
     fields: info.fields,
+    // Buying: the amounts of money the card shows, so another price asks again and other text doesn't.
+    ...(isPurchase(info) ? { amounts: info.says ? saidAmounts(info.total ?? info.says) : shownAround(info).amounts } : {}),
   };
 }
 

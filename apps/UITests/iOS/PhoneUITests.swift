@@ -161,6 +161,25 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.buttons["panel.tab.background"].exists)
     }
 
+    /// A Buy card for a button without a label: the assistant's words, apart from the action (the page's text), and
+    /// never a link (the test server's "buycard:").
+    func testABuyCardSaysWhatTheButtonDoes() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("buycard:Pays 120.00 for a [desk lamp](https://x.example)")
+        app.buttons["Send"].tap()
+        let says = app.descendants(matching: .any)["approval.says"].firstMatch
+        XCTAssertTrue(says.waitForExistence(timeout: 60))
+        // Plain text: what looks like a link shows as typed.
+        XCTAssertTrue(says.label.contains("KrewBot says: Pays 120.00 for a [desk lamp](https://x.example)"), says.label)
+        XCTAssertTrue(app.buttons["Allow once"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Always allow"].firstMatch.exists)
+        attachSettled(app, "Buy card")
+        app.buttons["Don't allow"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForNonExistence(timeout: 10))
+    }
+
     /// A worker's approval card shows in the chat that started it, with the task title; answering it there
     /// clears it (workers' push on the iPhone too; the test server's "workerpush:", whose worker asks to push).
     func testAWorkersApprovalShowsInItsChat() {

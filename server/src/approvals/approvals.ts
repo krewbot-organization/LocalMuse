@@ -30,6 +30,8 @@ export interface Asks {
    * all are saved the form doesn't ask. Kept in the card's data.
    */
   details?: string[];
+  /** The assistant's own words on what a button without a label does, for its Buy card. Kept in the card's data. */
+  says?: string;
 }
 
 export const APPROVAL_TTL_MS = 3 * 24 * 3600_000;
@@ -142,7 +144,11 @@ export class Approvals {
         what.asks?.length && (what.asks.length > 1 || what.asks[0]!.kind !== what.kind || what.asks[0]!.scope !== (what.scope ?? ""))
           ? JSON.stringify(what.asks)
           : null,
-        what.data !== undefined ? JSON.stringify(what.data) : what.details?.length ? JSON.stringify({ details: what.details }) : null,
+        what.data !== undefined
+          ? JSON.stringify(what.data)
+          : what.details?.length || what.says
+            ? JSON.stringify({ details: what.details, says: what.says })
+            : null,
         what.draft ?? null,
         // Whose it is: the person whose turn asked (security #15). Acting on it is for them, whoever taps.
         askerOf(this.db, chatId),
@@ -653,6 +659,10 @@ function toApproval(r: Row): Approval {
   if (r.expired_reason) a.expiredReason = r.expired_reason;
   if (r.status === "expired" && r.expired_reason?.startsWith(PAGE_CLOSED) && !r.retried_at) a.offersRetry = true;
   if (r.draft !== null && r.draft !== undefined) a.draft = r.draft;
+  if (r.kind === "purchase" && r.data) {
+    const says = (JSON.parse(r.data) as { says?: unknown }).says;
+    if (typeof says === "string") a.says = says;
+  }
   // A form of the user's details: the card can let them go to any site. Not on an Ask-only card.
   if (!r.critical && r.kind === "browser-act" && r.data) {
     const details = (JSON.parse(r.data) as { details?: unknown }).details;

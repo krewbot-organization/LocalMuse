@@ -575,6 +575,7 @@ final class FixtureTests: XCTestCase {
         let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
         let approvals = try JSONDecoder().decode(ApprovalsResult.self, from: JSONSerialization.data(withJSONObject: raw["approvals.list"]!))
         XCTAssertEqual(approvals.approvals.last?.alwaysLabel, "Always use “gh” in commands that mention api.github.com")
+        XCTAssertEqual(approvals.approvals.first { $0.kind == "purchase" }?.saysLine, "KrewBot says: Pays ₪120.00 for a desk lamp")
         let message = try JSONDecoder().decode(MessageResult.self, from: JSONSerialization.data(withJSONObject: raw["secrets.submit"]!)).message
         let secret = message.parts.compactMap { part -> SecretRequestInfo? in
             if case .card(let c) = part { return c.secret }

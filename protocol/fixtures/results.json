@@ -379,6 +379,20 @@
         "draft": "Thursday works, after 7."
       },
       {
+        "id": 8,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "browser_click",
+        "action": "Click “button” on shop.example.org",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "critical": true,
+        "kind": "purchase",
+        "scope": "",
+        "kindLabel": "Buy something",
+        "says": "Pays ₪120.00 for a desk lamp"
+      },
+      {
         "id": 7,
         "chatId": "0mh8x2k1a0abcdefghijkl",
         "tool": "Bash",

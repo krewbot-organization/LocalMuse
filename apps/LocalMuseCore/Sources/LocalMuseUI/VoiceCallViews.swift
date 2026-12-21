@@ -604,7 +604,11 @@ struct VoiceCallScreen: View {
                 .foregroundStyle(.secondary)
             if let a = call.approvalOnScreen {
                 VStack(spacing: 10) {
+                    // In its own box when the assistant's words follow: this text is the page's.
                     Text(a.action).font(.callout).multilineTextAlignment(.center)
+                        .padding(a.says == nil ? 0 : 10)
+                        .background(a.says == nil ? .clear : MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
+                    if let says = a.saysLine { Text(verbatim: says).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                     HStack(spacing: 12) {
                         Button("Not now") { call.decide(false) }.buttonStyle(.bordered).disabled(!call.canAnswer)
                         Button("Approve") { call.decide(true) }.buttonStyle(.borderedProminent).disabled(!call.canAnswer)
