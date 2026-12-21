@@ -669,12 +669,13 @@ class PhoneTest {
         ui.runOnUiThread { ui.activity.previewBuild=false }
         val backgrounds = mutableSetOf<Int>()
         for (theme in listOf("Light", "Dark")) {
-            fun capture(screen: String) {
+            fun capture(screen: String, open:()->Unit = {}) {
                 ui.waitForIdle()
                 // Capture only the disposable README fixture, including the WebView layer.
                 val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
                 ui.runOnUiThread { ui.activity.window.clearFlags(flag) }
                 val bitmap = try {
+                    open()
                     if (screen=="Drawer") {
                         find("Menu").performClick()
                         find("Main chat")
@@ -750,6 +751,12 @@ class PhoneTest {
                 tray.assertDoesNotExist()
             } finally { resize(originalHeight) }
             capture("Drawer")
+            capture("AddAssistant") {
+                ui.onNodeWithContentDescription("Add an assistant").performClick()
+                find("Connect your own")
+            }
+            find("Cancel").performClick()
+            find("Close sidebar")
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.onNodeWithTag("assistant").performClick()
             find("Schedules").assertIsSelected()
@@ -759,8 +766,10 @@ class PhoneTest {
             find("What I'll do").performClick()
             find("Summarize my week").assertIsDisplayed()
             find("What I'll do").performClick()
-            find("Schedule actions for Weekly summary").performClick()
-            find("Run now").assertIsDisplayed()
+            capture("ScheduleMenu") {
+                find("Schedule actions for Weekly summary").performClick()
+                find("Run now").assertIsDisplayed()
+            }
             find("Open chat").assertIsDisplayed()
             find("Delete…").assertIsDisplayed()
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
@@ -776,6 +785,11 @@ class PhoneTest {
             find("MEMORY.md")
             ui.waitUntil(10000) { ui.onAllNodesWithText("Loading…").fetchSemanticsNodes().isEmpty() }
             capture("Memory")
+            capture("Soul") {
+                find("SOUL.md").performClick()
+                find("Edit")
+            }
+            find("Done").performClick()
             find("Close assistant").performClick()
             menu("Chats")
             ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Lisbon in December"))
@@ -789,8 +803,10 @@ class PhoneTest {
             val firstIdea=find("Tell me about yourself and I'll remember it")
             firstIdea.assertIsDisplayed()
             capture("Ideas")
-            firstIdea.performClick()
-            find("What's included").assertIsDisplayed()
+            capture("IdeaPreview") {
+                firstIdea.performClick()
+                find("What's included").assertIsDisplayed()
+            }
             find("About you").performClick()
             find("About you").assertIsOff()
             find("How you like things").assertIsOn().performClick()
@@ -806,6 +822,63 @@ class PhoneTest {
             ui.onNodeWithContentDescription("Library").assertIsSelected()
             find("Lisbon trip").assertIsDisplayed()
             capture("Library")
+            capture("LibraryOptions") {
+                find("Library options").performClick()
+                find("Last modified").assertIsSelected()
+            }
+            find("Title").performClick()
+            find("Library options").performClick()
+            find("Title").assertIsSelected()
+            find("Last modified").performClick()
+            find("Library options").performClick()
+            find("System files").performClick()
+            find("workspace")
+            capture("SystemFiles")
+            find("Sort by last modified").performClick()
+            find("Sort by name").performClick()
+            find("workspace").performClick()
+            find("trips").performClick()
+            find("lisbon-itinerary.md").performClick()
+            find("File contents")
+            capture("FileEditor")
+            find("Save changes").assertIsNotEnabled()
+            find("File options").performClick()
+            find("Share").assertIsEnabled()
+            find("Open with…").assertIsEnabled()
+            find("Delete").performClick()
+            find("Delete lisbon-itinerary.md?")
+            find("Cancel").performClick()
+            find("File contents").performTextInput("Unsaved")
+            find("Save changes").assertIsEnabled()
+            find("Back from system files").performClick()
+            find("Discard").performClick()
+            find("lisbon-itinerary.md").performClick()
+            fun contents()=find("File contents").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+            val original=contents()
+            check(original.contains("Sintra day trip") && !original.contains("Unsaved"))
+            val revised=original+"Fixture edit"
+            find("File contents").performTextReplacement(revised)
+            find("Save changes").performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(isEnabled() and hasContentDescription("File contents")).fetchSemanticsNodes().isNotEmpty() }
+            find("Back from system files").performClick()
+            find("lisbon-itinerary.md").performClick()
+            check(contents()==revised)
+            find("File contents").performTextReplacement(original)
+            find("Save changes").performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(isEnabled() and hasContentDescription("File contents")).fetchSemanticsNodes().isNotEmpty() }
+            find("File options").performClick()
+            val resolver=ui.activity.contentResolver
+            val target=checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"demo-trip.md")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"text/markdown")
+                }))
+            try {
+                resolver.openOutputStream(target)!!.close()
+                document(android.content.Intent.ACTION_CREATE_DOCUMENT,target,"Save a copy")
+                ui.waitUntil(10000) { resolver.openInputStream(target)!!.use { it.readBytes().contentEquals(original.toByteArray()) } }
+            } finally { resolver.delete(target,null,null) }
+            repeat(4) { find("Back from system files").performClick() }
             find("Media").performClick()
             ui.waitUntil(10000) { ui.onAllNodesWithTag("media-ready",useUnmergedTree=true).fetchSemanticsNodes().size >= 2 }
             capture("Media")

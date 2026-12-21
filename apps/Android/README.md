@@ -65,6 +65,7 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 | Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs, in-chat questions and Mac sleep recovery | General offline recovery, rich media, all card types and full worker recovery |
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
 | Feed and To-do | Read, swipe to hide, quote, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
+| Library | Sort by title or date, browse System files, edit text with a revision check, discard, download, open with another app, share and confirm deletion | External viewer and share targets need device testing. iOS Quick Look and swipe to delete differ. |
 | Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
 | Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact task and friend targets |
 | Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, full account sign-in, friends and connectors |
@@ -77,11 +78,11 @@ production relay and push, release signing and compatibility with published buil
 ## Comparing the phone interfaces
 
 Use the same server sample data as the iPhone suite. The final showcase test captures
-22 connected screens in both appearances, including the pending approval and the media grid. The test requires two decoded thumbnails before capture. Save them before clearing
+29 connected screens in both appearances, including the pending approval and the media grid. The test requires two decoded thumbnails before capture. Save them before clearing
 the dedicated emulator. Example for the debug build on a single emulator
 
 ```sh
-for screen in Chat Feed To-do Memory Library Settings Assistant Space Drawer Appearance Model Usage Connections PrivacySettings Devices Account Advanced Ideas Approvals BrowserPanel Media Links; do
+for screen in Chat Feed To-do Memory Library Settings Assistant Space Drawer Appearance Model Usage Connections PrivacySettings Devices Account Advanced Ideas Approvals BrowserPanel Media Links LibraryOptions SystemFiles FileEditor AddAssistant ScheduleMenu Soul IdeaPreview; do
   for theme in Light Dark; do
     file="$screen-$theme.png"
     adb exec-out run-as com.krewbot.android cat "cache/$file" > "$file"

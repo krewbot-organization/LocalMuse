@@ -754,6 +754,7 @@ class MainActivity : ComponentActivity() {
         pickerChat = ""
         destination = null
         downloadId = ""
+        systemDownload = null
         search = ""
         chat = ""
         category = ""
@@ -856,6 +857,19 @@ class MainActivity : ComponentActivity() {
                     val name = info.optString("assistantName","KrewBot")
                     val palette = info.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
                     val primary = page in listOf(Page.Thread,Page.Chats,Page.Tasks,Page.Library,Page.Feed,Page.Ideas)
+                    var byTitle by remember(page,connection) { mutableStateOf(false) }
+                    var systemFiles by remember(page,connection) { mutableStateOf(false) }
+                    val currentClient=connection
+                    if(page==Page.Library && systemFiles && currentClient!=null) {
+                        key(currentClient) {
+                            SystemFiles(currentClient,{systemFiles=false;refresh()}) { path ->
+                                systemDownload=path
+                                downloadId=""
+                                saveFile.launch(path.substringAfterLast('/'))
+                            }
+                        }
+                        return@Column
+                    }
                     val preview = space
                     if (preview != null) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
@@ -865,14 +879,18 @@ class MainActivity : ComponentActivity() {
                         }
                     } else if (origin != null) {
                         AssistantHeader(name,palette,page,waiting,::closePanel,::show)
-                    } else if (primary) PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
+                    } else if (primary) Box(Modifier.fillMaxWidth()) {
+                        PhoneHeader(name,palette,waiting,page==Page.Thread && rows.any { it.optString("status")=="streaming" },
                         { focus.clearFocus(); menu=true },{
                             focus.clearFocus()
                             fun openPanel() { panelOrigin=page; show(Page.Schedules) }
                             if (callChat.isNotEmpty()) prompt("End the voice call to open the assistant panel?") { openPanel() }
                             else openPanel()
                         })
-                    else if (page != Page.Settings) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        if(page==Page.Library) Box(Modifier.align(Alignment.CenterEnd)) {
+                            LibraryOptions(byTitle,{byTitle=it},{systemFiles=true})
+                        }
+                    } else if (page != Page.Settings) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                         IconAction("Back","‹ Chats  /  "+page.label,true) { show(Page.Chats) }
                         Text(page.label,style=MaterialTheme.typography.titleMedium)
                         IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
@@ -1097,6 +1115,11 @@ class MainActivity : ComponentActivity() {
                         }) { Text("Connect $preset") }
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val libraryRows=remember(page,rows,byTitle) {
+                        if(page!=Page.Library) emptyList()
+                        else if(byTitle) rows.sortedBy { it.optString("name").lowercase() }
+                        else rows.sortedByDescending { it.optLong("modifiedAt") }
+                    }
                     val listState = remember(page, chat) { androidx.compose.foundation.lazy.LazyListState() }
                     val atEnd by remember(listState) { derivedStateOf {
                         listState.layoutInfo.visibleItemsInfo.isNotEmpty() && !listState.canScrollBackward
@@ -1175,7 +1198,7 @@ class MainActivity : ComponentActivity() {
                                 BlankPanel("Approvals","Nothing waiting","When I need your OK to send, pay or delete something, it shows up here.")
                             }
                             else if (page!=Page.Library && rows.isEmpty() && activeWork.isEmpty() && requests.isEmpty() && !loading) item { Text("Nothing here yet") }
-                            if (page == Page.Library && section=="Files") items(librarySpaces.sortedByDescending { it.optBoolean("pinned") }) { entry ->
+                            if (page == Page.Library && section=="Files") items(librarySpaces.sortedWith(compareByDescending<JSONObject> { it.optBoolean("pinned") }.then(if(byTitle) compareBy { it.optString("title").lowercase() } else compareByDescending { it.optLong("updatedAt") }))) { entry ->
                                 val pinned=entry.optBoolean("pinned")
                                 val params=obj("name" to entry.getString("name"))
                                 LibraryRow(entry.getString("title"),"Space",pinned,true,{
@@ -1191,7 +1214,7 @@ class MainActivity : ComponentActivity() {
                                     })
                                 }
                             }
-                            if(page==Page.Library && section=="Media") items(rows.filter { librarySection(it)=="Media" }.chunked(2)) { pair ->
+                            if(page==Page.Library && section=="Media") items(libraryRows.filter { librarySection(it)=="Media" }.chunked(2)) { pair ->
                                 Row(Modifier.fillMaxWidth().padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                     for(entry in pair) Box(Modifier.weight(1f).aspectRatio(1f)) { More(entry) }
                                     if(pair.size==1) Spacer(Modifier.weight(1f))
@@ -1224,7 +1247,7 @@ class MainActivity : ComponentActivity() {
                                 Page.Schedules -> rows.sortedWith(compareBy<JSONObject> { it.optBoolean("paused") }
                                     .thenBy { it.optLong("nextRunAt",Long.MAX_VALUE) })
                                 Page.Thread -> rows.asReversed()
-                                Page.Library -> if(section=="Media") emptyList() else rows.filter { librarySection(it)==section }
+                                Page.Library -> if(section=="Media") emptyList() else libraryRows.filter { librarySection(it)==section }
                                 else -> rows
                             }
                             if(page==Page.Thread) {
@@ -2385,17 +2408,23 @@ class MainActivity : ComponentActivity() {
         TextButton(onClick={ watch(row.getString("id")) }) { Text("Open browser") }
     }
 
+    private var systemDownload: String? = null
     private var downloadId = ""
     private var destination: android.net.Uri? = null
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) {
         destination = it
+        if(it==null) { downloadId="";systemDownload=null }
         if (status == "Ready") download()
     }
 
     private fun download() {
         val uri = destination ?: return
         destination = null
-        if (downloadId.isNotBlank()) connection?.download(downloadId, contentResolver, uri)
+        val path=systemDownload
+        systemDownload=null
+        if(path!=null) connection?.download(path,contentResolver,uri,systemFile=true)
+        else if (downloadId.isNotBlank()) connection?.download(downloadId, contentResolver, uri)
+        downloadId=""
     }
 
     @Composable

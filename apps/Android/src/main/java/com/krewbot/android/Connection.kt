@@ -186,8 +186,26 @@ class Connection(
         }
     }
 
-    fun download(id: String, resolver: android.content.ContentResolver, uri: android.net.Uri) = transfer {
-        val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
+    // Stage only a user-selected file in app-private cache. The chooser receives
+    // a read-only grant for one URI, never the server URL or credentials.
+    fun exportSystemFile(path:String, target:java.io.File, finish:(Boolean)->Unit) {
+        val request=authenticated("$address/files/"+android.net.Uri.encode(path)).build()
+        transport.dispatcher.executorService.execute {
+            val ok=runCatching {
+                transport.newCall(request).execute().use { response ->
+                    check(response.isSuccessful)
+                    val body=checkNotNull(response.body)
+                    target.outputStream().use { body.byteStream().copyTo(it) }
+                }
+            }.isSuccess
+            if(!ok) target.delete()
+            dispatch { finish(ok) }
+        }
+    }
+
+    fun download(id: String, resolver: android.content.ContentResolver, uri: android.net.Uri, systemFile:Boolean=false) = transfer {
+        val route=if(systemFile) "files" else "library"
+        val request = authenticated("$address/$route/" + android.net.Uri.encode(id)).build()
         transport.newCall(request).execute().use { result ->
             check(result.isSuccessful)
             checkNotNull(resolver.openOutputStream(uri)).use { output ->
