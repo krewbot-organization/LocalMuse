@@ -112,15 +112,16 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     await servers.imap(me, (c) => c.mailboxDelete("Everything"));
   }, 30_000);
 
-  test("one connection per account, also for searches made together; the time with a slow server", async () => {
+  test("two connections per account, also for searches made together; the time with a slow server", async () => {
     const m = mail();
     let start = performance.now();
     await m.searchMail("quince", 10);
     const near = performance.now() - start;
     const folders = new Set(proxy.opened).size;
-    expect([proxy.total, proxy.peak]).toEqual([1, 1]);
+    expect([proxy.total, proxy.peak]).toEqual([2, 2]);
     await Promise.all([mail().searchMail("quince", 10), mail().searchMail("jam", 10), mail().readThread("<pears@example.com>")]);
-    expect([proxy.total, proxy.peak]).toEqual([4, 1]);
+    expect(proxy.total).toBe(8);
+    expect(proxy.peak).toBe(2);
     proxy.delay = 40;
     start = performance.now();
     const found = await m.searchMail("quince", 10);
@@ -130,14 +131,14 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     expect(far).toBeLessThan(LIMITS.folders / 2);
   }, 60_000);
 
-  test("a folder that fails and one that hangs are named; the rest is still searched, one connection at a time", async () => {
+  test("a folder that fails and one that hangs are named; the rest is still searched, two connections at a time", async () => {
     proxy.failing.add("Orchard 02");
     proxy.hanging.add("Orchard 03");
     const m = mail({ folders: 15_000, folder: 500, texts: 3_000, thread: 3_000 });
     const found = await m.searchMail("quince", 10);
     expect(ids(found)).toEqual(expect.arrayContaining(["Orchard 30", LAST, "Archive", "Orchard 01"]));
     expect(found.unsearched).toEqual(["Orchard 02", "Orchard 03"]);
-    expect([proxy.total, proxy.peak]).toEqual([2, 1]);
+    expect(proxy.peak).toBe(2);
     await expect(m.readThread("<nowhere@example.com>")).rejects.toThrow("Orchard 02, Orchard 03");
   }, 60_000);
 
@@ -146,7 +147,8 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     const start = performance.now();
     const found = await mail({ folders: 2_500, folder: 500, texts: 3_000, thread: 3_000 }).searchMail("quince", 10);
     expect(performance.now() - start).toBeLessThan(5_000);
-    expect(ids(found)).toEqual(["Archive", "Orchard 01"]);
+    expect(ids(found)).toEqual(expect.arrayContaining(["Archive", "Orchard 01"]));
+    expect(ids(found)).not.toContain(LAST);
     expect(found.unsearched.at(-1)).toBe(LAST);
     expect(found.unsearched).not.toContain("Orchard 01");
   }, 30_000);
@@ -184,6 +186,26 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     expect(source).toContain("In-Reply-To: <long-29@example.com>");
     await servers.imap(me, (c) => c.mailboxDelete("Long"));
   }, 60_000);
+
+  test("a server that refuses the second connection, or leaves it hanging: all is found on the first, without waiting", async () => {
+    for (const second of ["refuse", "hang"] as const) {
+      proxy.reset();
+      proxy.second = second;
+      const start = performance.now();
+      const found = await mail().searchMail("quince", 10);
+      expect([ids(found).length, found.unsearched]).toEqual([4, []]);
+      expect(performance.now() - start).toBeLessThan(LIMITS.folders / 2);
+    }
+  }, 40_000);
+
+  test("a mail with a Date that isn't one doesn't hide its folder", async () => {
+    await servers.imap(me, async (c) => {
+      await c.append("Orchard 05", raw("odd", 4, "Persimmon").replace(/Date: .*/, "Date: Tue, 99 Foo 2026 25:61"));
+      await c.append("Orchard 05", raw("even", 5, "Persimmon"));
+    });
+    const found = await mail().searchMail("subject:persimmon", 10);
+    expect([found.messages.length, found.unsearched]).toEqual([2, []]);
+  }, 30_000);
 
   test("in:inbox searches the Inbox only", async () => {
     expect(ids(await mail().searchMail("in:inbox quince", 10))).toEqual([]);

@@ -22,6 +22,11 @@ const NEWEST = 500;
 /** When more match, the dates of this many are compared, asked for in parts: a server refuses a very long command. */
 const DATED = 5_000;
 const PART = 500;
+/** Of each message, this much is read for a search's first words: with the matches themselves when they're at most FEW. */
+const FIRST = 4_000;
+const FEW = 30;
+/** Where a mail's text usually is: alone or beside its HTML, and with attachments. */
+const USUAL = ["1", "1.1"];
 
 /** A mail a search or a thread found, before its text is read. */
 interface Hit {
@@ -31,6 +36,8 @@ interface Hit {
   mail: Omit<MailSummary, "snippet">;
   cc: string;
   messageId: string;
+  /** Its first words, when they came with it. */
+  first?: string;
 }
 
 export class ImapMail {
@@ -102,7 +109,9 @@ export class ImapMail {
    * The mails in these folders that match `search`, newest first, and the folders that couldn't be searched. A mail in
    * more than one (a copy; All Mail holds them all) is found once, in the first of them that isn't All Mail.
    */
-  private async find(w: FolderWalk, paths: string[], all: string | undefined, search: SearchObject) {
+  private async find(w: FolderWalk, paths: string[], all: string | undefined, search: SearchObject, words = false) {
+    // Which copy counts: the one in the first folder, All Mail last.
+    const rank = (box: string) => (box === all ? paths.length : paths.indexOf(box));
     const found = new Map<string, Hit>();
     const missed = await w.each(paths, async (c, box) => {
       // Drafts are in All Mail too.
@@ -121,28 +130,57 @@ export class ImapMail {
           .slice(0, NEWEST)
           .map((m) => m.uid);
       }
-      const fields = { uid: true, envelope: true, flags: true, internalDate: true, headers: ["references", "in-reply-to"] };
+      const fields = {
+        uid: true,
+        envelope: true,
+        flags: true,
+        internalDate: true,
+        headers: ["references", "in-reply-to"],
+        ...(words && uids.length <= FEW ? { bodyStructure: true, bodyParts: firstOf(USUAL) } : {}),
+      };
       for (const m of await c.fetchAll(uids.join(","), fields, { uid: true })) {
         const mail = summary(box, m);
         const messageId = m.envelope?.messageId ?? "";
         const key = messageId || (mail.date ? `${mail.date} ${mail.from} ${mail.subject}` : mail.id);
         const had = found.get(key);
-        if (had && had.box !== all) continue;
-        const at = new Date(m.envelope?.date ?? m.internalDate ?? 0).getTime();
-        found.set(key, { box, uid: m.uid, at: Number.isNaN(at) ? 0 : at, mail, cc: addresses(m.envelope?.cc), messageId });
+        if (had && rank(had.box) <= rank(box)) continue;
+        found.set(key, {
+          box,
+          uid: m.uid,
+          at: Date.parse(mail.date) || 0,
+          mail,
+          cc: addresses(m.envelope?.cc),
+          messageId,
+          first: firstText(m),
+        });
       }
     });
     return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed };
   }
 
+  /** The first words of these mails, those that didn't come with them, by id: two commands a folder. */
+  private async firstWords(w: FolderWalk, hits: Hit[]): Promise<Map<string, string>> {
+    const texts = new Map(hits.flatMap((h) => (h.first === undefined ? [] : [[h.mail.id, h.first] as const])));
+    const rest = hits.filter((h) => h.first === undefined);
+    const visit = async (c: ImapFlow, box: string) => {
+      const uids = rest.filter((h) => h.box === box).map((h) => h.uid);
+      const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
+      const structure = new Map(mails.map((m) => [m.uid, m.bodyStructure]));
+      const parts = new Set(mails.flatMap((m) => (m.bodyStructure && textPart(m.bodyStructure)?.part) ?? "1"));
+      for (const m of await c.fetchAll(uids.join(","), { uid: true, bodyParts: firstOf([...parts]) }, { uid: true }))
+        texts.set(`${box}:${m.uid}`, firstText({ ...m, bodyStructure: structure.get(m.uid) }) ?? "");
+    };
+    if (rest.length) await w.each([...new Set(rest.map((h) => h.box))], visit, () => 1);
+    return texts;
+  }
+
   /** The text of each of these mails, by id, in their order; none for one that didn't come in time. */
-  private async texts(w: FolderWalk, hits: Hit[], maxBytes?: number): Promise<Map<string, string>> {
+  private async texts(w: FolderWalk, hits: Hit[]): Promise<Map<string, string>> {
     const texts = new Map<string, string>();
     const visit = async (c: ImapFlow, box: string) => {
       const uids = hits.filter((h) => h.box === box).map((h) => h.uid);
       const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
-      for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid)))
-        texts.set(`${box}:${m.uid}`, await this.text(c, m, maxBytes));
+      for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid))) texts.set(`${box}:${m.uid}`, await this.text(c, m));
     };
     await w.each([...new Set(hits.map((h) => h.box))], visit, () => 1);
     return texts;
@@ -155,11 +193,11 @@ export class ImapMail {
   async searchMail(query: string, max: number): Promise<Found<MailSummary>> {
     return this.walk(async (w) => {
       const { paths, all } = await w.folders();
-      const { hits, missed } = await this.find(w, /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths, all, toImapSearch(query));
+      const { hits, missed } = await this.find(w, /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths, all, toImapSearch(query), true);
       const top = hits.slice(0, max);
       // A mail whose text doesn't come in time is still found: without its first words.
       w.allow(this.limits.texts);
-      const texts = await this.texts(w, top, 4_000);
+      const texts = await this.firstWords(w, top);
       return { messages: top.map((h) => ({ ...h.mail, snippet: snippet(texts.get(h.mail.id) ?? "") })), unsearched: missed };
     });
   }
@@ -404,9 +442,15 @@ function summary(box: string, m: FetchMessageObject): Omit<MailSummary, "snippet
     from: addresses(m.envelope?.from),
     to: addresses(m.envelope?.to),
     subject: m.envelope?.subject ?? "",
-    date: m.envelope?.date ? new Date(m.envelope.date).toISOString() : "",
+    date: isoDate(m.envelope?.date) || isoDate(m.internalDate),
     unread: !m.flags?.has("\\Seen"),
   };
+}
+
+/** "" for none, or for a Date header that isn't a date (the library hands it on as text). */
+function isoDate(date?: Date | string): string {
+  const at = new Date(date ?? "");
+  return Number.isNaN(at.getTime()) ? "" : at.toISOString();
 }
 
 /** The thread's root Message-ID: the first in References, else In-Reply-To, else the message's own. */
@@ -431,6 +475,36 @@ function textPart(s: MessageStructureObject): MessageStructureObject | undefined
   walk(s);
   const attachment = (n: MessageStructureObject) => n.disposition === "attachment";
   return all.find((n) => n.type === "text/plain" && !attachment(n)) ?? all.find((n) => n.type === "text/html" && !attachment(n));
+}
+
+const firstOf = (parts: string[]) => parts.map((key) => ({ key, start: 0, maxLength: FIRST }));
+
+/** The mail's first words from the parts fetched with it; undefined when its text is in another part. */
+export function firstText(m: Pick<FetchMessageObject, "bodyParts" | "bodyStructure">): string | undefined {
+  if (!m.bodyParts || !m.bodyStructure) return undefined;
+  const part = textPart(m.bodyStructure);
+  if (!part) return "";
+  const raw = m.bodyParts.get(part.part ?? "1");
+  if (!raw) return undefined;
+  const bytes = decoded(raw, part.encoding?.toLowerCase());
+  let text: string;
+  try {
+    text = new TextDecoder(part.parameters?.charset ?? "utf-8").decode(bytes);
+  } catch {
+    text = bytes.toString("utf8"); // a charset nobody knows
+  }
+  return part.type === "text/html" ? stripHtml(text) : text;
+}
+
+/** A part's bytes without its transfer encoding; it may be cut off at the end. */
+function decoded(raw: Buffer, encoding?: string): Buffer {
+  if (encoding === "base64") return Buffer.from(raw.toString("latin1"), "base64");
+  if (encoding !== "quoted-printable") return raw;
+  const text = raw.toString("latin1").replace(/=[ \t]*\r?\n|=[0-9A-F]?$/gi, "");
+  return Buffer.from(
+    text.replace(/=([0-9A-F]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
+    "latin1",
+  );
 }
 
 function stripHtml(html: string): string {
