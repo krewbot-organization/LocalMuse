@@ -109,41 +109,49 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                 }
                 Text(idea.getString("title"),style=MaterialTheme.typography.titleLarge)
                 Text(idea.getString("summary"),color=scheme.onSurfaceVariant)
-                Text("What's included",style=MaterialTheme.typography.titleMedium)
-                SetupCard {
-                    val parts=idea.rows("parts")
-                    parts.forEachIndexed { i,part ->
-                        if(i>0) HorizontalDivider(color=scheme.outlineVariant)
-                        val included=i !in skipped
-                        val locked=included && parts.size-skipped.size==1
-                        Row(Modifier.fillMaxWidth().toggleable(included,enabled=!busy,role=Role.Checkbox) {
-                            if(!locked) skipped=if(it) skipped-i else skipped+i
-                        }.semantics { if(locked) stateDescription="At least one part stays" }.padding(12.dp,10.dp),
-                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                            val icon=when(part.getString("kind")) {
-                                "memory" -> "Identity"
-                                "schedule" -> "Schedules"
-                                "todo" -> "To-do"
-                                "space" -> "Library"
-                                "email" -> "Mail"
-                                else -> "Files"
-                            }
-                            Box(Modifier.size(28.dp).background(scheme.primaryContainer.copy(alpha=.6f),RoundedCornerShape(8.dp)),
-                                contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,14) }
-                            Column(Modifier.weight(1f).alpha(if(included) 1f else .5f)) {
-                                Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
-                                Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-                            }
-                            Box(Modifier.size(20.dp).alpha(if(locked) .5f else 1f)
-                                .then(if(included) Modifier.background(scheme.primary,capsule) else Modifier.border(1.dp,scheme.onSurfaceVariant,capsule)),
-                                contentAlignment=Alignment.Center) {
-                                if(included) Glyph("Done",scheme.onPrimary,13,true)
+                val parts=idea.rows("parts")
+                if(parts.isNotEmpty()) {
+                    Text("What's included",style=MaterialTheme.typography.titleMedium)
+                    SetupCard {
+                        parts.forEachIndexed { i,part ->
+                            if(i>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
+                            val included=i !in skipped
+                            val locked=included && parts.size-skipped.size==1
+                            Row(Modifier.fillMaxWidth().toggleable(included,enabled=!busy,role=Role.Checkbox) {
+                                if(!locked) skipped=if(it) skipped-i else skipped+i
+                            }.semantics { if(locked) stateDescription="At least one part stays" }.padding(12.dp,10.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                val icon=when(part.getString("kind")) {
+                                    "memory" -> "Identity"
+                                    "schedule" -> "Schedules"
+                                    "todo" -> "To-do"
+                                    "space" -> "Library"
+                                    "email" -> "Mail"
+                                    else -> "Files"
+                                }
+                                Box(Modifier.size(28.dp).background(scheme.primaryContainer.copy(alpha=.6f),RoundedCornerShape(8.dp)),
+                                    contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,14) }
+                                Column(Modifier.weight(1f).alpha(if(included) 1f else .5f)) {
+                                    Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
+                                    Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                                }
+                                Box(Modifier.size(20.dp).alpha(if(locked) .5f else 1f)
+                                    .then(if(included) Modifier.background(scheme.primary,capsule) else Modifier.border(1.dp,scheme.onSurfaceVariant,capsule)),
+                                    contentAlignment=Alignment.Center) {
+                                    if(included) Glyph("Done",scheme.onPrimary,13,true)
+                                }
                             }
                         }
                     }
                 }
-                Text("How it works",style=MaterialTheme.typography.titleMedium)
-                Text(idea.getString("howItWorks"),Modifier.padding(bottom=16.dp))
+                val explanation=idea.optString("howItWorks")
+                if(explanation.isNotEmpty()) {
+                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("How it works",style=MaterialTheme.typography.titleMedium)
+                        Text(explanation,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
             }
             HorizontalDivider(color=scheme.outlineVariant)
             Row(Modifier.padding(24.dp,14.dp),verticalAlignment=Alignment.CenterVertically) {
