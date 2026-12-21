@@ -713,6 +713,61 @@ describe("workers", () => {
     expect((await messagesOf(chat.id)).filter((m) => m.author === "agent").map(textOf)).toEqual(["Counting.", "Counted.", "Mine."]);
   }, 30_000);
 
+  test("another person's message sent before a worker's result is answered: that answer isn't in their reply", async () => {
+    const { chats, turns } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Theirs between" });
+    t.fake.enqueue(startWorker("Count.", "Count"), { text: "Counting." });
+    t.fake.enqueueWorker({ text: "The owner's result.", hangMs: 800 });
+    await t.ask(chat.id, "count in the background");
+    const asked: Array<{ asker: string; result: boolean; theirs: boolean }> = [];
+    // Which person's turn each reply's words went to.
+    const live = lives().get(chat.id) as object;
+    const proto = Object.getPrototypeOf(live) as { turn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+    const real = proto.turn;
+    const turnsSaid: Array<{ asker: string | undefined; wake: boolean; said: string }> = [];
+    proto.turn = function (req, sink) {
+      const at = { asker: req.asker, wake: !!req.live?.wake, said: "" };
+      turnsSaid.push(at);
+      const textDelta = sink.textDelta.bind(sink);
+      return real.call(
+        this,
+        req,
+        Object.assign(Object.create(sink) as TurnSink, { textDelta: (k: string, d: string) => ((at.said += d), textDelta(k, d)) }),
+      );
+    };
+    t.fake.route = (req) => {
+      const result = req.lastUser.includes("The owner's result.");
+      asked.push({ asker: chats.askerOf(chat.id), result, theirs: req.lastUser.includes("and this?") });
+      if (req.lastUser.includes("and this?") && !req.toolResults.length)
+        return { tools: [{ name: "mcp__krewbot__list_schedules", input: {} }] };
+      if (req.toolResults.length) return { text: "The guest's answer." };
+      return { text: "The owner's answer.", hangMs: asked.length === 1 ? 1_500 : 0 };
+    };
+    await until("the result reaching the model", () => asked.length === 1);
+    const theirs = turns.send(chat.id, "and this?", { asker: "guest-account" });
+    await turns.idle(chat.id);
+    await Bun.sleep(500);
+    await turns.idle(chat.id);
+    const replies = (await messagesOf(chat.id))
+      .filter((m) => m.author === "agent")
+      .map((m) => `${m.id > theirs.id ? "after" : "before"}: ${textOf(m)}`);
+    proto.turn = real;
+    const of = (who: string) =>
+      turnsSaid
+        .filter((x) => (x.asker ?? "") === who)
+        .map((x) => x.said)
+        .join("");
+    expect(of("guest-account")).toBe("The guest's answer.");
+    expect(of("")).toBe("The owner's answer.");
+    // The guest's own request, tool call and all, runs as the guest.
+    const guests = asked.filter((x) => x.theirs || !x.result);
+    expect(guests.length).toBeGreaterThanOrEqual(2);
+    expect(guests.map((x) => x.asker)).toEqual(guests.map(() => "guest-account"));
+    expect(replies.some((r) => r.includes("The owner's answer.") && r.includes("The guest's answer."))).toBe(false);
+    expect(replies.filter((r) => r.includes("The guest's answer."))).toHaveLength(1);
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 30_000);
+
   test("Stop on a worker's result being answered, a message behind it: the message gets its answer", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stopped between" });
     t.fake.enqueue(startWorker("Count.", "Count"), { text: "Counting." }, { text: "Never said.", hangMs: 20_000 }, { text: "Mine." });
