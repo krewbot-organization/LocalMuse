@@ -330,17 +330,19 @@ internal fun MoreProviders(allowServer:Boolean, dismiss:()->Unit, choose:(String
     val options=linkedMapOf("anthropic" to "Anthropic API","openai" to "OpenAI","openrouter" to "OpenRouter")
     if(allowServer) options["model-server"]="Your model server"
     ModalBottomSheet(onDismissRequest=dismiss,containerColor=scheme.background,
+        modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),
+        shape=RoundedCornerShape(38.dp),scrimColor=Color.Black.copy(alpha=if(scheme.background.luminance()<.5f) .46f else .20f),
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
         dragHandle={ Box(Modifier.padding(top=6.dp).size(38.dp,5.dp).background(scheme.onSurface.copy(alpha=.2f),capsule)) }) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.51f).verticalScroll(rememberScrollState()).padding(horizontal=18.dp),
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.505f).verticalScroll(rememberScrollState()).padding(horizontal=18.dp),
             verticalArrangement=Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("More options",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                TextButton(onClick=dismiss) { Text("Cancel",fontSize=17.sp) }
+                TextButton(onClick=dismiss,modifier=Modifier.height(40.dp),contentPadding=PaddingValues(horizontal=4.dp)) { Text("Cancel",fontSize=17.sp) }
             }
             androidx.compose.foundation.text.BasicTextField(search,{ search=it },
                 Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(12.dp))
-                    .border(1.dp,scheme.outlineVariant,RoundedCornerShape(12.dp)).padding(12.dp)
+                    .border(1.dp,scheme.outlineVariant,RoundedCornerShape(12.dp)).padding(horizontal=12.dp,vertical=9.dp)
                     .semantics { contentDescription="Search providers" },
                 singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),
                 cursorBrush=SolidColor(scheme.primary),decorationBox={ field ->

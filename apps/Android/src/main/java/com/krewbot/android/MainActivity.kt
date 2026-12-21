@@ -1139,7 +1139,7 @@ class MainActivity : ComponentActivity() {
                         val snoozed = if (page == Page.Tasks) rows.filter { it.optLong("snoozedUntil") > System.currentTimeMillis() } else emptyList()
                         var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
-                            verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else if(page==Page.Thread) 14.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
+                            verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else if(page==Page.Thread) 16.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
                             if (page == Page.Feed) {
                                 val today=java.time.LocalDate.now()
                                 val zone=java.time.ZoneId.systemDefault()
@@ -1637,8 +1637,8 @@ class MainActivity : ComponentActivity() {
                             } else if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
                                 androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 352.dp else 370.dp)
                                     .then(if(steps.isNotEmpty()) Modifier.clickable(onClickLabel="How I did this") { showSteps=true } else Modifier)
-                                    .background(if(mine) scheme.primary else scheme.surfaceVariant,RoundedCornerShape(topStart=18.dp,topEnd=if(mine) 6.dp else 18.dp,bottomEnd=18.dp,bottomStart=18.dp)).padding(14.dp,10.dp)) {
-                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,letterSpacing=.1.sp)
+                                    .background(if(mine) scheme.primary else scheme.surfaceVariant,RoundedCornerShape(topStart=18.dp,topEnd=if(mine) 6.dp else 18.dp,bottomEnd=18.dp,bottomStart=18.dp)).padding(15.dp,12.dp)) {
+                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,fontSize=17.4.sp,lineHeight=23.5.sp,letterSpacing=.03.sp)
                                 }
                             }
                         }
@@ -1766,7 +1766,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ApprovalCard(row: JSONObject) {
-        Column(Modifier.fillMaxWidth().raised().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) { RequestActions(row) }
+        Column(Modifier.fillMaxWidth().raised().padding(start=16.dp,top=16.dp,end=16.dp,bottom=24.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
     }
 
     @Composable
@@ -1785,7 +1786,7 @@ class MainActivity : ComponentActivity() {
                     val answer = obj("id" to row.getInt("id"), "decision" to choice)
                     if (choice == "approve" && row.has("draft")) answer.put("text", edit)
                     act("approvals.decide", answer)
-                }) { Text(if (choice == "reject") "Don't allow" else "Allow once") }
+                }) { Text(if (choice == "reject") "Don't allow" else "Allow once",fontSize=17.sp) }
             }
         }
         if (row.optBoolean("offersAlways") && !row.has("draft")) {
