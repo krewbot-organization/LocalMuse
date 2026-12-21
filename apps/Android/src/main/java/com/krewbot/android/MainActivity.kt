@@ -145,7 +145,14 @@ class MainActivity : ComponentActivity() {
     private var subscription by mutableStateOf<Subscription?>(null)
     private var fileDraft by mutableStateOf<FileDraft?>(null)
     private var activeServer = ""
-    private var assistants by mutableStateOf<Map<String,String>>(emptyMap())
+    private var assistants by mutableStateOf<Map<String,String>>(emptyMap(), referentialEqualityPolicy())
+    private var assistantColors by mutableStateOf<Map<String,String>>(emptyMap())
+
+    private fun saveAssistantOrder(ids:List<String>):Boolean = runCatching {
+        vault.reorder(ids)
+        assistants=ids.associateWith { assistants.getValue(it) }
+        true
+    }.getOrDefault(false)
     private val drafts = mutableMapOf<String, Pair<String,String>>()
     private var search by mutableStateOf("")
     private var archived by mutableStateOf(false)
@@ -275,6 +282,14 @@ class MainActivity : ComponentActivity() {
         }, ready = {
             sleeping = false
             info = it
+            val server = it.getString("serverId")
+            val color = it.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
+            val title = it.optString("assistantName").ifBlank { assistants[server] ?: "KrewBot" }
+            runCatching {
+                vault.updateAppearance(server,title,color)
+                assistants = vault.names()
+                assistantColors = vault.colors()
+            }.onFailure { warning = "Couldn’t update the saved assistant details." }
             guest = data.optBoolean("guest")
             thisDevice = data.optString("deviceId")
             if (activeServer.isBlank()) {
@@ -796,7 +811,9 @@ class MainActivity : ComponentActivity() {
         AskShortcut()
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
-        val sheet = page == Page.Settings && status == "Ready" && setupStep == 0
+        val recovery=fileDraft?.takeIf { it.server==activeServer }
+        var systemFiles by remember(page,connection) { mutableStateOf(recovery!=null) }
+        val sheet = (page == Page.Settings || (page==Page.Library && systemFiles)) && status == "Ready" && setupStep == 0
         Column(Modifier.fillMaxSize().testTag("phone").pointerInput(status) {
             if (status == "Ready") {
                 var drag = 0f
@@ -881,8 +898,6 @@ class MainActivity : ComponentActivity() {
                     val palette = info.optJSONObject("appearance")?.optString("avatarColor").orEmpty()
                     val primary = page in listOf(Page.Thread,Page.Chats,Page.Tasks,Page.Library,Page.Feed,Page.Ideas)
                     var byTitle by remember(page,connection) { mutableStateOf(false) }
-                    val recovery=fileDraft?.takeIf { it.server==activeServer }
-                    var systemFiles by remember(page,connection) { mutableStateOf(recovery!=null) }
                     val currentClient=connection
                     if(page==Page.Library && systemFiles && currentClient!=null) {
                         key(currentClient) {
@@ -953,11 +968,20 @@ class MainActivity : ComponentActivity() {
                             Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).safeDrawingPadding().padding(8.dp)) {
                                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(drawerScroll)) {
                                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                                        if(assistants.size<2) IconAction("Attach","Add an assistant") { menu=false; showAddAssistant { menu=true } }
+                                        if(assistants.size<2) {
+                                            var add by remember { mutableStateOf(false) }
+                                            IconAction("Attach","Add an assistant") { add=true }
+                                            if(add) AddAssistantSheet(hosting,onHosted=::pairHostedAssistant,onClose={add=false}) {
+                                                add=false
+                                                menu=false
+                                                link=""
+                                                addingAssistant=true
+                                            }
+                                        }
                                         else IconAction("Switch","Switch assistant") {
                                             menu=false
                                             popup={
-                                                AssistantPickerSheet(assistants,activeServer,name,palette,
+                                                AssistantPickerSheet(assistants,assistantColors,::saveAssistantOrder,activeServer,name,palette,
                                                     onClose={popup=null;menu=true},onAdd={showAddAssistant { menu=true }}) { id ->
                                                     popup=null
                                                     if(id!=activeServer) switch(id)
@@ -1523,9 +1547,16 @@ class MainActivity : ComponentActivity() {
             color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
     }
 
+    private fun pairHostedAssistant(raw:String) {
+        val data=pairing(raw)
+        require(vault.accepts(data))
+        switch(null)
+        connect(data)
+    }
+
     private fun showAddAssistant(onClose: () -> Unit) {
         popup={
-            AddAssistantSheet(onClose={popup=null;onClose()}) {
+            AddAssistantSheet(hosting,onHosted=::pairHostedAssistant,onClose={popup=null;onClose()}) {
                 popup=null
                 link=""
                 addingAssistant=true
@@ -1559,7 +1590,7 @@ class MainActivity : ComponentActivity() {
                     val current=info.optString("assistantName","KrewBot")
                     val select=if(many) Modifier.clickable {
                         popup={
-                            AssistantPickerSheet(assistants,activeServer,current,
+                            AssistantPickerSheet(assistants,assistantColors,::saveAssistantOrder,activeServer,current,
                                 info.optJSONObject("appearance")?.optString("avatarColor").orEmpty(),
                                 onClose={popup=null},onAdd={showAddAssistant {}}) { id ->
                                 popup=null
@@ -2282,9 +2313,10 @@ class MainActivity : ComponentActivity() {
                         ProviderChoices(model,false)
                         Command("Use OpenCode free", "settings.setModel", obj("provider" to "opencode-free"), true)
                     }
-                    row.optJSONObject("localModel")?.let { local ->
+                    if (!guest) row.optJSONObject("localModel")?.let { local ->
                         LocalModels(local, model) { method, params ->
-                            prompt("Apply these Mac model settings? The Mac may download a model.") { act(method, params) }
+                            if (method == "localModel.delete") act(method, params)
+                            else prompt("Apply these Mac model settings? The Mac may download a model.") { act(method, params) }
                         }
                     }
                     row.optJSONObject("webSearch")?.let { search ->

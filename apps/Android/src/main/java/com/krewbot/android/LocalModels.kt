@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import org.json.JSONObject
 
 @Composable
@@ -62,9 +63,33 @@ fun LocalModels(local: JSONObject, model: JSONObject, choose: (String, JSONObjec
         val possible = entry.optBoolean("fitsShortest", entry.optBoolean("fits"))
         if (!possible && !entry.optBoolean("downloaded") && !(active && entry.optString("id") == current)) continue
         val id = entry.getString("id")
-        TextButton(enabled = entry.optBoolean("fits"), modifier = Modifier.semantics { selected = active && id == current },
-            onClick = { choose("settings.setModel", obj("provider" to "mac-local", "model" to id)) }) {
-            Text(entry.getString("name"))
+        val label = entry.getString("name")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(enabled = entry.optBoolean("fits"), modifier = Modifier.weight(1f).semantics { selected = active && id == current },
+                onClick = { choose("settings.setModel", obj("provider" to "mac-local", "model" to id)) }) {
+                Text(label)
+            }
+            if (entry.optBoolean("downloaded") && id != current) key(id) {
+                var confirming by remember { mutableStateOf(false) }
+                TextButton(onClick = { confirming = true }, modifier = Modifier.semantics { contentDescription = "Delete $label" }) {
+                    Text("Delete", color = scheme.error)
+                }
+                if (confirming) {
+                    val size = entry.optLong("sizeBytes").takeIf { it > 0 }?.let {
+                        String.format(java.util.Locale.US, "%.1f GB", it / 1e9)
+                    } ?: "its space"
+                    AlertDialog(onDismissRequest = { confirming = false },
+                        title = { Text("Delete $label?") },
+                        text = { Text("It frees $size on this Mac. You can download it again here.") },
+                        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirming = false
+                                choose("localModel.delete", obj("id" to id))
+                            }) { Text("Delete", color = scheme.error) }
+                        })
+                }
+            }
         }
         if (!possible) Text("Too big for this Mac’s memory")
         else if (!entry.optBoolean("fits")) Text("Needs a shorter context")

@@ -109,10 +109,9 @@ class PhoneTest {
         }
     }
 
-    private class TestStore(val link: String) : Hosting {
+    private class TestStore(val link: String, override val currentPlan:String?="base") : Hosting {
         override val offers = listOf(Offer("base", "Base", "$9.99/month", "10 GB storage",2,2,232,freeWeek=true),
             Offer("plus", "Plus", "$19.99/month", "100 GB storage",4,4,256,freeWeek=true), Offer("pro", "Pro", "$39.99/month", "250 GB storage",8,8,275,freeWeek=true))
-        override val currentPlan = "base"
         val purchases = mutableListOf<String>()
         var authorized=false
         override suspend fun authenticate(): Boolean { authorized=true;return true }
@@ -489,18 +488,22 @@ class PhoneTest {
         val hardware = org.json.JSONObject("""{
             "available":true,"memoryGB":64,"mode":"recommended","state":"ready","recommended":"old",
             "context":65536,"keepLoaded":true,"upgrade":{"modelId":"new","downloading":true},
-            "models":[{"id":"old","name":"Gemma 4 26B","fits":true},
+            "models":[{"id":"old","name":"Gemma 4 26B","fits":true,"downloaded":true},
                       {"id":"new","name":"Muse Glimmer 30B","fits":true},
-                      {"id":"small","name":"Qwen 9B","fits":true},
+                      {"id":"small","name":"Qwen 9B","fits":true,"downloaded":true,"sizeBytes":5300000000},
                       {"id":"large","name":"Too large","fits":false,"fitsShortest":false}]
         }""")
         var picked = ""
+        val removed = mutableListOf<String>()
         ui.runOnUiThread {
             ui.activity.setContent {
                 androidx.compose.foundation.layout.Column {
                     LocalModels(hardware, obj("provider" to "mac-local")) { method, args ->
-                        check(method == "settings.setModel")
-                        picked = args.getString("model")
+                        when (method) {
+                            "settings.setModel" -> picked = args.getString("model")
+                            "localModel.delete" -> removed.add(args.getString("id"))
+                            else -> error(method)
+                        }
                     }
                 }
             }
@@ -515,6 +518,16 @@ class PhoneTest {
         find("Context length")
         ui.onNodeWithText("Updating to Muse Glimmer 30B · downloading").assertDoesNotExist()
         ui.onNodeWithText("Too large").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Delete Gemma 4 26B").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Delete Muse Glimmer 30B").assertDoesNotExist()
+        find("Delete Qwen 9B").performClick()
+        find("Delete Qwen 9B?")
+        find("It frees 5.3 GB on this Mac. You can download it again here.")
+        find("Cancel").performClick()
+        check(removed.isEmpty())
+        find("Delete Qwen 9B").performClick()
+        ui.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        check(removed == listOf("small"))
         find("Qwen 9B").performClick()
         check(picked == "small")
         find("Recommended").performClick()
@@ -643,8 +656,20 @@ class PhoneTest {
         find("Assistants").assertIsDisplayed()
         ui.onNode(hasText("River") and isSelected()).assertIsDisplayed()
         ui.onNode(hasText("Cedar") and isNotSelected()).assertIsDisplayed()
+        find("Edit").performClick()
+        val river = pairing(second).getString("serverId")
+        val cedar = pairing(first).getString("serverId")
+        ui.onNodeWithTag("move-River").performTouchInput {
+            swipe(center,center.copy(y=center.y-height*2f),durationMillis=450)
+        }
+        ui.waitUntil(5000) { Vault(ui.activity).names().keys.toList()==listOf(river,cedar) }
+        check(Vault(ui.activity).read()?.getString("serverId")==river)
+        find("Finish").performClick()
         find("Done").performClick()
         find("Close sidebar").performClick()
+        ui.activityRule.scenario.recreate()
+        find("Message")
+        check(Vault(ui.activity).names().keys.toList()==listOf(river,cedar))
         menu("Settings")
         find("River").performScrollTo().performClick()
         find("Add an assistant").performClick()
@@ -761,13 +786,21 @@ class PhoneTest {
                 tray.assertDoesNotExist()
             } finally { resize(originalHeight) }
             capture("Drawer")
+            val assistantStore=TestStore(link!!,null)
+            ui.runOnUiThread { ui.activity.hosting=assistantStore }
             capture("AddAssistant") {
                 ui.onNodeWithContentDescription("Add an assistant").performClick()
                 find("Connect your own")
             }
+            find("Get a private server").performClick()
+            find("Choose your plan")
+            find("Back").performClick()
+            find("Connect your own")
+            check(assistantStore.purchases.isEmpty())
             find("Cancel").performClick()
-            find("Close sidebar")
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.runOnUiThread { ui.activity.hosting=null }
+            find("Close sidebar").performClick()
+            ui.waitUntil(5000) { ui.onAllNodesWithContentDescription("Close sidebar").fetchSemanticsNodes().isEmpty() }
             ui.onNodeWithTag("assistant").performClick()
             find("Schedules").assertIsSelected()
             find("Call the bank").assertIsDisplayed()
@@ -817,12 +850,15 @@ class PhoneTest {
                 firstIdea.performClick()
                 find("What's included").assertIsDisplayed()
             }
-            find("About you").performClick()
+            find("Let's do it").assertIsDisplayed()
+            find("Expand idea").performClick()
+            find("Collapse idea")
+            find("About you").performScrollTo().performClick()
             find("About you").assertIsOff()
-            find("How you like things").assertIsOn().performClick()
+            find("How you like things").performScrollTo().assertIsOn().performClick()
             find("How you like things").assertIsOn()
             find("About you").assertIsOff()
-            find("Close idea").performClick()
+            find("Close idea").performScrollTo().performClick()
             find("To-do").performClick()
             find("Sign the Acme PO").assertIsDisplayed()
             ui.onNodeWithContentDescription("To-do").assertIsSelected()
@@ -972,12 +1008,15 @@ class PhoneTest {
             capture("Ideas")
             firstIdea.performClick()
             find("What's included").assertIsDisplayed()
-            find("About you").performClick()
+            find("Let's do it").assertIsDisplayed()
+            find("Expand idea").performClick()
+            find("Collapse idea")
+            find("About you").performScrollTo().performClick()
             find("About you").assertIsOff()
-            find("How you like things").assertIsOn().performClick()
+            find("How you like things").performScrollTo().assertIsOn().performClick()
             find("How you like things").assertIsOn()
             find("About you").assertIsOff()
-            find("Close idea").performClick()
+            find("Close idea").performScrollTo().performClick()
             if(theme=="Dark") {
                 firstIdea.performTouchInput { longClick() }
                 find("Not interested").performClick()

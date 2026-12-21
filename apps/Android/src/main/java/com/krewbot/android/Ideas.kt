@@ -1,6 +1,8 @@
 package com.krewbot.android
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
@@ -113,72 +115,93 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
         val id=idea.getString("id")
         var skipped by remember(id) { mutableStateOf(emptySet<Int>()) }
         var menu by remember(id) { mutableStateOf(false) }
+        val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        var expanded by remember(id) { mutableStateOf(false) }
+        val limit=if(expanded || height<570.dp) height*.87f else height*.49f
         ModalBottomSheet(onDismissRequest={preview=null},containerColor=scheme.background,
+            modifier=Modifier.padding(9.dp),shape=RoundedCornerShape(36.dp),
+            scrimColor=Color.Black.copy(alpha=if(scheme.background.luminance()<.5f) .49f else .20f),dragHandle=null,
             sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-            Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(horizontal=24.dp),
-                verticalArrangement=Arrangement.spacedBy(18.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text(idea.getString("emoji"),fontSize=40.sp)
-                    Spacer(Modifier.weight(1f))
-                    IconAction("Close","Close idea") { preview=null }
+            MatchSheetDimming()
+            Column(Modifier.fillMaxWidth().heightIn(max=limit)) {
+                Box(Modifier.fillMaxWidth().height(26.dp).semantics {
+                    contentDescription=if(expanded) "Collapse idea" else "Expand idea"
+                }.clickable { expanded=!expanded }.pointerInput(id) {
+                    var distance=0f
+                    detectVerticalDragGestures(onDragStart={distance=0f},onDragEnd={
+                        if(distance < -12.dp.toPx()) expanded=true
+                        if(distance > 12.dp.toPx()) expanded=false
+                    }) { change,dy -> change.consume(); distance+=dy }
+                },contentAlignment=Alignment.Center) {
+                    Box(Modifier.size(54.dp,5.dp).background(scheme.onSurface.copy(alpha=.20f),capsule))
                 }
-                Text(idea.getString("title"),style=MaterialTheme.typography.titleLarge)
-                Text(idea.getString("summary"),color=scheme.onSurfaceVariant)
-                val parts=idea.rows("parts")
-                if(parts.isNotEmpty()) {
-                    Text("What's included",style=MaterialTheme.typography.titleMedium)
-                    SetupCard {
-                        parts.forEachIndexed { i,part ->
-                            if(i>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
-                            val included=i !in skipped
-                            val locked=included && parts.size-skipped.size==1
-                            Row(Modifier.fillMaxWidth().toggleable(included,enabled=!busy,role=Role.Checkbox) {
-                                if(!locked) skipped=if(it) skipped-i else skipped+i
-                            }.semantics { if(locked) stateDescription="At least one part stays" }.padding(12.dp,10.dp),
-                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                                val icon=when(part.getString("kind")) {
-                                    "memory" -> "Identity"
-                                    "schedule" -> "Schedules"
-                                    "todo" -> "To-do"
-                                    "space" -> "Library"
-                                    "email" -> "Mail"
-                                    else -> "Files"
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=24.dp),
+                    verticalArrangement=Arrangement.spacedBy(18.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(idea.getString("emoji"),fontSize=40.sp)
+                        Spacer(Modifier.weight(1f))
+                        IconAction("Close","Close idea",round=true) { preview=null }
+                    }
+                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text(idea.getString("title"),style=MaterialTheme.typography.titleLarge)
+                        Text(idea.getString("summary"),color=scheme.onSurfaceVariant)
+                    }
+                    val parts=idea.rows("parts")
+                    if(parts.isNotEmpty()) {
+                        Text("What's included",style=MaterialTheme.typography.titleMedium)
+                        SetupCard {
+                            parts.forEachIndexed { i,part ->
+                                if(i>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
+                                val included=i !in skipped
+                                val locked=included && parts.size-skipped.size==1
+                                Row(Modifier.fillMaxWidth().toggleable(included,enabled=!busy,role=Role.Checkbox) {
+                                    if(!locked) skipped=if(it) skipped-i else skipped+i
+                                }.semantics { if(locked) stateDescription="At least one part stays" }.padding(12.dp,10.dp),
+                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    val icon=when(part.getString("kind")) {
+                                        "memory" -> "Identity"
+                                        "schedule" -> "Schedules"
+                                        "todo" -> "To-do"
+                                        "space" -> "Library"
+                                        "email" -> "Mail"
+                                        else -> "Files"
+                                    }
+                                    Box(Modifier.size(28.dp).background(scheme.primaryContainer.copy(alpha=.6f),RoundedCornerShape(8.dp)),
+                                        contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,14) }
+                                    Column(Modifier.weight(1f).alpha(if(included) 1f else .5f)) {
+                                        Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
+                                        Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                    Box(Modifier.alpha(if(locked) .5f else 1f)) { IdeaCheck(included) }
                                 }
-                                Box(Modifier.size(28.dp).background(scheme.primaryContainer.copy(alpha=.6f),RoundedCornerShape(8.dp)),
-                                    contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,14) }
-                                Column(Modifier.weight(1f).alpha(if(included) 1f else .5f)) {
-                                    Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
-                                    Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-                                }
-                                Box(Modifier.alpha(if(locked) .5f else 1f)) { IdeaCheck(included) }
                             }
                         }
                     }
-                }
-                val explanation=idea.optString("howItWorks")
-                if(explanation.isNotEmpty()) {
-                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text("How it works",style=MaterialTheme.typography.titleMedium)
-                        Text(explanation,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                    val explanation=idea.optString("howItWorks")
+                    if(explanation.isNotEmpty()) {
+                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text("How it works",style=MaterialTheme.typography.titleMedium)
+                            Text(explanation,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                        }
                     }
+                    Spacer(Modifier.height(6.dp))
                 }
-                Spacer(Modifier.height(6.dp))
-            }
-            HorizontalDivider(color=scheme.outlineVariant)
-            Row(Modifier.padding(24.dp,14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Box {
-                    Box(Modifier.size(40.dp).clip(capsule).background(scheme.primaryContainer)
-                        .clickable { menu=true }.semantics { contentDescription="Idea actions" },
-                        contentAlignment=Alignment.Center) { Glyph("More",scheme.primary,15,true) }
-                    actions(id,menu,skipped) { menu=false }
-                }
-                Button(onClick={ start(id,skipped) },enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=44.dp),
-                    colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),
-                        disabledContentColor=scheme.onPrimary)) {
-                    if(busy) CircularProgressIndicator(Modifier.size(16.dp),color=scheme.onPrimary,strokeWidth=2.dp)
-                    else Glyph("Wand",scheme.onPrimary,18,true)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Let's do it",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                HorizontalDivider(color=scheme.outlineVariant)
+                Row(Modifier.padding(24.dp,14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box {
+                        Box(Modifier.size(40.dp).clip(capsule).background(scheme.primaryContainer)
+                            .clickable { menu=true }.semantics { contentDescription="Idea actions" },
+                            contentAlignment=Alignment.Center) { Glyph("More",scheme.primary,15,true) }
+                        actions(id,menu,skipped) { menu=false }
+                    }
+                    Button(onClick={ start(id,skipped) },enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=44.dp),
+                        colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),
+                            disabledContentColor=scheme.onPrimary)) {
+                        if(busy) CircularProgressIndicator(Modifier.size(16.dp),color=scheme.onPrimary,strokeWidth=2.dp)
+                        else Glyph("Wand",scheme.onPrimary,18,true)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Let's do it",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                    }
                 }
             }
         }

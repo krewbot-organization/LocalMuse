@@ -1,6 +1,8 @@
 package com.krewbot.android
 
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -16,12 +18,17 @@ private val emphasis = Regex("""\\([*\x60\\])|\*\*(?!\s)([^*]+)(?<!\s)\*\*|`([^`
 internal fun memoryPreview(source: String) = buildAnnotatedString {
     var code = false
     var first = true
+    var inBullet = false
     for (line in source.lineSequence()) {
         if (line.startsWith("```") && (!code || line.trimEnd() == "```")) {
             code = !code
             continue
         }
-        if (!first) append('\n')
+        if (!first) {
+            append('\n')
+            if (inBullet) pop()
+        }
+        inBullet = false
         first = false
         if (code) {
             withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(line) }
@@ -29,7 +36,11 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
             val match = heading.matchEntire(line)
             val bullet = line.startsWith("- ") || line.startsWith("* ")
             val body = match?.groupValues?.get(2) ?: if (bullet) line.drop(2) else line
-            if (bullet) append("•  ")
+            if (bullet) {
+                inBullet = true
+                pushStyle(ParagraphStyle(textIndent = TextIndent(restLine = 16.sp), lineHeight = 21.sp))
+                append("•  ")
+            }
             if (match != null) {
                 val size = when (match.groupValues[1].length) { 1 -> 22; 2 -> 19; else -> 16 }
                 pushStyle(SpanStyle(fontSize = size.sp, fontWeight = FontWeight.Bold))
@@ -49,4 +60,5 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
             if (match != null) pop()
         }
     }
+    if (inBullet) pop()
 }

@@ -138,15 +138,19 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
         onDispose { current=false }
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        IconAction("Back","Back from system files",true) { back() }
-        Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-            Text(name.ifBlank { "System files" },style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-            if(!folder) Text(path,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+        if(folder) IconAction("Back","Back from system files",true) { back() }
+        Column(Modifier.weight(1f).padding(horizontal=if(folder) 12.dp else 2.dp,vertical=if(folder) 0.dp else 10.dp)) {
+            // Allow a break at a hyphen before splitting a long filename mid-word.
+            Text(if (folder) name.ifBlank { "System files" } else name.replace("-", "-\u200B"),
+                Modifier.widthIn(max=if(folder) 240.dp else 154.dp),
+                style=if(folder) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(!folder) Text(path,Modifier.widthIn(max=146.dp),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
         if(!folder && file!=null) {
             var menu by remember(path) { mutableStateOf(false) }
             Box {
-                IconAction("More","File options",true) { menu=true }
+                IconAction("More","File options") { menu=true }
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                     DropdownMenuItem(text={Text("Open with…")},enabled=!busy && !changed,
                         onClick={menu=false;launchFile(false)})
@@ -158,6 +162,24 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
                         enabled=!busy,onClick={menu=false;deleting=true})
                 }
             }
+        }
+        if(!folder) {
+            file?.takeIf { it.optBoolean("editable") }?.let { original ->
+                Button(modifier=Modifier.semantics { contentDescription="Save changes" },
+                    contentPadding=PaddingValues(horizontal=14.dp,vertical=8.dp),
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),
+                        disabledContentColor=scheme.onPrimary),enabled=loaded && changed && !busy && text.length<=1_000_000,onClick={
+                    val params=obj("path" to path,"text" to text,"modifiedAt" to original.getLong("modifiedAt"))
+                    if(!original.isNull("revision")) params.put("revision",original.getString("revision"))
+                    busy=true
+                    client.call("files.set",params,failure={busy=false;error=it}) { saved ->
+                        update(null);busy=false;error="";file=saved;text=saved.optString("text")
+                    }
+                }) { Text("Save") }
+            }
+            TextButton(enabled=!busy,onClick={back()},contentPadding=PaddingValues(horizontal=6.dp),
+                modifier=Modifier.semantics { contentDescription="Back from system files" }) { Text("Done") }
         }
     }
     if(busy || (!loaded && error.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -194,21 +216,13 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
         }
     } else file?.let { original ->
         if(original.optBoolean("editable")) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                Button(enabled=loaded && changed && !busy && text.length<=1_000_000,onClick={
-                    val params=obj("path" to path,"text" to text,"modifiedAt" to original.getLong("modifiedAt"))
-                    if(!original.isNull("revision")) params.put("revision",original.getString("revision"))
-                    busy=true
-                    client.call("files.set",params,failure={busy=false;error=it}) { saved ->
-                        update(null);busy=false;error="";file=saved;text=saved.optString("text")
-                    }
-                }) { Text("Save changes") }
-            }
             OutlinedTextField(text,{
                 text=it
                 update(if(it==original.optString("text")) null else FileDraft(server,path,original,it))
             },Modifier.fillMaxSize().semantics { contentDescription="File contents" },enabled=!busy,
-                shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=scheme.surface,focusedContainerColor=scheme.surface,
+                    unfocusedBorderColor=scheme.outlineVariant),
                 textStyle=MaterialTheme.typography.bodyMedium.copy(fontFamily=FontFamily.Monospace))
         } else if(original.has("text")) SelectionContainer {
             Text(text,Modifier.verticalScroll(rememberScrollState()))

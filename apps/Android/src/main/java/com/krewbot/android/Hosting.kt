@@ -57,8 +57,8 @@ fun AccountSignIn(host: Hosting, primary:Boolean=false) {
 }
 
 @Composable
-fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, direct: @Composable (() -> Unit) -> Unit) {
-    var screen by remember { mutableStateOf(if (settings) "settings" else "welcome") }
+fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, closePlans: (() -> Unit)? = null, direct: @Composable (() -> Unit) -> Unit) {
+    var screen by remember { mutableStateOf(if (closePlans != null) "plans" else if (settings) "settings" else "welcome") }
     var selected by remember { mutableStateOf(host.offers.first().id) }
     var pending by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
@@ -82,7 +82,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                     }
                 }
                 if (link != null) paired(link)
-                else screen = if (settings) "settings" else "welcome"
+                else screen = if (closePlans != null) "plans" else if (settings) "settings" else "welcome"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { error = "Could not finish. Check your account before trying again." }
             finally { pending = null; authorizing = false }
@@ -118,9 +118,12 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
         "direct" -> direct { screen = "welcome" }
         "plans" -> Column(Modifier.fillMaxWidth().padding(horizontal=if(settings) 0.dp else 4.dp,vertical=10.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            androidx.activity.compose.BackHandler { screen=if(settings) "settings" else "welcome" }
+            fun back() {
+                if (closePlans != null) closePlans() else screen=if(settings) "settings" else "welcome"
+            }
+            androidx.activity.compose.BackHandler { back() }
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                TextButton(onClick={screen=if(settings) "settings" else "welcome"},
+                TextButton(onClick=::back,
                     modifier=Modifier.align(Alignment.CenterStart).raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) {
                     Text("Back",color=scheme.onSurface,fontSize=17.sp)
                 }

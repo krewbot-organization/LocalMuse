@@ -85,6 +85,15 @@ val capsule = RoundedCornerShape(50)
         fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
         scale(size.width/24f,Offset.Zero) {
             when(icon) {
+                "Shield" -> {
+                    drawPath(Path().apply {
+                        moveTo(12f,2f);lineTo(21f,5f);lineTo(21f,11f)
+                        quadraticTo(21f,18f,12f,22f);quadraticTo(3f,18f,3f,11f)
+                        lineTo(3f,5f);close()
+                    },color,style=stroke)
+                    rect(9,10,6,5,1f)
+                    drawArc(color,180f,180f,false,Offset(10f,6f),Size(4f,6f),style=stroke)
+                }
                 "Link" -> {
                     rotate(-42f,Offset(12f,12f)) { rect(1,8,13,8,4f);rect(10,8,13,8,4f);line(7,12,17,12) }
                 }

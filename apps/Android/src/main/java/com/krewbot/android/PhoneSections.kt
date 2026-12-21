@@ -1,6 +1,13 @@
 package com.krewbot.android
 
+import androidx.compose.ui.graphics.luminance
+
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -195,16 +202,25 @@ fun MediaTile(connection: Connection?, item: JSONObject, save: () -> Unit, delet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest=onClose, containerColor=scheme.background) {
-        Column(Modifier.fillMaxWidth().heightIn(min=320.dp).verticalScroll(rememberScrollState()).padding(horizontal=20.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit,
+                           edit: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    ModalBottomSheet(onDismissRequest=onClose, containerColor=scheme.background,
+        dragHandle=null, shape=RoundedCornerShape(38.dp),
+        scrimColor=Color.Black.copy(alpha=if(scheme.background.luminance()<.5f) .49f else .20f),
+        modifier=Modifier.padding(horizontal=9.dp,vertical=9.dp),
+        sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        MatchSheetDimming()
+        Column(Modifier.fillMaxWidth().heightIn(min=height*.50f,max=height*.88f)
+            .verticalScroll(rememberScrollState()).padding(20.dp,14.dp),
+            verticalArrangement=Arrangement.spacedBy(18.dp)) {
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                Text(title,Modifier.fillMaxWidth(.50f),textAlign=TextAlign.Center,style=MaterialTheme.typography.titleMedium)
-                TextButton(onClick=onClose,modifier=Modifier.fillMaxWidth(.25f).align(if(adding) Alignment.CenterStart else Alignment.CenterEnd),
-                    contentPadding=PaddingValues(horizontal=2.dp)) {
-                    Text(if(adding) "Cancel" else "Done")
+                Text(title,Modifier.fillMaxWidth(.52f),textAlign=TextAlign.Center,style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick=onClose,modifier=Modifier.align(if(adding) Alignment.CenterStart else Alignment.CenterEnd)
+                    .raised(capsule),contentPadding=PaddingValues(horizontal=14.dp)) {
+                    Text(if(adding) "Cancel" else "Done",color=scheme.onSurface,style=MaterialTheme.typography.bodyMedium)
                 }
+                if(edit!=null) Box(Modifier.align(Alignment.CenterStart)) { edit() }
             }
             content()
         }
@@ -212,31 +228,97 @@ private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit, 
 }
 
 @Composable
-fun AddAssistantSheet(onClose: () -> Unit, onConnect: () -> Unit) {
-    AssistantSheet("Add an assistant",true,onClose) {
-        Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth().padding(vertical=6.dp),
-            textAlign=TextAlign.Center,color=scheme.onSurfaceVariant)
-        FormGroup {
-            DrawerRow("Connect your own","Link",detail="A Mac or server you run yourself: scan its code or paste its link.",detailLines=Int.MAX_VALUE,action=onConnect)
+private fun AssistantWay(icon:String,title:String,detail:String,note:String?,enabled:Boolean=true,action:()->Unit) {
+    SetupCard {
+        Row(Modifier.fillMaxWidth().clickable(enabled=enabled,onClick=action).padding(14.dp),
+            horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).background(scheme.primary.copy(alpha=.12f),RoundedCornerShape(11.dp)),
+                contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,19,true) }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Text(title,fontWeight=FontWeight.SemiBold)
+                Text(detail,style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
+                if(note!=null) Text(note,style=MaterialTheme.typography.labelMedium,color=scheme.primary)
+            }
+            Glyph("Forward",scheme.onSurfaceVariant,14)
         }
     }
 }
 
 @Composable
-fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: String, palette: String,
+fun AddAssistantSheet(store:Hosting?,onClose: () -> Unit, onHosted:(String)->Unit, onConnect: () -> Unit) {
+    var plans by remember { mutableStateOf(false) }
+    if(plans && store!=null) {
+        AssistantSheet("Private server",true,{plans=false}) {
+            HostingScreen(store,store.currentPlan!=null,onHosted,closePlans={plans=false}) {}
+        }
+    } else AssistantSheet("Add an assistant",true,onClose) {
+        Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth(),
+            style=MaterialTheme.typography.bodyMedium,textAlign=TextAlign.Center,color=scheme.onSurfaceVariant)
+        if(store?.currentPlan!=null) {
+            TextButton(onClick={plans=true}) { Text("Manage cloud plan") }
+        } else {
+            val offer=store?.offers?.firstOrNull()
+            AssistantWay("Shield","Get a private server","We run it for you, 24/7. No Mac needed.",
+                offer?.price ?: "Unavailable in this build",enabled=offer!=null) { plans=true }
+        }
+        AssistantWay("Link","Connect your own","A Mac or server you run yourself: scan its code or paste its link.",null,action=onConnect)
+    }
+}
+
+@Composable
+fun AssistantPickerSheet(assistants: Map<String,String>, colors: Map<String,String>, save:(List<String>)->Boolean,
+                         active: String?, name: String, palette: String,
                          onClose: () -> Unit, onAdd: () -> Unit, onSelect: (String) -> Unit) {
-    AssistantSheet("Assistants",false,onClose) {
+    var editing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    var order by remember(assistants.keys.toList()) { mutableStateOf(assistants.keys.toList()) }
+    fun move(id:String, offset:Int):Boolean {
+        val from=order.indexOf(id)
+        val to=from+offset
+        if(from<0 || to !in order.indices || to==from) return false
+        val next=order.toMutableList().apply { add(to,removeAt(from)) }
+        error=!save(next)
+        if(!error) order=next
+        return !error
+    }
+    AssistantSheet("Assistants",false,onClose,edit={
+        if(assistants.size>1) TextButton(onClick={editing=!editing}) { Text(if(editing) "Finish" else "Edit") }
+    }) {
         FormGroup {
-            assistants.entries.forEachIndexed { index, (id,title) ->
-                if(index>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
-                Row(Modifier.fillMaxWidth().clickable { onSelect(id) }.semantics { selected=id==active }.padding(vertical=6.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    MuseFace(if(id==active) palette else "",40)
-                    Text(if(id==active) name else title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    if(id==active) Glyph("Done",scheme.primary)
+            order.forEachIndexed { index,id ->
+                key(id) {
+                    if(index>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
+                    val label=if(id==active) name else assistants.getValue(id)
+                    Row(Modifier.fillMaxWidth().then(if(editing) Modifier else Modifier.clickable { onSelect(id) })
+                        .semantics { selected=id==active }.padding(vertical=6.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        MuseFace(if(id==active) palette else colors[id].orEmpty(),40)
+                        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        if(id==active) Glyph("Done",scheme.primary)
+                        if(editing) {
+                            val latestMove by rememberUpdatedState<(Int)->Boolean> { offset -> move(id,offset) }
+                            var rowHeight by remember { mutableIntStateOf(1) }
+                            Box(Modifier.size(48.dp).onSizeChanged { rowHeight=it.height }
+                                .testTag("move-$label").semantics {
+                                    contentDescription="Reorder $label"
+                                    customActions=buildList {
+                                        if(index>0) add(CustomAccessibilityAction("Move up") { latestMove(-1) })
+                                        if(index<order.lastIndex) add(CustomAccessibilityAction("Move down") { latestMove(1) })
+                                    }
+                                }.pointerInput(id) {
+                                    var delta=0f
+                                    detectDragGestures(onDragStart={delta=0f},onDragEnd={
+                                        val amount=kotlin.math.round(delta/(rowHeight+28.dp.toPx())).toInt()
+                                        val from=order.indexOf(id)
+                                        if(from>=0) latestMove((from+amount).coerceIn(order.indices)-from)
+                                    }) { change,drag -> change.consume();delta+=drag.y }
+                                },contentAlignment=Alignment.Center) { Glyph("Menu",scheme.onSurfaceVariant) }
+                        }
+                    }
                 }
             }
         }
+        if(error) Text("Couldn’t save the new order. Try again.",color=scheme.error)
         HelpText("Each assistant has its own chats, memory and tools.")
         FormGroup { DrawerRow("Add an assistant","Attach",action=onAdd) }
     }
@@ -401,4 +483,13 @@ internal fun ModelServerDialog(client: Connection, dismiss:()->Unit, save:(JSONO
             }
         }) { Text(if(selected.isEmpty()) "Connect" else "Save") }
     },dismissButton={TextButton(onClick=dismiss) { Text("Cancel") }})
+}
+
+// Material draws its own scrim. An extra dim layer in the window darkens the drawer twice.
+@Composable
+internal fun MatchSheetDimming() {
+    val view=androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+    }
 }

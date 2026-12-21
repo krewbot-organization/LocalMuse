@@ -82,8 +82,29 @@ class Vault(context: Context) {
     }
 
     fun names(): Map<String, String> {
+        val data = all()
+        val servers = data.getJSONObject("servers")
+        return assistantOrder(data).associateWith { servers.getJSONObject(it).optString("name", "KrewBot") }
+    }
+
+    fun reorder(ids: List<String>) {
+        val data = all()
+        val known = assistantOrder(data)
+        require(ids.size == known.size && ids.toSet() == known.toSet())
+        write(data.put("order", org.json.JSONArray(ids)))
+    }
+
+    fun colors(): Map<String, String> {
         val servers = all().getJSONObject("servers")
-        return servers.keys().asSequence().associateWith { servers.getJSONObject(it).optString("name", "KrewBot") }
+        return servers.keys().asSequence().associateWith { servers.getJSONObject(it).optString("avatarColor") }
+    }
+
+    fun updateAppearance(id: String, name: String, color: String) {
+        val data = all()
+        val current = data.getJSONObject("servers").optJSONObject(id) ?: return
+        if (current.optString("name") == name && current.optString("avatarColor") == color) return
+        current.put("name", name).put("avatarColor", color)
+        write(data)
     }
 
     fun select(id: String?) {
@@ -108,10 +129,25 @@ class Vault(context: Context) {
         val data = runCatching { all() }.getOrNull()
         val servers = data?.getJSONObject("servers")
         servers?.remove(data?.optString("active").orEmpty())
-        if (data != null && servers != null && servers.length() > 0) write(data.put("active", ""))
+        if (data != null && servers != null && servers.length() > 0)
+            write(data.put("active", "").put("order", org.json.JSONArray(assistantOrder(data))))
         else {
             file.delete()
             store.deleteEntry(alias)
         }
     }
+}
+
+// Older records have no order. Only live server IDs may appear, exactly once.
+internal fun assistantOrder(data: JSONObject): List<String> {
+    val servers = data.getJSONObject("servers")
+    val result = linkedSetOf<String>()
+    data.optJSONArray("order")?.let { saved ->
+        for (i in 0 until saved.length()) {
+            val id = saved.optString(i)
+            if (servers.has(id)) result.add(id)
+        }
+    }
+    result.addAll(servers.keys().asSequence())
+    return result.toList()
 }

@@ -110,6 +110,17 @@ saved the connector before testing it. Check Connections before trying again.
 See AddConnector.kt, the connector review model in verification/android_session.py and
 the settingsAndSharing emulator test. External sign-in still requires the host.
 
+On Android, the owner can delete an unused downloaded Mac model from Advanced.
+The confirmation names the model and space released. Canceling, changing the current
+model to the target, or leaving the list dismisses the request. See LocalModels.kt,
+the removal model in verification/android_session.py and the localModels emulator test.
+
+On Android, open the assistant switcher and choose Edit to reorder paired assistants.
+Dragging or using the accessibility actions changes only the order in the encrypted vault.
+Selection follows the assistant ID across moves and restarts. Only a permutation of all
+current IDs can be saved. On load, skip stale and duplicate IDs and append new assistants.
+See Vault.kt, verification/android_session.py and the assistantContinuity emulator test.
+
 On iPhone, use the sidebar + for one assistant or the switcher for several.
 Add an assistant → Connect your own opens the same PairingView as first setup.
 Scan or paste a link. Cancel retains the current pairing even after a late permission response.
