@@ -14,6 +14,7 @@ import {
 import { applyChange, checkChange, differences, merge, withDefaults, type SettingsChange } from "../../settings/agent-settings.ts";
 import { checkSettings, SettingsSchema } from "../../settings/settings-file.ts";
 import { withApproval } from "../approval.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 import { deviceLabel, deviceLabels } from "../../devices/names.ts";
 import { presetFor, sameServers, unencryptedServers } from "../../mail/presets.ts";
@@ -253,7 +254,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
                 ),
               ]
             : []),
-          `First run finished: ${info.setupDone ? "yes" : "no"}. Passcode: ${info.passcode.set ? "set" : "not set"}${info.passcode.lockedUntil ? `, locked until ${new Date(info.passcode.lockedUntil).toISOString()}` : ""}`,
+          `First run finished: ${info.setupDone ? "yes" : "no"}. Passcode: ${info.passcode.set ? "set" : "not set"}${info.passcode.lockedUntil ? `, locked until ${withOffset(info.passcode.lockedUntil, ctx.timeZone)}` : ""}`,
           `Full access: ${info.fullAccess ? "on" : "off"}`,
           `Tailscale: ${info.tailscale.state}${info.tailscale.via === "system" ? ` via the Tailscale app (${info.tailscale.address})` : info.tailscale.dnsName ? ` as ${info.tailscale.dnsName}` : ""}${info.tailscale.error ? ` (${info.tailscale.error})` : ""}`,
           `Reachable at: ${info.addresses.join(", ") || "only this machine"}`,

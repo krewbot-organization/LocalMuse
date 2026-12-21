@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { TrackingItem } from "../../protocol/models.ts";
 import type { Tracking } from "../../tracking/tracking.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 
 /** Tracking for the agent (design §11): open loops that need action from the user or the agent. */
@@ -48,7 +49,7 @@ export function trackingTools(
         }
         const { item, created } = tracking.track(ctx.chatId, args);
         onTracked?.(item);
-        return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item)}` };
+        return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item, ctx.timeZone)}` };
       },
     }),
     defineTool({
@@ -57,9 +58,9 @@ export function trackingTools(
       description: "List the open To-do items with their ids.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const items = tracking.openItems();
-        return { text: items.length ? items.map((i) => `- ${describe(i)}`).join("\n") : "The To-do list is empty." };
+        return { text: items.length ? items.map((i) => `- ${describe(i, ctx.timeZone)}`).join("\n") : "The To-do list is empty." };
       },
     }),
     defineTool({
@@ -75,17 +76,17 @@ export function trackingTools(
         dueDate: z.string().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
         state: z.enum(["open", "done", "dismissed"]).optional(),
       },
-      handler: (_ctx, { id, ...change }) => ({ text: `Updated ${describe(tracking.update(id, change))}` }),
+      handler: (ctx, { id, ...change }) => ({ text: `Updated ${describe(tracking.update(id, change), ctx.timeZone)}` }),
     }),
   ];
 }
 
-function describe(i: TrackingItem): string {
+function describe(i: TrackingItem, tz: string): string {
   const bits = [
     i.state !== "open" ? i.state : "",
     i.urgent ? "urgent" : "",
     i.dueDate ? `due ${i.dueDate}` : "",
-    i.snoozedUntil ? `snoozed until ${new Date(i.snoozedUntil).toISOString().slice(0, 10)}` : "",
+    i.snoozedUntil ? `snoozed until ${withOffset(i.snoozedUntil, tz).slice(0, 10)}` : "",
   ];
   const meta = bits.filter(Boolean).join(", ");
   return `"${i.title}" [${i.id}]: ${i.status}${meta ? ` (${meta})` : ""}${i.sourceRef ? ` source ${i.sourceRef}` : ""}`;

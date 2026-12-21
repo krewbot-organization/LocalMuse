@@ -308,6 +308,8 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
 
 /** shortcut: the end of that day in the server's time zone, not the user's. */
 const endOf = (day: string | undefined) => (day ? Date.parse(`${day}T23:59:59`) || null : null);
+/** The day endOf was given (YYYY-MM-DD): like it, in the server's own time zone. */
+export const untilDay = (ms: number) => new Date(ms).toLocaleDateString("sv-SE");
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 

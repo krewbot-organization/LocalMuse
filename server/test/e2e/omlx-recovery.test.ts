@@ -710,7 +710,7 @@ exercise("stop while preparing a large paste keeps the previous session and chec
   expect((await pending).error).toBe("Stopped");
   expect(chats.engineSession(side, "opencode")).toBe(old);
   expect(chats.latestCheckpoint(side)).toBeUndefined();
-  expect(buildSeed(chats, side, "opencode", "zzzz")).toBeUndefined();
+  expect(buildSeed(chats, side, "opencode", "zzzz", "UTC")).toBeUndefined();
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
 });
 
@@ -736,14 +736,14 @@ exercise("a paste that no longer fits beside its new summary is excluded from re
   const rejected = await t.ask(side, "large-but-fits no-seed-room " + "x".repeat(9000));
   expect(rejected.error).toContain("Split");
   expect(chats.latestCheckpoint(side)?.upToMessageId).toBe(prior.id);
-  expect(buildSeed(chats, side, "opencode", "zzzz") ?? "").not.toContain("no-seed-room");
+  expect(buildSeed(chats, side, "opencode", "zzzz", "UTC") ?? "").not.toContain("no-seed-room");
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
 });
 
 exercise("a final paste refusal does not poison the next turn", async (t, side) => {
   const rejected = await t.ask(side, "oversized-framing " + "x".repeat(9000));
   expect(rejected.error).toContain("Split");
-  expect(buildSeed(t.app.services.chats, side, "opencode", "zzzz")).toBeUndefined();
+  expect(buildSeed(t.app.services.chats, side, "opencode", "zzzz", "UTC")).toBeUndefined();
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
 });
 

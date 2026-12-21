@@ -29,7 +29,7 @@ import type {
   TurnSink,
   WorkerHost,
 } from "../runtime/types.ts";
-import { isValidTimeZone } from "../schedules/recurrence.ts";
+import { isValidTimeZone, withOffset } from "../schedules/recurrence.ts";
 import { buildSeed } from "./seed.ts";
 import {
   SILENT_AFTER_MS,
@@ -1897,7 +1897,7 @@ export class TurnRunner {
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
-        return buildSeed(this.chats, chatId, runtime.engine, firstId);
+        return buildSeed(this.chats, chatId, runtime.engine, firstId, timeZone);
       };
       const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
@@ -2251,7 +2251,7 @@ export class TurnRunner {
           "Side chats:\n" +
             side
               .slice(0, 30)
-              .map((c) => `- "${c.title}" (last activity ${new Date(c.lastActivityAt).toISOString().slice(0, 16)})`)
+              .map((c) => `- "${c.title}" (last activity ${withOffset(c.lastActivityAt, tz)})`)
               .join("\n"),
         );
       }

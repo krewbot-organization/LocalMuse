@@ -352,7 +352,7 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     }
     expect(sent("A note for anyone's turn.")).toBe(true);
     expect(sent("the removed guest asks")).toBe(false);
-    expect(buildSeed(t.app.services.chats, chatId, "opencode", "zzzz") ?? "").not.toContain("the removed guest asks");
+    expect(buildSeed(t.app.services.chats, chatId, "opencode", "zzzz", "UTC") ?? "").not.toContain("the removed guest asks");
     // The wake runs as no one's, not stopped as the guest's.
     expect(wakes).toEqual([false]);
     const { chats } = t.app.services;
@@ -362,9 +362,9 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     await turns.resumeQueued();
     await turns.resumeQueued();
     expect(chats.unansweredMessages(chatId)).toHaveLength(0);
-    expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("removedmarker");
+    expect(buildSeed(chats, chatId, "opencode", "zzzz", "UTC") ?? "").not.toContain("removedmarker");
     expect(chats.search("hiddenmarker123")).toEqual([]);
-    expect(buildSeed(chats, chatId, "opencode", "zzzz") ?? "").not.toContain("hiddenmarker123");
+    expect(buildSeed(chats, chatId, "opencode", "zzzz", "UTC") ?? "").not.toContain("hiddenmarker123");
   } finally {
     await t.stop();
   }

@@ -86,11 +86,12 @@ function sameWall(t: LocalTime, y: number, mo: number, d: number, h: number, mi:
 }
 
 /**
- * An instant ("2026-12-21T14:30:00.000Z") as the time in a time zone, with its offset: "2026-12-21T09:30-05:00". A local
- * time ("2026-12-21T09:30") is one in that zone. A date alone (an all-day event) and anything that isn't a time stay as
- * they are.
+ * An instant ("2026-12-21T14:30:00.000Z", or in ms) as the time in a time zone, with its offset:
+ * "2026-12-21T09:30-05:00". A local time ("2026-12-21T09:30") is one in that zone. A date alone (an all-day event) and
+ * anything that isn't a time stay as they are.
  */
-export function withOffset(iso: string, tz: string): string {
+export function withOffset(at: string | number, tz: string): string {
+  const iso = typeof at === "number" ? new Date(at).toISOString() : at;
   if (Number.isNaN(Date.parse(iso)) || /^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const local = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/.exec(iso);
   const ms = local ? localToInstant(local[1]!, tz) : Date.parse(iso);
@@ -98,6 +99,11 @@ export function withOffset(iso: string, tz: string): string {
   const wall = new Date(ms + offset * 60_000).toISOString().slice(0, 16);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${wall}${offset < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
+/** A time as withOffset shows it, with the seconds that the Mac app's date parser needs. Anything else stays as it is. */
+export function withSeconds(value: string): string {
+  return value.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, "$1:00$2");
 }
 
 /** The time zone's offset from UTC at an instant. */

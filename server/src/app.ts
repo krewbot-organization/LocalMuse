@@ -1561,6 +1561,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     known: (id) => devices.list().some((d) => d.id === id),
     label: (id) => chats.get(id).title.slice(0, 100) || "Desktop task",
     untrusted: (id) => approvals.readUntrusted(id),
+    timeZone: () => userTimeZone(),
     signal: (id) => services.turns.desktopSignal(id),
     resume: (id, text, done) => {
       services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);

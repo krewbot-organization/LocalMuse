@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { Worker } from "../../protocol/models.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import type { TurnRunner } from "../../turns/turn-runner.ts";
 import { defineTool } from "../endpoint.ts";
 
@@ -25,7 +26,7 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
       handler: (ctx, { all }) => {
         const list = chats.workers().filter((w) => all || w.chatId === ctx.chatId);
         if (!list.length) return { text: all ? "No workers in the last day." : "No workers in this chat in the last day." };
-        return { text: list.map(describeWorker).join("\n") };
+        return { text: list.map((w) => describeWorker(w, ctx.timeZone)).join("\n") };
       },
     }),
     defineTool({
@@ -38,10 +39,10 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
         from: z.number().int().min(0).optional().describe("The entry to start at, from the previous page's end"),
       },
       readOnly: true,
-      handler: (_ctx, { worker, from }) => {
+      handler: (ctx, { worker, from }) => {
         if (!chats.exists(worker) || !chats.parentOf(worker))
           return { text: `No worker ${worker}: workers_list has the ids.`, isError: true };
-        return { text: readRun(chats, worker, from ?? 0) };
+        return { text: readRun(chats, worker, from ?? 0, ctx.timeZone) };
       },
     }),
     defineTool({
@@ -78,21 +79,20 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
 }
 
 /** One line per worker for workers_list. */
-export function describeWorker(w: Worker): string {
-  const at = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+export function describeWorker(w: Worker, tz: string): string {
   const took = w.endedAt ? `, took ${Math.max(1, Math.round((w.endedAt - w.startedAt) / 60_000))} min` : "";
-  return `- [${w.id}] "${w.title}"${w.scheduleId ? " (scheduled)" : ""}: ${w.state}, started ${at(w.startedAt)} UTC${took}${w.result ? `, result: ${w.result}` : ""}`;
+  return `- [${w.id}] "${w.title}"${w.scheduleId ? " (scheduled)" : ""}: ${w.state}, started ${withOffset(w.startedAt, tz)}${took}${w.result ? `, result: ${w.result}` : ""}`;
 }
 
 /** A page of characters per worker_read call: a run's tool outputs (each up to 4000) add up fast. */
 export const RUN_PAGE_CHARS = 30_000;
 
 /** A worker's run as numbered entries (one per text, tool call or error), from `from`, up to a page. */
-export function readRun(chats: ChatStore, id: string, from: number): string {
+export function readRun(chats: ChatStore, id: string, from: number, tz: string): string {
   const w = chats.worker(id);
   const entries: string[] = [];
   for (const m of chats.listMessages(id, { limit: 10_000 }).messages) {
-    const when = new Date(m.createdAt).toISOString().slice(11, 19);
+    const when = withOffset(m.createdAt, tz);
     for (const p of m.parts) {
       if (p.type === "text" && p.text.trim()) entries.push(`${m.author === "user" ? "brief" : m.author} ${when}: ${p.text}`);
       else if (p.type === "tool") entries.push(`tool ${p.rawName} (${p.status})\n  input: ${p.input ?? ""}\n  output: ${p.output ?? ""}`);
@@ -109,7 +109,7 @@ export function readRun(chats: ChatStore, id: string, from: number): string {
     out.push(e);
     size += e.length;
   }
-  const head = `${describeWorker(w).slice(2)}\nEntries ${from}–${i - 1} of ${entries.length}.`;
+  const head = `${describeWorker(w, tz).slice(2)}\nEntries ${from}–${i - 1} of ${entries.length}.`;
   const more = i < entries.length ? `\n\nMore: worker_read with from ${i}.` : "";
   return `${head}\n\n${out.join("\n\n")}${more}`;
 }
