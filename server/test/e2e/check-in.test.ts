@@ -1,6 +1,7 @@
 // The background check-in end to end (design §11): a hidden session on the fast model that looks at
 // what's new in mail and calendar and keeps Tracking current. Real server and Claude engine; the mail
 // account (fake-mailbox.ts) and the model are scripted fakes; the test moves the clock.
+import { withOffset } from "../../src/schedules/recurrence.ts";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { CHECK_IN_TOOLS } from "../../src/checkin/check-in.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
@@ -78,7 +79,9 @@ describe("background check-in", () => {
     t.fake.enqueue(
       (req) => {
         expect(req.lastUser).toContain("New in the inbox (1)");
-        expect(req.lastUser).toContain("thread t1: Mon, 9 Nov 2026 12:40 -0500 from Anna <anna@acme.com> “PO needs your signature today”");
+        expect(req.lastUser).toContain(
+          `thread t1: ${withOffset("2026-11-09T17:40:00.000Z", tz)} from Anna <anna@acme.com> “PO needs your signature today”`,
+        );
         expect(req.lastUser).not.toContain("morning pass");
         return {
           tools: [
@@ -119,7 +122,10 @@ describe("background check-in", () => {
     t.fake.enqueue(
       (req) => {
         expect(req.lastUser).toContain("Calendar changes (1)");
-        expect(req.lastUser).toContain("event board: “Board meeting” 2026-11-10T09:00:00-05:00");
+        const at = (iso: string) => withOffset(iso, tz);
+        expect(req.lastUser).toContain(
+          `event board: “Board meeting” ${at("2026-11-10T14:00:00.000Z")} – ${at("2026-11-10T15:00:00.000Z")}`,
+        );
         expect(req.lastUser).toContain("Open To-do items:");
         return { tools: [{ name: "Bash", input: { command: "echo hi > /tmp/x" } }] };
       },

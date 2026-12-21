@@ -262,6 +262,12 @@ function bumpSequence(vevent: ICAL.Component) {
   vevent.updatePropertyWithValue("dtstamp", ICAL.Time.fromJSDate(new Date(), true));
 }
 
+/** `wall` for an event in no time zone. */
+function wall(start: ICAL.Time, end: ICAL.Time): Pick<CalendarEvent, "wall"> {
+  const floating = !start.isDate && start.zone === ICAL.Timezone.localTimezone;
+  return floating ? { wall: { start: start.toString(), end: end.toString() } } : {};
+}
+
 function iso(t: ICAL.Time): string {
   return t.isDate ? t.toString() : t.toJSDate().toISOString();
 }
@@ -300,7 +306,8 @@ export function toEvents(
     status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
     ...(master.isRecurring() ? { recurring: true } : {}),
   };
-  if (!master.isRecurring() || !range) return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate) }];
+  if (!master.isRecurring() || !range)
+    return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate), ...wall(master.startDate, master.endDate) }];
   const out: CalendarEvent[] = [];
   const it = master.iterator();
   for (let next = it.next(), n = 0; next && n < 500; next = it.next(), n++) {
@@ -308,7 +315,7 @@ export function toEvents(
     if (at > range.to) break;
     const occ = master.getOccurrenceDetails(next);
     if (occ.endDate.toJSDate().getTime() < range.from) continue;
-    out.push({ id: o.url, ...base, start: iso(occ.startDate), end: iso(occ.endDate) });
+    out.push({ id: o.url, ...base, start: iso(occ.startDate), end: iso(occ.endDate), ...wall(occ.startDate, occ.endDate) });
   }
   return out;
 }
@@ -320,7 +327,7 @@ export function toEvents(
  */
 export function icalTime(value: string, timeZone: string): ICAL.Time {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return ICAL.Time.fromDateString(value);
-  const local = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?$/.exec(value);
+  const local = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/.exec(value);
   const ms = local ? localToInstant(local[1]!, timeZone) : new Date(value).getTime();
   if (Number.isNaN(ms)) throw new AccountApiError(400, `Not a date or time: ${value}`);
   return ICAL.Time.fromJSDate(new Date(ms), true);

@@ -5,6 +5,7 @@ import type { Account, ConnectionId } from "../../protocol/models.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../../mail/accounts-api.ts";
 import type { CalendarEvent, MailSummary } from "../../mail/types.ts";
 import { notSearched } from "../../mail/imap-mail.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { withApproval as approve } from "../approval.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 
@@ -109,7 +110,7 @@ export function mailCalendarTools(
         const call = { tool: "mail_search", args: { query, max, account: email }, action: `Search mail for “${query}”` };
         return gateRead(ctx, list, "mail", "read_email", call, async (allowed) => {
           const results = await Promise.all(allowed.map(async (a) => ({ a, found: await api.searchMail(a.id, query, max ?? 10) })));
-          const lines = results.flatMap(({ a, found }) => found.messages.map((m) => mailLine(a, m)));
+          const lines = results.flatMap(({ a, found }) => found.messages.map((m) => mailLine(a, m, ctx.timeZone)));
           const missed = results.flatMap(({ a, found }) =>
             found.unsearched.length ? [`${allowed.length > 1 ? `[${a.email}] ` : ""}${notSearched(found.unsearched)}`] : [],
           );
@@ -165,7 +166,7 @@ export function mailCalendarTools(
             text: messages
               .map(
                 (m) =>
-                  `Message ID: ${m.id}\nFrom: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.date}\nSubject: ${m.subject}\n\n${bodyPart(threadId, m.id, m.body, start)}`,
+                  `Message ID: ${m.id}\nFrom: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${withOffset(m.date, ctx.timeZone) || "no date"}\nSubject: ${m.subject}\n\n${bodyPart(threadId, m.id, m.body, start)}`,
               )
               .join("\n\n-----\n\n")
               .concat(unsearched.length ? `\n\n(The thread may have more messages. ${notSearched(unsearched)})` : ""),
@@ -362,7 +363,7 @@ export function mailCalendarTools(
         };
         return gateRead(ctx, list, "calendar", "read_events", call, async (allowed) => {
           const results = await Promise.all(allowed.map(async (a) => ({ a, events: await api.listEvents(a.id, { from, to, query }) })));
-          const lines = results.flatMap(({ a, events }) => events.map((e) => eventLine(a, e)));
+          const lines = results.flatMap(({ a, events }) => events.map((e) => eventLine(a, e, ctx.timeZone)));
           return { text: lines.length ? lines.join("\n") : "No events in that range." };
         });
       },
@@ -390,12 +391,12 @@ export function mailCalendarTools(
         const { account: _, ...e } = args;
         const create = async () => {
           const ev = await api.createEvent(a.id, { ...e, timeZone: ctx.timeZone });
-          return { text: `Created ${eventLine(a, ev)}` };
+          return { text: `Created ${eventLine(a, ev, ctx.timeZone)}` };
         };
         const others = (e.attendees ?? []).filter((x) => x.toLowerCase() !== a.email);
         const action = others.length
-          ? `Invite ${others.join(", ")} to “${e.summary}” (${e.start} – ${e.end}) from ${a.email}`
-          : `Add “${e.summary}” (${e.start} – ${e.end}) to ${a.email}`;
+          ? `Invite ${others.join(", ")} to “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) from ${a.email}`
+          : `Add “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) to ${a.email}`;
         return connections.gate(
           ctx,
           connectionOf(a, "calendar"),
@@ -421,11 +422,11 @@ export function mailCalendarTools(
         if (refused) return refused;
         const ev = await api.getEvent(a.id, args.eventId);
         const move = async () => ({
-          text: `Moved ${eventLine(a, await api.moveEvent(a.id, args.eventId, args.start, args.end, ctx.timeZone))}`,
+          text: `Moved ${eventLine(a, await api.moveEvent(a.id, args.eventId, args.start, args.end, ctx.timeZone), ctx.timeZone)}`,
         });
         const action = hasOthers(ev)
-          ? `Move “${ev.summary}” to ${args.start} – ${args.end} (notifies ${others(ev).join(", ")})`
-          : `Move “${ev.summary}” to ${args.start} – ${args.end}`;
+          ? `Move “${ev.summary}” to ${span(args.start, args.end, ctx.timeZone)} (notifies ${others(ev).join(", ")})`
+          : `Move “${ev.summary}” to ${span(args.start, args.end, ctx.timeZone)}`;
         return connections.gate(
           ctx,
           connectionOf(a, "calendar"),
@@ -456,7 +457,7 @@ export function mailCalendarTools(
         const status = { accept: "accepted", decline: "declined", maybe: "tentative" }[args.answer];
         if (me.responseStatus === status) return { text: `“${ev.summary}” is already ${status}.` };
         const verb = { accept: "Accept", decline: "Decline", maybe: "Answer Maybe to" }[args.answer];
-        const action = `${verb} “${oneLine(ev.summary, 120)}” (${when(ev, ctx.timeZone)}) as ${a.email}${ev.recurring ? ", every occurrence" : ""} (notifies ${ev.organizer})`;
+        const action = `${verb} “${oneLine(ev.summary, 120)}” (${when((ev.wall ?? ev).start, ctx.timeZone)}) as ${a.email}${ev.recurring ? ", every occurrence" : ""} (notifies ${ev.organizer})`;
         // Like an invite, it reaches someone else, so it asks whatever the connection's level; its Always covers
         // this account and this answer only.
         return withApproval(
@@ -492,8 +493,8 @@ export function mailCalendarTools(
           return { text: `Cancelled “${ev.summary}”.` };
         };
         const action = hasOthers(ev)
-          ? `Cancel “${ev.summary}” on ${ev.start} (notifies ${others(ev).join(", ")})`
-          : `Cancel “${ev.summary}” on ${ev.start}`;
+          ? `Cancel “${ev.summary}” on ${when((ev.wall ?? ev).start, ctx.timeZone)}${ev.recurring ? ", every occurrence" : ""} (notifies ${others(ev).join(", ")})`
+          : `Cancel “${ev.summary}” on ${when((ev.wall ?? ev).start, ctx.timeZone)}${ev.recurring ? ", every occurrence" : ""}`;
         return connections.gate(
           ctx,
           connectionOf(a, "calendar"),
@@ -554,22 +555,35 @@ function bodyPart(threadId: string, messageId: string, body: string, start: numb
   return `${part}\n\n[Showing characters ${n(start + 1)}–${n(end)} of ${n(body.length)}.${more}]`;
 }
 
-function mailLine(a: Account, m: MailSummary): string {
-  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${oneLine(m.folder, 80)}` : ""}: ${m.date} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
+function mailLine(a: Account, m: MailSummary, timeZone: string): string {
+  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${oneLine(m.folder, 80)}` : ""}: ${withOffset(m.date, timeZone) || "no date"} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
 }
 
 /** "Thu 18 Dec, 10:00" in the user's time zone; "Thu 18 Dec" all day. */
-function when(e: CalendarEvent, timeZone: string): string {
-  const allDay = /^\d{4}-\d{2}-\d{2}$/.test(e.start);
-  const at = new Date(allDay ? `${e.start}T00:00:00Z` : e.start);
-  if (Number.isNaN(at.getTime())) return e.start;
+function when(start: string, timeZone: string): string {
+  const allDay = /^\d{4}-\d{2}-\d{2}$/.test(start);
+  const at = new Date(allDay ? `${start}T00:00:00Z` : withOffset(start, timeZone));
+  if (Number.isNaN(at.getTime())) return start;
   const tz = allDay ? "UTC" : timeZone;
   const day = at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: tz }).replace(",", "");
   if (allDay) return day;
   return `${day}, ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz })}`;
 }
 
-function eventLine(a: Account, e: CalendarEvent): string {
+/** The times on a card, whatever form they were given in: "Thu 18 Dec, 10:00 – 11:00". */
+function span(start: string, end: string, timeZone: string): string {
+  const [a, b] = [when(start, timeZone), when(end, timeZone)];
+  const day = a.slice(0, a.lastIndexOf(", ") + 2);
+  return a === b ? a : `${a} – ${day && b.startsWith(day) ? b.slice(day.length) : b}`;
+}
+
+/** An event's start and end in the user's time zone, with the offset. */
+export function eventTimes(e: CalendarEvent, timeZone: string): string {
+  const { start, end } = e.wall ?? e;
+  return `${withOffset(start, timeZone)} – ${withOffset(end, timeZone)}`;
+}
+
+function eventLine(a: Account, e: CalendarEvent, timeZone: string): string {
   const who = e.attendees.length
     ? ` with ${e.attendees
         .filter((x) => !x.self)
@@ -582,7 +596,7 @@ function eventLine(a: Account, e: CalendarEvent): string {
     me && e.organizer && !e.organizerIsSelf && e.organizer.toLowerCase() !== a.email
       ? ` [invite: ${me.responseStatus ?? "needs-action"}]`
       : "";
-  return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : `${e.start} – ${e.end}`}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
+  return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : eventTimes(e, timeZone)}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
 }
 
 function oneLine(s: string, max: number): string {

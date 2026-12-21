@@ -33,6 +33,8 @@ export interface CalendarEvent {
   start: string;
   end: string;
   allDay: boolean;
+  /** The times as written, for an event without a time zone (09:00 wherever the person is): start and end read them in the server's. */
+  wall?: { start: string; end: string };
   location?: string;
   description?: string;
   attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
