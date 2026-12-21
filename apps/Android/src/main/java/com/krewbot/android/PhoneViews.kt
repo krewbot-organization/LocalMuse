@@ -180,7 +180,7 @@ fun AppearanceChoices(palette: String, theme: String, enabled: Boolean, update: 
     }
 }
 
-val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Workers to "Background", Page.Requests to "Approvals",
+val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Requests to "Approvals",
     Page.Browsers to "Browser", Page.Memory to "Identity")
 
 @Composable
@@ -199,7 +199,12 @@ fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, c
             Text("Connected",color=scheme.onSurfaceVariant)
         }
         Row(Modifier.padding(vertical=10.dp).background(scheme.surfaceVariant,capsule).padding(4.dp)) {
-            for ((target,label) in panelPages) {
+            for ((index,entry) in panelPages.entries.withIndex()) {
+                val (target,label)=entry
+                if(index>0) {
+                    val adjacent=active==target || active==panelPages.keys.elementAt(index-1)
+                    Box(Modifier.align(Alignment.CenterVertically).width(1.dp).height(18.dp).background(if(adjacent) Color.Transparent else scheme.outlineVariant))
+                }
                 Box(Modifier.weight(1f).height(34.dp)
                     .then(if(active==target) Modifier.shadow(3.dp,capsule).background(scheme.surface,capsule) else Modifier)
                     .clickable(role=Role.Tab) { if(target!=active) select(target) }

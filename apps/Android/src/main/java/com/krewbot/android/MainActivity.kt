@@ -1104,7 +1104,9 @@ class MainActivity : ComponentActivity() {
                             if (atEnd && through != null) connection?.call("chats.markRead", obj("chatId" to chat, "through" to through))
                         }
                     }
-                    key(page, chat) {
+                    if(page==Page.Ideas) {
+                        IdeaList(Modifier.weight(1f),rows,name,loading,busy,::act) { openChat(it) }
+                    } else key(page, chat) {
                         val snoozed = if (page == Page.Tasks) rows.filter { it.optLong("snoozedUntil") > System.currentTimeMillis() } else emptyList()
                         var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
@@ -1162,9 +1164,6 @@ class MainActivity : ComponentActivity() {
                                     Text("Ask in a chat, like “remind me Friday at 9 to call the bank” or “every Monday at 8, summarize my week”.",
                                         color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                                 }
-                            }
-                            else if (origin!=null && !loading && rows.isEmpty() && page==Page.Workers) item {
-                                BlankPanel("Background","Nothing in the background","$name starts one when a job needs to run on its own.")
                             }
                             else if (origin!=null && !loading && rows.isEmpty() && page==Page.Browsers) item {
                                 BlankPanel("Browser","Browser","Nothing open. When $name uses a browser, you can watch it here.")
@@ -2046,17 +2045,6 @@ class MainActivity : ComponentActivity() {
                         close()
                         prompt("Delete $name?") { act("library.delete",params) }
                     })
-                }
-            }
-            Page.Ideas -> {
-                Text(row.optString("summary"))
-                Text(row.optString("howItWorks"))
-                Button(onClick = { prompt("Start this idea?") {
-                    act("ideas.start", params) { openChat(it.getString("chatId")) }
-                } }) { Text("Let's do it") }
-                Row {
-                    Command("More like this", "ideas.feedback", obj("id" to id, "feedback" to "more"))
-                    Command("Not interested", "ideas.dismiss", params)
                 }
             }
             Page.Workers -> {

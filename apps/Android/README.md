@@ -81,7 +81,7 @@ Use the same server sample data as the iPhone suite. The final showcase test cap
 the dedicated emulator. Example for the debug build on a single emulator
 
 ```sh
-for screen in Chat Feed To-do Memory Library Settings Assistant Space Drawer Appearance Model Usage Connections PrivacySettings Devices Account Advanced Background Approvals BrowserPanel Media Links; do
+for screen in Chat Feed To-do Memory Library Settings Assistant Space Drawer Appearance Model Usage Connections PrivacySettings Devices Account Advanced Ideas Approvals BrowserPanel Media Links; do
   for theme in Light Dark; do
     file="$screen-$theme.png"
     adb exec-out run-as com.krewbot.android cat "cache/$file" > "$file"

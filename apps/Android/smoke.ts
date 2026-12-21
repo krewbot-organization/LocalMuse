@@ -730,6 +730,12 @@ try {
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
+    if (method === "appearances") {
+      const idea = t.app.services.ideas.get("catalog:about-me");
+      if (idea.state !== "dismissed" || idea.feedback !== "repetitive")
+        throw Error("Idea dismissal or reason did not reach the server");
+      console.log("Server verified idea dismissal and feedback");
+    }
     if (method === "lockAndShare") {
       const history = (
         await t.host.call("messages.list", { chatId: t.mainChatId })
