@@ -26,12 +26,15 @@ export interface ThrottleMeterOptions {
   statFile?: () => string;
   /** A throttled window just ended, at this wall-clock time (ms). */
   onThrottled: (at: number) => void;
+  /** Time awake since the last look (ms): a gap longer than a few looks was a suspend, not counted. */
+  onAwake?: (ms: number) => void;
   now?: () => number;
   everyMs?: number;
 }
 
 export class ThrottleMeter {
   private last?: { total: number; steal: number };
+  private lastAt?: number;
   private timer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly o: ThrottleMeterOptions) {}
@@ -47,6 +50,10 @@ export class ThrottleMeter {
 
   /** One look: the share stolen since the last one, or undefined (the first look, or nothing to read). */
   sample(): number | undefined {
+    const at = (this.o.now ?? Date.now)();
+    const gap = this.lastAt === undefined ? 0 : at - this.lastAt;
+    this.lastAt = at;
+    if (gap > 0 && gap <= 3 * (this.o.everyMs ?? THROTTLE_EVERY_MS)) this.o.onAwake?.(gap);
     let now: { total: number; steal: number } | undefined;
     try {
       now = cpuTimes(readFileSync(this.o.statFile?.() ?? "/proc/stat", "utf8"));

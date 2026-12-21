@@ -8,6 +8,7 @@ import type { BrowserInfo, Cookie } from "../protocol/models.ts";
 import type { VideoTrack } from "../relay/video-track.ts";
 import { type Challenge, challengeOn, checkboxOf, detectChallenge, widgetLoading } from "./challenge.ts";
 import { conceal, findChrome, launchChrome, reveal, type Engine } from "./chrome.ts";
+import type { ReadyMachine } from "./browser-machine.ts";
 import type { ScreenVideo } from "./screen-video.ts";
 import { HIDDEN_WINDOWS, type Tab } from "./tab.ts";
 import { connectUserChrome, type AllowResult, type PortFileReader } from "./user-chrome.ts";
@@ -42,6 +43,18 @@ export const PAUSE_MS = 10 * 60_000;
 const FRAME_GAP_MS = 1000 / 15;
 /** The page size: a MacBook Pro screen's shape (1512×982), at a lower resolution. */
 export const VIEWPORT = { width: 1280, height: 832 };
+/** How often a session's move to the browser machine is looked at (owner, 2026-12-21). */
+export const MOVE_CHECK_MS = 10_000;
+/** Someone typed or clicked in a page this recently: it doesn't move under them. */
+export const INPUT_QUIET_MS = 30_000;
+/** The longest a browser call or the user's input waits for a move; past that it's asked to try again. */
+export const MOVE_WAIT_MS = 40_000;
+/** A move waits this long for the agent's steps under way to finish (new ones wait for the move). */
+const STEPS_WAIT_MS = 30_000;
+/** A started browser machine kept while something waits on the user, for the next looks (it sleeps after a minute). */
+const KEEP_READY_MS = 50_000;
+/** Why a page is gone after a move that couldn't reopen it (told to the agent at its next use). */
+export const MOVE_FAILED = "this machine ran short of CPU and the browser couldn't be reopened";
 
 export interface Frame {
   data: string;
@@ -75,7 +88,7 @@ interface Open {
   /** Its live view paused (browser.paused), until someone watches it again: the apps read it from BrowserInfo. */
   paused: boolean;
   /** The connection watching it as video (the screen streams one page at a time), and how to stop that. */
-  video?: { watcherId: string; keyframe(): void; stop(): void };
+  video?: { watcherId: string; keyframe(): void; stop(): void; track: VideoTrack; maxWidth: number };
   /** The screencast running, or its start in progress (stops listening when resolved). */
   cdp?: Promise<() => void>;
   /** A stop of the screencast in progress: a new start waits for it (Chromium refuses a second start). */
@@ -94,6 +107,12 @@ interface Open {
   use?: { since: number; clicks: number; keys: number; chars: number };
   /** The user's input still landing: the next waits for it (the apps send without waiting for replies). */
   inputs?: Promise<unknown>;
+  /** When the user last typed or clicked in it. */
+  inputAt?: number;
+  /** Its page was reopened by a move, at this address: the agent hears it at its next browser call (reopenedNote). */
+  reopened?: string;
+  /** Takes its page's handlers off (attach): a page left behind by a move doesn't act on it any more. */
+  detach?: () => void;
 }
 
 export interface BrowsersOptions {
@@ -164,7 +183,19 @@ export interface BrowsersOptions {
    * this session runs there (an engine) or here (undefined); a session never moves. `local` wraps the engine
    * started here. It throws when the session may run neither there nor here (the action fails; the next one asks again).
    */
-  machine?: { open(): Promise<Engine | undefined>; local(engine: Engine): Engine };
+  machine?: {
+    open(): Promise<Engine | undefined>;
+    local(engine: Engine): Engine;
+    /** A session running here should move to the browser machine (it's been throttled for a while). */
+    wantsMove?(): boolean;
+    /** The browser machine started for a move, or undefined when it can't now. */
+    ready?(): Promise<ReadyMachine | undefined>;
+    moveFailed?(): void;
+  };
+  /** Something waits on the user for this page outside it (an approval card, a login card): it doesn't move then. */
+  waitingOnUser?: (id: string, chatId: string) => boolean;
+  /** How often a move is looked at (default MOVE_CHECK_MS). */
+  moveCheckMs?: number;
 }
 
 /**
@@ -190,6 +221,20 @@ export class Browsers {
   private local = false;
   private counter = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private moveTimer: ReturnType<typeof setInterval> | undefined;
+  /** The agent's browser steps under way (step): the pages don't move under one. */
+  private steps = 0;
+  /** The pages moving to the browser machine: steps, opens and the user's input wait for it. */
+  private moving?: Promise<void>;
+  /** This engine's session moved, or tried to: at most once per session. */
+  private moved = false;
+  /** The browser machine starting for a move (BrowserMachines.ready): one at a time. */
+  private preparing = false;
+  /** A browser machine started for a move that something then held up (typing, a card): used at the next quiet look. */
+  private kept?: { ready: ReadyMachine; at: number };
+  /** Where the last move took the pages: the browser machine, or back here after its session failed to open. */
+  private movedRemote = true;
+  private stopped = false;
   private readonly now: () => number;
 
   constructor(private readonly o: BrowsersOptions) {
@@ -204,10 +249,212 @@ export class Browsers {
   start(): void {
     // A throw here would be an unhandled rejection: the process would exit.
     this.timer = setInterval(() => void this.sweep().catch((err) => log.warn("browser sweep failed", { error: String(err) })), 60_000);
+    if (this.o.machine?.wantsMove)
+      this.moveTimer = setInterval(
+        () => void this.maybeMove().catch((err) => log.warn("moving the browser failed", { error: String(err) })),
+        this.o.moveCheckMs ?? MOVE_CHECK_MS,
+      );
+  }
+
+  /** One of the agent's browser steps: it waits for a move under way, and none starts under it. */
+  async step<T>(fn: () => Promise<T>): Promise<T> {
+    // Waited only while a move is under way, and counted in the same tick: a move can't start in between.
+    while (this.moving) await this.afterMove();
+    this.steps++;
+    try {
+      return await fn();
+    } finally {
+      this.steps--;
+    }
+  }
+
+  /** Waits for a move under way, at most MOVE_WAIT_MS; past that, an error saying to try again. */
+  private async afterMove(): Promise<void> {
+    const until = Date.now() + MOVE_WAIT_MS;
+    while (this.moving) {
+      const left = until - Date.now();
+      if (left <= 0) throw new Error("KrewBot is moving the browser to a faster machine right now. Make the same call again in a moment.");
+      await Promise.race([this.moving.catch(() => {}), Bun.sleep(left)]);
+    }
+  }
+
+  /**
+   * Nothing under way that a move would break (owner, 2026-12-21): no step of the agent's or page opening, nobody
+   * typing or clicking in the last 30 s, no bot check, card or approval waiting on the user.
+   */
+  private quiet(): boolean {
+    return !this.steps && !this.opening && !this.moving && this.nothingWaiting();
+  }
+
+  /** Nothing of the user's under way or waiting on them (typing, a bot check, a card, an approval, a login). */
+  private nothingWaiting(): boolean {
+    const now = this.now();
+    return [...this.open.values()].every(
+      (b) =>
+        (b.inputAt ?? 0) <= now - INPUT_QUIET_MS &&
+        !b.challenge &&
+        // A card showing it to the user (hold): until the agent uses it again.
+        (b.heldUntil ?? 0) <= now &&
+        !this.o.waitingOnUser?.(b.id, b.chatId),
+    );
+  }
+
+  /**
+   * This server's own Chrome, throttled for a while: once quiet, its pages reopen on the browser machine (the same
+   * addresses, the same browser ids, the logins copied over as at any session start), and the agent is told. At most
+   * once per session; when the browser machine can't start, Chrome is left alone and it's tried again later.
+   */
+  async maybeMove(): Promise<boolean> {
+    const m = this.o.machine;
+    if (!m?.ready || this.preparing || this.moving) return false;
+    const gone = this.stopped || !this.local || this.moved || !this.open.size;
+    // A kept machine past its time (it sleeps after a minute), or with nothing left to move: let go.
+    if (this.kept && (gone || Date.now() - this.kept.at > KEEP_READY_MS)) {
+      this.kept.ready.cancel();
+      this.kept = undefined;
+    }
+    if (gone) return false;
+    let ready: ReadyMachine | undefined;
+    let readyAt: number;
+    if (this.kept) {
+      // Used only once all is quiet; kept (with its own age) until then.
+      if (!this.quiet()) return false;
+      ({ ready, at: readyAt } = this.kept);
+      this.kept = undefined;
+    } else {
+      if (!m.wantsMove?.() || !this.quiet()) return false;
+      this.preparing = true;
+      try {
+        ready = await m.ready();
+      } finally {
+        this.preparing = false;
+      }
+      if (!ready) return false;
+      readyAt = Date.now();
+    }
+    // From here nothing new starts (steps, opens and the user's input wait for it), and those under way finish first.
+    let open!: () => void;
+    this.moving = new Promise<void>((r) => (open = r));
+    try {
+      const until = Date.now() + STEPS_WAIT_MS;
+      while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
+      const still = !this.stopped && this.local && !this.moved && this.open.size > 0;
+      if (!still || this.steps || this.opening || !this.nothingWaiting()) {
+        // Held up (typing, a card, a long step): the started machine is kept for the next looks, not started again.
+        if (still) this.kept = { ready, at: readyAt };
+        else ready.cancel();
+        return false;
+      }
+      this.moved = true;
+      await this.move(ready);
+      return true;
+    } finally {
+      this.moving = undefined;
+      open();
+    }
+  }
+
+  private async move(ready: ReadyMachine): Promise<void> {
+    const pages = [...this.open.values()];
+    log.info("moving the browser to the browser machine: throttled here", { ids: pages.map((b) => b.id) });
+    const videos = new Map<string, NonNullable<Open["video"]>>();
+    for (const b of pages) {
+      b.reopened = b.page.url();
+      // The old page's close (Chrome going away) isn't this browser's any more.
+      b.detach?.();
+      if (b.video) videos.set(b.id, b.video);
+      b.video?.stop();
+      b.video = undefined;
+      // Its listeners only: Chrome here is about to close, and a throttled one is slow to answer.
+      const cast = b.cdp;
+      b.cdp = undefined;
+      void cast?.then((off) => off()).catch(() => {});
+    }
+    // Chrome here closes first: its logins as they are now go over with the session.
+    const old = this.context;
+    const launching: Promise<Engine> = (async () => {
+      await (await old?.catch(() => undefined))?.close().catch(() => {});
+      let engine: Engine;
+      let remote = true;
+      try {
+        engine = await ready.open();
+      } catch (err) {
+        log.warn("the browser machine's session didn't open: the pages reopen here", { error: String(err) });
+        this.o.machine?.moveFailed?.();
+        engine = await this.launchHere();
+        remote = false;
+      }
+      this.watchEngine(engine, () => launching);
+      this.local = !remote;
+      this.movedRemote = remote;
+      // Back here: another try once the browser machine's wait is over (BrowserMachines.wantsMove).
+      this.moved = remote;
+      return engine;
+    })();
+    this.context = launching;
+    let e: Engine;
+    try {
+      e = await launching;
+    } catch (err) {
+      // No browser anywhere: its pages are gone, and the agent is told why; the next open starts afresh.
+      log.warn("moving the browser failed: no browser could start", { error: String(err) });
+      if (this.context === launching) this.context = undefined;
+      this.local = false;
+      this.moved = false;
+      for (const b of pages) if (this.open.get(b.id) === b) this.forget(b.id, MOVE_FAILED);
+      return;
+    }
+    if (this.stopped) return void (await e.close().catch(() => {}));
+    // All at once: each page's load takes as long as it takes.
+    const reopen = async (b: Open) => {
+      // Closed meanwhile (the user, an idle sweep): not reopened.
+      if (this.open.get(b.id) !== b) return;
+      const url = b.reopened!;
+      try {
+        const page = await e.newTab(() => this.o.blockedPorts?.() ?? [], url);
+        this.attach(b, page);
+        if (url !== "about:blank")
+          await page.goto(url, 30_000).catch((err) => log.info("reopen: navigation failed", { id: b.id, error: String(err) }));
+        b.title = await page.title().catch(() => b.title);
+        this.publish(b);
+      } catch (err) {
+        log.warn("couldn't reopen a page", { id: b.id, error: String(err) });
+        this.forget(b.id, MOVE_FAILED);
+        return;
+      }
+      // Someone watching sees the page reopen: the same live view, from its new place; one that can't be streamed
+      // from there pauses (the app offers to resume it).
+      const v = videos.get(b.id);
+      const streamed = v
+        ? await this.videoOn(b.id, v.watcherId, v.track, v.maxWidth, { pausable: b.pausable.has(v.watcherId) }).catch(() => undefined)
+        : undefined;
+      if (v && !streamed) {
+        b.paused = true;
+        this.o.events.publish({ type: "browser.paused", browserId: b.id });
+        this.publish(b);
+      }
+      if (b.watchers.size) {
+        const cast = this.startScreencast(b);
+        b.cdp = cast;
+        // Its page went again at once (a crash): no picture, and the app offers to resume.
+        cast.catch((err) => {
+          log.info("reopen: the live view didn't restart", { id: b.id, error: String(err) });
+          if (b.cdp !== cast) return;
+          b.cdp = undefined;
+          b.paused = true;
+          this.o.events.publish({ type: "browser.paused", browserId: b.id });
+        });
+      }
+    };
+    await Promise.all(pages.map(reopen));
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    this.kept?.ready.cancel();
+    this.kept = undefined;
     clearInterval(this.timer);
+    clearInterval(this.moveTimer);
     const ctx = this.context;
     this.context = undefined;
     const pages = [...this.open.values()].map((b) => b.page);
@@ -352,6 +599,7 @@ export class Browsers {
           : "The assistant's browsers are all busy with other tasks right now. Tell the user, and ask what they'd like: try again later, carry on without a browser, or, if they agree, schedule a retry (create_schedule).",
       );
     }
+    while (this.moving) await this.afterMove();
     const openedAt = this.now();
     this.opening++;
     let page: Tab;
@@ -382,17 +630,7 @@ export class Browsers {
       paused: false,
     };
     this.open.set(id, b);
-    page.on("close", () => this.forget(id, page.crashed ? CRASHED : undefined));
-    const refresh = () =>
-      void page
-        .title()
-        .then((t) => {
-          b.title = t;
-          this.publish(b);
-        })
-        .catch(() => {});
-    page.on("navigated", refresh);
-    page.on("load", refresh);
+    this.attach(b, page);
     try {
       await page.goto(url, 30_000);
     } catch (err) {
@@ -405,6 +643,38 @@ export class Browsers {
     b.title = await page.title().catch(() => "");
     this.publish(b);
     return { id, page };
+  }
+
+  /**
+   * The agent's first use of its browsers after they moved (maybeMove): what it's told instead of that step, once per
+   * chat, so it carries on by itself (owner, 2026-12-21: "Make sure the agent knows to resume browsing").
+   */
+  reopenedNote(chatId: string): string | undefined {
+    const moved = [...this.open.values()].filter((b) => b.chatId === chatId && b.reopened !== undefined);
+    if (!moved.length) return undefined;
+    for (const b of moved) b.reopened = undefined;
+    const pages = moved.map((b) => `- ${b.id}: "${b.title || "(untitled)"}" at ${b.page.url()}`).join("\n");
+    const what = this.movedRemote
+      ? "KrewBot moved your browsers to a faster machine (this one was short of CPU) and reopened their pages there"
+      : "KrewBot had to restart your browsers (this machine was short of CPU) and reopened their pages";
+    return `${what}:\n${pages}\nThey're the same browsers you were using, at the same addresses, still signed in. Your last browser call wasn't run, anything typed but not yet submitted is gone, and earlier refs no longer apply. Carry on with your task from here by yourself (no need to tell or wait for the user): look at the page and do the next step. Before a payment, booking, send or form submit, first check whether that step already went through.`;
+  }
+
+  /** `page` is the browser's page now (opened, or reopened by a move): its events are its. */
+  private attach(b: Open, page: Tab): void {
+    b.page = page;
+    const offs = [page.on("close", () => b.page === page && this.forget(b.id, page.crashed ? CRASHED : undefined))];
+    const refresh = () =>
+      void page
+        .title()
+        .then((t) => {
+          if (b.page !== page) return;
+          b.title = t;
+          this.publish(b);
+        })
+        .catch(() => {});
+    offs.push(page.on("navigated", refresh), page.on("load", refresh));
+    b.detach = () => offs.forEach((off) => off());
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
@@ -488,7 +758,7 @@ export class Browsers {
    * none left, Chrome stops. Returns the one closed, if any.
    */
   async closeForMemory(): Promise<BrowserInfo | undefined> {
-    if (!this.local) return undefined;
+    if (!this.local || this.moving) return undefined;
     const b = [...this.open.values()].filter((x) => !x.takenOver).sort((x, y) => x.lastUsedAt - y.lastUsedAt)[0];
     if (!b) return undefined;
     const info = this.info(b);
@@ -708,7 +978,10 @@ export class Browsers {
   input(id: string, p: Parameters<Browsers["inputNow"]>[1]): ReturnType<Browsers["inputNow"]> {
     const b = this.open.get(id);
     if (!b) return Promise.reject(new Error("That browser is closed"));
-    const run = (b.inputs ?? Promise.resolve()).then(() => this.inputNow(id, p));
+    const run = (b.inputs ?? Promise.resolve()).then(async () => {
+      while (this.moving) await this.afterMove();
+      return this.inputNow(id, p);
+    });
     b.inputs = run.catch(() => {});
     return run;
   }
@@ -728,6 +1001,7 @@ export class Browsers {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
     if (!b.takenOver) throw new Error("Take over the browser first");
+    b.inputAt = this.now();
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
     const page = b.page;
@@ -779,6 +1053,8 @@ export class Browsers {
    * piling frames up.
    */
   async watch(id: string, watcherId: string, send: FrameSink, opts: { pausable?: boolean } = {}): Promise<() => void> {
+    // A page mid-move: watched once it's reopened.
+    while (this.moving) await this.afterMove();
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
     this.resume(b, watcherId, opts.pausable);
@@ -814,6 +1090,18 @@ export class Browsers {
     maxWidth: number,
     opts: { pausable?: boolean } = {},
   ): Promise<{ width: number; height: number } | undefined> {
+    // A page mid-move: streamed once it's reopened (the move streams the views it had itself, videoOn).
+    while (this.moving) await this.afterMove();
+    return this.videoOn(id, watcherId, track, maxWidth, opts);
+  }
+
+  private async videoOn(
+    id: string,
+    watcherId: string,
+    track: VideoTrack,
+    maxWidth: number,
+    opts: { pausable?: boolean } = {},
+  ): Promise<{ width: number; height: number } | undefined> {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
     const screenVideo = (await this.context?.catch(() => undefined))?.screenVideo ?? this.o.screenVideo;
@@ -834,7 +1122,7 @@ export class Browsers {
       }));
       const region = onScreen(r);
       const s = screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track, () => (b.activeAt = this.now()));
-      b.video = { watcherId, keyframe: s.keyframe, stop: s.stop };
+      b.video = { watcherId, keyframe: s.keyframe, stop: s.stop, track, maxWidth };
       log.info("streaming a browser as video", { id, page: region, picture: { width: s.width, height: s.height } });
     }
     return b.page.viewport().catch(() => VIEWPORT);
@@ -974,7 +1262,8 @@ export class Browsers {
   }
 
   private async sweep(): Promise<void> {
-    if (this.sweeping) return;
+    // Pages mid-move are neither idle nor closable: the next sweep sees them.
+    if (this.sweeping || this.moving) return;
     this.sweeping = true;
     try {
       await this.pauseQuiet();
@@ -1033,6 +1322,7 @@ export class Browsers {
 
   /** No pages: let Chromium go (the profile keeps the cookies). */
   private async stopIfUnused(): Promise<void> {
+    if (this.moving) return;
     const keep = await this.context?.then((e) => e.keepAlive).catch(() => false);
     if (!this.open.size && !this.opening && this.context && !keep) {
       const ctx = this.context;
@@ -1080,38 +1370,47 @@ export class Browsers {
     };
   }
 
+  /** Chrome on this machine (or the person's own Chrome): what a session runs in when not on the browser machine. */
+  private async launchHere(chatId?: string): Promise<Engine> {
+    const kind = this.o.engine?.() ?? "chrome";
+    const launched = this.o.launch
+      ? await this.o.launch(this.o.profileDir)
+      : kind === "your-chrome"
+        ? await connectUserChrome({
+            chromeData: this.o.chromeData ?? CHROME_DATA,
+            profile: (url) => this.o.chromeProfile?.(url),
+            onAwaitingAllow: () => chatId && this.o.onAwaitingAllow?.(chatId),
+            readPortFile: this.o.readPortFile,
+            approveAllow: this.o.approveAllow,
+            viewport: VIEWPORT,
+          })
+        : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, !!this.o.hosted?.(), this.o.debugPort?.());
+    return !this.o.machine || kind === "your-chrome" ? launched : this.o.machine.local(launched);
+  }
+
+  /** The browser went away (a crash, or it was closed): its pages are forgotten; the next open relaunches. */
+  private watchEngine(engine: Engine, launching: () => Promise<Engine>): void {
+    engine.onClose(() => {
+      if (this.context !== launching()) return;
+      // Not stopped by us (stopIfUnused clears the context first): it crashed, or the cap's kill took Chrome itself.
+      this.context = undefined;
+      this.local = false;
+      for (const id of [...this.open.keys()]) this.forget(id, CRASHED);
+    });
+  }
+
   private ctx(chatId?: string): Promise<Engine> {
     if (!this.context) {
       const launching: Promise<Engine> = (async () => {
         await this.stopping;
         mkdirSync(this.o.profileDir, { recursive: true });
         const kind = this.o.engine?.() ?? "chrome";
-        // The one choice of where this session runs (never changed until the engine stops): the person's own Chrome
-        // is always theirs.
+        // Where this session runs (the person's own Chrome is always theirs): chosen here, and changed only when this
+        // server's own Chrome is throttled for a while (maybeMove).
         const remote = kind !== "your-chrome" ? await this.o.machine?.open() : undefined;
-        const launched = remote
-          ? remote
-          : this.o.launch
-            ? await this.o.launch(this.o.profileDir)
-            : kind === "your-chrome"
-              ? await connectUserChrome({
-                  chromeData: this.o.chromeData ?? CHROME_DATA,
-                  profile: (url) => this.o.chromeProfile?.(url),
-                  onAwaitingAllow: () => chatId && this.o.onAwaitingAllow?.(chatId),
-                  readPortFile: this.o.readPortFile,
-                  approveAllow: this.o.approveAllow,
-                  viewport: VIEWPORT,
-                })
-              : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, !!this.o.hosted?.(), this.o.debugPort?.());
-        const engine = remote || !this.o.machine || kind === "your-chrome" ? launched : this.o.machine.local(launched);
-        // The browser went away (a crash, or it was closed): forget its pages; the next open relaunches.
-        engine.onClose(() => {
-          if (this.context !== launching) return;
-          // Not stopped by us (stopIfUnused clears the context first): it crashed, or the cap's kill took Chrome itself.
-          this.context = undefined;
-          this.local = false;
-          for (const id of [...this.open.keys()]) this.forget(id, CRASHED);
-        });
+        const engine = remote ?? (await this.launchHere(chatId));
+        this.moved = false;
+        this.watchEngine(engine, () => launching);
         this.local = !remote && kind !== "your-chrome";
         return engine;
       })().catch((err) => {

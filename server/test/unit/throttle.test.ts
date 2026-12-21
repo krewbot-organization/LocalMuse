@@ -34,3 +34,26 @@ test("a window with steal ≥ 30% is throttled; less, or a counter that went bac
   expect(m.sample()).toBeUndefined();
   expect(seen).toEqual([2000]);
 });
+
+test("awake time: the gap between looks, unless it's longer than a few looks (a suspend)", () => {
+  const awake: number[] = [];
+  let now = 0;
+  const m = new ThrottleMeter({
+    statFile: () => stat,
+    onThrottled: () => {},
+    onAwake: (ms) => awake.push(ms),
+    now: () => now,
+    everyMs: 10_000,
+  });
+  write(0, 0, 0);
+  m.sample();
+  now += 10_000;
+  m.sample();
+  now += 12_000;
+  m.sample();
+  now += 3_600_000; // suspended for an hour
+  m.sample();
+  now += 10_000;
+  m.sample();
+  expect(awake).toEqual([10_000, 12_000, 10_000]);
+});

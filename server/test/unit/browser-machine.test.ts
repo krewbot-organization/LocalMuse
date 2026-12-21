@@ -10,7 +10,10 @@ import { BrowserAgent } from "../../src/browser-machine/agent.ts";
 import { AUTH_HEADER, signRequest } from "../../src/browser-machine/auth.ts";
 import {
   BrowserMachines,
+  COLD_START_AWAKE_MS,
   MACHINE_LOST,
+  MOVE_AFTER_MS,
+  MOVE_RETRY_MS,
   MachineClient,
   RemoteEngine,
   type BrowserGrant,
@@ -82,7 +85,10 @@ async function startAgent(o: { key?: string; generation?: number; ffmpeg?: strin
   return { agent, grant, root: join(dir, "tmpfs") };
 }
 
-function machines(cloud: ReturnType<typeof fakeCloud>, o: Partial<BrowserMachineOptions> & { clock?: { t: number } } = {}) {
+function machines(
+  cloud: ReturnType<typeof fakeCloud>,
+  o: Partial<BrowserMachineOptions> & { clock?: { t: number }; coldStart?: boolean } = {},
+) {
   const dir = tmp();
   const clock = o.clock ?? { t: 1_800_000_000_000 };
   const m = new BrowserMachines({
@@ -101,6 +107,9 @@ function machines(cloud: ReturnType<typeof fakeCloud>, o: Partial<BrowserMachine
     ...o,
   });
   mkdirSync(join(dir, "browser", "Default"), { recursive: true });
+  // Awake past its cold start's hour unless a test says otherwise.
+  m.meterStarted();
+  if (!o.coldStart) m.awake(COLD_START_AWAKE_MS);
   return { m, dir, clock, profile: join(dir, "browser") };
 }
 
@@ -249,6 +258,146 @@ describe("where a new session runs", () => {
     m.throttled(clock.t);
     expect(await m.open()).toBeUndefined();
     expect(cloud.calls).toHaveLength(1);
+  });
+});
+
+describe("after a cold start, and a session moving away from throttling", () => {
+  test("after a cold start, new sessions go to the browser machine until the server has been awake 60 minutes", async () => {
+    const { grant } = await startAgent();
+    const cloud = fakeCloud(() => grant);
+    const { m, clock } = machines(cloud, { coldStart: true });
+    // Never throttled, and hours of wall-clock time asleep (a suspend) don't count.
+    clock.t += 5 * 60 * MIN;
+    m.awake(59 * MIN);
+    const e = await m.open();
+    expect(e).toBeInstanceOf(RemoteEngine);
+    await e!.close();
+    m.awake(MIN);
+    expect(await m.open()).toBeUndefined();
+    expect(cloud.kinds()).toEqual(["lm-browser-start:new", "lm-browser-idle:true"]);
+  });
+
+  test("a move is wanted after 2 minutes of throttling without a break, with credit left", async () => {
+    const { m, clock } = machines(fakeCloud(() => ({ error: "never asked" })));
+    const tick = (n: number) => {
+      for (let i = 0; i < n; i++) m.throttled((clock.t += 10_000));
+    };
+    expect(m.wantsMove()).toBe(false);
+    tick(11);
+    expect(m.wantsMove()).toBe(false);
+    tick(1);
+    expect(m.wantsMove()).toBe(true);
+    // A break of a minute or more starts the count again.
+    clock.t += 2 * MIN;
+    expect(m.wantsMove()).toBe(false);
+    tick(6);
+    expect(m.wantsMove()).toBe(false);
+    tick(6);
+    expect(m.wantsMove()).toBe(true);
+    m.creditUpdate(credit(30 * 3600));
+    expect(m.wantsMove()).toBe(false);
+    expect(MOVE_AFTER_MS).toBe(2 * MIN);
+  });
+
+  test("a server restarted while throttled still moves after 2 minutes; a server without the meter (not hosted Linux) has no cold-start hour", async () => {
+    const cloud = fakeCloud(() => ({ error: "never asked" }));
+    const { m, clock, dir } = machines(cloud);
+    m.throttled(clock.t);
+    const again = new BrowserMachines({
+      file: join(dir, "browser-machine.json"),
+      profileDir: join(dir, "browser"),
+      scratch: join(dir, "browser-pack"),
+      aid: AID,
+      hosted: () => true,
+      gateway: cloud,
+      viewport: { width: 1280, height: 832 },
+      now: () => clock.t,
+    });
+    for (let i = 0; i < 12; i++) again.throttled((clock.t += 10_000));
+    expect(again.wantsMove()).toBe(true);
+    // Never metered: the hour after a start doesn't apply, and not throttled lately means here.
+    clock.t += 2 * 60 * MIN;
+    expect(await again.open()).toBeUndefined();
+    expect(cloud.calls).toHaveLength(0);
+  });
+
+  test("no credit or a failed start: nothing changes here, and no other try for 10 minutes", async () => {
+    const cloud = fakeCloud(() => ({ error: "no_credit", credit: credit(30 * 3600) }));
+    const { m, clock } = machines(cloud);
+    for (let i = 0; i <= 12; i++) m.throttled((clock.t += 10_000));
+    expect(await m.ready()).toBeUndefined();
+    const failing = machines(
+      fakeCloud(() => ({ error: "try_later" })),
+      { clock },
+    );
+    for (let i = 0; i <= 12; i++) failing.m.throttled((clock.t += 10_000));
+    expect(failing.m.wantsMove()).toBe(true);
+    expect(await failing.m.ready()).toBeUndefined();
+    failing.m.throttled((clock.t += 10_000));
+    expect(failing.m.wantsMove()).toBe(false);
+    for (let t = 0; t < MOVE_RETRY_MS; t += 10_000) failing.m.throttled((clock.t += 10_000));
+    expect(failing.m.wantsMove()).toBe(true);
+  });
+
+  test("a throttled run from start to finish: Chrome here, 2 minutes throttled, its page reopens over there signed in", async () => {
+    const { grant } = await startAgent();
+    const cloud = fakeCloud(() => grant);
+    const { m, clock, profile } = machines(cloud);
+    writeFileSync(join(profile, "Default", "LocalStorage"), "v1");
+    let closedHere = false;
+    const tabClosed = new Set<() => void>();
+    const here: Engine = {
+      cdp: {
+        send: async (method: string) =>
+          method === "Storage.getCookies"
+            ? { cookies: [{ name: "sess", value: "here", domain: "localhost", path: "/", session: true }] }
+            : {},
+        close() {},
+      } as never,
+      newTab: async () =>
+        ({
+          // It closes with its Chrome, as a real one does: the page mustn't be forgotten for that.
+          on: (ev: string, h: () => void) => {
+            if (ev === "close") tabClosed.add(h);
+            return () => void tabClosed.delete(h);
+          },
+          goto: async () => {},
+          title: async () => "Shop",
+          url: () => "http://localhost/basket",
+          close: async () => {},
+        }) as never,
+      setCookies: async () => {},
+      close: async () => {
+        closedHere = true;
+        tabClosed.forEach((h) => h());
+      },
+      onClose: () => {},
+    };
+    const browsers = new Browsers({
+      profileDir: profile,
+      events: { publish() {} } as unknown as EventHub,
+      hosted: () => true,
+      launch: async () => here,
+      machine: m,
+      now: () => clock.t,
+      moveCheckMs: 3_600_000,
+    });
+    const { id } = await browsers.openPage("chat", "http://localhost/basket");
+    expect(cloud.calls).toHaveLength(0);
+    for (let i = 0; i <= 12; i++) m.throttled((clock.t += 10_000));
+    clock.t += 31_000;
+    m.throttled(clock.t);
+    expect(await browsers.maybeMove()).toBe(true);
+    expect(closedHere).toBe(true);
+    const remote = (await (browsers as unknown as { context: Promise<Engine> }).context) as RemoteEngine;
+    expect(remote).toBeInstanceOf(RemoteEngine);
+    // The session cookie set here went over with the session.
+    expect(await read(remote)).toMatchObject({ localStorage: "v1", sess: "here" });
+    expect(browsers.list().map((b) => b.id)).toEqual([id]);
+    expect(browsers.reopenedNote("chat")).toContain(`- ${id}:`);
+    expect(await remote.cdp.send<{ urls: Record<string, string> }>("Test.urls")).toEqual({ urls: { T1: "http://localhost/basket" } });
+    expect(cloud.kinds()).toEqual(["lm-browser-start:new"]);
+    await browsers.stop();
   });
 });
 
@@ -614,7 +763,7 @@ describe("the browsers' one choice per session", () => {
     };
   }
 
-  test("asked once when the engine starts; never moves while pages are open; asked again for the next session", async () => {
+  test("asked once when the engine starts; doesn't move on its own while pages are open; asked again for the next session", async () => {
     const asked: string[] = [];
     const closed: string[] = [];
     let throttled = false;

@@ -27,6 +27,7 @@ input.on("data", (chunk) => {
   for (const p of parts) handle(JSON.parse(p));
 });
 input.on("end", () => process.exit(0));
+const urls = {};
 function handle(m) {
   const r = (result) => send({ id: m.id, result, ...(m.sessionId ? { sessionId: m.sessionId } : {}) });
   const p = m.params ?? {};
@@ -41,6 +42,14 @@ function handle(m) {
       save();
       return r({});
     case "Target.createTarget": return r({ targetId: "T" + ++targets });
+    // Enough of a page for a tab to open and go somewhere (a session moved here, 2026-12-21).
+    case "Target.attachToTarget": return r({ sessionId: "S" + p.targetId });
+    case "Target.getTargetInfo": return r({ targetInfo: { url: urls[p.targetId] ?? "about:blank" } });
+    case "Page.navigate":
+      urls[m.sessionId.slice(1)] = p.url;
+      r({ frameId: m.sessionId.slice(1) });
+      return send({ method: "Page.lifecycleEvent", sessionId: m.sessionId, params: { name: "DOMContentLoaded", frameId: m.sessionId.slice(1) } });
+    case "Test.urls": return r({ urls });
     case "Test.login":
       cookies = cookies.filter((x) => x.name !== "persist" && x.name !== "sess");
       cookies.push({ name: "persist", value: p.value, domain: "localhost", path: "/", expires: 4102444800, session: false });

@@ -184,7 +184,7 @@ export function browserTools(
   const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     let r: ToolResult;
     try {
-      r = await fn();
+      r = await browsers.step(fn);
     } catch (err) {
       const hint = err instanceof StaleRef ? await err.tab.sameElementNow(err.ref).catch(() => undefined) : undefined;
       r = { text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""), isError: true };
@@ -210,7 +210,16 @@ export function browserTools(
   };
   const browsing = (ctx: McpCallContext, id: string | undefined, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     const no = id && browsers.inheritedBy?.(id, ctx.chatId) ? undefined : mayBrowse(ctx.chatId);
-    return no ? Promise.resolve({ text: no, isError: true }) : guarded(ctx, fn);
+    if (no) return Promise.resolve({ text: no, isError: true });
+    return guarded(ctx, async () => {
+      // Its pages were reopened on the browser machine: told so, with the page, instead of this step.
+      const moved = browsers.reopenedNote(ctx.chatId);
+      if (!moved) return fn();
+      // The page as it is now, when it can be read (the user may have it, or it's still loading): the note either way.
+      const now =
+        id && browsers.get(id) ? await (async () => snapshot(page(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
+      return { text: now ? `${moved}\n\n${id}:\n${now}` : moved };
+    });
   };
   const visit = (
     ctx: McpCallContext,
