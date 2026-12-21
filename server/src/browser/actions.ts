@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { formDetails } from "./details.ts";
+import { BIRTH_FIELD, formDetails, optIns, words } from "./details.ts";
 import { money, moneyIn, type PaymentSigns, paysInWords, saidAmounts } from "./pays.ts";
 import type { Tab } from "./tab.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
@@ -96,9 +96,11 @@ export function actionKind(
   details?: string[];
   says?: string;
   sensitive?: { what: string[]; to: string };
+  optIns?: string[];
 } {
   const what = sensitiveSent(info);
-  const kind = actionKindOf(page, info);
+  const ticked = optIns(info);
+  const kind = { ...actionKindOf(page, info), ...(ticked.length ? { optIns: ticked } : {}) };
   return what.length ? { ...kind, sensitive: { what, to: siteHost(page) } } : kind;
 }
 
@@ -118,7 +120,10 @@ export function sendsSensitive(info: ElementInfo): boolean {
 /** The sensitive details (a date of birth, an ID or tax number) the form or the message boxes would send. */
 export function sensitiveSent(info: ElementInfo): string[] {
   const fields = (info.fields ?? []).map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")}: ${f.value}`);
-  return sensitiveKinds([...fields, info.boxes ?? ""].join("\n"));
+  const found = sensitiveKinds([...fields, info.boxes ?? ""].join("\n"));
+  // A date of birth in parts ("date_of_birth_month: 08", "date_of_birth_year: 1994"), which no one part shows.
+  const born = (info.fields ?? []).some((f) => f.value && !f.hidden && BIRTH_FIELD.test(words(f.name)));
+  return born && !found.includes("date of birth") ? [...found, "date of birth"] : found;
 }
 
 function actionKindOf(
@@ -161,8 +166,10 @@ export interface Field {
   type?: string;
   /** Not what the page put there: typed, ticked or picked since it loaded (details.ts). */
   changed?: boolean;
-  /** A ticked checkbox or radio: its label, to tell agreeing to the rules from opting in (details.ts). */
+  /** A ticked checkbox or radio, or a list: its label, to tell agreeing to the rules or a detail from opting in (details.ts). */
   label?: string;
+  /** A list's chosen option as the person reads it ("New York" for the value "33"), for the details rule (details.ts). */
+  text?: string;
 }
 
 export interface ElementInfo {
@@ -394,7 +401,8 @@ function describeElement(el: Element): ElementInfo {
           value,
           type: ft || "text",
           changed: changed(f),
-          ...(ft === "checkbox" || ft === "radio" ? { label: labelOf(f) } : {}),
+          ...(ft === "checkbox" || ft === "radio" || ft === "select-one" ? { label: labelOf(f) } : {}),
+          ...(ft === "select-one" ? { text: clean((f as unknown as HTMLSelectElement).selectedOptions[0]?.text || "", 100) } : {}),
         });
     }
   }

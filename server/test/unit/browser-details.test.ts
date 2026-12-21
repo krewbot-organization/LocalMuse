@@ -3,7 +3,9 @@
 // without a card on another site.
 import { describe, expect, test } from "bun:test";
 import { actionKind, type ElementInfo, type Field } from "../../src/browser/actions.ts";
-import { agreesOnly, formDetails } from "../../src/browser/details.ts";
+import { agreesOnly, formDetails, optIns } from "../../src/browser/details.ts";
+import { sensitiveSent } from "../../src/browser/actions.ts";
+import { scopeCovers } from "../../src/permissions/kinds.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import { Approvals } from "../../src/approvals/approvals.ts";
 import { ChatStore } from "../../src/chats/chat-store.ts";
@@ -28,9 +30,9 @@ function hgtv(extra: Field[] = [], over: Partial<ElementInfo> = {}): ElementInfo
       { name: "formId", value: "435943", hidden: true },
       { name: "campaignId", value: "356771", hidden: true },
       { name: "source", value: "hgtv", hidden: true },
-      typed("name_Firstname", "Lorenzo"),
-      typed("name_Lastname", "Norcini"),
-      typed("email", "free.gpu.0@gmail.com", "email"),
+      typed("name_Firstname", "Ann"),
+      typed("name_Lastname", "Example"),
+      typed("email", "ann@example.com", "email"),
       ...extra,
     ],
     search: false,
@@ -44,7 +46,7 @@ function hgtv(extra: Field[] = [], over: Partial<ElementInfo> = {}): ElementInfo
 
 describe("which forms the rule can cover", () => {
   test("hgtv's entry: the three details typed; the page's hidden fields don't count", () => {
-    expect(formDetails(hgtv())).toEqual(["Lorenzo", "Norcini", "free.gpu.0@gmail.com"]);
+    expect(formDetails(hgtv())).toEqual(["Ann", "Example", "ann@example.com"]);
   });
 
   test("a box that agrees to the rules or confirms age is fine; one that opts in to anything isn't", () => {
@@ -67,7 +69,6 @@ describe("which forms the rule can cover", () => {
   });
 
   test("anything else of the agent's asks: a choice, an answer in its words, a password, an unnamed field", () => {
-    expect(formDetails(hgtv([{ name: "state", value: "NY", type: "select-one", changed: true }]))).toBeUndefined();
     expect(formDetails(hgtv([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
     expect(formDetails(hgtv([{ name: "why", value: "I love it", type: "textarea", changed: true }]))).toBeUndefined();
     expect(formDetails(hgtv([], { password: true }))).toBeUndefined();
@@ -79,9 +80,9 @@ describe("which forms the rule can cover", () => {
   test("defaults the page put there are its own; a choice it made and the agent left alone doesn't ask", () => {
     expect(formDetails(hgtv([{ name: "country", value: "US", type: "select-one", changed: false }]))).toBeDefined();
     expect(formDetails(hgtv([{ name: "ref", value: "sistersite", type: "text", changed: false }]))).toEqual([
-      "Lorenzo",
-      "Norcini",
-      "free.gpu.0@gmail.com",
+      "Ann",
+      "Example",
+      "ann@example.com",
     ]);
   });
 
@@ -99,6 +100,51 @@ describe("which forms the rule can cover", () => {
   test("agreesOnly", () => {
     expect(agreesOnly("I have read and agree to the Terms and Conditions")).toBe(true);
     expect(agreesOnly("I agree to receive marketing")).toBe(false);
+  });
+});
+
+// Hosted 2026-12-20 and 12-21, a contest entry from a scan: its state was picked from a list, and it asked every time.
+const pick = (name: string, value: string, label = ""): Field => ({ name, value, type: "select-one", changed: true, label });
+/** A game show's spin-to-win entry, with made-up details. */
+function spin(extra: Field[] = []): ElementInfo {
+  const info = hgtv([
+    typed("mailing_address", "12 Example St, Apt 3"),
+    typed("city", "Springfield"),
+    pick("state", "NY", "State *"),
+    typed("zip_code", "10001"),
+    {
+      name: "confirm_details",
+      value: "1",
+      type: "checkbox",
+      changed: true,
+      label: "I confirm that my email address and mailing address are correct and can be used to deliver a prize.",
+    },
+    {
+      name: "age_confirmed",
+      value: "1",
+      type: "checkbox",
+      changed: true,
+      label: "By clicking Spin Now, I agree to the Game Show Network’s",
+    },
+    ...extra,
+  ]);
+  return { ...info, name: "SPIN NOW", fields: [{ name: "entry_action", value: "spin", hidden: true }, ...info.fields] };
+}
+const SPUN = ["Ann", "Example", "ann@example.com", "12 Example St, Apt 3", "Springfield", "NY", "10001"];
+
+describe("a choice picked from a list", () => {
+  test("a state picked from a list is a detail like the rest", () => {
+    expect(formDetails(spin())).toEqual(SPUN);
+    expect(formDetails(hgtv([pick("country", "United States", "Country")]))).toContain("United States");
+  });
+
+  test("a list that opts in, answers yes or no, or holds only a number still asks", () => {
+    expect(formDetails(hgtv([pick("news", "Weekly", "Send me the newsletter")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("partner_offers", "Monthly")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("member", "Yes", "Are you an Inner Circle member?")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("rooms", "3", "Rooms")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("qty", "2")]))).toBeUndefined();
+    expect(formDetails(hgtv([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
   });
 });
 
@@ -121,14 +167,14 @@ describe("the card and the call", () => {
 
     expect((await enter("https://www.hgtv.com/sweeps")).text).toContain("queued as #");
     const card = approvals.list(true)[0]!;
-    expect(card.offersDetails).toEqual(["Lorenzo", "Norcini", "free.gpu.0@gmail.com"]);
+    expect(card.offersDetails).toEqual(["Ann", "Example", "ann@example.com"]);
     expect(card.offersAlways).toBe(true); // this site, as before
     approvals.decide(card.id, "approve", { details: true });
-    expect(approvals.alwaysList().map((a) => a.label)).toContain("Send “free.gpu.0@gmail.com” in forms on any site");
+    expect(approvals.alwaysList().map((a) => a.label)).toContain("Send “ann@example.com” in forms on any site");
 
     // Another site, the same details in another case: no card.
     const other = hgtv();
-    other.fields = other.fields.map((f) => (f.name === "email" ? { ...f, value: " Free.GPU.0@gmail.com " } : f));
+    other.fields = other.fields.map((f) => (f.name === "email" ? { ...f, value: " Ann@Example.com " } : f));
     expect((await enter("https://www.foodnetwork.com/sweeps", other)).text).toBe("entered");
 
     // A phone that isn't saved: it asks, and its card offers all four.
@@ -140,7 +186,7 @@ describe("the card and the call", () => {
     expect(approvals.list(true)[0]!.offersDetails).toBeUndefined();
 
     // Back to Ask on the email: the next entry asks again.
-    approvals.backToAsk("browser-details", "free.gpu.0@gmail.com");
+    approvals.backToAsk("browser-details", "ann@example.com");
     expect((await enter("https://www.cookingchannel.com/win")).text).toContain("queued as #");
     expect(sent).toBe(1);
   });
@@ -152,9 +198,246 @@ describe("the card and the call", () => {
     const withDetails = approvals.queue(chat.id, "browser_click", "k2", "Click", {
       kind: "browser-act",
       scope: "example.com",
-      details: ["Lorenzo"],
+      details: ["Ann"],
     });
     expect(() => approvals.decide(withDetails.id, "reject", { details: true })).toThrow();
-    expect(approvals.detailsSaved(["Lorenzo"])).toBe(false);
+    expect(approvals.detailsSaved(["Ann"])).toBe(false);
+  });
+});
+
+describe("the spin-to-win entry from a scan", () => {
+  function setup() {
+    const db = openDatabase(":memory:");
+    const events = new EventHub(db);
+    const chat = new ChatStore(db, events).create("Morning contest entry pass");
+    return { approvals: new Approvals(db, events), chat };
+  }
+  const page = (url: string) => ({ url: () => url }) as unknown as Tab;
+  const ctx = (chatId: string) => ({ chatId }) as McpCallContext;
+
+  test("the first entry offers to always send its details, the state included; then entries go without a card", async () => {
+    const { approvals, chat } = setup();
+    let sent = 0;
+    const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
+    const enter = (info = spin()) =>
+      withApproval(
+        approvals,
+        ctx(chat.id),
+        "browser_click",
+        { url: "https://www.example-tv.com/win", info },
+        "Click “SPIN NOW”",
+        act,
+        actionKind(page("https://www.example-tv.com/win"), info),
+      );
+    expect((await enter()).text).toContain("queued as #");
+    const card = approvals.list(true)[0]!;
+    expect(card.offersDetails).toEqual(SPUN);
+    approvals.decide(card.id, "approve", { details: true });
+    // The next day's entry, the state picked again: no card.
+    expect((await enter()).text).toBe("entered");
+    // A newsletter list on the same form still asks.
+    expect(await enter(spin([pick("news", "Daily", "Email me news and offers")]))).toMatchObject({
+      text: expect.stringContaining("queued as #"),
+    });
+    expect(sent).toBe(1);
+  });
+});
+
+describe("a waiting card that the rules allow now", () => {
+  function setup() {
+    const db = openDatabase(":memory:");
+    const events = new EventHub(db);
+    const chat = new ChatStore(db, events).create("scan");
+    const approvals = new Approvals(db, events);
+    const told: number[] = [];
+    approvals.onDecision = (a) => told.push(a.id);
+    return { approvals, chat, told };
+  }
+
+  test("saving a card's details approves the other cards waiting on the same details", () => {
+    const { approvals, chat, told } = setup();
+    const a = approvals.queue(chat.id, "browser_click", "k1", "Click", {
+      kind: "browser-act",
+      scope: "a.example",
+      details: ["Ann", "ann@example.com"],
+    });
+    const b = approvals.queue(chat.id, "browser_click", "k2", "Click", {
+      kind: "browser-act",
+      scope: "b.example",
+      details: ["ann@example.com"],
+    });
+    const c = approvals.queue(chat.id, "browser_click", "k3", "Click", { kind: "browser-act", scope: "c.example", details: ["Bob"] });
+    approvals.decide(a.id, "approve", { details: true });
+    expect(approvals.list(true).map((x) => x.id)).toEqual([c.id]);
+    expect(told).toEqual([a.id, b.id]);
+  });
+
+  test("an Always approves the waiting cards it covers, never a card that takes the passcode", () => {
+    const { approvals, chat, told } = setup();
+    const a = approvals.queue(chat.id, "browser_click", "k1", "Click", { kind: "browser-act", scope: "x.example" });
+    const b = approvals.queue(chat.id, "browser_click", "k2", "Click", { kind: "browser-act", scope: "x.example" });
+    const pay = approvals.queue(chat.id, "browser_click", "k3", "Click “Pay”", { kind: "purchase", scope: "" });
+    approvals.decide(a.id, "approve", { always: true });
+    expect(told).toEqual([a.id, b.id]);
+    expect(approvals.list(true).map((x) => x.id)).toEqual([pay.id]);
+  });
+
+  test("at start, a shell command the guard allows now is approved; one it still asks about waits", () => {
+    const { approvals, chat, told } = setup();
+    const key = (command: string) => JSON.stringify({ kind: "bash", command });
+    const ok = approvals.queue(chat.id, "Bash", key("cat >> log.md <<'EOF'\n. note\nEOF"), "cat >> log.md", {
+      kind: "shell-code",
+      scope: "",
+    });
+    const still = approvals.queue(chat.id, "Bash", key("git push"), "git push", { kind: "shell-code", scope: "" });
+    approvals.recheckWaiting((call) => (call as { command: string }).command.startsWith("cat"));
+    expect(told).toEqual([ok.id]);
+    expect(approvals.list(true).map((x) => x.id)).toEqual([still.id]);
+  });
+});
+
+// Owner 2026-12-21: scans never tick opt-ins (no card: untick, or skip the contest), and the date of birth gets an Always
+// for every site's forms ("Always share this information as an action in the card to enable dob sharing always").
+describe("opt-ins and the date of birth on a scan's entry", () => {
+  const optin = (name: string, label = ""): Field => ({ name, value: "1", type: "checkbox", changed: true, label });
+  function setup(scheduled: boolean) {
+    const db = openDatabase(":memory:");
+    const events = new EventHub(db);
+    const chat = new ChatStore(db, events).create("Morning contest entry pass");
+    if (scheduled) db.query("UPDATE chats SET schedule_id = 's1' WHERE id = ?").run(chat.id);
+    return { approvals: new Approvals(db, events), chat };
+  }
+  const page = (url: string) => ({ url: () => url }) as unknown as Tab;
+  const ctx = (chatId: string) => ({ chatId }) as McpCallContext;
+  const run = (approvals: Approvals, chatId: string, url: string, info: ElementInfo, act: () => Promise<ToolResult>) =>
+    withApproval(approvals, ctx(chatId), "browser_click", { url, info }, "Click “Enter”", act, actionKind(page(url), info));
+
+  test("which ticked boxes opt in: by their label, or by their name when they have none", () => {
+    expect(optIns(hgtv([optin("optin1"), optin("optin3")]))).toEqual(["optin1", "optin3"]);
+    expect(optIns(hgtv([box("Yes, send me offers from our partners")]))).toEqual(["Yes, send me offers from our partners"]);
+    expect(optIns(hgtv([box("I agree to the Official Rules"), box("Newsletter", false)]))).toEqual([]);
+  });
+
+  test("a scan's entry with an opt-in ticked is refused with no card; in a chat the person started it asks", async () => {
+    let sent = 0;
+    const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
+    const scan = setup(true);
+    const r = await run(scan.approvals, scan.chat.id, "https://promos.example.com/enter", hgtv([optin("optin1")]), act);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("Untick it");
+    expect(scan.approvals.list(true)).toEqual([]);
+    const chat = setup(false);
+    expect((await run(chat.approvals, chat.chat.id, "https://promos.example.com/enter", hgtv([optin("optin1")]), act)).text).toContain(
+      "queued as #",
+    );
+    expect(sent).toBe(0);
+  });
+
+  test("a date of birth in parts asks once with “Always share my date of birth”; then no site's form asks for it", async () => {
+    const { approvals, chat } = setup(true);
+    let sent = 0;
+    const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
+    const entry = () =>
+      hgtv([
+        pick("date_of_birth_month", "08", "Month"),
+        pick("date_of_birth_year", "1990", "Year"),
+        box("I have read and understand the Official Rules, Terms of Use, and Privacy Policy."),
+      ]);
+    expect((await run(approvals, chat.id, "https://www.chocolate.example.com/win", entry(), act)).text).toContain("queued as #");
+    const card = approvals.list(true)[0]!;
+    expect(card.action).toContain("It includes your date of birth.");
+    expect(card.alwaysLabel).toBe("Always share my date of birth");
+    expect(card.offersDetails).toEqual(["Ann", "Example", "ann@example.com"]);
+    // Without saving the details, the date of birth alone doesn't open other sites' forms.
+    approvals.decide(card.id, "approve", { always: true });
+    expect((await run(approvals, chat.id, "https://www.second.example.net/win", entry(), act)).text).toContain("queued as #");
+    // With them saved too (the card's other choice): no site's form asks.
+    approvals.decide(approvals.list(true)[0]!.id, "approve", { details: true });
+    expect((await run(approvals, chat.id, "https://www.other.example.org/win", entry(), act)).text).toBe("entered");
+    expect(sent).toBe(1);
+    // The sites' own acts aren't Always: only the date of birth is.
+    expect(approvals.isAlways([{ kind: "browser-act", scope: "chocolate.example.com" }])).toBe(false);
+    // A mail or a message to a person isn't a site's form.
+    expect(scopeCovers("sensitive-send", "date of birth → any site", "date of birth → ann@example.com")).toBe(false);
+    expect(scopeCovers("sensitive-send", "date of birth → any site", "passport number → example.com")).toBe(false);
+  });
+});
+
+// Review of this change: what it must not loosen.
+describe("what the scan fixes don't loosen", () => {
+  function setup() {
+    const db = openDatabase(":memory:");
+    const events = new EventHub(db);
+    const chat = new ChatStore(db, events).create("scan");
+    const approvals = new Approvals(db, events);
+    const told: number[] = [];
+    approvals.onDecision = (a) => told.push(a.id);
+    return { approvals, chat, told, db };
+  }
+
+  test("the date of birth's Always doesn't approve another site's card whose details aren't saved", () => {
+    const { approvals, chat, told } = setup();
+    const dob = { kind: "sensitive-send", scope: "date of birth → any site" };
+    const a = approvals.queue(chat.id, "browser_click", "k1", "Click", {
+      kind: "browser-act",
+      scope: "a.example",
+      asks: [dob],
+      details: ["Ann"],
+    });
+    const b = approvals.queue(chat.id, "browser_click", "k2", "Click", {
+      kind: "browser-act",
+      scope: "b.example",
+      asks: [dob],
+      details: ["Ann", "12 Example St"],
+    });
+    approvals.decide(a.id, "approve", { always: true });
+    expect(told).toEqual([a.id]);
+    expect(approvals.list(true).map((x) => x.id)).toEqual([b.id]);
+  });
+
+  test("the date of birth's Always is for sites' forms: not a person, a channel or an address", () => {
+    for (const where of ["ann@example.com", "Dr. Smith", "slack.com/#general", "form on 127.0.0.1", "form on localhost"])
+      expect([where, scopeCovers("sensitive-send", "date of birth → any site", `date of birth → ${where}`)]).toEqual([where, false]);
+    expect(scopeCovers("sensitive-send", "date of birth → any site", "date of birth → form on www.example.co.uk")).toBe(true);
+    // A chat or a message on a site is a person: only a form is covered.
+    expect(scopeCovers("sensitive-send", "date of birth → any site", "date of birth → messenger.com")).toBe(false);
+  });
+
+  test("identity numbers are never offered as details", () => {
+    for (const f of [
+      typed("id_number", "123456789"),
+      typed("document_no", "AB1234567"),
+      typed("license", "D1234567"),
+      typed("ssnLast4", "1234"),
+    ])
+      expect([f.name, formDetails(hgtv([f]))]).toEqual([f.name, undefined]);
+  });
+
+  test("a date of birth by any of its usual names is the date of birth, not a detail", () => {
+    for (const name of ["birthYear", "dobDay", "bday", "b_day", "geburtsdatum", "fecha_nacimiento", "date-naissance"]) {
+      expect([name, sensitiveSent(hgtv([pick(name, "August")]))]).toEqual([name, ["date of birth"]]);
+      expect([name, formDetails(hgtv([pick(name, "August")]))]).toEqual([name, ["Ann", "Example", "ann@example.com"]]);
+    }
+  });
+
+  test("a list's answer isn't a detail; its option as shown is", () => {
+    expect(formDetails(hgtv([pick("freq", "Weekly", "How often should we email you?")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("src", "Facebook", "How did you hear about us?")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("consent", "Yes please")]))).toBeUndefined();
+    expect(formDetails(hgtv([pick("consent", "Sí")]))).toBeUndefined();
+    expect(formDetails(hgtv([{ ...pick("state", "33", "State"), text: "New York" }]))).toContain("New York");
+    expect(formDetails(hgtv([pick("entry[state_id]", "New York"), pick("country_id", "United States")]))).toContain("United States");
+  });
+
+  test("an Always set through an app's own level approves a waiting card once", () => {
+    const { approvals, chat, told, db } = setup();
+    // A kind with levels of its own: setting the level saves the Always, then refreshes the list (as connections do).
+    approvals.levels.set("browser-act", (scope) => {
+      db.query("INSERT INTO always_allowed (kind, scope, created_at) VALUES ('browser-act', ?, 0)").run(scope);
+      approvals.refreshAlways();
+    });
+    const a = approvals.queue(chat.id, "browser_click", "k1", "Do", { kind: "browser-act", scope: "x.example" });
+    approvals.decide(a.id, "approve", { always: true });
+    expect(told).toEqual([a.id]);
   });
 });
