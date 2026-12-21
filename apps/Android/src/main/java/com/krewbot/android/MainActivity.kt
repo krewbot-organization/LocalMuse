@@ -887,21 +887,13 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxSize().clickable { menu=false })
                             Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).safeDrawingPadding().padding(8.dp)) {
                                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                                    fun addAssistant() {
-                                        menu=false
-                                        popup={
-                                            AddAssistantSheet(onClose={popup=null;menu=true}) {
-                                                popup=null;link="";addingAssistant=true
-                                            }
-                                        }
-                                    }
                                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                                        if(assistants.size<2) IconAction("Attach","Add an assistant") { addAssistant() }
+                                        if(assistants.size<2) IconAction("Attach","Add an assistant") { menu=false; showAddAssistant { menu=true } }
                                         else IconAction("Switch","Switch assistant") {
                                             menu=false
                                             popup={
-                                                AssistantPickerSheet(assistants,activeServer,name,
-                                                    onClose={popup=null;menu=true},onAdd={addAssistant()}) { id ->
+                                                AssistantPickerSheet(assistants,activeServer,name,palette,
+                                                    onClose={popup=null;menu=true},onAdd={showAddAssistant { menu=true }}) { id ->
                                                     popup=null
                                                     if(id!=activeServer) switch(id)
                                                 }
@@ -1415,6 +1407,16 @@ class MainActivity : ComponentActivity() {
             color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
     }
 
+    private fun showAddAssistant(onClose: () -> Unit) {
+        popup={
+            AddAssistantSheet(onClose={popup=null;onClose()}) {
+                popup=null
+                link=""
+                addingAssistant=true
+            }
+        }
+    }
+
     @Composable
     private fun PhoneSettings() {
         val row = rows.firstOrNull()
@@ -1441,15 +1443,12 @@ class MainActivity : ComponentActivity() {
                     val current=info.optString("assistantName","KrewBot")
                     val select=if(many) Modifier.clickable {
                         popup={
-                            AlertDialog(onDismissRequest={popup=null},title={Text("Assistants")},text={
-                                Column(Modifier.verticalScroll(rememberScrollState())) {
-                                    for((id,title) in assistants) DrawerRow(if(id==activeServer) current else title,
-                                        active=id==activeServer) {
-                                        popup=null
-                                        if(id!=activeServer) switch(id,inSettings=true)
-                                    }
-                                }
-                            },confirmButton={TextButton(onClick={popup=null}) { Text("Cancel") }})
+                            AssistantPickerSheet(assistants,activeServer,current,
+                                info.optJSONObject("appearance")?.optString("avatarColor").orEmpty(),
+                                onClose={popup=null},onAdd={showAddAssistant {}}) { id ->
+                                popup=null
+                                if(id!=activeServer) switch(id,inSettings=true)
+                            }
                         }
                     } else Modifier
                     Row(Modifier.fillMaxWidth().then(select).padding(16.dp),verticalAlignment=Alignment.CenterVertically,
@@ -1459,7 +1458,7 @@ class MainActivity : ComponentActivity() {
                             Text(current,style=MaterialTheme.typography.titleMedium)
                             Text(if(info.optBoolean("hosted")) "In the cloud" else if(info.optBoolean("headless")) "On a server" else "On another Mac",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
-                        if(many) Text("⇄",color=scheme.primary,fontSize=23.sp)
+                        if(many) Glyph("Switch",scheme.primary,23)
                     }
                     HorizontalDivider(color=scheme.outlineVariant)
                 }, forget={

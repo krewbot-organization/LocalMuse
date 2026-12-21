@@ -216,13 +216,13 @@ fun AddAssistantSheet(onClose: () -> Unit, onConnect: () -> Unit) {
         Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth().padding(vertical=6.dp),
             textAlign=TextAlign.Center,color=scheme.onSurfaceVariant)
         FormGroup {
-            DrawerRow("Connect your own","Link",detail="A Mac or server you run yourself: scan its code or paste its link.",action=onConnect)
+            DrawerRow("Connect your own","Link",detail="A Mac or server you run yourself: scan its code or paste its link.",detailLines=Int.MAX_VALUE,action=onConnect)
         }
     }
 }
 
 @Composable
-fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: String,
+fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: String, palette: String,
                          onClose: () -> Unit, onAdd: () -> Unit, onSelect: (String) -> Unit) {
     AssistantSheet("Assistants",false,onClose) {
         FormGroup {
@@ -230,7 +230,7 @@ fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: 
                 if(index>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
                 Row(Modifier.fillMaxWidth().clickable { onSelect(id) }.semantics { selected=id==active }.padding(vertical=6.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    MuseFace(sizeDp=40)
+                    MuseFace(if(id==active) palette else "",40)
                     Text(if(id==active) name else title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                     if(id==active) Glyph("Done",scheme.primary)
                 }

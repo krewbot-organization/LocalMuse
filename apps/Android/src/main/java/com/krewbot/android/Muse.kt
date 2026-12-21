@@ -397,7 +397,7 @@ fun librarySection(item:org.json.JSONObject):String {
     Text(label.uppercase(),Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
 }
 
-@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",unread:Boolean=false,action:()->Unit) {
+@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",unread:Boolean=false,detailLines:Int=1,action:()->Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if(active) scheme.primaryContainer else Color.Transparent)
         .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         if(icon!=null) Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,21)
@@ -406,7 +406,7 @@ fun librarySection(item:org.json.JSONObject):String {
         }
         Column(Modifier.weight(1f)) {
             Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
-            if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+            if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=detailLines,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
         }
         if(unread) Box(Modifier.size(8.dp).background(scheme.tertiary,capsule))
     }
