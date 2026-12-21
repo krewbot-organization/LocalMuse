@@ -109,7 +109,8 @@ test("a folder planted under a name every object has is cleared too", () => {
 test("a folder that can't be read or written as it is gets made again, instead of failing every turn", () => {
   // Root reads and writes everything, so there it's run as another user (once the code is loaded).
   const file = JSON.stringify(join(import.meta.dir, "../../src/skills/skills.ts"));
-  const run = (body: string) => Bun.spawnSync([process.execPath, "-e", body], { stderr: "pipe" });
+  const run = (body: string) =>
+    Bun.spawnSync([process.execPath, "-e", body], { stderr: "pipe", env: { ...process.env, KREWBOT_LOG: "warn" } });
   const r = run(`
     const { mkdtempSync, chmodSync, rmSync, mkdirSync, readFileSync, readdirSync } = await import("node:fs");
     const { join } = await import("node:path");
@@ -132,6 +133,7 @@ test("a folder that can't be read or written as it is gets made again, instead o
     if (!readdirSync(join(root, "exposed/skills")).includes("shopping")) throw new Error("not written again");
     rmSync(root, { recursive: true });
   `);
-  expect(r.stderr.toString()).toBe("");
-  expect(r.exitCode).toBe(0);
+  // Each time it says so in the log, once.
+  expect(r.exitCode, r.stderr.toString()).toBe(0);
+  expect(r.stderr.toString().match(/made again/g)).toHaveLength(2);
 });
