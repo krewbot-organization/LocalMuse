@@ -549,12 +549,13 @@ try {
         says: "Pays 120.00 for a [desk lamp](https://x.example)",
       }).id;
       t.fake.reset();
+      const runTool = process.env.ANDROID_ENGINE === "opencode" ? "krewbot_run_tool" : "mcp__krewbot__run_tool";
       t.fake.fallback = (req) => {
         const text = wordsOf(req);
         if (text.includes("usetool:recipes__search_recipes") || text.includes("approved, do it now"))
           return {
             text: "Looking.",
-            tools: [{ name: "mcp__krewbot__run_tool", input: { name: "recipes__search_recipes", input: { query: "tomato" } } }],
+            tools: [{ name: runTool, input: { name: "recipes__search_recipes", input: { query: "tomato" } } }],
           };
         return { text: req.toolResults.at(-1)?.text || "You said: " + text };
       };
