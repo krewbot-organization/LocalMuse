@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -186,8 +187,12 @@ val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Workers to "Bac
 fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, close: () -> Unit, select: (Page) -> Unit) {
     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.align(Alignment.Start)) { IconAction("Close","Close assistant",true,close) }
-        Box(Modifier.raised(capsule).padding(6.dp)) { MuseFace(palette,88,smiling=true) }
+        Box(Modifier.align(Alignment.Start).size(40.dp).clip(capsule).background(scheme.surface)
+            .border(1.dp,scheme.outlineVariant,capsule).clickable(onClick=close)
+            .semantics { contentDescription="Close assistant" },contentAlignment=Alignment.Center) {
+            Glyph("Close",scheme.onSurfaceVariant,15,true)
+        }
+        Box(Modifier.shadow(8.dp,capsule).background(scheme.surface,capsule).padding(6.dp)) { MuseFace(palette,88,smiling=true) }
         Text(name,style=MaterialTheme.typography.titleLarge)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(8.dp).background(Color(0xff4f8a6b),capsule))
@@ -195,10 +200,11 @@ fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, c
         }
         Row(Modifier.padding(vertical=10.dp).background(scheme.surfaceVariant,capsule).padding(4.dp)) {
             for ((target,label) in panelPages) {
-                Box(Modifier.weight(1f).height(36.dp).background(if(active==target) scheme.surface else Color.Transparent,capsule)
+                Box(Modifier.weight(1f).height(34.dp)
+                    .then(if(active==target) Modifier.shadow(3.dp,capsule).background(scheme.surface,capsule) else Modifier)
                     .clickable(role=Role.Tab) { if(target!=active) select(target) }
                     .semantics { contentDescription=label; selected=active==target },contentAlignment=Alignment.Center) {
-                    Glyph(label,if(active==target) scheme.onSurface else scheme.onSurfaceVariant,20)
+                    Glyph(label,if(active==target) scheme.onSurface else scheme.onSurfaceVariant,15,active==target)
                     if(target==Page.Requests) BadgeNumber(waiting,Modifier.offset(11.dp,(-9).dp))
                 }
             }
@@ -216,4 +222,34 @@ fun PlanTerms(host: Hosting, restore: () -> Unit) {
             }.padding(vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+fun ChatNotice(text: String, warning: Boolean) {
+    val tint=if(warning) scheme.error else scheme.primary
+    val shape=RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().background(tint.copy(alpha=.09f),shape)
+        .border(1.dp,tint.copy(alpha=.20f),shape).padding(14.dp,10.dp),
+        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top=2.dp).size(17.dp).background(tint,capsule),contentAlignment=Alignment.Center) {
+            Text(if(warning) "!" else "i",color=scheme.surface,fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.Bold)
+        }
+        Text(text,style=MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+fun ApprovalExpiry(deadline: Long) {
+    val now by produceState(System.currentTimeMillis(),deadline) {
+        while(value<deadline) {
+            kotlinx.coroutines.delay((deadline-value).coerceIn(1000L,60_000L))
+            value=System.currentTimeMillis()
+        }
+    }
+    val label=if(deadline<=now) "Expired" else {
+        val relative=android.text.format.DateUtils.getRelativeTimeSpanString(deadline,now,
+            android.text.format.DateUtils.MINUTE_IN_MILLIS,android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+        "Expires $relative"
+    }
+    Text(label,Modifier.fillMaxWidth(),textAlign=TextAlign.End,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
 }

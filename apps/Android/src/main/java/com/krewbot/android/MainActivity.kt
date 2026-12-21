@@ -874,19 +874,22 @@ class MainActivity : ComponentActivity() {
                         IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
                     }
                     if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
-                        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+                        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
                         var chats by remember { mutableStateOf(emptyList<JSONObject>()) }
                         var spaces by remember { mutableStateOf(emptyList<JSONObject>()) }
                         var query by remember { mutableStateOf("") }
+                        var showArchived by remember { mutableStateOf(false) }
+                        val drawerScroll=rememberScrollState()
+                        LaunchedEffect(query) { if(query.isNotBlank()) drawerScroll.scrollTo(0) }
                         LaunchedEffect(Unit) {
-                            connection?.call("chats.list") { chats=it.rows("chats") }
+                            connection?.call("chats.list",obj("includeArchived" to true)) { chats=it.rows("chats") }
                             connection?.call("spaces.list") { spaces=it.rows("spaces") }
                         }
                         fun navigate(target:Page) { menu=false; show(target) }
                         Box(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxSize().clickable { menu=false })
                             Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).safeDrawingPadding().padding(8.dp)) {
-                                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(drawerScroll)) {
                                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                                         if(assistants.size<2) IconAction("Attach","Add an assistant") { menu=false; showAddAssistant { menu=true } }
                                         else IconAction("Switch","Switch assistant") {
@@ -913,7 +916,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         HorizontalDivider(Modifier.padding(12.dp))
                                         DrawerHeading("Spaces")
-                                        for(entry in spaces.sortedByDescending { it.optBoolean("pinned") }) DrawerRow(entry.getString("title")) {
+                                        for(entry in spaces.sortedWith(compareByDescending<JSONObject> { it.optBoolean("pinned") }.thenByDescending { it.optLong("updatedAt") })) DrawerRow(entry.getString("title")) {
                                             navigate(Page.Library)
                                             connection?.call("spaces.get",obj("name" to entry.getString("name"))) { if(page==Page.Library) space=it }
                                         }
@@ -927,10 +930,29 @@ class MainActivity : ComponentActivity() {
                                     }
                                     HorizontalDivider(Modifier.padding(12.dp))
                                     DrawerHeading("Side chats")
-                                    for(room in chats.filter { it.optString("kind")!="main" && (it.optString("title").contains(query,true) || it.optString("preview").contains(query,true)) }) {
+                                    val matches=chats.filter { room ->
+                                        room.optString("kind")=="side" && (room.optString("title").contains(query,true) ||
+                                            room.optString("preview").contains(query,true))
+                                    }
+                                    val (hidden,visible)=matches.partition { it.optBoolean("archived") }
+                                    if(visible.isEmpty() && query.isBlank()) {
+                                        Text("They show here once you start one.",Modifier.padding(12.dp,4.dp),color=scheme.onSurfaceVariant)
+                                    }
+                                    for(room in visible) {
                                         val id=room.getString("id")
                                         DrawerChat(room,active=chat==id && page==Page.Thread) {
                                             menu=false;openChat(id)
+                                        }
+                                    }
+                                    if(hidden.isNotEmpty()) {
+                                        val expanded=showArchived || query.isNotBlank()
+                                        Row(Modifier.fillMaxWidth().clickable(enabled=query.isBlank()) { showArchived=!showArchived }
+                                            .padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                                            Text("Archived",Modifier.weight(1f),color=scheme.onSurfaceVariant)
+                                            Glyph(if(expanded) "Down" else "Forward",scheme.onSurfaceVariant,15)
+                                        }
+                                        if(expanded) for(room in hidden) {
+                                            DrawerChat(room,active=false) { menu=false;openChat(room.getString("id")) }
                                         }
                                     }
                                     if(query.isBlank()) {
@@ -945,7 +967,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                                     DrawerButton("Settings") { navigate(Page.Settings) }
-                                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f).heightIn(min=44.dp)
+                                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.testTag("drawer.search").weight(1f).heightIn(min=44.dp)
                                         .background(scheme.surface,capsule).border(1.dp,scheme.outlineVariant,capsule).padding(horizontal=14.dp),
                                         singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),
                                         keyboardOptions=KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
@@ -1267,20 +1289,20 @@ class MainActivity : ComponentActivity() {
         val center = androidx.compose.ui.text.style.TextAlign.Center
         Column(Modifier.fillMaxSize().verticalScroll(key(setupStep) { rememberScrollState() }).padding(horizontal=16.dp,vertical=8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 16.dp else 12.dp, Alignment.CenterVertically)) {
+            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 22.dp else 16.dp, Alignment.CenterVertically)) {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
                 var suggestion by remember(original) { mutableStateOf(original) }
                 var name by remember(original) { mutableStateOf(original) }
                 MuseFace(sizeDp=84,smiling=true)
                 Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Meet your assistant",fontSize=32.sp,lineHeight=38.sp,fontWeight=FontWeight.Bold,textAlign=center)
+                    Text("Meet your assistant",fontSize=34.sp,lineHeight=38.sp,fontWeight=FontWeight.Bold,textAlign=center)
                     Text("This is its name: keep it, type another, or draw again. You can rename it any time in Settings.",
                         color=scheme.onSurfaceVariant,textAlign=center)
                 }
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
                     modifier=Modifier.fillMaxWidth().semantics { contentDescription="Assistant name" },
-                    textStyle=MaterialTheme.typography.titleLarge.copy(textAlign=center),
+                    textStyle=MaterialTheme.typography.bodyLarge.copy(fontSize=20.sp,textAlign=center),
                     colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=scheme.outlineVariant,unfocusedContainerColor=scheme.surface),
                     shape=RoundedCornerShape(12.dp),placeholder={ Text("Name") })
                 TextButton(enabled = !busy, onClick = {
@@ -1288,7 +1310,7 @@ class MainActivity : ComponentActivity() {
                         suggestion = it.getString("name")
                         name = suggestion
                     }
-                }) { Text("Another name") }
+                }) { Glyph("Dice",scheme.primary,18);Spacer(Modifier.width(6.dp));Text("Another name") }
                 fun keepName(chosen: String) {
                     if (chosen == original) setupStep = 2
                     else act("settings.setAssistantName", obj("name" to chosen)) {
@@ -1301,18 +1323,16 @@ class MainActivity : ComponentActivity() {
                     Button(enabled = name.isNotBlank() && !busy, onClick = { keepName(name.trim()) }) { Text("Continue") }
                 }
             } else if(setupStep==2) {
-                MuseFace(sizeDp=84,smiling=true)
                 Text("Choose your AI",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
                 Text("Your assistant thinks with the AI you choose. You can change it any time in Settings.",
                     color=scheme.onSurfaceVariant,textAlign=center)
-                Column(Modifier.fillMaxWidth().raised().padding(4.dp)) {
-                    DrawerRow("Use free models","Sparkle",detail="No account or subscription needed.") {
-                        prompt("Use OpenCode free?") {
-                            act("settings.setModel", obj("provider" to "opencode-free")) { setupStep = 0; show(Page.Settings) }
-                        }
+                SetupCard {
+                    SetupChoice("Use free models","No account or subscription needed.",
+                        "Free for a limited time. The default model keeps nothing and isn't trained on your chats. Some other free models keep data, and Settings → Model says which. Web search uses Exa, which needs no key.") {
+                        chooseFreeModels()
                     }
                     HorizontalDivider()
-                    DrawerRow("Connect my AI provider","Model",detail="Claude, ChatGPT, Gemini and more") {
+                    SetupChoice("Connect my AI provider","Claude, ChatGPT, Gemini and more",logos=true) {
                         if (!busy) setupStep=3
                     }
                     HorizontalDivider()
@@ -1324,20 +1344,24 @@ class MainActivity : ComponentActivity() {
             } else {
                 fun back() { setupStep-- }
                 BackHandler { back() }
-                MuseFace(sizeDp=54,smiling=true)
                 Text("Choose a provider",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
                 Text("Sign in with a plan or enter an API key.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 ProviderChoices(info.optJSONObject("model") ?: obj(),true)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                    FilledTonalButton(onClick=::back) { Text("Back") }
-                    val status=info.optJSONObject("model")?.optString("status")
-                    Button(enabled=!busy && status in listOf("ok","unknown"),onClick={
-                        act("setup.finish",obj()) { setupStep=0;show(Page.Chats) }
-                    }) { Text("Finish") }
+                if(setupStep==4) FilledTonalButton(onClick=::back) { Text("Back") }
+            }
+        }
+    }
+
+    private fun chooseFreeModels() {
+        prompt("Use OpenCode free?") {
+            act("settings.setModel",obj("provider" to "opencode-free")) {
+                act("setup.finish",obj()) { result ->
+                    info=result.getJSONObject("info")
+                    setupStep=0
+                    show(Page.Chats)
                 }
             }
-            if(setupStep==2) TextButton(enabled = !busy, onClick = { setupStep = 0; show(Page.Chats) }) { Text("Set up later") }
         }
     }
 
@@ -1540,7 +1564,12 @@ class MainActivity : ComponentActivity() {
                                 "attachment" -> part.optString("name")
                                 else -> ""
                             }
-                            if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                            val notice=if(part.optString("type")=="card") part.optJSONObject("notice") else null
+                            if(notice!=null) {
+                                if(text.isNotBlank() && notice.optJSONObject("action")?.optString("kind")!="keepAwake") {
+                                    ChatNotice(text,notice.optString("level")=="warning")
+                                }
+                            } else if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
                                 androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=340.dp)
                                     .background(if(mine) scheme.primaryContainer else scheme.surfaceVariant,RoundedCornerShape(20.dp)).padding(16.dp,10.dp)) {
                                     Text(text,style=MaterialTheme.typography.bodyLarge)
@@ -1569,10 +1598,9 @@ class MainActivity : ComponentActivity() {
                     Page.Requests -> {
                         RequestActions(row)
                         if(row.has("expiresAt")) {
-                            val expires=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT).format(java.util.Date(row.getLong("expiresAt")))
-                            Text("Expires $expires",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.End,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                            ApprovalExpiry(row.getLong("expiresAt"))
                         }
-                        if (panelOrigin!=null && row.has("chatId")) TextButton(onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
+                        if (panelOrigin!=null && row.has("chatId")) TextButton(modifier=Modifier.align(Alignment.End),onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
                     }
                     Page.Tasks -> {
                         var details by remember(id) { mutableStateOf(false) }
@@ -2122,14 +2150,47 @@ class MainActivity : ComponentActivity() {
         fun apiKey(provider:String) {
             form("Use $provider","settings.setModel",obj("provider" to provider),"token" to "API key","model" to "Model ID")
         }
+        fun signIn(id:String) {
+            act("settings.signIn.start",obj("provider" to id,"here" to false)) { result ->
+                subscription=Subscription(result.getString("id"),id,result.getJSONObject("state"))
+            }
+        }
+        if(onboarding && !expanded) {
+            val providers=listOf("claude-subscription","chatgpt-subscription","google")
+            val current=model.optString("provider").takeIf { it in providers && model.optString("status") in listOf("ok","unknown") }
+            var picked by remember(current) { mutableStateOf(current ?: providers.first()) }
+            SetupCard {
+                providers.forEachIndexed { index,id ->
+                    if(index>0) HorizontalDivider(color=scheme.outlineVariant)
+                    SetupProvider(id,picked==id,current==id) { picked=id }
+                }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(onClick={
+                    form("Connect Claude","settings.setModel",obj("provider" to "claude-subscription"),"token" to "Paste a token")
+                }) { Text("Use a Claude token") }
+                TextButton(onClick={setupStep=4}) { Text("More providers") }
+            }
+            Column(Modifier.widthIn(max=280.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
+                verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Button(enabled=!busy,modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(),onClick={
+                    when(picked) {
+                        current -> act("setup.finish",obj()) { setupStep=0;show(Page.Chats) }
+                        "google" -> apiKey("google")
+                        else -> signIn(picked)
+                    }
+                }) { Text(if(picked==current) "Next" else "Connect") }
+                FilledTonalButton(modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(),onClick={setupStep=2}) { Text("Back") }
+                TextButton(enabled=!busy,onClick=::chooseFreeModels) { Text("Use free models instead",color=scheme.onSurfaceVariant) }
+            }
+            return
+        }
         if (!expanded) {
             Column(Modifier.fillMaxWidth().raised().padding(6.dp)) {
                 for ((id,name) in listOf("claude-subscription" to "Claude","chatgpt-subscription" to "ChatGPT")) {
                     if(model.optString("provider")!=id || model.optString("status")=="needs_replacing") {
                         DrawerRow(name,if(name=="Claude") "Sparkle" else "Model",detail="Sign in with $name") {
-                            act("settings.signIn.start",obj("provider" to id,"here" to false)) { result ->
-                                subscription=Subscription(result.getString("id"),id,result.getJSONObject("state"))
-                            }
+                            signIn(id)
                         }
                         HorizontalDivider(color=scheme.outlineVariant)
                     }
@@ -2140,7 +2201,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick={
                     form("Connect Claude","settings.setModel",obj("provider" to "claude-subscription"),"token" to "Paste a token")
                 }) { Text("Use a Claude token") }
-                TextButton(onClick={if(onboarding) setupStep=4 else more=true}) { Text("More providers") }
+                TextButton(onClick={more=true}) { Text("More providers") }
             }
         } else {
             var query by remember { mutableStateOf("") }
@@ -2290,7 +2351,7 @@ class MainActivity : ComponentActivity() {
                               enabled: Boolean = true, change: (Boolean) -> Unit) {
         val role = if (onboarding) androidx.compose.ui.semantics.Role.Checkbox else androidx.compose.ui.semantics.Role.Switch
         Row(Modifier.fillMaxWidth().toggleable(value, enabled=enabled, role=role, onValueChange=change)
-            .padding(14.dp), horizontalArrangement=Arrangement.spacedBy(10.dp), verticalAlignment=Alignment.CenterVertically) {
+            .padding(14.dp), horizontalArrangement=Arrangement.spacedBy(10.dp), verticalAlignment=if(onboarding) Alignment.Top else Alignment.CenterVertically) {
             if (onboarding) Checkbox(checked=value,onCheckedChange=null,enabled=enabled)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(title,fontWeight=FontWeight.SemiBold)

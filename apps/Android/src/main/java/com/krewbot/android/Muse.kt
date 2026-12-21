@@ -89,6 +89,10 @@ val capsule = RoundedCornerShape(50)
                     rotate(-42f,Offset(12f,12f)) { rect(1,8,13,8,4f);rect(10,8,13,8,4f);line(7,12,17,12) }
                 }
                 "Trash" -> {line(3,5,21,5);line(9,2,15,2);rect(5,5,14,16);line(10,9,10,17);line(14,9,14,17)}
+                "Dice" -> {
+                    rect(3,3,18,18,4f)
+                    for(i in listOf(7,12,17)) drawCircle(color,1.5f,Offset(i.toFloat(),i.toFloat()))
+                }
                 "Down" -> {line(5,9,12,16);line(12,16,19,9)}
                 "Background" -> {
                     drawCircle(color,4f,Offset(8f,8f),style=stroke)
@@ -242,7 +246,7 @@ val capsule = RoundedCornerShape(50)
             val active=target==page || (target==Page.Thread && page==Page.Chats)
             Box(Modifier.weight(1f).height(46.dp).clip(capsule).background(if(active) scheme.primaryContainer else Color.Transparent)
                 .clickable { select(target) }.semantics { contentDescription=label; selected=active },contentAlignment=Alignment.Center) {
-                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,bold=active)
+                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,19,bold=active)
                 BadgeNumber(counts[target]?:0,Modifier.align(Alignment.TopEnd).offset((-5).dp,1.dp))
             }
         }
@@ -463,7 +467,7 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
         .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         if(icon!=null) Box(Modifier.width(24.dp),contentAlignment=Alignment.Center) { Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,18) }
         else Box(Modifier.size(24.dp).background(drawerColor(label),RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center) {
-            Text(label.codePoints().findFirst().orElse(32).let { String(Character.toChars(it)) }.uppercase(),color=Color.White,style=MaterialTheme.typography.labelMedium)
+            Text(remember(label) { val boundary=android.icu.text.BreakIterator.getCharacterInstance().apply { setText(label) }.next(); label.take(boundary.coerceAtLeast(0)).uppercase() },color=Color.White,style=MaterialTheme.typography.labelMedium)
         }
         Column(Modifier.weight(1f)) {
             Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)

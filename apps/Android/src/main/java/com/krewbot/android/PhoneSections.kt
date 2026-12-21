@@ -241,3 +241,60 @@ fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: 
         FormGroup { DrawerRow("Add an assistant","Attach",action=onAdd) }
     }
 }
+
+@Composable
+fun SetupCard(content: @Composable ColumnScope.() -> Unit) {
+    val shape=RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().border(1.dp,scheme.outlineVariant,shape).clip(shape).background(scheme.surface),content=content)
+}
+
+@Composable
+private fun ProviderLogo(provider:String, size:Int) {
+    val shape=RoundedCornerShape((size/4).dp)
+    Box(Modifier.size(size.dp).clip(shape).background(Color.White).border(1.dp,scheme.outlineVariant,shape),
+        contentAlignment=Alignment.Center) {
+        val logo=when(provider) {
+            "claude-subscription" -> R.drawable.logo_claude
+            "chatgpt-subscription" -> R.drawable.logo_openai
+            else -> null
+        }
+        if(logo!=null) Image(androidx.compose.ui.res.painterResource(logo),null,Modifier.size((size*.72f).dp))
+        else Glyph("Sparkle",Color(0xff4875d9),size*3/4)
+    }
+}
+
+@Composable
+fun SetupChoice(title:String, description:String, note:String?=null, logos:Boolean=false, action:()->Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick=action).padding(14.dp),
+        horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Text(title,style=MaterialTheme.typography.titleMedium)
+            Text(description,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+            if(note!=null) Text(note,Modifier.padding(top=2.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+        }
+        if(logos) Row(horizontalArrangement=Arrangement.spacedBy((-6).dp)) {
+            for(id in listOf("claude-subscription","chatgpt-subscription","google")) ProviderLogo(id,22)
+        }
+        Glyph("Forward",scheme.onSurfaceVariant,13,true)
+    }
+}
+
+@Composable
+fun SetupProvider(id:String, picked:Boolean, connected:Boolean, select:()->Unit) {
+    val name=when(id) {
+        "claude-subscription" -> "Claude"
+        "chatgpt-subscription" -> "ChatGPT"
+        else -> "Gemini"
+    }
+    Row(Modifier.fillMaxWidth().background(if(picked) scheme.primaryContainer else scheme.surface)
+        .clickable(role=Role.RadioButton,onClick=select).semantics { selected=picked }.padding(14.dp,12.dp),
+        horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+        RadioButton(selected=picked,onClick=null)
+        ProviderLogo(id,28)
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(name,style=MaterialTheme.typography.titleMedium)
+            Text(if(connected) "Connected" else if(id=="google") "Connect with an API key" else "Sign in with $name",
+                color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
