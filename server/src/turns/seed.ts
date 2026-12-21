@@ -1,7 +1,7 @@
 // Switching engines (design §6). Each engine keeps its own session per chat. When a turn runs on an
 // engine whose session hasn't seen everything in the chat, it's seeded with what it missed:
 // - no session yet: the latest checkpoint (from either engine) and the messages since, trimmed;
-// - an older session (switching back): just the messages since it last took part.
+// - an older session (switching back, or a reminder posted since): just the messages since it last took part.
 import type { ChatStore } from "../chats/chat-store.ts";
 import type { Message } from "../protocol/models.ts";
 import { oneLine } from "./tool-display.ts";
@@ -16,7 +16,7 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
     if (!seen) return undefined; // a session from before seen tracking: assume it's current
     const missed = chats.messagesBetween(chatId, seen, beforeMessageId).filter(sent);
     if (!missed.length) return undefined;
-    return `While you were away from this chat, it continued (another engine handled these turns):\n\n${transcript(missed)}`;
+    return `While you were away from this chat, it continued:\n\n${transcript(missed)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
@@ -33,7 +33,9 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
 }
 
 // Rejected inputs stay visible in history, but were never submitted to an engine.
+// A message with nothing to show the agent (most cards) isn't one it missed.
 function sent(message: Message) {
+  if (!bodyOf(message)) return false;
   if (message.author !== "agent") return message.status !== "error";
   return !message.error || message.parts.length > 0;
 }
@@ -56,14 +58,19 @@ function transcript(messages: Message[]): string {
 
 function render(m: Message): string {
   const who = m.author === "user" ? "User" : m.author === "agent" ? "You" : "KrewBot";
-  const body = m.parts
+  return `${who} (${new Date(m.createdAt).toISOString().slice(0, 16)}):\n${bodyOf(m)}`;
+}
+
+function bodyOf(m: Message): string {
+  return m.parts
     .map((p) => {
       if (p.type === "text") return p.text;
       if (p.type === "attachment") return `[attachment: ${p.name}]`;
       if (p.type === "tool") return `[${p.name}: ${oneLine(p.summary, 120)} (${p.status})]`;
+      // What KrewBot told the person there (a reminder that fired): they may answer it.
+      if (p.type === "card" && p.card === "notice") return p.notice?.text ?? "";
       return "";
     })
     .filter(Boolean)
     .join("\n");
-  return `${who} (${new Date(m.createdAt).toISOString().slice(0, 16)}):\n${body}`;
 }

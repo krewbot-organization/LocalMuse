@@ -259,7 +259,8 @@ export class Schedules {
         s.kind,
         s.title,
         s.kind === "task" ? s.prompt!.trim() : null,
-        s.chatId,
+        // A reminder a worker sets is its chat's: it posts there when the worker is long gone.
+        s.kind === "reminder" && this.chats.exists(s.chatId) ? (this.chats.parentOf(s.chatId) ?? s.chatId) : s.chatId,
         s.timeZone,
         JSON.stringify(s.when),
         next,

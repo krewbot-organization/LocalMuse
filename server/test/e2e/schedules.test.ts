@@ -142,6 +142,19 @@ describe("schedules", () => {
     for (const s of [stretch, gone, paused]) schedules.delete(s.id);
   }, 120_000);
 
+  test("a reminder a worker set posts in the worker's chat, also once the worker is gone", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const { schedules, chats } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Side" });
+    const w = chats.createWorker(chat.id, "Setting up", { waiting: true });
+    const s = schedules.create({ kind: "reminder", title: "Bins", chatId: w.id, timeZone: NY, when: { cron: "0 * * * *" } });
+    chats.delete(w.id);
+    now = localToInstant("2026-11-06T11:00", NY);
+    await schedules.tick();
+    expect(await reminded(chat.id)).toEqual(["Reminder: Bins"]);
+    schedules.delete(s.id);
+  }, 60_000);
+
   test("Schedules screen: pause stops runs, run now runs once, and a deleted chat falls back to the main chat", async () => {
     now = localToInstant("2026-11-06T10:00", NY);
     const { chat } = await t.host.call("chats.create", { title: "Temp" });

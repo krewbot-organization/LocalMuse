@@ -1963,7 +1963,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notesLast: local,
     startedFresh: (chatId) => {
       // The new session has seen neither the old memory notes nor the connected apps.
+      const was = onStable(chatId);
       chatSnapshots.drop(chatId);
+      // A scheduled run goes on meanwhile, and reads its chat's snapshot.
+      if (was && chats.unendedWorkers().some((w) => w.chatId === chatId)) chatSnapshots.take(chatId);
       if (local() && !stableContext()) memorySnapshot.refresh();
     },
     compacted: (chatId) => {

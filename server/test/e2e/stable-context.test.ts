@@ -16,6 +16,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(() => t?.stop(), 30_000);
 
+const chats = () => t.app.services.chats.workers();
 const wiki = () => t.app.services.wiki;
 const addLine = (line: string) => wiki().write(MEMORY, `${wiki().read(MEMORY)}${line}\n`, "test");
 /** The last request of a chat's turn: its memory message, and the message it ends with. */
@@ -149,4 +150,59 @@ test("a worker that starts before its chat ever ran keeps its layout once the ch
   expect(JSON.stringify(first.system)).not.toContain("You are a KrewBot worker: you run");
   await until("its end", () => !!chats.worker(w.id).endedAt);
   await turns.idle(chat.id);
+  // The chat has run now (it took the result): still on the stable context, and so is its worker.
+  expect((await ask(chat.id, "thanks")).memory).toContain(MEMORY_HEADING);
+  t.fake.enqueueWorker({ text: "Compared again." });
+  const again = t.fake.workerRequests.length;
+  const w2 = chats.createWorker(chat.id, "Later", { waiting: true });
+  chats.addMessage(w2.id, "system", [{ type: "text", text: "Compare two more" }]);
+  turns.fillSlots();
+  await until("the next worker's request", () => t.fake.workerRequests.length > again);
+  expect(JSON.stringify(t.fake.workerRequests[again]!.body.messages)).toContain(MEMORY_HEADING);
+  await until("its end", () => !!chats.worker(w2.id).endedAt);
+  await turns.idle(chat.id);
+}, 60_000);
+
+test("Start fresh while a scheduled task runs: the task keeps its memory message", async () => {
+  const { schedules } = t.app.services;
+  await ask(t.mainChatId, "hello");
+  const s = schedules.create({
+    kind: "task",
+    title: "Job",
+    prompt: "Do the job",
+    chatId: t.mainChatId,
+    timeZone: "America/New_York",
+    when: { cron: "0 0 1 1 *" },
+  });
+  const at = t.fake.workerRequests.length;
+  t.fake.enqueueWorker({ tools: [{ name: "Bash", input: { command: "sleep 3; echo hi", description: "Wait" } }] }, { text: "Done." });
+  void schedules.runNow(s.id);
+  await until("the run's first request", () => t.fake.workerRequests.length > at);
+  await t.host.call("chats.startFresh", {});
+  await until("its next request", () => t.fake.workerRequests.length > at + 1);
+  expect(t.fake.workerRequests.slice(at).map((r) => JSON.stringify(r.body.messages).includes(MEMORY_HEADING))).toEqual([true, true]);
+  await until("its end", () => chats().every((w) => w.scheduleId !== s.id || !!w.endedAt));
+  schedules.delete(s.id);
+}, 60_000);
+
+test("a reminder that fired since the chat's last turn: the agent reads it with the person's answer to it", async () => {
+  const { schedules } = t.app.services;
+  const { chat } = await t.host.call("chats.create", { title: "Reminded" });
+  await ask(chat.id, "hello");
+  const s = schedules.create({
+    kind: "reminder",
+    title: "Call the dentist",
+    chatId: chat.id,
+    timeZone: "America/New_York",
+    when: { cron: "* * * * *" },
+  });
+  const clock = schedules as unknown as { now: () => number };
+  const real = clock.now;
+  clock.now = () => Date.now() + 61_000;
+  await schedules.tick();
+  clock.now = real;
+  schedules.delete(s.id);
+  expect((await ask(chat.id, "snooze that")).end).toContain("Reminder: Call the dentist");
+  // Told once.
+  expect((await ask(chat.id, "thanks")).end).not.toContain("While you were away");
 }, 60_000);

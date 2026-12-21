@@ -114,11 +114,15 @@ test("the stable context is the default: a new chat lists its short core; one fr
   expect(after.system).toContain("Only your core tools are listed");
   expect(after.all).not.toContain(MEMORY_HEADING);
 
-  await t.host.call("localModel.setContext", { tokens: 65_536 });
-  const { chat: fresh } = await t.host.call("chats.create", { title: "New" });
-  await t.ask(fresh.id, "hello");
-  const stable = requests.at(-1)!;
-  expect(stable.all).toContain(MEMORY_HEADING);
-  expect(ours(stable.tools)).toEqual(expect.arrayContaining(["memory_search", "find_tools", "run_tool"]));
-  expect(ours(stable.tools)).not.toContain("settings_update");
+  for (const tokens of [32_768, 65_536] as const) {
+    await t.host.call("localModel.setContext", { tokens });
+    const { chat: fresh } = await t.host.call("chats.create", { title: `New at ${tokens}` });
+    await t.ask(fresh.id, "hello");
+    const stable = requests.at(-1)!;
+    expect(stable.all).toContain(MEMORY_HEADING);
+    expect(ours(stable.tools)).toEqual(expect.arrayContaining(["memory_search", "find_tools", "run_tool"]));
+    expect(ours(stable.tools)).not.toContain("settings_update");
+    // Its shell and workers too, which a chat from before lacks at 32K.
+    expect(stable.tools).toEqual(expect.arrayContaining(["shell", "subagent"]));
+  }
 }, 120_000);
