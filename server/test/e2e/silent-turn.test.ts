@@ -185,3 +185,48 @@ test("a message stopped behind a worker's result is still told after another res
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
 }, 90_000);
+
+/** The message is handed over just as Claude Code starts its reply to the result, before it says so. */
+const handedOver = async (chatId: string) => {
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chatId, "count in the background");
+  const runtime = (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, object> } } }).env.runtime();
+  const live = runtime.lives.get(chatId)! as { taken: unknown[]; send(m: unknown): void };
+  Object.defineProperty(live, "taken", { get: () => [], set: () => {} });
+  const send = live.send.bind(live);
+  let sent = 0;
+  live.send = (m) => void (sent++, send(m));
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  await t.host.call("messages.send", { chatId, text: "and this?" });
+  await until("the message's hand-over", () => sent === 1);
+  await Bun.sleep(300);
+};
+
+test("Stop also stops a message Claude Code holds behind its own reply: no answer comes, the next message tells of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped inside" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.fallback = (q) => ({ text: q.lastUser.includes("go on") ? "Both." : "Answered after Stop." });
+  await handedOver(chat.id);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  await Bun.sleep(1_500);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(3);
+  await t.ask(chat.id, "go on");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
+  expect((await agentSaid(chat.id)).map(textOf)).not.toContain("Answered after Stop.");
+}, 90_000);
+
+test('a message Claude Code holds behind its own silent reply is sent itself, not "continue"', async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent inside" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.fallback = () => ({ text: "Mine." });
+  await handedOver(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(4);
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Mine.");
+}, 90_000);

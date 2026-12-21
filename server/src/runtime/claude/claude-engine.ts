@@ -1,4 +1,5 @@
 import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -399,6 +400,9 @@ class Turn {
   /** A wake's: the model has said something; and it's to be stopped once it does (its results aren't the next turn's). */
   spoke = false;
   unwanted = false;
+  /** Its message's id, when another reply may be under way in the process; stopped: whether it was still waiting. */
+  messageId: string | undefined;
+  withdrawn: Promise<boolean> | undefined;
 
   constructor(
     public req: TurnRequest,
@@ -473,6 +477,8 @@ class Live {
   private background = 0;
   /** A reply the main agent started on its own (a worker's result) that no runner turn has taken yet. */
   private unclaimed: Turn | undefined;
+  /** A message was sent to this process before. */
+  private asked = false;
 
   constructor(
     private readonly engine: ClaudeEngine,
@@ -558,13 +564,29 @@ class Live {
     // A held reply may have ended by retiring this process while we waited.
     if (this.closing) return { ok: false, cancelled: false, unsent: true, error: "Claude Code closed before receiving the message" };
     const t = new Turn(req, sink);
+    // Claude Code may have just started a reply of its own (a background result): the message waits behind it there.
+    if (this.asked) t.messageId = randomUUID();
+    this.asked = true;
     this.cur = this.last = t;
     const onAbort = () => this.stop(t);
     req.signal.addEventListener("abort", onAbort);
     // A process already running is this turn's too (the first turn's is reported when it spawns).
     if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
-    this.send(userMessage(req));
-    return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
+    this.send({ ...userMessage(req), ...(t.messageId ? { uuid: t.messageId } : {}) });
+    const outcome = await t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
+    if (!outcome.ok && outcome.cancelled && (await t.withdrawn)) return { ...outcome, unsent: true };
+    return outcome;
+  }
+
+  /**
+   * Takes back a stopped turn's message if Claude Code hasn't started on it: left waiting there, it would be answered
+   * after Stop, and the runner would count it as sent. False once it has, or with no answer in time.
+   */
+  private withdraw(id: string): Promise<boolean> {
+    // In the SDK, not in its types.
+    const q = this.q as Query & { cancelAsyncMessage?(id: string): Promise<boolean> };
+    const late = new Promise<boolean>((r) => setTimeout(r, STOP_GRACE_MS, false).unref?.());
+    return Promise.race([Promise.resolve(q.cancelAsyncMessage?.(id)).then((taken) => taken === true), late]).catch(() => false);
   }
 
   /** A turn already under way, now this request's: Stop and the stuck watch reach it. */
@@ -651,6 +673,8 @@ class Live {
   private stop(t: Turn) {
     t.cancelled = true;
     for (const [id, r] of this.runs) if (r.main) this.endRun(id);
+    // Before the interrupt: once the reply under way ends, the message would start.
+    if (t.messageId) t.withdrawn ??= this.withdraw(t.messageId);
     this.q.interrupt().catch(() => {});
     setTimeout(() => this.cur === t && this.forceClose(), STOP_GRACE_MS).unref?.();
   }
