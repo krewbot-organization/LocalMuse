@@ -182,6 +182,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // A camera activity may have stopped this activity. Only the add form is
+        // public here. Cancel re-verifies the original session before showing it.
+        if (addingAssistant) {
+            status="Pair"
+            pairFormOpen=true
+            return
+        }
         try {
             resumePairing()
         } catch (_: Exception) { status = "Couldn't read saved pairing" }
@@ -577,6 +584,7 @@ class MainActivity : ComponentActivity() {
             if (revision == ticket) {
                 rows = when (page) {
                     Page.Settings -> listOf(it)
+                    Page.Devices -> it.rows(page.key).filterNot { device -> device.optBoolean("isHost") }
                     Page.Thread -> {
                         if (history.isEmpty()) older = it.getBoolean("hasMore")
                         val recent = it.rows(page.key)
@@ -1346,6 +1354,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PairForm() {
+        if(addingAssistant) {
+            DirectPair {
+                addingAssistant=false
+                pairFormOpen=false
+                resumePairing()
+            }
+            return
+        }
         val store = hosting
         if (store == null) {
             if (pairFormOpen) DirectPair { pairFormOpen=false }
@@ -2015,7 +2031,7 @@ class MainActivity : ComponentActivity() {
             Page.Devices -> {
                 Text(row.optString("platform") + if (row.optBoolean("connected")) " · Online" else " · Offline")
                 if (guest && thisDevice.isNotBlank() && id==thisDevice) Command("Leave this assistant", "devices.remove", obj("deviceId" to id), true)
-                else if (!guest && !row.optBoolean("isHost")) Command("Remove device", "devices.remove", obj("deviceId" to id), true)
+                else if (!guest && thisDevice.isNotBlank() && id!=thisDevice && !row.optBoolean("isHost") && row.optString("joinedVia")!="account") Command("Remove device", "devices.remove", obj("deviceId" to id), true)
             }
             Page.Permissions -> {
                 Text(row.getString("label"))
