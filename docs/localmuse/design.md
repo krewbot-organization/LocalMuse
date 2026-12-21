@@ -958,12 +958,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Whenever an engine compacts, the server stores its summary as a hidden neutral checkpoint:
     - OpenCode: the `session.compaction.ended` event's text;
     - Claude: the `PostCompact` hook's `compact_summary`.
-  - **A summary that would fail the compaction** (2026-12-18, 2026-12-19), on every OpenCode provider: one that ends
-    as usual without any of OpenCode's template headings is put under its "Important Context" heading; an empty one
-    becomes KrewBot's own checkpoint (the template's headings, then the latest turns verbatim). One that ends at the
-    output limit is asked again thinking least, with at least 16K of room (more if the call had more); if that one is
-    cut off too, or fails, the checkpoint takes its place. Otherwise OpenCode fails the compaction and the chat's
-    reply is empty. The person sees none of this.
+  - **An answer that isn't a summary** (2026-12-18, 2026-12-19, 2026-12-21), on every OpenCode provider: one cut off at
+    the output limit, a tool call, or one without any of OpenCode's template headings (a reply to the person's last
+    message, say). It is asked for once more, thinking least, with at least 16K of room (more if the call had more)
+    and a line saying to reply with the summary only. If that one isn't a summary either, or fails, KrewBot's own
+    checkpoint takes its place (the template's headings, then the latest turns verbatim). Otherwise the compaction
+    fails and the chat's reply is empty, or the older turns are replaced by something that doesn't hold them. The
+    person sees none of this.
     - On a model on this Mac or the person's model server, the model proxy checks it (their calls pass it) and sends
       the retry.
     - On every other provider (API keys, the ChatGPT plan, OpenCode's free models) the guard plugin hands KrewBot

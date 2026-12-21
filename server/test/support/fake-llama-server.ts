@@ -91,8 +91,8 @@ Bun.serve({
         writeFileSync(join(dirname(model), "crashed-once"), "");
         process.exit(1);
       }
-      // A "bad-summary" file next to the model: summaries fail (KrewBot puts one without the template's headings
-      // right, so a failing one is an error).
+      // A "bad-summary" file next to the model: summaries fail (KrewBot replaces an answer that isn't a
+      // summary, so a failing one is an error).
       if ((last.includes("structured summary") || last.includes("summary template")) && existsSync(join(dirname(model), "bad-summary")))
         return Response.json({ error: { code: 400, message: "The summary failed.", type: "invalid_request_error" } }, { status: 400 });
       // "gpu-fail": its GPU failed (out of memory), as llama-server says it: inside a 200 stream.
@@ -117,7 +117,7 @@ Bun.serve({
       ]
         .map((h) => `${h}\n- (none)`)
         .join("\n\n");
-      // A "plain-summary" file next to the model: a summary in its own words, without the template's headings.
+      // A "plain-summary" file next to the model: an answer to the conversation, not a summary (no headings).
       const text =
         last.includes("structured summary") || last.includes("summary template")
           ? existsSync(join(dirname(model), "plain-summary"))

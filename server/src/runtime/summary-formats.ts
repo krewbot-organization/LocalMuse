@@ -6,9 +6,11 @@ type Body = Record<string, unknown>;
 /** One turn of the conversation being summarized, as KrewBot's checkpoint shows it. */
 export type Turn = { role: "user" | "assistant" | "tool"; text: string };
 
+export type SummaryEnd = "stop" | "length" | "tool";
+
 export interface SummaryFormat {
-  /** How the answer ended: as usual (`stop`), at the output limit (`length`), or neither (an error, or a tool call). */
-  end(raw: string): "stop" | "length" | undefined;
+  /** How the answer ended: as usual (`stop`), at the output limit (`length`), calling a tool (`tool`), or none of these (an error). */
+  end(raw: string): SummaryEnd | undefined;
   /** The answer's text, its reasoning left out (as OpenCode reads it). */
   text(raw: string): string;
   /** The conversation's turns, oldest first, without the instructions. */
@@ -16,7 +18,7 @@ export interface SummaryFormat {
   /** An answer of `content` as the caller asked for it: streamed, or whole. */
   reply(body: Body, content: string, stream: boolean): Response;
   /**
-   * The same request asked again after an answer cut off at the output limit: thinking least, with at least
+   * The same request asked again after an answer that was no summary: thinking least, with at least
    * `tokens` of room (more if it had more). Only the fields the request already uses are changed, so no API sees a
    * field it doesn't take.
    */
@@ -27,8 +29,8 @@ export interface SummaryFormat {
 const room = (had: unknown, tokens: number) => Math.max(typeof had === "number" ? had : 0, tokens);
 const obj = (v: unknown): Body | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Body) : undefined);
 
-/** A response streamed as server-sent events (rather than one JSON body). */
-export const isStream = (raw: string): boolean => /^\s*(data|event):/.test(raw);
+/** A response streamed as server-sent events (rather than one JSON body); it may open with a comment (": processing"). */
+export const isStream = (raw: string): boolean => /^\s*(data|event|id|retry)?:/.test(raw);
 
 /** A streamed response's events, or a whole one's body: as JSON objects, in order. */
 function events(raw: string): Body[] {
@@ -69,7 +71,11 @@ const ID = "krewbot-checkpoint";
 export const CHAT_COMPLETIONS: SummaryFormat = {
   end(raw) {
     if (/"finish_reason"\s*:\s*"length"/.test(raw)) return "length";
-    return /"finish_reason"\s*:\s*"stop"/.test(raw) ? "stop" : undefined;
+    // Some servers end a tool call with "stop": the call itself says so.
+    const key = isStream(raw) ? "delta" : "message";
+    const called = events(raw).some((e) => arr((arr(e.choices)[0]?.[key] as Body | undefined)?.tool_calls).length > 0);
+    if (called || /"finish_reason"\s*:\s*"(tool_calls|function_call)"/.test(raw)) return "tool";
+    return /"finish_reason"\s*:\s*"(stop|end)"/.test(raw) ? "stop" : undefined;
   },
   text(raw) {
     const key = isStream(raw) ? "delta" : "message";
@@ -127,7 +133,8 @@ function contentText(content: unknown): string {
 /** Anthropic's Messages API. */
 export const ANTHROPIC_MESSAGES: SummaryFormat = {
   end(raw) {
-    if (/"stop_reason"\s*:\s*"max_tokens"/.test(raw)) return "length";
+    if (/"stop_reason"\s*:\s*"(max_tokens|model_context_window_exceeded)"/.test(raw)) return "length";
+    if (/"stop_reason"\s*:\s*"tool_use"/.test(raw)) return "tool";
     return /"stop_reason"\s*:\s*"(end_turn|stop_sequence)"/.test(raw) ? "stop" : undefined;
   },
   text(raw) {
@@ -197,7 +204,9 @@ export const OPENAI_RESPONSES: SummaryFormat = {
     const last = isStream(raw)
       ? (list.findLast((e) => /^response\.(completed|incomplete|failed)$/.test(str(e.type)))?.response as Body | undefined)
       : list[0];
-    if (last?.status === "completed") return "stop";
+    // A tool call completes as text does. Streamed, it's also an item of its own (the last event may leave them out).
+    const items = [...arr(last?.output), ...list.map((e) => obj(e.item))];
+    if (last?.status === "completed") return items.some((i) => i?.type === "function_call") ? "tool" : "stop";
     const reason = (last?.incomplete_details as Body | undefined)?.reason;
     return last?.status === "incomplete" && reason === "max_output_tokens" ? "length" : undefined;
   },
@@ -274,7 +283,10 @@ export const GOOGLE_GENERATE: SummaryFormat = {
     const finish = events(raw)
       .map((e) => str(arr(e.candidates)[0]?.finishReason))
       .findLast(Boolean);
-    return finish === "STOP" ? "stop" : finish === "MAX_TOKENS" ? "length" : undefined;
+    if (finish === "MAX_TOKENS") return "length";
+    // A tool call ends with STOP too.
+    const parts = events(raw).flatMap((e) => arr((arr(e.candidates)[0]?.content as Body | undefined)?.parts));
+    return finish !== "STOP" ? undefined : parts.some((p) => p.functionCall) ? "tool" : "stop";
   },
   text(raw) {
     return events(raw)

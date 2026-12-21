@@ -148,6 +148,8 @@ test("another channel's list or an older one is refused; a changed file under th
   publishList({ models: [{ ...entry("old"), file: "old-v2.gguf", sha256: "f".repeat(64) }], tiers: [{ minMemoryGB: 32, model: "old" }] });
   expect(await t.app.services.localModel.refreshList()).toBe(true);
   // Loading it again (as a new context or a restart would) uses the file here.
+  // A load still under way (the shared start being read ahead) ends first: nothing unloads one midway.
+  await t.app.services.localModel.ready();
   t.app.services.localModel.unload();
   await t.app.services.localModel.ready();
   expect(downloads.length).toBe(got);

@@ -739,10 +739,19 @@ export class ChatStore {
 
   // A queued message can arrive while a summary is being generated. Only advance
   // through the input of that turn, never to the latest row at completion time.
-  addCheckpoint(chatId: string, engine: string, summary: string, through: string | null = this.lastMessageId(chatId) ?? null): void {
+  // `notices`: the last one the summarized session was told of, when its turn is still under way (else as recorded).
+  addCheckpoint(
+    chatId: string,
+    engine: string,
+    summary: string,
+    through: string | null = this.lastMessageId(chatId) ?? null,
+    notices?: string,
+  ): void {
     this.db
-      .query("INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(newId(), chatId, engine, summary, through, Date.now());
+      .query(
+        "INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, notices_up_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(newId(), chatId, engine, summary, through, notices ?? this.engineSeen(chatId, engine)?.notices ?? null, Date.now());
   }
 
   /**
@@ -756,11 +765,13 @@ export class ChatStore {
     return divider;
   }
 
-  latestCheckpoint(chatId: string): { summary: string; upToMessageId: string | null; engine: string } | undefined {
+  latestCheckpoint(
+    chatId: string,
+  ): { summary: string; upToMessageId: string | null; noticesUpTo: string | null; engine: string } | undefined {
     const r = this.db
-      .query("SELECT summary, up_to_message_id, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
-      .get(chatId) as { summary: string; up_to_message_id: string | null; engine: string } | null;
-    return r ? { summary: r.summary, upToMessageId: r.up_to_message_id, engine: r.engine } : undefined;
+      .query("SELECT summary, up_to_message_id, notices_up_to, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+      .get(chatId) as { summary: string; up_to_message_id: string | null; notices_up_to: string | null; engine: string } | null;
+    return r ? { summary: r.summary, upToMessageId: r.up_to_message_id, noticesUpTo: r.notices_up_to, engine: r.engine } : undefined;
   }
 
   // ---- search ----

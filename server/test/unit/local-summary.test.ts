@@ -1,7 +1,8 @@
-// A summary on a model on this Mac that reaches the output limit: asked again thinking least, then KrewBot's own
-// checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
+// A summary on a model on this Mac that reaches the output limit, or isn't one: asked again thinking least, then
+// KrewBot's own checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
 import { expect, test } from "bun:test";
-import { SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
+import { SUMMARY_RETRY_NOTE, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
+import { memoryText } from "../../src/runtime/stable-request.ts";
 
 const messages = [
   { role: "system", content: "You are KrewBot." },
@@ -106,32 +107,56 @@ test("an error from the first ask reaches the caller as it was", async () => {
   expect(e.sent).toHaveLength(1);
 });
 
-// Seen with a cloud model behind a model server: its summary had none of the headings, OpenCode's second ask neither,
-// and the compaction failed ("Compaction summary did not match the required template"): the chat's reply was empty.
-test("a summary without the template's headings is put under one; an empty one becomes the checkpoint", async () => {
+// Seen with a local model in long chats: its answer to the summary request was a reply to the conversation, or a tool
+// call, and it took the older turns' place.
+test("a reply to the conversation, a tool call or no text isn't a summary: asked again, then the checkpoint", async () => {
+  const reply = "The reference is Q2038. I haven't changed the file.";
+  const called = (stream: boolean) => {
+    const call = { content: "I'm reading it now.", tool_calls: [{ index: 0, function: { name: "mail_read", arguments: "{}" } }] };
+    if (!stream) return Response.json({ choices: [{ index: 0, finish_reason: "tool_calls", message: call }] });
+    const events = [{ choices: [{ index: 0, delta: call }] }, { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }];
+    return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n");
+  };
   for (const stream of [true, false]) {
-    const answer = "Elena wants the cover letter in English; the code is CITRUS-7279.";
-    const e = engine([stream ? streamed("stop", answer) : whole("stop", answer)]);
-    const text = await content(await summarize(request(stream), "/v1/chat/completions", e.handle, 65_536));
-    expect(e.sent).toHaveLength(1);
-    expect(hasHeading(text)).toBe(true);
-    expect(text).toBe(`## Important Context\n\n${answer}`);
-    const empty = await summarize(
-      request(stream),
-      "/v1/chat/completions",
-      engine([stream ? streamed("stop", "") : whole("stop", "")]).handle,
-      65_536,
-    );
-    const checkpoint = await content(empty);
-    expect(hasHeading(checkpoint)).toBe(true);
-    expect(checkpoint).toContain(TRIMMED_NOTE);
+    const answer = (text: string) => (stream ? streamed("stop", text) : whole("stop", text));
+    for (const bad of [() => answer(reply), () => called(stream), () => answer("")]) {
+      const e = engine([bad(), answer(SUMMARY)]);
+      expect(await content(await summarize(request(stream), "/v1/chat/completions", e.handle, 65_536))).toBe(SUMMARY);
+      // The same start (the engine's cache holds), with a reminder at the end.
+      expect(e.sent[1]!.messages.slice(0, -1)).toEqual(messages.slice(0, -1));
+      expect(e.sent[1]!.messages.at(-1).content).toBe(`${messages.at(-1)!.content}\n\n${SUMMARY_RETRY_NOTE}`);
+
+      const twice = engine([bad(), bad()]);
+      const checkpoint = await content(await summarize(request(stream), "/v1/chat/completions", twice.handle, 65_536));
+      expect(twice.sent).toHaveLength(2);
+      expect(hasHeading(checkpoint)).toBe(true);
+      expect(checkpoint).toContain(`${TRIMMED_NOTE}\n\nUser: Remember CITRUS-7279.`);
+      expect(checkpoint).not.toContain("Q2038");
+      expect(checkpoint).not.toContain("reading it now");
+    }
   }
-  // The retry after the output limit is checked the same way.
-  const again = engine([streamed("length", ""), streamed("stop", "Short summary.")]);
-  expect(await content(await summarize(request(true), "/v1/chat/completions", again.handle, 65_536))).toBe(
-    "## Important Context\n\nShort summary.",
-  );
   // OpenCode's check, as it reads a line: a heading inside a line doesn't count.
   expect(hasHeading("Notes: ## Objective")).toBe(false);
   expect(hasHeading("text\n  ## Next Move  \nmore")).toBe(true);
+});
+
+test("stopped during the first ask: no second one", async () => {
+  const stop = new AbortController();
+  let asks = 0;
+  const handle = async () => (asks++, stop.abort(), streamed("stop", "Not a summary."));
+  await summarize(new Request(request(true), { signal: stop.signal }), "/v1/chat/completions", handle, 65_536);
+  expect(asks).toBe(1);
+});
+
+test("the checkpoint leaves out the memory message, which every request gets anew", async () => {
+  const memory = { role: "user", content: memoryText("- Likes tea") };
+  const req = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({ model: "m", messages: [messages[0], memory, ...messages.slice(1)] }),
+  });
+  const e = engine([whole("stop", "No."), whole("stop", "No.")]);
+  const text = await content(await summarize(req, "/v1/chat/completions", e.handle, 65_536));
+  expect(text).toContain("CITRUS-7279");
+  expect(text).not.toContain("Likes tea");
 });

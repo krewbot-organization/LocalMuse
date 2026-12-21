@@ -633,6 +633,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE chat_engine_sessions ADD COLUMN notices_up_to TEXT;
   `,
+  // The last notice the summarized session was told of: a later one isn't in the summary. Null: as up_to_message_id.
+  `
+  ALTER TABLE checkpoints ADD COLUMN notices_up_to TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

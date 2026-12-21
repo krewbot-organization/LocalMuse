@@ -1292,8 +1292,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     upstream: scriptedModel?.url ?? opts.modelUpstream,
     local: (req, path) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
-      // A summary (OpenCode's compaction) that reaches the output limit is retried, then trimmed; one without the
-      // template's headings is put under one: the chat goes on. Your model server's summaries too (summaryContext).
+      // An answer to a summary (OpenCode's compaction) that isn't one is asked again, then replaced by the latest turns:
+      // the chat goes on. Your model server's summaries too (summaryContext).
       return session && opencode.isCompacting(session) && path === "/v1/chat/completions"
         ? summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context)
         : localModel.gate.handle(req, path);
