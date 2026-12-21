@@ -340,3 +340,27 @@ test("Stop the instant a message is handed over: it ends at once, the process st
     expect(timesSeen(text)).toBe(1);
   }
 }, 60_000);
+
+test("a message stopped while its process is set up: the next one tells the agent of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped in setup" });
+  await t.ask(chat.id, "hi there");
+  const { turns } = t.app.services;
+  const engine = (turns as unknown as { env: { runtime(): object } }).env.runtime() as {
+    options(req: unknown): Promise<unknown>;
+    closeChat(id: string): void;
+  };
+  engine.closeChat(chat.id);
+  const options = engine.options;
+  engine.options = async (req) => {
+    engine.options = options;
+    turns.cancel(chat.id);
+    return options.call(engine, req);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
+  await t.host.call("chats.delete", { chatId: chat.id });
+}, 60_000);

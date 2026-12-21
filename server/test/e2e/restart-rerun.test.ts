@@ -927,7 +927,11 @@ for (const [sent, words] of [
     }
   }, 60_000);
 
-for (const how of ["the person stopped it just before", "the reply's first words come as the server stops"] as const)
+for (const how of [
+  "the person stopped it just before",
+  "the person stops it as the server does",
+  "the reply's first words come as the server stops",
+] as const)
   test(`a message waiting behind the reply to a worker's result, at a restart: ${how}`, async () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-behind-")));
     const stoppedByPerson = how.startsWith("the person");
@@ -952,7 +956,11 @@ for (const how of ["the person stopped it just before", "the reply's first words
         await first.host.call("messages.send", { chatId, text: "and this?" });
         await calls(3);
         await Bun.sleep(300);
-        if (stoppedByPerson) turns.cancel(chatId);
+        if (how.endsWith("as the server does")) {
+          const down = turns.shutdown();
+          turns.cancel(chatId);
+          await down;
+        } else if (stoppedByPerson) turns.cancel(chatId);
         else {
           const runner = turns as unknown as { discardQueue(id: string): void; env: { runtime(): { lives: Map<string, any> } } };
           const discard = runner.discardQueue.bind(turns);

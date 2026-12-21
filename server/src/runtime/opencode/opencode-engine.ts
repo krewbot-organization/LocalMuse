@@ -470,6 +470,7 @@ export class OpenCodeEngine implements ModelRuntime {
       try {
         oc = await this.ensureRunning(req);
       } catch (err) {
+        if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
         return { ok: false, cancelled: false, error: `OpenCode didn't start: ${err instanceof Error ? err.message : String(err)}` };
       }
       if (!(await sessionFound(oc.client, sessionId).catch(() => false))) {

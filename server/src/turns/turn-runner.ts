@@ -432,6 +432,8 @@ export class TurnRunner {
       this.chats.updateMessage({ ...stopped, error: STOPPED });
       return true;
     }
+    // Also as the server stops: what the person stopped doesn't run after the restart.
+    this.cutOff.delete(chatId);
     ctl.abort();
     return true;
   }
@@ -1929,7 +1931,7 @@ export class TurnRunner {
           this.chats.clearEngineSession(chatId, runtime.engine);
         }
       }
-      const sessionId = this.chats.engineSession(chatId, runtime.engine);
+      let sessionId = this.chats.engineSession(chatId, runtime.engine);
       /** The pictures of unsent messages the seed tells of: they go with it. */
       let missed: ImageInput[] = [];
       const seedNow = () => {
@@ -1986,6 +1988,9 @@ export class TurnRunner {
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);
+            // Nothing had taken the message, and the turn now starts without a session.
+            sent = false;
+            sessionId = undefined;
             o = await attempt(undefined, seedNow());
           }
           // Stopped for silence: the model call is tried again, the reply saying so (owner, 2026-12-04). A session

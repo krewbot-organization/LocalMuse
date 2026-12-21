@@ -108,7 +108,7 @@ export class ClaudeEngine implements ModelRuntime {
   private readonly lives = new Map<string, Live>();
 
   async runTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
-    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
     const key = JSON.stringify([processKey(req), this.opts.turnEnv?.(req.chatId), this.skillsState()]);
     let live = req.live ? this.lives.get(req.chatId) : undefined;
     // What a process starts with is fixed for its life: a turn that needs something else gets a new one, on
@@ -127,7 +127,7 @@ export class ClaudeEngine implements ModelRuntime {
       const options = await this.options(req);
       if (req.signal.aborted) {
         req.live?.closed();
-        return { ok: false, cancelled: true, error: "Cancelled" };
+        return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
       }
       live = new Live(this, req, key, options);
       if (req.live) this.lives.set(req.chatId, live);

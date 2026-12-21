@@ -72,7 +72,11 @@ test("a message stopped behind a worker's result: the next one tells the agent o
 const runtime = () =>
   (t.app.services.turns as unknown as { env: { runtime(): object } }).env.runtime() as {
     guardOn(oc: unknown): Promise<boolean>;
-    running: { client: { session: { switchModel(o: unknown): Promise<unknown> } } };
+    running: {
+      client: {
+        session: { switchModel(o: unknown): Promise<unknown> };
+      };
+    };
   };
 
 test("a message stopped while its turn is set up: the next one tells the agent of it", async () => {
@@ -110,4 +114,44 @@ test("a message stopped as its new session is set up: the next one tells of it a
   const last = JSON.stringify(t.fake.mainRequests.at(-1));
   expect(last).toContain("hi there");
   expect(last).toContain("and this?");
+}, 60_000);
+
+test("a message stopped as a lost session is replaced: the next one tells of it and of the chat before", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Stopped as its session is replaced" });
+  await t.ask(chat.id, "hi there");
+  const { session } = runtime().running.client;
+  // One OpenCode doesn't have (any more).
+  const real = t.app.services.chats.engineSession(chat.id, "opencode")!;
+  t.app.services.chats.setEngineSession(chat.id, "opencode", real.slice(0, -4) + "gone");
+  const switchModel = session.switchModel;
+  session.switchModel = async (o) => {
+    session.switchModel = switchModel;
+    t.app.services.turns.cancel(chat.id);
+    return switchModel.call(session, o);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  const last = JSON.stringify(t.fake.mainRequests.at(-1));
+  expect(last).toContain("hi there");
+  expect(last).toContain("and this?");
+}, 60_000);
+
+test("a message stopped as OpenCode restarts for its guard: it says Stopped, and the next one tells of it", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Stopped as OpenCode restarts" });
+  await t.ask(chat.id, "hi there");
+  const engine = runtime();
+  const guardOn = engine.guardOn;
+  engine.guardOn = async () => {
+    engine.guardOn = guardOn;
+    t.app.services.turns.cancel(chat.id);
+    return false;
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await t.app.services.turns.idle(chat.id);
+  const { messages } = await t.host.call("messages.list", { chatId: chat.id, limit: 50 });
+  expect(messages.at(-1)!.error).toBe("Stopped");
+  await t.ask(chat.id, "go on");
+  expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
 }, 60_000);
