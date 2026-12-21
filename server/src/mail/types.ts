@@ -31,9 +31,13 @@ export interface OpenedFile extends MailFile {
   text?: string;
   /** Only the first part was read: it's very long. */
   cut?: boolean;
+  /** Of a PDF's pages, how many have no text that can be read. */
+  blank?: number;
+  pages?: number;
   problem?: FileProblem;
 }
-export type FileProblem = NonNullable<FileText["problem"]> | "type";
+/** "type": not of a kind that's read. "mail": it has some of the words, but its email's text, to look for the others, didn't come. */
+export type FileProblem = NonNullable<FileText["problem"]> | "type" | "mail";
 
 /** What a search inside files found, and what it couldn't look at. */
 export interface FileSearch {
@@ -42,9 +46,13 @@ export interface FileSearch {
   looked: number;
   /** Files that couldn't be. */
   unread: OpenedFile[];
+  /** Files read only in part: very long ones, and PDFs with pages that are pictures. */
+  partly: OpenedFile[];
+  /** How many files there were of kinds that aren't read (photos, zip files, older Office formats). */
+  others: number;
   /** Everything since this day was looked at (ISO); older files weren't. Absent: all that the search's dates allow. */
   back?: string;
-  /** It ended because the time was up. */
+  /** The time was up before all were looked at. */
   slow?: boolean;
   unsearched: string[];
 }

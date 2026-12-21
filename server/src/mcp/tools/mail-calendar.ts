@@ -119,13 +119,16 @@ export function mailCalendarTools(
           const missed = results.flatMap(({ a, found }) =>
             found.unsearched.length ? [`${allowed.length > 1 ? `[${a.email}] ` : ""}${notSearched(found.unsearched)}`] : [],
           );
-          // A server too slow for the normal search would only take longer.
-          const inside = files || (!lines.length && !missed.length);
-          const more = inside
-            ? (await Promise.all(allowed.map((a) => insideFiles(api, a, query, max ?? 10, allowed.length, ctx.timeZone)))).flat()
-            : !lines.length && missed.length
-              ? ["The mail server was too slow, so attachments weren't looked at."]
-              : [];
+          const inside = async ({ a, found }: (typeof results)[number]) => {
+            if (!files && lines.length) return [];
+            // A server too slow for the normal search, or failing at it, would only take longer.
+            if (!files && found.unsearched.length)
+              return [
+                `${allowed.length > 1 ? `[${a.email}] ` : ""}Attachments weren't looked at, because not every folder could be searched.`,
+              ];
+            return insideFiles(api, a, query, max ?? 10, allowed.length, ctx.timeZone);
+          };
+          const more = (await Promise.all(results.map(inside))).flat();
           if (lines.length) return { text: [...lines, ...missed, ...more].join("\n") };
           const none = missed.length
             ? `Nothing in the folders searched, but it may be in one that wasn't. ${missed.join(" ")}`
@@ -176,7 +179,7 @@ export function mailCalendarTools(
             const { length } = opened.text;
             if (start > 0 && start >= length)
               return { text: `${name} has ${length.toLocaleString("en-US")} characters; from ${start} is past its end.`, isError: true };
-            const cut = opened.cut ? "\n\n[The file is longer than this: only its first part was read.]" : "";
+            const cut = opened.cut || opened.blank ? `\n\n[Not all of the file could be read: ${inPart(opened)}.]` : "";
             return {
               text: `Attachment ${name}:\n\n${bodyPart(threadId, messageId!, opened.text, start, file) || "[It has no text.]"}${cut}`,
             };
@@ -614,10 +617,21 @@ function whyNot(f: OpenedFile): string {
       return "this type of file isn't read";
     case "broken":
       return "it seems damaged";
+    case "memory":
+      return "the assistant's computer had too little free memory just now; ask again later";
+    case "mail":
+      return "it has some of the words, but its email's text, to look for the others, didn't come";
     default:
       return "it didn't work this time";
   }
 }
+
+/** What of a file wasn't read. */
+const inPart = (f: OpenedFile) =>
+  [
+    ...(f.blank ? [`${f.blank} of its ${f.pages} pages ${f.blank === 1 ? "has" : "have"} no text that can be read`] : []),
+    ...(f.cut ? ["only its first 2 million characters were read"] : []),
+  ].join(", and ");
 
 /** What looking inside an account's attachments found, and what it didn't look at. */
 async function insideFiles(api: AccountsApi, a: Account, query: string, max: number, share: number, tz: string): Promise<string[]> {
@@ -630,31 +644,38 @@ async function insideFiles(api: AccountsApi, a: Account, query: string, max: num
   }
   // Only a sender or dates: nothing to look for inside.
   if (!found) return [];
-  const { matches, looked, unread, back, slow, unsearched } = found;
+  const { matches, looked, unread, partly, others, back, slow, unsearched } = found;
   const count = looked + unread.length;
   const day =
     back && new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "long", day: "numeric" }).format(new Date(back));
   const lines = matches.map(
     ({ mail, file, line }) =>
-      `- [${a.email}] thread ${mail.threadId} message ${mail.id}${mail.folder ? ` in ${oneLine(mail.folder, 80)}` : ""}: ${withOffset(mail.date, tz) || "no date"} from ${mail.from} “${mail.subject}” — in attachment ${file.number} “${oneLine(file.name, 120)}”: ${oneLine(line, 260)}`,
+      `- [${a.email}] thread ${mail.threadId} message ${mail.id}${mail.folder ? ` in ${oneLine(mail.folder, 80)}` : ""}: ${withOffset(mail.date, tz) || "no date"} from ${oneLine(mail.from, 200)} “${oneLine(mail.subject, 300)}” — in attachment ${file.number} “${oneLine(file.name, 120)}”: ${oneLine(line, 260)}`,
   );
-  if (slow && !count) return [`${account}The mail server was too slow, so attachments weren't looked at.`];
+  const folders = unsearched.length ? [`${account}Attachments: ${notSearched(unsearched)}`] : [];
+  if (slow && !count) return [`${account}The time was up before any attachment was looked at.`, ...folders];
   const looks = `Looked inside ${looked} attachment${looked === 1 ? "" : "s"}${day ? `, back to ${day}. Older ones weren't searched` : ""}.`;
-  const failed = unread
-    .slice(0, 5)
-    .map((f) => `${oneLine(f.name, 120)} (${whyNot(f)})`)
-    .join(", ");
-  const rest = unread.length > 5 ? ` and ${unread.length - 5} more` : "";
+  const named = (list: OpenedFile[], why: (f: OpenedFile) => string) =>
+    list
+      .slice(0, 5)
+      .map((f) => `${oneLine(f.name, 120)} (${why(f)})`)
+      .join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : "");
   return [
     ...lines,
     `${account}${looks}${slow ? " The time was up." : ""}`,
-    ...(failed ? [`Couldn't be read: ${failed}${rest}.`] : []),
-    ...(unsearched.length ? [`Attachments: ${notSearched(unsearched)}`] : []),
+    ...(unread.length ? [`${account}Couldn't be searched: ${named(unread, whyNot)}.`] : []),
+    ...(partly.length ? [`${account}Searched only in part: ${named(partly, inPart)}.`] : []),
+    ...(others
+      ? [
+          `${account}Not looked inside: ${others} file${others === 1 ? "" : "s"} of types that aren't read, such as photos, zip files and older Office formats.`,
+        ]
+      : []),
+    ...folders,
   ];
 }
 
 function mailLine(a: Account, m: MailSummary, timeZone: string): string {
-  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${oneLine(m.folder, 80)}` : ""}: ${withOffset(m.date, timeZone) || "no date"} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
+  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${oneLine(m.folder, 80)}` : ""}: ${withOffset(m.date, timeZone) || "no date"} from ${oneLine(m.from, 200)} “${oneLine(m.subject, 300)}” — ${oneLine(m.snippet, 160)}`;
 }
 
 /** "Thu 18 Dec, 10:00" in the user's time zone; "Thu 18 Dec" all day. */

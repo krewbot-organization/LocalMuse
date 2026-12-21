@@ -255,6 +255,7 @@ test("the tools name the folders not searched; an empty search with some isn't t
     list: () => [account],
     searchMail: async () => ({ messages, unsearched }),
     readThread: async () => ({ messages, unsearched }),
+    searchFiles: async () => undefined,
   } as unknown as AccountsApi;
   const connections = { usable: () => true, refusal: () => undefined, permission: () => "allow" } as never;
   const run = async (name: string, args: object) =>
@@ -265,7 +266,7 @@ test("the tools name the folders not searched; an empty search with some isn't t
     ).text;
   const missed = "Not searched (the mail server failed or took too long): Box 1, Box 2, Box 3, Box 4, Box 5 and 2 more.";
   expect(await run("mail_search", { query: "quince" })).toBe(
-    `Nothing in the folders searched, but it may be in one that wasn't. ${missed}\nThe mail server was too slow, so attachments weren't looked at.`,
+    `Nothing in the folders searched, but it may be in one that wasn't. ${missed}\nAttachments weren't looked at, because not every folder could be searched.`,
   );
   messages = [{ id: "INBOX:1", threadId: "<t>", from: "Anselm", to: "", cc: "", subject: "Quince", date: "", snippet: "", body: "Hi" }];
   expect(await run("mail_search", { query: "quince" })).toEndWith(`\n${missed}`);

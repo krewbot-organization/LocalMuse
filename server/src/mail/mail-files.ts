@@ -8,10 +8,13 @@ const MB = 1024 * 1024;
 /** Looking inside files comes on top of the normal search, so it's kept short: `find` is its part for finding the files. */
 export const FILE_LIMITS = {
   searchMs: 20_000,
+  /** Mails of a folder whose dates are asked at once; with more, only the newest are looked at. */
+  dated: 5_000,
   findMs: 10_000,
   files: 25,
   bytes: 40 * MB,
   searchFile: 10 * MB,
+  searchFileMs: 5_000,
   openMs: 20_000,
   openFile: 25 * MB,
 };
@@ -34,7 +37,8 @@ const nameOf = (n: MessageStructureObject) => n.dispositionParameters?.filename 
  */
 export function filesOf(root: MessageStructureObject, text?: MessageStructureObject): FilePart[] {
   const files: FilePart[] = [];
-  const walk = (n: MessageStructureObject) => {
+  // `inside`: the forwarded mail it's all there is of. Its parts are then numbered below that one's.
+  const walk = (n: MessageStructureObject, inside?: string) => {
     const name = nameOf(n);
     const type = typeOf(n);
     const shown = type.startsWith("image/") && !!n.id && n.disposition !== "attachment";
@@ -52,11 +56,11 @@ export function filesOf(root: MessageStructureObject, text?: MessageStructureObj
         type,
         // As the server counts it, in its transfer encoding.
         size: n.encoding?.toLowerCase() === "base64" ? Math.floor((size * 3) / 4 / 1.027) : size,
-        part: n.part ?? "1",
+        part: inside && (!n.part || n.part === inside) ? `${inside}.1` : (n.part ?? "1"),
         kind: whole ? undefined : fileKind(name ?? "", type),
       });
     }
-    for (const c of n.childNodes ?? []) walk(c);
+    for (const c of n.childNodes ?? []) walk(c, whole ? n.part : undefined);
   };
   walk(root);
   return files;
@@ -81,8 +85,8 @@ export class FileTexts {
   }
 
   set(key: string, file: FileText): void {
-    // These may go better the next time.
-    if (file.problem === "slow" || file.problem === "failed") return;
+    // It may go better the next time.
+    if (file.problem === "failed" || file.problem === "memory") return;
     this.drop(key);
     const timer = setTimeout(() => this.drop(key), this.ms);
     timer.unref();
@@ -108,24 +112,47 @@ export class FileTexts {
 export const fileTexts = new FileTexts();
 
 const plain = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ");
-const has = (text: string, word: string) => plain(text).toLowerCase().includes(plain(word).toLowerCase());
+/** Looks for the words as they are, in any capitals. */
+const finder = (word: string) => new RegExp(plain(word).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "iu");
+
+/** A file's text is looked through in pieces, so the server does other things between; words are whole in one of them. */
+const PIECE = 100_000;
+const OVERLAP = 1_000;
 
 /**
- * Where a file's text has the searched words: the text around the first one it has. Undefined when it has none, or when
- * one is neither in it nor in its mail (`mail`: subject, sender, and its text once `body` was asked).
+ * Where a file has the searched words: the text around the first one, or its beginning when only its name has them.
+ * Undefined when it has none, or when one is neither in it nor in its mail (`mail`: subject, sender, and its text once
+ * `body` was asked). "unsure": that text didn't come, so it can't be told.
  */
-export async function matchIn(text: string, words: string[], mail: string, body: () => Promise<string>): Promise<string | undefined> {
-  const line = plain(text);
-  const low = line.toLowerCase();
-  const inFile = words.filter((w) => low.includes(plain(w).toLowerCase()));
-  if (!inFile.length) return undefined;
-  let rest = words.filter((w) => !inFile.includes(w) && !has(mail, w));
-  if (rest.length) {
-    const more = await body();
-    rest = rest.filter((w) => !has(more, w));
+export async function matchIn(
+  file: { name: string; text: string },
+  words: string[],
+  mail: string,
+  body: () => Promise<string | undefined>,
+): Promise<{ line: string } | "unsure" | undefined> {
+  let left = words.map((word) => ({ word, find: finder(word) }));
+  let line: string | undefined;
+  for (let at = 0; left.length && at < file.text.length; at += PIECE) {
+    if (at) await new Promise((r) => setImmediate(r));
+    const piece = plain(file.text.slice(at, at + PIECE + OVERLAP));
+    left = left.filter(({ find }) => {
+      const place = piece.search(find);
+      if (place < 0) return true;
+      const [from, to] = [Math.max(0, place - 80), Math.min(piece.length, place + 160)];
+      line ??= `${at || from ? "…" : ""}${piece.slice(from, to).trim()}${at + PIECE < file.text.length || to < piece.length ? "…" : ""}`;
+      return false;
+    });
   }
-  if (rest.length) return undefined;
-  const at = low.indexOf(plain(inFile[0]!).toLowerCase());
-  const [from, to] = [Math.max(0, at - 80), Math.min(line.length, at + 160)];
-  return `${from > 0 ? "…" : ""}${line.slice(from, to).trim()}${to < line.length ? "…" : ""}`;
+  const name = plain(file.name);
+  const named = left.filter(({ find }) => find.test(name));
+  if (line === undefined && !named.length) return undefined;
+  const about = plain(mail);
+  left = left.filter((w) => !named.includes(w) && !w.find.test(about));
+  if (left.length) {
+    const text = await body();
+    if (text === undefined) return "unsure";
+    const more = plain(text);
+    if (left.some(({ find }) => !find.test(more))) return undefined;
+  }
+  return { line: line ?? plain(file.text.slice(0, 200)).trim() };
 }

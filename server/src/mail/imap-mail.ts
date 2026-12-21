@@ -32,13 +32,15 @@ const SNIPPET = 200;
 /** Of a folder's matches, the newest this many are read: "is:read" in a big folder matches all of it. */
 const NEWEST = 500;
 /** When more match, the dates of this many are compared, asked for in parts: a server refuses a very long command. */
-const DATED = 5_000;
+const DATED = FILE_LIMITS.dated;
 const PART = 500;
 /** Of each message, this much is read for a search's first words: with the matches themselves when they're at most FEW. */
 const FIRST = 4_000;
 const FEW = 30;
 /** Where a mail's text usually is: alone or beside its HTML, and with attachments. */
 const USUAL = ["1", "1.1"];
+/** Of a mail's own text, this much is looked through for words its file doesn't have. */
+const BODY = 1_000_000;
 /** Mails asked at once which files they have. */
 const SHAPES = 200;
 
@@ -202,13 +204,17 @@ export class ImapMail {
   }
 
   /** The text and the files of each of these mails, by id, in their order; none for one that didn't come in time. */
-  private async texts(w: FolderWalk, hits: Hit[]): Promise<Map<string, { body: string; files: MailFile[] }>> {
+  private async texts(
+    w: FolderWalk,
+    hits: Array<Pick<Hit, "box" | "uid">>,
+    maxBytes?: number,
+  ): Promise<Map<string, { body: string; files: MailFile[] }>> {
     const texts = new Map<string, { body: string; files: MailFile[] }>();
     const visit = async (c: ImapFlow, box: string) => {
       const uids = hits.filter((h) => h.box === box).map((h) => h.uid);
       const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
       for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid)))
-        texts.set(`${box}:${m.uid}`, { body: await this.text(c, m), files: files(m) });
+        texts.set(`${box}:${m.uid}`, { body: await this.text(c, m, maxBytes), files: files(m) });
     };
     await w.each([...new Set(hits.map((h) => h.box))], visit, () => 1);
     return texts;
@@ -334,24 +340,23 @@ export class ImapMail {
     const { q: search, words } = parseQuery(query);
     if (!words.length) return undefined;
     const limits = this.fileLimits;
-    const since = search.since || search.before ? undefined : new Date(Date.now() - FILE_DAYS * 86_400_000);
+    const most = { files: Math.max(1, Math.floor(limits.files / share)), bytes: limits.bytes / share };
+    const biggest = Math.min(limits.searchFile, most.bytes);
     return this.walk(async (w) => {
       const end = Date.now() + limits.searchMs;
-      const out: FileSearch = { matches: [], looked: 0, unread: [], unsearched: [] };
+      const out: FileSearch = { matches: [], looked: 0, unread: [], partly: [], others: 0, unsearched: [] };
+      const since = search.since || search.before ? undefined : new Date(Date.now() - FILE_DAYS * 86_400_000);
       // Everything that arrived after this was looked at.
       let back = since?.getTime() ?? 0;
       w.allow(Math.min(limits.findMs, limits.searchMs));
       const { paths, all } = await w.folders();
-      const seen = new Set<string>();
       const found: Array<FileHit & { at: number }> = [];
-      const most = Math.max(1, Math.floor(limits.files / share));
       const boxes = /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths;
       out.unsearched = await w.each(boxes, async (c, box) => {
         const wanted = { ...search, ...(since ? { since } : {}), ...(box === all ? { draft: false } : {}) };
-        const uids = await c.search(Object.keys(wanted).length ? wanted : { all: true }, { uid: true });
-        if (!uids) throw new Error("The search failed");
+        const { uids, from } = await this.newest(c, wanted);
+        back = Math.max(back, from);
         const mails = await this.byArrival(c, uids);
-        if (uids.length > mails.length) back = Math.max(back, mails.at(-1)?.at ?? 0);
         let [readable, bytes] = [0, 0];
         for (let i = 0; i < mails.length; i += SHAPES) {
           const some = new Map(mails.slice(i, i + SHAPES).map((m) => [m.uid, m.at]));
@@ -364,19 +369,20 @@ export class ImapMail {
             headers: ["references", "in-reply-to"],
           };
           for (const m of await c.fetchAll([...some.keys()].join(","), fields, { uid: true })) {
-            for (const file of files(m).filter((f) => f.kind)) {
+            for (const file of files(m)) {
               found.push({ m, box, file, at: some.get(m.uid) ?? 0 });
-              if (file.size <= limits.searchFile) [readable, bytes] = [readable + 1, bytes + file.size];
+              if (file.kind && file.size <= biggest) [readable, bytes] = [readable + 1, bytes + file.size];
             }
           }
           // More than can be read is found here: what's older in this folder doesn't matter.
-          if ((readable >= most || bytes >= limits.bytes / share) && i + SHAPES < mails.length) {
+          if ((readable >= most.files || bytes >= most.bytes) && i + SHAPES < mails.length) {
             back = Math.max(back, Math.min(...some.values()));
             break;
           }
         }
       });
       found.sort((a, b) => b.at - a.at || a.file.number - b.file.number);
+      const seen = new Set<string>();
       let bytes = 0;
       for (const { m, box, file, at } of found) {
         if (at < back) break;
@@ -384,39 +390,78 @@ export class ImapMail {
         const key = `${m.envelope?.messageId ?? `${box}:${m.uid}`} ${file.part} ${file.size} ${file.name}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (out.matches.length >= max || out.looked + out.unread.length >= most || Date.now() >= end) {
-          out.slow = Date.now() >= end;
-          back = at;
-          break;
-        }
-        if (file.size > limits.searchFile) {
-          out.unread.push({ ...shown(file), problem: "big" });
+        if (!file.kind) {
+          out.others++;
           continue;
         }
-        if ((bytes += file.size) > limits.bytes / share) {
+        const over = Date.now() >= end - 200;
+        if (over || out.matches.length >= max || out.looked + out.unread.length >= most.files) {
+          if (over) out.slow = true;
           back = at;
           break;
         }
-        const got = await this.readFile(w, box, m, file, end, limits.searchFile);
-        if (got.problem === "slow" && Date.now() >= end - 200) {
-          out.slow = true;
+        const unread = (problem: OpenedFile["problem"]) => out.unread.push({ ...shown(file), problem });
+        if (file.size > biggest) {
+          unread("big");
+          continue;
+        }
+        if ((bytes += file.size) > most.bytes) {
           back = at;
           break;
         }
+        const got = await this.readFile(w, box, m, file, { end, ms: limits.searchFileMs, most: biggest });
         if (got.text === undefined) {
-          out.unread.push({ ...shown(file), problem: got.problem });
+          // Not the file's doing when there was no time left for it.
+          if ((got.problem === "slow" || got.problem === "failed") && Date.now() >= end - 200) {
+            out.slow = true;
+            back = at;
+            break;
+          }
+          unread(got.problem);
+          if (got.problem !== "memory") continue;
+          // Then the others won't be read either, and each would wait.
+          back = at;
+          break;
+        }
+        const mail = summary(box, m);
+        const match = await matchIn({ name: file.name, text: got.text }, words, `${mail.subject} ${mail.from} ${mail.to}`, async () => {
+          w.allow(Math.min(end - Date.now(), limits.searchFileMs));
+          return (await this.texts(w, [{ box, uid: m.uid }], BODY)).get(mail.id)?.body;
+        });
+        if (match === "unsure") {
+          unread("mail");
           continue;
         }
         out.looked++;
-        const mail = summary(box, m);
-        const line = await matchIn(got.text, words, `${mail.subject} ${mail.from} ${mail.to}`, async () => {
-          w.allow(end - Date.now());
-          return (await this.texts(w, [{ box, uid: m.uid } as Hit])).get(mail.id)?.body ?? "";
-        });
-        if (line) out.matches.push({ mail, file: shown(file), line });
+        if (got.cut || got.blank) out.partly.push({ ...shown(file), ...got, text: undefined });
+        if (match) out.matches.push({ mail, file: shown(file), line: match.line });
       }
       return { ...out, ...(back ? { back: new Date(back).toISOString() } : {}) };
     });
+  }
+
+  /**
+   * The mails that match, at most the DATED newest by when they arrived, and since when these are all of them (0: all
+   * that match). A folder's own order is when mails were put there, so for more, the server is asked by date.
+   */
+  private async newest(c: ImapFlow, search: SearchObject): Promise<{ uids: number[]; from: number }> {
+    const ask = async (more: SearchObject) => {
+      const uids = await c.search(Object.keys({ ...search, ...more }).length ? { ...search, ...more } : { all: true }, { uid: true });
+      if (!uids) throw new Error("The search failed");
+      return uids;
+    };
+    const uids = await ask({});
+    if (uids.length <= this.fileLimits.dated) return { uids, from: 0 };
+    const until = search.before ? new Date(search.before).getTime() : Date.now();
+    const start = search.since ? new Date(search.since).getTime() : 0;
+    for (const days of [180, 60, 20, 7, 2]) {
+      const from = until - days * 86_400_000;
+      if (from <= start) continue;
+      const some = await ask({ since: new Date(from) });
+      // A day later than asked: servers cut days by their own clock.
+      if (some.length <= this.fileLimits.dated) return { uids: some, from: from + 86_400_000 };
+    }
+    throw new Error("Too many mails");
   }
 
   /** A mail's file by its number (`files` of readThread). */
@@ -444,15 +489,25 @@ export class ImapMail {
         );
       if (!file.kind) return { ...shown(file), problem: "type" };
       if (file.size > this.fileLimits.openFile) return { ...shown(file), problem: "big" };
-      return { ...shown(file), ...(await this.readFile(w, box, m, file, end, this.fileLimits.openFile)) };
+      return {
+        ...shown(file),
+        ...(await this.readFile(w, box, m, file, { end, ms: this.fileLimits.openMs, most: this.fileLimits.openFile })),
+      };
     });
   }
 
   /** One file's text, from the last hour's or read now: downloaded into memory and given to the reader's process. */
-  private async readFile(w: FolderWalk, box: string, m: FetchMessageObject, file: FilePart, end: number, most: number): Promise<FileText> {
+  private async readFile(
+    w: FolderWalk,
+    box: string,
+    m: FetchMessageObject,
+    file: FilePart,
+    { end, ms, most }: { end: number; ms: number; most: number },
+  ): Promise<FileText> {
     const key = `${this.login.email} ${box}:${m.uid} ${file.part} ${file.size} ${file.name}`;
     const had = fileTexts.get(key);
-    if (had) return had;
+    // Too slow for a search isn't too slow to be opened.
+    if (had && (had.problem !== "slow" || ms < this.fileLimits.openMs)) return had;
     w.allow(end - Date.now());
     let data: Buffer | undefined;
     let big = false;
@@ -473,9 +528,10 @@ export class ImapMail {
     };
     const missed = await w.each([box], get, () => 1);
     if (big) return { problem: "big" };
-    if (missed.length || !data) return { problem: Date.now() >= end - 200 ? "slow" : "failed" };
-    const got = await fileText(data, file.kind!, end - Date.now());
-    fileTexts.set(key, got);
+    if (missed.length || !data) return { problem: "failed" };
+    const got = await fileText(data, file.kind!, ms, end);
+    // Slow because little time was left says nothing about the file.
+    if (got.problem !== "slow" || Date.now() < end - 200) fileTexts.set(key, got);
     return got;
   }
 

@@ -47,6 +47,8 @@ interface Sent {
   id: string;
   days: number;
   text?: string;
+  /** Instead of `text`. */
+  html?: string;
   from?: string;
   attachments: object[];
 }
@@ -61,7 +63,7 @@ const file = (filename: string, content: Uint8Array | string, more = {}) => ({
 describe.skipIf(!dockerAvailable)("attachments", () => {
   const put = (user: MailUser, box: string, all: Sent[]) =>
     servers.imap(user, async (c) => {
-      for (const { id, days, text = `Body of ${id}`, from = "Anselm <anselm@example.com>", attachments } of all) {
+      for (const { id, days, text = `Body of ${id}`, html, from = "Anselm <anselm@example.com>", attachments } of all) {
         const at = new Date(Date.now() - days * DAY);
         const mime = new MailComposer({
           from,
@@ -69,7 +71,7 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
           subject: `About ${id}`,
           messageId: `<${id}@example.com>`,
           date: at,
-          text,
+          ...(html ? { html } : { text }),
           attachments,
         });
         await c.append(box, await mime.compile().build(), ["\\Seen"], at);
@@ -196,7 +198,7 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     const start = performance.now();
     const slow = await tools({ [me.email]: mail({ searchMs: 1_500, findMs: 1_000 }) })("mail_search", { query: "about", files: true });
     proxy.reset();
-    expect(slow).toMatch(/attachments weren't looked at|The time was up|Attachments: Not searched/);
+    expect(slow).toMatch(/too slow, so attachments weren't looked at|The time was up|Attachments: Not searched/);
     expect(performance.now() - start).toBeLessThan(15_000);
   }, 40_000);
 
@@ -210,14 +212,94 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     fileTexts.forget("");
     const m = mail();
     const { id } = (await m.readThread("<lease@example.com>")).messages[0]!;
-    const time = async () => {
-      const start = performance.now();
-      expect((await m.openFile(id, 1)).text).toContain("Quillhaven");
-      return performance.now() - start;
-    };
-    const [first, second] = [await time(), await time()];
-    console.log(`opening a file: ${Math.round(first)} ms, again ${Math.round(second)} ms`);
-    expect(fileTexts.get(`${me.email} ${id} 2 x`)).toBeUndefined();
-    expect(second).toBeLessThan(first);
+    proxy.reset();
+    const downloads = () => proxy.sent.filter((l) => l.includes("BODY.PEEK[2]")).length;
+    expect((await m.openFile(id, 1)).text).toContain("Quillhaven");
+    const once = downloads();
+    expect(once).toBeGreaterThan(0);
+    expect((await m.openFile(id, 1)).text).toContain("Quillhaven");
+    expect(downloads()).toBe(once);
+  });
+
+  test("when a mail's own text doesn't come, its file isn't told as no match", async () => {
+    // "deposit" is in the file, "body" only in the mail's text.
+    expect((await mail().searchFiles("deposit body", 10))!.matches).toHaveLength(1);
+    proxy.refused = "BODY.PEEK[1]";
+    const found = (await mail().searchFiles("deposit body", 10))!;
+    proxy.reset();
+    expect(found.matches).toHaveLength(0);
+    expect(found.unread.find((f) => f.name.startsWith("Mietvertrag"))?.problem).toBe("mail");
+  });
+
+  test("a word may be in the file's name", async () => {
+    expect((await mail().searchFiles("deposit mietvertrag", 10))!.matches).toHaveLength(1);
+  });
+
+  test("a file that takes too long is named, and the others are still looked at", async () => {
+    fileTexts.forget("");
+    const found = (await mail({ searchFileMs: 1 }).searchFiles("quillhaven", 10))!;
+    expect(found.unread.length).toBeGreaterThan(5);
+    expect(found.unread[0]!.problem).toBe("slow");
+    expect(found.slow).toBeUndefined();
+    // Too slow for a search, it's still opened when asked.
+    const { id } = (await mail().readThread("<lease@example.com>")).messages[0]!;
+    expect((await mail().openFile(id, 1)).text).toContain("Quillhaven");
+    fileTexts.forget("");
+  });
+
+  test("what was looked at only in part, and files of other types, are told", async () => {
+    const huge = `${"wordy ".repeat(370_000)}Zeppelin`;
+    await put(other, "INBOX", [{ id: "huge", days: 1, attachments: [file("huge.txt", huge), file("old.doc", "x"), file("all.zip", "x")] }]);
+    const found = await tools({ [other.email]: mail({}, other) })("mail_search", { query: "zeppelin" });
+    expect(found).toContain("Searched only in part: huge.txt (only its first 2 million characters were read).");
+    expect(found).toContain("Not looked inside: 2 files of types that aren't read");
+    const small = (await mail({ bytes: 50_000 }, other).searchFiles("trombone", 10))!;
+    expect(small.matches).toHaveLength(1);
+    expect(small.unread.map((f) => f.problem)).toEqual(["big"]);
+  });
+
+  test("emails made to stall the search don't: the server goes on, and what else there is is found", async () => {
+    const words = file("words.txt", "the deposit and other common words");
+    // Bodies whose text is only looked at because the file has one of the two words; and a page as a file.
+    const bodies = ["<", "<script", "<!-", "&#"].map((bit, i) => ({
+      id: `stall${i}`,
+      days: 0.1 + i / 100,
+      html: `<p>x</p>${bit.repeat(1_000_000 / bit.length)}`,
+      attachments: [words],
+    }));
+    await put(other, "INBOX", [
+      ...bodies,
+      { id: "page", days: 0.05, attachments: [file("page.html", "<".repeat(300_000))] },
+      { id: "after", days: 0.5, attachments: [file("after.txt", "deposit for the harmonium")] },
+    ]);
+    let [longest, before] = [0, performance.now()];
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - before);
+      before = performance.now();
+    }, 10);
+    const start = performance.now();
+    const found = (await mail({}, other).searchFiles("deposit harmonium", 10))!;
+    clearInterval(timer);
+    console.log(
+      `five emails made to stall: ${Math.round(performance.now() - start)} ms, the server held up at most ${Math.round(longest)} ms`,
+    );
+    expect(found.matches.map((m) => m.file.name)).toEqual(["after.txt"]);
+    expect(found.slow).toBeUndefined();
+    expect(longest).toBeLessThan(1_000);
+  }, 40_000);
+
+  test("with more mails than are looked at, the newest by arrival are, and the date says so", async () => {
+    // The newest was put in the folder first, so by the folder's own order it would be left out.
+    const found = (await mail({ dated: 4 }).searchFiles("marzipan in:inbox", 10))!;
+    expect(found.matches).toHaveLength(1);
+    const back = (Date.now() - Date.parse(found.back!)) / DAY;
+    expect([back > 5, back < 40]).toEqual([true, true]);
+  });
+
+  test("an account that couldn't be searched doesn't keep the others' files from being looked at", async () => {
+    const down = { searchMail: async () => ({ messages: [], unsearched: ["INBOX"] }) } as unknown as ImapMail;
+    const found = await tools({ [me.email]: down, [other.email]: mail({}, other) })("mail_search", { query: "trombone" });
+    expect(found).toContain("“noah.csv”");
+    expect(found).toContain("[ida@example.com] Attachments weren't looked at, because not every folder could be searched.");
   });
 });

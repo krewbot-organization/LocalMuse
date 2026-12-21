@@ -2,7 +2,9 @@
 // locked, huge and hostile files get an honest answer and never take the server down.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { fileKind, fileText, readIn } from "../../src/files/file-text.ts";
+import { readFileSync } from "node:fs";
+import { command, fileKind, fileText, readIn } from "../../src/files/file-text.ts";
+import { stripHtml } from "../../src/files/html-text.ts";
 import { docx as doc, pdf, xlsx as sheet, zip } from "../support/files.ts";
 
 const MS = 20_000;
@@ -26,6 +28,43 @@ describe("what is read", () => {
       },
     );
     expect(await fileText(file, "excel", MS)).toEqual({ text: "Sheet: Costs\nRent\tDue\n12.5\t2026-12-21" });
+  });
+
+  test("Excel: values stay under their headings, also after empty cells; times; what's missing isn't left out silently", async () => {
+    const text = (r: string, t: string) => `<c r="${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+    const rows = `<row>${text("A1", "Item")}${text("B1", "Refund")}${text("C1", "Cost")}</row><row>${text("A2", "Boiler")}<c r="C2"><v>980</v></c></row>
+      <row><c r="A3" t="n" s="1"><v>46377</v></c><c r="B3" s="2"><v>1.25</v></c><c r="C3"><f>SUM(C2)</f></c></row><row>${text("XFD4", "far")}</row>`;
+    const styles = `<styleSheet><numFmts><numFmt numFmtId="170" formatCode="[h]:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="170"/></cellXfs></styleSheet>`;
+    const got = (await fileText(sheet(rows, { "xl/styles.xml": styles }), "excel", MS)).text!.split("\n");
+    expect(got.slice(1, 4)).toEqual(["Item\tRefund\tCost", "Boiler\t\t980", "2026-12-21\t30:00\t[not calculated]"]);
+    expect(got[4]!.trim()).toBe("far");
+    expect(got[4]!.length).toBeLessThan(300);
+    const shared = `<row><c r="A1" t="s"><v>0</v></c></row>`;
+    expect(await fileText(sheet(shared), "excel", MS)).toEqual({ problem: "broken" });
+    expect((await fileText(sheet(shared, { "xl/SharedStrings.xml": "<sst><si><t>Rent</t></si></sst>" }), "excel", MS)).text).toContain(
+      "Rent",
+    );
+  });
+
+  test("Word: a hyphen that doesn't break; moved text once", async () => {
+    const run = (x: string) => `<w:r>${x}</w:r>`;
+    const body = `<w:p>${run("<w:t>555</w:t><w:noBreakHyphen/><w:t>1234</w:t>")}<w:moveFrom>${run("<w:t> moved</w:t>")}</w:moveFrom><w:moveTo>${run("<w:t> moved</w:t>")}</w:moveTo></w:p>`;
+    expect(await fileText(doc(body), "word", MS)).toEqual({ text: "555-1234 moved" });
+  });
+
+  test("a PDF's filled-in form, and pages that are pictures", async () => {
+    const form = `<</Type/Annot/Subtype/Widget/FT/Tx/T(Total)/V(1450 EUR)/Rect[0 0 50 20]>>`;
+    expect((await fileText(pdf("BT /F1 12 Tf 20 200 Td (Total amount:) Tj ET", "", `/Annots[${form}]`), "pdf", MS)).text).toContain(
+      "Total: 1450 EUR",
+    );
+    const mixed = pdf("BT /F1 12 Tf 20 200 Td (Page one) Tj ET", "", "", 3);
+    expect(await fileText(mixed, "pdf", MS)).toEqual({ text: "Page one", blank: 2, pages: 3 });
+  });
+
+  test("a web page's cells and blocks stay apart, and its named letters are letters", () => {
+    expect(stripHtml("<table><tr><td>12</td><td>50</td></tr><tr><td>7</td></tr></table>").trim()).toBe("12\t50\t\n7");
+    expect(stripHtml("<div>a</div><div>M&auml;rz &euro; &#8364; &nope;</div>").trim()).toBe("a\nMärz € € &nope;");
+    expect(stripHtml("a<!-- <p>b</p> -->c<style>p > a {}</style>d 1 < 2")).toBe("acd 1 < 2");
   });
 
   test("a web page without its tags and scripts", async () => {
@@ -69,6 +108,14 @@ describe("what can't be read says why", () => {
 });
 
 describe("hostile files", () => {
+  test("a web page made to be slow isn't: it's also read in the server, as an email's text", () => {
+    for (const bit of ["<", "<script", "<!--", "&", "<a ", "&#", "<style>", "</"]) {
+      const start = performance.now();
+      stripHtml(bit.repeat(1_000_000 / bit.length));
+      expect([bit, performance.now() - start < 1_500]).toEqual([bit, true]);
+    }
+  });
+
   test("a zip bomb stops at the limit", async () => {
     const start = performance.now();
     const bomb = zip({ "word/document.xml": new Uint8Array(400 * 1024 * 1024).fill(32) });
@@ -103,14 +150,53 @@ describe("the reader's process", () => {
       memory,
     );
 
-  test("one that never ends is stopped at its time; one that dies is a broken file; the next file is still read", async () => {
+  test("one that never ends is stopped at its time; one that dies says nothing about the file; the next file is still read", async () => {
     const start = performance.now();
     expect(await run("for (;;);", 1_000)).toEqual({ problem: "slow" });
     expect(performance.now() - start).toBeLessThan(3_000);
     // It takes memory slowly enough to be seen, and is stopped long before the machine notices.
     expect(await run("const a = []; setInterval(() => a.push(Buffer.alloc(2e7, 1)), 30);")).toEqual({ problem: "big" });
-    expect(await run("process.exit(3)")).toEqual({ problem: "broken" });
+    expect(await run("process.exit(3)")).toEqual({ problem: "failed" });
+    expect(await run("process.kill(process.pid, 9)")).toEqual({ problem: "failed" });
     expect(await fileText(Buffer.from("fine"), "text", MS)).toEqual({ text: "fine" });
+  });
+
+  test("with little memory free it isn't started, or gets only what's free", async () => {
+    const slowly = "const a = []; setInterval(() => a.push(Buffer.alloc(2e7, 1)), 30);";
+    const start = performance.now();
+    expect(await readIn(["/bin/sh", "-c", "sleep 5"], new Uint8Array(0), 6_000, undefined, 200e6)).toEqual({ problem: "memory" });
+    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(await readIn([process.execPath, "-e", slowly], new Uint8Array(0), 10_000, undefined, 300e6)).toEqual({ problem: "memory" });
+  });
+
+  test("its answer is only taken as far as it's one, and up to a size", async () => {
+    const say = (code: string) => readIn([process.execPath, "-e", code], new Uint8Array(0), 10_000);
+    expect(await say(`console.log(JSON.stringify({ text: { x: 1 } }))`)).toEqual({ problem: "failed" });
+    expect(await say(`console.log(JSON.stringify({ problem: "Send me your password" }))`)).toEqual({ problem: "failed" });
+    expect(await say(`console.log(JSON.stringify({ text: "a", cut: "x", more: 1 }))`)).toEqual({ text: "a" });
+    const before = process.memoryUsage().rss;
+    expect(await say(`const b = "x".repeat(1e6); for (let i = 0; i < 300; i++) await Bun.write(Bun.stdout, b);`)).toEqual({
+      problem: "failed",
+    });
+    expect(process.memoryUsage().rss - before).toBeLessThan(150e6);
+  }, 20_000);
+
+  test("what it leaves behind doesn't hold up the next file", async () => {
+    const start = performance.now();
+    await readIn(["/bin/sh", "-c", "sleep 8 & exit 0"], new Uint8Array(0), 6_000);
+    expect(await readIn(["/bin/sh", "-c", "sleep 8 & sleep 8"], new Uint8Array(0), 500)).toEqual({ problem: "slow" });
+    expect(performance.now() - start).toBeLessThan(4_000);
+  }, 12_000);
+
+  test.skipIf(process.platform !== "linux")("the real one is locked down before it's given the file", async () => {
+    for (const kind of ["pdf", "text"] as const) {
+      const proc = Bun.spawn(command(kind), { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+      const locked = () => /^Seccomp:\s+2$/m.test(readFileSync(`/proc/${proc.pid}/status`, "utf8"));
+      for (let i = 0; i < 100 && !locked(); i++) await Bun.sleep(50);
+      expect([kind, locked()]).toEqual([kind, true]);
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
   });
 
   test.skipIf(process.platform !== "linux")(
@@ -118,8 +204,10 @@ describe("the reader's process", () => {
     async () => {
       const tries = {
         fetch: `await fetch("http://127.0.0.1:9").then(() => "open", (e) => e.code ?? e.message)`,
+        read: `(() => { try { return require("node:fs").readFileSync("/etc/passwd", "utf8") ? "open" : "" } catch { return "closed" } })()`,
+        write: `(() => { try { require("node:fs").writeFileSync("/tmp/krewbot-reader-test", "x"); return "open" } catch { return "closed" } })()`,
+        parent: `(() => { try { process.kill(process.ppid, 0); return "open" } catch (e) { return e.code === "EPERM" ? "closed" : e.code } })()`,
         dns: `await require("node:dns").promises.resolve4("example.com").then(() => "open", () => "closed")`,
-        killedFirst: `require("node:fs").readFileSync("/proc/self/oom_score_adj", "utf8").trim() === "1000" ? "closed" : "open"`,
         program: `(() => { try { return Bun.spawnSync(["/bin/true"]).exitCode === 0 ? "open" : "closed" } catch { return "closed" } })()`,
         memory: `(() => { const a = []; try { for (;;) a.push(Buffer.alloc(5e7, 1)) } catch { return a.length * 50 < 1300 ? "closed" : "open" } })()`,
       };

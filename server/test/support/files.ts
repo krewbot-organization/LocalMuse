@@ -18,14 +18,16 @@ export const xlsx = (rows: string, extra: Record<string, string> = {}) =>
     ...extra,
   });
 
-/** A one-page PDF with this content stream. */
-export function pdf(content: string, trailer = ""): Uint8Array {
+/** A PDF with this content stream on its first page, to which `page` is added; its other pages are empty. */
+export function pdf(content: string, trailer = "", page = "", pages = 1): Uint8Array {
+  const empty = Array.from({ length: pages - 1 }, (_, i) => 6 + i);
   const objects = [
     "<</Type/Catalog/Pages 2 0 R>>",
-    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    `<</Type/Pages/Kids[3 0 R ${empty.map((n) => `${n} 0 R`).join(" ")}]/Count ${pages}>>`,
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>${page}>>`,
     `<</Length ${content.length}>>stream\n${content}\nendstream`,
     "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ...empty.map(() => "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>"),
   ];
   let out = "%PDF-1.4\n";
   const at = objects.map((o, i) => {
@@ -34,7 +36,9 @@ export function pdf(content: string, trailer = ""): Uint8Array {
     return start;
   });
   const xref = at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("");
-  return strToU8(`${out}xref\n0 6\n0000000000 65535 f \n${xref}trailer<</Size 6/Root 1 0 R${trailer}>>\nstartxref\n${out.length}\n%%EOF`);
+  return strToU8(
+    `${out}xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${xref}trailer<</Size ${objects.length + 1}/Root 1 0 R${trailer}>>\nstartxref\n${out.length}\n%%EOF`,
+  );
 }
 
 export const pdfWith = (text: string) => pdf(`BT /F1 12 Tf 20 200 Td (${text}) Tj ET`);

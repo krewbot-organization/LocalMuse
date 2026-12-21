@@ -12,23 +12,27 @@ const MAX_TEXT = 2_000_000;
 export async function readFileFromStdin(args: string[]): Promise<void> {
   let answer: FileText;
   try {
+    // Loaded before: afterwards no file can be opened, its own neither.
+    const pdf = args[0] === "pdf" ? (await import("unpdf/pdfjs"), await import("unpdf")) : undefined;
     lockDown();
-    answer = await read(new Uint8Array(await Bun.stdin.arrayBuffer()), args[0] as FileKind);
+    answer = await read(new Uint8Array(await Bun.stdin.arrayBuffer()), args[0] as FileKind, pdf);
   } catch {
     answer = { problem: "failed" };
   }
   await Bun.write(Bun.stdout, JSON.stringify(answer));
 }
 
-async function read(data: Uint8Array, kind: FileKind): Promise<FileText> {
+async function read(data: Uint8Array, kind: FileKind, pdf?: typeof import("unpdf")): Promise<FileText> {
   const out = new Collected(MAX_TEXT);
   // An Office file with a password, and the old .doc and .xls, are the same older container inside.
   if (Buffer.from(data.subarray(0, 4)).toString("hex") === "d0cf11e0")
     return { problem: Buffer.from(data).includes(Buffer.from("EncryptedPackage", "utf16le")) ? "password" : "old" };
+  let note: Pick<FileText, "blank" | "pages"> = {};
   try {
     if (kind === "pdf") {
-      const problem = await pdfText(data, out);
-      if (problem) return { problem };
+      const { pages, blank } = await pdfText(data, out, pdf!);
+      if (blank === pages) return { problem: "scan" };
+      if (blank) note = { blank, pages };
     } else if (kind === "word") wordText(data, out);
     else if (kind === "excel") excelText(data, out);
     else out.add(kind === "html" ? stripHtml(plainText(data)) : plainText(data));
@@ -36,25 +40,35 @@ async function read(data: Uint8Array, kind: FileKind): Promise<FileText> {
     if (err instanceof TooBig || err instanceof RangeError) return { problem: "big" };
     return { problem: (err as Error).name === "PasswordException" ? "password" : "broken" };
   }
-  return { text: out.toString().trim(), ...(out.full ? { cut: true } : {}) };
+  return { text: out.toString().trim(), ...(out.full ? { cut: true } : {}), ...note };
 }
 
-async function pdfText(data: Uint8Array, out: Collected): Promise<FileText["problem"]> {
-  const { getDocumentProxy } = await import("unpdf");
+/** The pages' text, with what's filled in on forms; and how many pages have none. */
+async function pdfText(
+  data: Uint8Array,
+  out: Collected,
+  { getDocumentProxy }: typeof import("unpdf"),
+): Promise<{ pages: number; blank: number }> {
   const pdf = await getDocumentProxy(data, { disableFontFace: true, useSystemFonts: false, verbosity: 0 });
-  let words = false;
+  let [pages, blank] = [0, 0];
   for (let i = 1; i <= pdf.numPages && !out.full; i++) {
     const page = await pdf.getPage(i);
-    const { items } = await page.getTextContent();
-    for (const item of items) {
-      if (!("str" in item)) continue;
-      words ||= !!item.str.trim();
-      out.add(item.str + (item.hasEOL ? "\n" : ""));
+    let words = false;
+    const add = (text: string, end = "") => {
+      words ||= !!text.trim();
+      out.add(text + end);
+    };
+    for (const item of (await page.getTextContent()).items) if ("str" in item) add(item.str, item.hasEOL ? "\n" : "");
+    for (const field of (await page.getAnnotations()) as Array<{ fieldName?: string; fieldValue?: unknown }>) {
+      const value = Array.isArray(field.fieldValue) ? field.fieldValue.join(", ") : field.fieldValue;
+      if (typeof value === "string" && value.trim() && value !== "Off") add(`\n${field.fieldName ? `${field.fieldName}: ` : ""}${value}`);
     }
     out.add("\n\n");
+    pages++;
+    if (!words) blank++;
     page.cleanup();
   }
-  return words ? undefined : "scan";
+  return { pages, blank };
 }
 
 /** UTF-8 or UTF-16 with its mark; else the old Western encoding. */
