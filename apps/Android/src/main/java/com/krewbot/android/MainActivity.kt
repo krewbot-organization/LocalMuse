@@ -2883,7 +2883,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             "skill_created" -> {
-                Text(part.optString("skill"))
+                val skill = part.optString("skill")
+                if (part.optBoolean("undone")) Text("Removed skill $skill")
+                else {
+                    Text("Learned a new skill: $skill", fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("I'll use it whenever it fits. Changed your mind?", Modifier.weight(1f))
+                        TextButton(enabled = !busy, onClick = { act("skills.undo", params) }) { Text("Undo") }
+                    }
+                }
                 TextButton(onClick = { show(Page.Skills) }) { Text("Manage skills") }
             }
             "made" -> if (part.has("made")) for (item in part.rows("made")) {

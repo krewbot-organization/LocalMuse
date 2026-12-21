@@ -2181,6 +2181,8 @@ from the default Mac browser.
 - **Skill Undo:** after each chat turn the server compares the skill folders with the ones before the turn;
   each new skill gets a system card in that chat ("Created skill weekly-report · Undo"). Undo deletes the
   folder and marks the card undone on every device (`skills.undo`).
+  Android sends only the message ID from the card. The server checks the original skill revision
+  before deletion. The manageChat emulator journey verifies removal in the chat and on the server.
 - **Install from a link:** a `skill_install(url)` tool takes a GitHub folder URL (downloaded through the
   GitHub API) or a direct `SKILL.md` URL. The approval card lists every file and shows `SKILL.md` in full;
   nothing is written before approval.

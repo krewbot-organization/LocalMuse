@@ -88,6 +88,7 @@ fun MemoryCards(connection: Connection) {
         }
     }
     ModalBottomSheet(onDismissRequest = { if (!editing && !saving) selected = null },
+        sheetGesturesEnabled = !editing && !saving,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || (!editing && !saving) }),
         dragHandle={ Box(Modifier.padding(top=7.dp,bottom=10.dp).size(54.dp,5.dp)
             .background(scheme.onSurface.copy(alpha=.20f),CircleShape)) },

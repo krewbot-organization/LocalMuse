@@ -648,6 +648,20 @@ try {
       t.fake.reset();
       t.fake.fallback = () => ({ text: "Back in control." });
     }
+    if (method === "manageChat") {
+      const watcher = t.app.services.skills.watchCreated(chat.id);
+      try {
+        const file = t.dirs.userDir + "/skills/trip-packing/SKILL.md";
+        const content = "---\nname: trip-packing\ndescription: Make a packing list\n---\nCheck the weather.\n";
+        await Bun.write(file, content);
+        watcher.wrote(file, content);
+        const cards = watcher.cards();
+        if (cards.length !== 1) throw Error("Missing test skill");
+        chats.addMessage(chat.id, "system", cards);
+      } finally {
+        watcher.close();
+      }
+    }
     const alerts =
       method === "alertsAndFeed" || method === "liveBrowser"
         ? setInterval(() => {
@@ -789,6 +803,11 @@ try {
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
+    if (method === "manageChat") {
+      if (t.app.services.skills.list().some((s) => s.name === "trip-packing"))
+        throw Error("Undo kept the test skill");
+      console.log("Server verified skill removal");
+    }
     if (method === "settingsAndSharing") {
       const { connectors } = await t.host.call("connectors.list", {});
       const added = connectors.filter((c) => c.url === "http://127.0.0.1:9/test-android");
