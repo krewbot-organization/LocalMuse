@@ -307,8 +307,9 @@ Offer these, one at a time. Skip any the person doesn't want.
   its own assistant already has that grant. KrewBot downloads and verifies its private driver automatically.
   Use the Accessibility and Screen Recording buttons to grant KrewBot both permissions. Reopen KrewBot if
   macOS asks. macOS then asks to let KrewBot bypass its private window picker (again about once a month) and to
-  let KrewBot control the Finder (Cua renames files through it; **Finder control** shows where to change it later):
-  click **Allow** so neither comes up during a task. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
+  let KrewBot control the Finder (Cua renames files through it; **Finder control** shows where to change it later),
+  and to let it use your Desktop, Documents and Downloads folders (Cua checks a renamed file's folder): click
+  **Allow** so none comes up during a task. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
   **Stop** interrupts the active desktop task and pauses the Mac's queue. **Resume queue** continues waiting
   tasks. Turn off Computer use to revoke access for that assistant.
 - **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says

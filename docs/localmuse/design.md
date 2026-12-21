@@ -1751,7 +1751,8 @@ Messages and container behaviour:
   isn't running answers -600, so a tool launches it hidden first, then asks again); Contacts, Calendars,
   Reminders and Notifications by their authorization status; Screen Recording with
   `CGPreflightScreenCaptureAccess` (on or off: it doesn't say whether it was asked); Paste from other apps
-  with `NSPasteboard`'s `accessBehavior`; Chrome's switch from its Local State
+  with `NSPasteboard`'s `accessBehavior`; the Desktop, Documents and Downloads folders by opening them, but only
+  once KrewBot has asked (macOS can't say without asking: until then "not asked"); Chrome's switch from its Local State
   (`devtools.remote_debugging.user-enabled`) or a live DevToolsActivePort; Start at login with
   `SMAppService`. Local Network (Connect mode) can't be read without asking: "Can't tell". The browsers' cookie
   keys (Chrome, Arc, Brave, Edge Safe Storage) are asked of macOS once, the first time a cookie read needs one

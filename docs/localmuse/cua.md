@@ -20,6 +20,12 @@ catalog through find_tools with a cua_ prefix. Standard Cua permissions apply. T
 to verify authorization before consequential steps. It can miss a confirmation inside a click or script.
 Only enable this for a trusted model and desktop. Close sensitive windows first.
 
+After a rename Cua lists the file's folder to check the new name, and macOS guards some folders with a prompt of
+their own, which the driver waits on. Setup therefore asks for Desktop, Documents and Downloads. A prompt for
+another folder (an external disk, iCloud Drive) can still come up mid-task. `set_value` gets 20 seconds instead of
+105: past that the app restarts the driver and tells the model that the rename may have gone through and that macOS
+may be waiting for the user. The server then requires a fresh look before the next action.
+
 ## Queue and recovery
 
 The server keeps device identities, tool schemas and job metadata in desktop.queue.v1. It never saves an
@@ -55,7 +61,8 @@ Use a signed build with an empty TextEdit document and no sensitive windows open
 2. Grant KrewBot Accessibility and Screen Recording, then relaunch if requested. With Alpha features open,
    check that macOS asks to let KrewBot bypass its private window picker (one throwaway capture brings it up
    at setup instead of during a task; macOS repeats it about monthly), then to let KrewBot control the Finder
-   (Cua renames files through it; asked once, when the other two are granted). Check that the installer
+   (Cua renames files through it; asked once, when the other two are granted), then for the Desktop, Documents
+   and Downloads folders, one by one. Check that the installer
    works on a clean Mac and that an altered executable fails verification or is replaced before launch.
 3. From the paired phone, ask the assistant to put a unique test phrase in TextEdit. Keep working in
    another app and verify that a foreground action waits for consent. Open and close the preview. Check

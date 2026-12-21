@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import LocalMuseCore
 
 /// Updating KrewBot updates the pin. Verify the archive before extraction and the executable on every launch.
 actor CuaInstaller {

@@ -364,13 +364,12 @@ test("an error that sent nothing doesn't block the next action, and one that may
 test("a refused input sent nothing, but a refusal that timed out may still land", async () => {
   // Hosted E2E 2026-12-20: set_value was refused (element_outside_target_window) and the next press_key was still blocked.
   // A Finder rename refused after a 30 s automation timeout then went through once the owner allowed macOS's prompt.
-  const s = setup({
-    errors: {
-      set_value: "Background input refused (element_outside_target_window): take a fresh get_window_state snapshot",
-      invoke_menu: "set_value refused (file_name_needs_rename): automation_timeout",
-      run_steps: "step 2: Background input refused (element_outside_target_window)",
-    },
-  });
+  const errors: Record<string, string> = {
+    set_value: "Background input refused (element_outside_target_window): take a fresh get_window_state snapshot",
+    invoke_menu: "set_value refused (file_name_needs_rename): automation_timeout",
+    run_steps: "step 2: Background input refused (element_outside_target_window)",
+  };
+  const s = setup({ errors });
   try {
     s.register("A");
     await until("catalog", () => s.driver.list().length > 0);
@@ -378,6 +377,12 @@ test("a refused input sent nothing, but a refusal that timed out may still land"
     expect((await s.driver.call(ctx, "cua_set_value", { pid: 1, element_token: "s1:0", value: "x" })).isError).toBe(true);
     expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).isError).toBeFalsy();
     expect((await s.driver.call(ctx, "cua_invoke_menu", { pid: 1, path: ["File"] })).isError).toBe(true);
+    expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
+    await s.driver.call(ctx, "cua_get_window_state", { pid: 1 });
+    // The Mac app gave up on a rename behind macOS's prompt for the folder (CuaProcess.noAnswer).
+    errors.set_value =
+      "set_value did not answer in time, so the desktop driver was restarted. It may have gone through anyway: a file rename usually has.";
+    expect((await s.driver.call(ctx, "cua_set_value", { pid: 1, element_token: "s1:0", value: "x" })).isError).toBe(true);
     expect((await s.driver.call(ctx, "cua_hotkey", { pid: 1, keys: ["return"] })).text).toStartWith("Not sent");
     await s.driver.call(ctx, "cua_get_window_state", { pid: 1 });
     // A batch refused at step 2 may have acted at step 1.
