@@ -100,11 +100,11 @@ const agentSaid = async (chatId: string) =>
   (await t.host.call("messages.list", { chatId, limit: 200 })).messages.filter((m) => m.author === "agent");
 const never = { text: "never", hangMs: 30_000 };
 /** A message queued while the reply that started the worker still runs; the worker's result comes right after it. */
-const queuedBehind = async (chatId: string) => {
+const queuedBehind = async (chatId: string, attachmentIds?: string[]) => {
   t.fake.enqueueWorker({ text: "Three.", hangMs: 500 });
   await t.host.call("messages.send", { chatId, text: "count in the background" });
   await until("the reply's last model call", () => t.fake.mainRequests.length === 2);
-  await t.host.call("messages.send", { chatId, text: "and this?" });
+  await t.host.call("messages.send", { chatId, text: "and this?", ...(attachmentIds ? { attachmentIds } : {}) });
   await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
 };
 
@@ -129,6 +129,31 @@ test("a message stopped behind a worker's result: the next one tells the agent o
   await t.ask(chat.id, "go on");
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
+}, 90_000);
+
+test("a picture and a file stopped behind a worker's result go with the next message, once", async () => {
+  t.fake.reset();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const picture = await t.app.services.attachments.save(new Blob([png]), "photo.png", "image/png");
+  const file = await t.app.services.attachments.save(new Blob(["quarterly numbers"]), "Q3 report.txt", "text/plain");
+  const { chat } = await t.host.call("chats.create", { title: "Picture stopped behind one" });
+  t.fake.enqueue(startWorker, { text: "Counting.", hangMs: 2_000 }, never, { text: "Seen." }, { text: "Done." });
+  await queuedBehind(chat.id, [picture.id, file.id]);
+  await Bun.sleep(300);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests.at(-1)!.hasImage).toBe(false);
+  await t.ask(chat.id, "go on");
+  const next = t.fake.mainRequests.at(-1)!;
+  expect(next.hasImage).toBe(true);
+  expect(next.lastUser).toContain("and this?");
+  expect(next.lastUser).toContain("[Attached image: photo.png]");
+  expect(next.lastUser).toContain("[Attached file: Q3 report.txt, saved at ");
+  expect(next.lastUser).toContain("go on");
+  // What they say came from outside, as when they're sent.
+  expect(t.app.services.approvals.afterUntrusted(chat.id)).toBe(true);
+  await t.ask(chat.id, "thanks");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("photo.png");
 }, 90_000);
 
 test("a worker's result the agent never answers: its report is shown, with Retry", async () => {
