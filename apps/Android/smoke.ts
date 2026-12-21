@@ -920,3 +920,7 @@ try {
   await adb("reverse", "--remove", port).exited;
   await t.stop();
 }
+
+// This isolated fixture has returned its result, removed the ADB reverse and
+// stopped its server. OpenCode can leave background handles on Bun's event loop.
+if (isolatedMac) process.exit(0);
