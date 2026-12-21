@@ -14,6 +14,16 @@ An app restart, assistant change or expired background timeout requires unlockin
 when the assistant has a passcode. Check chat history before retrying an interrupted send.
 Alerts require an active connection and notification permission. Instrumentation opens the Android notification shade and taps the generic alert while locked. After unlock, a browser request opens in control.
 
+### Direct app connections
+
+In Settings → Connections, open Add an app. Choose a direct MCP listing or scroll to
+Add by URL. Review the destination before confirming. HTTP loopback refers to the
+assistant host. Other destinations require HTTPS. Each new tool starts at Ask.
+If the server is unreachable the connector can still be listed. Check its status
+before attempting another add. Complete any external authorization on the host.
+Composio entries in the directory are informational. Android does not yet handle
+the browser callback for these accounts.
+
 ## Reproduce the checks
 
 Install the server dependencies with `(cd ../../server && bun install --frozen-lockfile)`.

@@ -103,6 +103,13 @@ after unlock and a server match. Browser control always takes an explicit tap.
 A failed send requires checking history before retrying. See `verification/android_session.py`,
 the Android instrumentation tests and `server/test/e2e/android.test.ts`.
 
+On Android, review a direct MCP address before adding it. Only the final confirmation
+sends the request. Every tool starts at Ask, even if the user edited a directory address.
+The phone never retries an uncertain result automatically because the server may have
+saved the connector before testing it. Check Connections before trying again.
+See AddConnector.kt, the connector review model in verification/android_session.py and
+the settingsAndSharing emulator test. External sign-in still requires the host.
+
 On iPhone, use the sidebar + for one assistant or the switcher for several.
 Add an assistant → Connect your own opens the same PairingView as first setup.
 Scan or paste a link. Cancel retains the current pairing even after a late permission response.

@@ -789,6 +789,14 @@ try {
     console.log(method, output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"));
     if ((await test.exited) || !output.includes("OK (1 test)"))
       throw Error("Phone test failed: " + method);
+    if (method === "settingsAndSharing") {
+      const { connectors } = await t.host.call("connectors.list", {});
+      const added = connectors.filter((c) => c.url === "http://127.0.0.1:9/test-android");
+      if (added.length !== 1 || added[0]?.choice !== "ask" || added[0].name !== "Preview fixture")
+        throw Error("Expected one custom server with Ask permission");
+      await t.host.call("connectors.remove", { id: added[0].id });
+      console.log("Server verified one reviewed connector with Ask permission");
+    }
     if (method === "appearances") {
       const idea = t.app.services.ideas.get("catalog:about-me");
       if (idea.state !== "dismissed" || idea.feedback !== "repetitive")

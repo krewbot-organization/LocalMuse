@@ -1967,29 +1967,43 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }
             }
-            AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
-                text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    if(mac) {
-                        Text("Runs on",style=MaterialTheme.typography.titleMedium)
+            val remove: @Composable () -> Unit = {
+                TextButton(onClick = {
+                    val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"
+                    prompt(title) { act("connectors.remove", params) }
+                }) { Text("Remove app", color=scheme.error) }
+            }
+            if (!mac) {
+                AlertDialog(onDismissRequest = { popup = null }, title = { Text(name) },
+                    text = { Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text(host)
+                        Text(row.optString("status"))
+                        remove()
+                    } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+            } else ConnectionPage(name) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(top=36.dp,bottom=16.dp),
+                    verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    FormGroup {
+                        Row(Modifier.fillMaxWidth().heightIn(min=40.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text("Runs on",Modifier.weight(1f))
+                            Text(host,Modifier.weight(1f),color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                        }
+                        HorizontalDivider(color=scheme.outlineVariant)
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                             Text("On",Modifier.weight(1f))
                             Switch(checked=current.getBoolean("enabled"),enabled=!busy,modifier=Modifier.testTag("connector-on"),
                                 onCheckedChange={change("connectors.setEnabled",obj("id" to row.getString("id"),"enabled" to it))})
                         }
-                        Text("Works while that Mac is awake with KrewBot open, and only in your own chats.",
-                            style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
-                    } else {
-                        Text(host)
-                        Text(row.optString("status"))
                     }
+                    HelpText("Works while that Mac is awake with KrewBot open, and only in your own chats.")
                     if(problem.isNotEmpty()) Text(problem,color=scheme.error)
-                    if(mac) {
-                        Text("Tools",style=MaterialTheme.typography.titleMedium)
+                    GroupTitle("Tools")
+                    FormGroup {
                         ConnectorPermission("All tools",current.optString("choice"),"Each tool's default") {
                             change("connectors.setPermission",obj("id" to row.getString("id"),"permission" to it))
                         }
                         for(tool in current.rows("tools")) key(tool.getString("name")) {
+                            HorizontalDivider(color=scheme.outlineVariant)
                             val effective=when(tool.optString("permission",if(tool.optBoolean("allowed")) "allow" else "ask")) {
                                 "allow" -> "Always"
                                 "ask" -> "Ask"
@@ -2000,14 +2014,37 @@ class MainActivity : ComponentActivity() {
                             }
                             if(!tool.isNull("description")) Text(tool.optString("description"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
-                        Text("Auto runs reads and ordinary changes. Deleting, sending, posting, sharing, paying and deploying require approval. Off hides the tool.",
-                            style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                     }
-                    TextButton(onClick = {
-                        val title=if(mac) "Remove $name? It stops, and $host forgets its setup. The program itself stays installed." else "Remove $name?"
-                        prompt(title) { act("connectors.remove", params) }
-                    }) { Text("Remove app") }
-                } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                    HelpText("Auto runs reads and ordinary changes. Deleting, sending, posting, sharing, paying and deploying require approval. Off hides the tool.")
+                    Spacer(Modifier.height(12.dp))
+                    FormGroup { remove() }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ConnectionPage(title:String, body:@Composable ColumnScope.()->Unit) {
+        androidx.compose.ui.window.Dialog(onDismissRequest={ popup=null },
+            properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+            val background=if (scheme.background.luminance()>.5f) Color(0xfff2f2f7) else scheme.background
+            val view=androidx.compose.ui.platform.LocalView.current
+            SideEffect {
+                (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
+                    val bars=androidx.core.view.WindowCompat.getInsetsController(window,view)
+                    bars.isAppearanceLightStatusBars=background.luminance()>.5f
+                    bars.isAppearanceLightNavigationBars=background.luminance()>.5f
+                }
+            }
+            Column(Modifier.fillMaxSize().background(scheme.background.copy(alpha=0.8f)).safeDrawingPadding().padding(top=21.dp)
+                .background(background,RoundedCornerShape(topStart=42.dp,topEnd=42.dp))
+                .padding(horizontal=18.dp,vertical=6.dp)) {
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                    Text(title,Modifier.padding(horizontal=50.dp),style=MaterialTheme.typography.titleMedium,maxLines=2)
+                    Box(Modifier.align(Alignment.CenterStart)) { IconAction("Back",round=true) { popup=null } }
+                }
+                body()
+            }
         }
     }
 
@@ -2723,24 +2760,54 @@ class MainActivity : ComponentActivity() {
 
     private fun directory(apps: List<JSONObject>) {
         popup = {
-            AlertDialog(onDismissRequest = { popup = null }, title = { Text("Your apps") },
-                text = {
-                    var query by remember { mutableStateOf("") }
-                    LazyColumn {
-                        item { OutlinedTextField(query, { query = it }, label = { Text("Search apps") }) }
-                        item { Text("An MCP server that runs on your Mac is added in KrewBot on that Mac.",style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant) }
-                        item { Text("Most popular", style = MaterialTheme.typography.titleMedium) }
-                        items(if (query.isBlank()) apps.take(8) else emptyList()) { app -> Text(app.getString("name")) }
-                        item { Text("All apps", style = MaterialTheme.typography.titleMedium) }
-                        items(apps.filter { it.getString("name").contains(query, true) }.sortedBy { it.getString("name") }) { app ->
-                            Text(app.getString("name"))
-                            Text(app.getString("description"))
-                        }
-                        item { TextButton(onClick = {
-                            form("Composio", "apps.setComposioKey", obj(), "key" to "Composio API key")
-                        }) { Text("Use a Composio key instead") } }
+            var adding by remember { mutableStateOf<JSONObject?>(null) }
+            val appToAdd = adding
+            val client = connection
+            if (appToAdd != null && client != null) {
+                AddConnector(client,appToAdd.optString("url"),appToAdd.optString("name"),
+                    cancel={ adding=null },changed={ refresh() },close={ popup=null })
+            } else ConnectionPage("All connections") {
+                var query by remember { mutableStateOf("") }
+                val matches=remember(query,apps) {
+                    apps.filter { it.getString("name").contains(query.trim(), true) }.sortedBy { it.getString("name") }
+                }
+                OutlinedTextField(query, { query=it }, Modifier.fillMaxWidth(), singleLine=true,
+                    shape=RoundedCornerShape(28.dp), label={ Text("Search apps") })
+                val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
+                LaunchedEffect(query) { scroll.scrollToItem(0) }
+                LazyColumn(Modifier.testTag("app-directory"),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if (query.isBlank()) {
+                        item { GroupTitle("Most popular") }
+                        item { FormGroup { for (app in apps.take(8)) Text(app.getString("name"),Modifier.padding(vertical=8.dp)) } }
                     }
-                }, confirmButton = { TextButton(onClick = { popup = null }) { Text("Back") } })
+                    item { GroupTitle("All apps") }
+                    items(matches) { app ->
+                        FormGroup {
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(app.getString("name"))
+                                    Text(app.getString("description"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                                }
+                                when {
+                                    app.optBoolean("added") -> Text("Added",color=scheme.onSurfaceVariant)
+                                    app.optString("kind")=="mcp" -> TextButton(onClick={ adding=app }) { Text("Connect") }
+                                }
+                            }
+                        }
+                    }
+                    item { FormGroup {
+                        TextButton(onClick={ adding=obj() }) { Text("＋  Add by URL…") }
+                    } }
+                    item { HelpText("An MCP server that runs on your Mac is added in KrewBot on that Mac.") }
+                    item { GroupTitle("Composio") }
+                    item { FormGroup {
+                        TextButton(onClick = {
+                            form("Composio", "apps.setComposioKey", obj(), "key" to "Composio API key")
+                        }) { Text("Use a Composio key instead") }
+                    } }
+                    item { HelpText("Apps marked “via Composio” connect through it. Finish sign-in on the computer running KrewBot.") }
+                }
+            }
         }
     }
 

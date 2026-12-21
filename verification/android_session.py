@@ -24,3 +24,31 @@ def safe(guard):
 
 assert safe(True)
 assert not safe(False)
+
+
+def connector_review(guard):
+    # One editor and one server reply. A stop discards the editor. Only an
+    # explicit confirmation of the current address can enqueue a single add.
+    for trace in product(("review", "edit", "confirm", "cancel", "reply", "stop"), repeat=5):
+        stage, address, reviewed, sends = "editing", 0, None, 0
+        for event in trace:
+            if event == "stop":
+                stage = "closed"
+            elif event == "edit" and stage == "editing":
+                address += 1
+            elif event == "review" and stage == "editing":
+                stage, reviewed = "reviewing", address
+            elif event == "cancel" and stage == "reviewing":
+                stage, reviewed = "editing", None
+            elif event == "confirm" and (stage == "reviewing" or (not guard and stage == "pending")):
+                sends += 1
+                if reviewed != address or sends > 1:
+                    return False
+                stage = "pending"
+            elif event == "reply" and stage == "pending":
+                stage = "closed"
+    return True
+
+
+assert connector_review(True)
+assert not connector_review(False)

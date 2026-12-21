@@ -89,10 +89,11 @@ fun MemoryCards(connection: Connection) {
     }
     ModalBottomSheet(onDismissRequest = { if (!editing && !saving) selected = null },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || (!editing && !saving) }),
-        containerColor = scheme.surface) {
-        Column(Modifier.fillMaxHeight(.95f).padding(horizontal = 16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        containerColor = scheme.background) {
+        Column(Modifier.fillMaxHeight(.95f).padding(horizontal = 20.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title(key), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(if (key == "soul") "♥" else "▤", fontSize = 21.sp, modifier = Modifier.padding(end = 8.dp))
+                Text(title(key), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (editing) {
                     TextButton(enabled = !saving, onClick = { editing = false; problem = "" }) { Text("Cancel") }
                     Button(enabled = !saving && text != draft, onClick = { update("memory.set", obj("text" to draft), info) }) { Text("Save") }
@@ -114,7 +115,10 @@ fun MemoryCards(connection: Connection) {
                         TextButton(enabled = !saving, onClick = { update("memory.undo", obj(), change) }) { Text("Undo") }
                     }
                 }
-                SelectionContainer { Text(text, Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) }
+                val preview = remember(text) { memoryPreview(text) }
+                SelectionContainer {
+                    Text(preview, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), fontSize = 16.sp, lineHeight = 21.sp)
+                }
             }
         }
     }
