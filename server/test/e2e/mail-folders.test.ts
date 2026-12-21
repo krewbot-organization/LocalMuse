@@ -133,7 +133,7 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
   test("a folder that fails and one that hangs are named; the rest is still searched, one connection at a time", async () => {
     proxy.failing.add("Orchard 02");
     proxy.hanging.add("Orchard 03");
-    const m = mail({ folders: 15_000, folder: 500, texts: 3_000 });
+    const m = mail({ folders: 15_000, folder: 500, texts: 3_000, thread: 3_000 });
     const found = await m.searchMail("quince", 10);
     expect(ids(found)).toEqual(expect.arrayContaining(["Orchard 30", LAST, "Archive", "Orchard 01"]));
     expect(found.unsearched).toEqual(["Orchard 02", "Orchard 03"]);
@@ -144,11 +144,56 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
   test("at the time limit, what was found comes back and the folders not reached are named", async () => {
     proxy.delay = 60;
     const start = performance.now();
-    const found = await mail({ folders: 2_500, folder: 500, texts: 3_000 }).searchMail("quince", 10);
+    const found = await mail({ folders: 2_500, folder: 500, texts: 3_000, thread: 3_000 }).searchMail("quince", 10);
     expect(performance.now() - start).toBeLessThan(5_000);
     expect(ids(found)).toEqual(["Archive", "Orchard 01"]);
     expect(found.unsearched.at(-1)).toBe(LAST);
     expect(found.unsearched).not.toContain("Orchard 01");
+  }, 30_000);
+
+  test("a long thread on a slow server: the newest texts come, the rest say so, one message can be read, a reply goes out", async () => {
+    await servers.imap(me, async (c) => {
+      await c.mailboxCreate("Long");
+      for (let i = 0; i < 30; i++) await c.append("Long", raw(`long-${i}`, i + 1, "Medlar", i ? "long-0" : undefined), ["\\Seen"]);
+    });
+    proxy.delay = 40;
+    const m = mail({ ...LIMITS, thread: 1_500 });
+    const { messages, unsearched } = await m.readThread("<long-0@example.com>");
+    expect([messages.length, unsearched]).toEqual([30, []]);
+    expect(messages.at(-1)!.body.trim()).toBe("Body of long-29.");
+    expect(messages[0]!.body).toContain("didn't come in time");
+    const one = await m.readThread("<long-0@example.com>", messages[0]!.id);
+    expect(one.messages[0]!.body.trim()).toBe("Body of long-0.");
+    // The reply needs the newest mail's headers, not every text.
+    const draft = await mail({ ...LIMITS, thread: 1, texts: 1 }).createDraft({
+      to: ["a@example.com"],
+      body: "Yes",
+      threadId: "<long-0@example.com>",
+    });
+    proxy.delay = 0;
+    const [box, uid] = draft.id.split(":");
+    const source = await servers.imap(me, async (c) => {
+      const lock = await c.getMailboxLock(box!);
+      try {
+        const got = await c.fetchOne(uid!, { source: true }, { uid: true });
+        return got ? got.source!.toString() : "";
+      } finally {
+        lock.release();
+      }
+    });
+    expect(source).toContain("In-Reply-To: <long-29@example.com>");
+    await servers.imap(me, (c) => c.mailboxDelete("Long"));
+  }, 60_000);
+
+  test("in:inbox searches the Inbox only", async () => {
+    expect(ids(await mail().searchMail("in:inbox quince", 10))).toEqual([]);
+    expect(new Set(proxy.opened)).toEqual(new Set(["INBOX"]));
+  }, 30_000);
+
+  test("looking up another app's thread id stays in the Inbox and Sent; a mail filed elsewhere is found", async () => {
+    await expect(mail().threadInfo("19b2f0c1d2e3")).rejects.toThrow("No such thread");
+    expect(proxy.opened.filter((b) => b.startsWith("Orchard"))).toEqual([]);
+    expect(await mail().threadInfo("<pears@example.com>")).toMatchObject({ subject: "Quince grafting" });
   }, 30_000);
 
   test("moving to a folder that isn't there, or can't hold mail, says so", async () => {

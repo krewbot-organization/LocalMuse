@@ -1435,9 +1435,10 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   mac.com, and whatever the server lists in the principal's `calendar-user-address-set` (fetched once per
   server and login, kept for the process).
 - **Folders a search covers:** `mail_search` and `mail_read` look in every folder but Trash, Junk and Drafts (and what's
-  inside them), found by the server's flags, by name where it gives none. Folders are read one after the other on one
-  connection, one search or thread at a time per account, for at most 20 seconds, and at most a third of what's left (5
-  seconds at least) on one folder. A folder that fails or isn't reached is named in the result, so an empty one never
+  inside them), found by the server's flags, and by name for a folder without one; `in:inbox` searches the Inbox only.
+  Folders are read one after the other on one connection, one search or thread at a time per account. From its turn on,
+  the folders get at most 20 seconds, and one folder at most a third of what's left (the Inbox three quarters; 5 seconds
+  at least); then the text at most 10 more, or 30 for a thread, where a message whose text didn't come says so. A folder that fails or isn't reached is named in the result, so an empty one never
   reads as "no such mail". A mail in several folders is listed once, not from All Mail when it's elsewhere too.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no

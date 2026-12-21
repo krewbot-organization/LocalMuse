@@ -24,8 +24,8 @@ export class AccountsApi {
   async searchMail(accountId: string, query: string, max = 10): Promise<Found<MailSummary>> {
     return (await this.of(accountId)).searchMail(query, max);
   }
-  async readThread(accountId: string, threadId: string): Promise<Found<MailMessage>> {
-    return (await this.of(accountId)).readThread(threadId);
+  async readThread(accountId: string, threadId: string, messageId?: string): Promise<Found<MailMessage>> {
+    return (await this.of(accountId)).readThread(threadId, messageId);
   }
   async threadInfo(accountId: string, threadId: string): Promise<{ from: string; subject: string }> {
     return (await this.of(accountId)).threadInfo(threadId);

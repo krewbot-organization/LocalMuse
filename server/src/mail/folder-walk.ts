@@ -2,10 +2,11 @@
 // connection per folder would hit the server's limit. It has a time limit, and so has each folder: one that fails or
 // hangs is left out and named, and what the others hold still comes back.
 import type { ImapFlow, ListResponse } from "imapflow";
+import { specialUse } from "imapflow/lib/special-use.js";
 import { AccountApiError } from "./types.ts";
 
-/** Milliseconds: for all folders together, the least one folder gets, and for reading the found mails' text after. */
-export const LIMITS = { folders: 20_000, folder: 5_000, texts: 10_000 };
+/** Milliseconds: for all folders together, the least one folder gets, and for the text after: a search's first words, a thread's mails. */
+export const LIMITS = { folders: 20_000, folder: 5_000, texts: 10_000, thread: 30_000 };
 export type Limits = typeof LIMITS;
 
 /** Connections one walk may open, one at a time: a hung or dropped one is closed before the next. */
@@ -88,8 +89,15 @@ export class FolderWalk {
     }
   }
 
-  /** Runs `visit` in each folder, opened read-only; the folders it couldn't finish. */
-  async each(paths: string[], visit: (c: ImapFlow, path: string) => Promise<void>): Promise<string[]> {
+  /**
+   * Runs `visit` in each folder, opened read-only; the folders it couldn't finish. One folder gets at most `share` of the
+   * time left, so a hung one leaves time for the others: the Inbox, the largest for most, more than the rest.
+   */
+  async each(
+    paths: string[],
+    visit: (c: ImapFlow, path: string) => Promise<void>,
+    share = (path: string) => (path === "INBOX" ? 3 / 4 : 1 / 3),
+  ): Promise<string[]> {
     const missed: string[] = [];
     for (const [i, path] of paths.entries()) {
       let c: ImapFlow;
@@ -108,8 +116,7 @@ export class FolderWalk {
         }
       };
       try {
-        // A third of what's left, so a hung folder leaves time for the others.
-        await within(run(), Math.min(this.left(), Math.max(this.left() / 3, this.limits.folder)));
+        await within(run(), Math.min(this.left(), Math.max(this.left() * share(path), this.limits.folder)));
       } catch (err) {
         missed.push(path);
         if (err instanceof TimeUp) this.drop();
@@ -133,15 +140,18 @@ export interface MailFolders {
 }
 
 const OUT = ["\\Trash", "\\Junk", "\\Drafts"].map((f) => f.toLowerCase());
+/** A folder's use by its name, in many languages. */
+const byName = (b: ListResponse) => (specialUse(false, b).flag ?? "").toLowerCase();
 
 /**
- * Every folder that holds the person's mail: not Trash, Junk or Drafts nor what's inside them (by the server's flags;
- * by name where it gives none), and not one that only holds other folders.
+ * Every folder that holds the person's mail: not Trash, Junk or Drafts nor what's inside them, and not one that only
+ * holds other folders. By the server's flags, and by name for a folder with none: an account used from several mail apps
+ * can have a "Trash" and a "Deleted Messages", with one of them flagged.
  */
 export function mailFolders(list: ListResponse[]): MailFolders {
   const has = (b: ListResponse, uses: string[]) =>
     uses.includes((b.specialUse ?? "").toLowerCase()) || [...b.flags].some((f) => uses.includes(f.toLowerCase()));
-  const out = list.filter((b) => has(b, OUT));
+  const out = list.filter((b) => has(b, OUT) || (!b.specialUse && OUT.includes(byName(b))));
   const open = list.filter(
     (b) => !has(b, ["\\noselect", "\\nonexistent"]) && !out.some((o) => b.path === o.path || b.path.startsWith(o.path + o.delimiter)),
   );

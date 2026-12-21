@@ -19,6 +19,9 @@ export interface MailLogin {
 const SNIPPET = 200;
 /** Of a folder's matches, the newest this many are read: "is:read" in a big folder matches all of it. */
 const NEWEST = 500;
+/** When more match, the dates of this many are compared, asked for in parts: a server refuses a very long command. */
+const DATED = 5_000;
+const PART = 500;
 
 /** A mail a search or a thread found, before its text is read. */
 interface Hit {
@@ -108,7 +111,10 @@ export class ImapMail {
       if (!got.length) return;
       let uids = got;
       if (uids.length > NEWEST) {
-        const dated = await c.fetchAll(uids.join(","), { uid: true, internalDate: true }, { uid: true });
+        const last = uids.slice(-DATED);
+        const dated: FetchMessageObject[] = [];
+        for (let i = 0; i < last.length; i += PART)
+          dated.push(...(await c.fetchAll(last.slice(i, i + PART).join(","), { uid: true, internalDate: true }, { uid: true })));
         const at = (m: FetchMessageObject) => new Date(m.internalDate ?? 0).getTime();
         uids = dated
           .sort((a, b) => at(b) - at(a))
@@ -129,26 +135,31 @@ export class ImapMail {
     return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed };
   }
 
-  /** The text of each of these mails, by id; the folders whose mails couldn't be read. */
-  private async texts(w: FolderWalk, hits: Hit[], maxBytes?: number) {
-    w.allow(this.limits.texts);
+  /** The text of each of these mails, by id, in their order; none for one that didn't come in time. */
+  private async texts(w: FolderWalk, hits: Hit[], maxBytes?: number): Promise<Map<string, string>> {
     const texts = new Map<string, string>();
-    const missed = await w.each([...new Set(hits.map((h) => h.box))], async (c, box) => {
+    const visit = async (c: ImapFlow, box: string) => {
       const uids = hits.filter((h) => h.box === box).map((h) => h.uid);
-      for (const m of await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true }))
+      const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
+      for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid)))
         texts.set(`${box}:${m.uid}`, await this.text(c, m, maxBytes));
-    });
-    return { texts, missed };
+    };
+    await w.each([...new Set(hits.map((h) => h.box))], visit, () => 1);
+    return texts;
   }
 
-  /** In every folder but Trash, Junk and Drafts (folder-walk.ts); newest first, the limit after all are put together. */
+  /**
+   * In every folder but Trash, Junk and Drafts (folder-walk.ts), or the Inbox only with "in:inbox"; newest first, the
+   * limit after all are put together.
+   */
   async searchMail(query: string, max: number): Promise<Found<MailSummary>> {
     return this.walk(async (w) => {
       const { paths, all } = await w.folders();
-      const { hits, missed } = await this.find(w, paths, all, toImapSearch(query));
+      const { hits, missed } = await this.find(w, /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths, all, toImapSearch(query));
       const top = hits.slice(0, max);
       // A mail whose text doesn't come in time is still found: without its first words.
-      const { texts } = await this.texts(w, top, 4_000);
+      w.allow(this.limits.texts);
+      const texts = await this.texts(w, top, 4_000);
       return { messages: top.map((h) => ({ ...h.mail, snippet: snippet(texts.get(h.mail.id) ?? "") })), unsearched: missed };
     });
   }
@@ -200,24 +211,43 @@ export class ImapMail {
     return part.type === "text/html" ? stripHtml(raw) : raw;
   }
 
-  /** Oldest first, from the same folders as a search. `near`: only the Inbox and Sent when the thread is there. */
-  async readThread(threadId: string, near = false): Promise<Found<MailMessage>> {
+  /**
+   * A thread's mails, newest first, without their text. `near`: the Inbox and Sent, and the other folders only when it
+   * isn't there; an id that isn't a Message-ID ("<…>") is another app's, not worth looking further for.
+   */
+  private async thread(w: FolderWalk, threadId: string, near: boolean) {
     const search: SearchObject = {
       or: [{ header: { "message-id": threadId } }, { header: { references: threadId } }, { header: { "in-reply-to": threadId } }],
     };
+    const { paths, sent, all } = await w.folders();
+    const close = near ? ["INBOX", ...(sent ? [sent] : [])] : [];
+    let { hits, missed } = await this.find(w, close, all, search);
+    if (!hits.length && (!near || threadId.startsWith("<"))) {
+      const rest = await this.find(
+        w,
+        paths.filter((p) => !close.includes(p)),
+        all,
+        search,
+      );
+      hits = rest.hits;
+      missed = [...missed, ...rest.missed];
+    }
+    if (hits.length) return { hits, missed };
+    if (!missed.length) throw new AccountApiError(404, "No such thread");
+    throw new AccountApiError(504, `The thread isn't in the folders searched. ${notSearched(missed)}`);
+  }
+
+  /** Oldest first, from the same folders as a search. With `messageId`, only that message's text is read. */
+  async readThread(threadId: string, messageId?: string): Promise<Found<MailMessage>> {
     return this.walk(async (w) => {
-      const { paths, sent, all } = await w.folders();
-      const close = near ? ["INBOX", ...(sent ? [sent] : [])] : [];
-      let { hits, missed } = await this.find(w, close, all, search);
-      if (!hits.length) ({ hits, missed } = await this.find(w, paths, all, search));
-      if (!hits.length) {
-        if (!missed.length) throw new AccountApiError(404, "No such thread");
-        throw new AccountApiError(504, `The thread isn't in the folders searched. ${notSearched(missed)}`);
-      }
-      const { texts, missed: unread } = await this.texts(w, hits);
-      if (unread.length) throw new AccountApiError(504, "The mail server took too long to send the thread, or failed: try again");
-      const messages = hits.reverse().map((h) => {
-        const body = texts.get(h.mail.id) ?? "";
+      const { hits, missed } = await this.thread(w, threadId, false);
+      const wanted = messageId ? hits.filter((h) => h.mail.id === messageId) : hits;
+      w.allow(this.limits.thread);
+      const texts = await this.texts(w, wanted);
+      if (wanted.length && !texts.size)
+        throw new AccountApiError(504, "The mail server took too long to send the text, or failed: try again");
+      const messages = [...hits].reverse().map((h) => {
+        const body = texts.get(h.mail.id) ?? "[This message's text didn't come in time: read it with its messageId.]";
         return { ...h.mail, snippet: snippet(body), cc: h.cc, messageIdHeader: h.messageId, body };
       });
       return { messages, unsearched: missed };
@@ -225,18 +255,18 @@ export class ImapMail {
   }
 
   async threadInfo(threadId: string): Promise<{ from: string; subject: string }> {
-    const { messages } = await this.readThread(threadId, true);
-    return { from: messages.at(-1)!.from, subject: messages[0]!.subject };
+    const { hits } = await this.walk((w) => this.thread(w, threadId, true));
+    return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject };
   }
 
   private async build(mail: OutgoingMail): Promise<{ raw: Buffer; envelope: { from: string; to: string[] } }> {
     let subject = mail.subject ?? "";
     let inReplyTo: string | undefined;
     if (mail.threadId) {
-      const last = (await this.readThread(mail.threadId)).messages.at(-1);
+      const last = await this.walk(async (w) => (await this.thread(w, mail.threadId!, true)).hits[0]);
       if (last) {
-        if (!subject) subject = /^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`;
-        inReplyTo = last.messageIdHeader || undefined;
+        if (!subject) subject = /^re:/i.test(last.mail.subject) ? last.mail.subject : `Re: ${last.mail.subject}`;
+        inReplyTo = last.messageId || undefined;
       }
     }
     const raw = await new MailComposer({
@@ -282,7 +312,7 @@ export class ImapMail {
   async moveMail(id: string, to: string): Promise<{ id: string }> {
     const { box, uid } = parseId(id);
     return this.session(async (c) => {
-      const boxes = (await c.list()).filter((b) => !b.flags.has("\\Noselect"));
+      const boxes = (await c.list()).filter((b) => ![...b.flags].some((f) => f.toLowerCase() === "\\noselect"));
       const special = { archive: "\\Archive", trash: "\\Trash", junk: "\\Junk" }[to.toLowerCase()];
       const target = special
         ? boxes.find((b) => b.specialUse === special)?.path
@@ -352,7 +382,10 @@ const snippet = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, SNIP
 /** The folders a search couldn't finish, in words: a few by name. */
 export function notSearched(folders: string[]): string {
   const more = folders.length > 5 ? ` and ${folders.length - 5} more` : "";
-  return `Not searched (the mail server failed or took too long): ${folders.slice(0, 5).map(boxName).join(", ")}${more}.`;
+  return `Not searched (the mail server failed or took too long): ${folders
+    .slice(0, 5)
+    .map((f) => boxName(f).replace(/\s+/g, " ").slice(0, 80))
+    .join(", ")}${more}.`;
 }
 
 const boxName = (box: string) => (box === "INBOX" ? "Inbox" : box);
@@ -459,7 +492,7 @@ export function toImapSearch(query: string, now = Date.now()): SearchObject {
       case "in":
       case "label":
       case "category":
-        break; // Gmail labels: no IMAP equivalent here (every folder is searched)
+        break; // Gmail labels: no IMAP equivalent here (every folder is searched; in:inbox, searchMail)
       default:
         words.push(token.replace(/^"|"$/g, ""));
     }

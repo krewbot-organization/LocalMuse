@@ -70,7 +70,8 @@ export interface NewEvent {
 /** One account's mail and calendar. */
 export interface AccountProvider {
   searchMail(query: string, max: number): Promise<Found<MailSummary>>;
-  readThread(threadId: string): Promise<Found<MailMessage>>;
+  /** With `messageId`, only that message's text is read; the others come without. */
+  readThread(threadId: string, messageId?: string): Promise<Found<MailMessage>>;
   threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;

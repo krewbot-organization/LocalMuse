@@ -133,7 +133,7 @@ export class MailAccounts {
     };
     return {
       searchMail: (q, max) => mail.searchMail(q, max),
-      readThread: (t) => mail.readThread(t),
+      readThread: (t, m) => mail.readThread(t, m),
       threadInfo: (t) => mail.threadInfo(t),
       createDraft: (m) => mail.createDraft(m),
       send: (m) => mail.send(m),

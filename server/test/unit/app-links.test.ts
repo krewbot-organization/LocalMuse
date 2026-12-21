@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { AppLinkLog } from "../../src/feed/app-links.ts";
 import { CheckedFeedSources } from "../../src/feed/sources.ts";
+import { AccountApiError } from "../../src/mail/types.ts";
 
 const linear = { slug: "linear", name: "Linear", domains: ["linear.app"] };
 const result = JSON.stringify({
@@ -98,4 +99,17 @@ test("a Gmail thread read through the app is a Feed source, cited by its thread 
   // Nothing connected at all: says so.
   const none = new CheckedFeedSources(noAccounts, noAccounts, searches, new AppLinkLog(), () => []);
   expect(await none.check("cal:e1", "pass-1")).toBe("No mail or calendar account or app is connected.");
+});
+
+test("a mail account that couldn't look everywhere doesn't stop the app's thread from being the source", async () => {
+  const log = new AppLinkLog();
+  log.record("pass-1", { slug: "gmail", name: "Gmail", toolkit: "gmail" }, JSON.stringify({ messages: [{ threadId: "18f2a" }] }));
+  const slow = {
+    list: () => [{ id: "a", email: "me@icloud.com", status: "ok", kinds: ["mail"], provider: "imap" }],
+    threadInfo: () => Promise.reject(new AccountApiError(504, "Not searched: Archive.")),
+  } as never;
+  const sources = new CheckedFeedSources(slow, slow, { found: () => undefined } as never, log);
+  expect(await sources.check("gmail:18f2a", "pass-1")).toMatchObject({ sourceType: "app" });
+  // Nobody else has it: the failure is told, not "there's no such thread".
+  await expect(sources.check("gmail:18f2b", "pass-1")).rejects.toThrow("Not searched: Archive.");
 });

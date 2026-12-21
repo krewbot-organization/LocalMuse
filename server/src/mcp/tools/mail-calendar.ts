@@ -98,7 +98,7 @@ export function mailCalendarTools(
       untrusted: true,
       title: "Search mail",
       description:
-        "Search the connected IMAP mail accounts (iCloud, Yahoo and others; Gmail and Outlook connect as apps: find their tools with find_tools), in every folder but Trash, Junk and Drafts (each result names its folder), with from:, to:, subject:, is:unread/read/starred, newer_than:, older_than:, after:, before: and plain words (e.g. `from:anna newer_than:7d`). Returns messages with their thread id and message id; use mail_read for the full thread, and the message ids for mail_move and mail_flag.",
+        "Search the connected IMAP mail accounts (iCloud, Yahoo and others; Gmail and Outlook connect as apps: find their tools with find_tools), in every folder but Trash, Junk and Drafts (each result names its folder; in:inbox for the inbox only), with from:, to:, subject:, is:unread/read/starred, newer_than:, older_than:, after:, before: and plain words (e.g. `from:anna newer_than:7d`). Returns messages with their thread id and message id; use mail_read for the full thread, and the message ids for mail_move and mail_flag.",
       input: { query: z.string().min(1), max: z.number().int().min(1).max(30).optional(), account },
       readOnly: true,
       available: () => connections.usable(mailIds, "read_email"),
@@ -148,7 +148,7 @@ export function mailCalendarTools(
           action: `Read the email thread ${threadId}`,
         };
         return gateRead(ctx, [a], "mail", "read_email", call, async () => {
-          const { messages: thread, unsearched } = await api.readThread(a.id, threadId);
+          const { messages: thread, unsearched } = await api.readThread(a.id, threadId, messageId);
           const messages = messageId ? thread.filter((m) => m.id === messageId) : thread;
           if (!messages.length)
             return {
@@ -555,7 +555,7 @@ function bodyPart(threadId: string, messageId: string, body: string, start: numb
 }
 
 function mailLine(a: Account, m: MailSummary): string {
-  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${m.folder}` : ""}: ${m.date} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
+  return `- [${a.email}] thread ${m.threadId} message ${m.id}${m.unread ? " (unread)" : ""}${m.folder ? ` in ${oneLine(m.folder, 80)}` : ""}: ${m.date} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`;
 }
 
 /** "Thu 18 Dec, 10:00" in the user's time zone; "Thu 18 Dec" all day. */
