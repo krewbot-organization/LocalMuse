@@ -9,7 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -34,9 +34,9 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
             open(it.getString("chatId"))
         }
     }
-    @Composable fun actions(id: String, expanded: Boolean, close: () -> Unit) {
+    @Composable fun actions(id: String, expanded: Boolean, excluded: Set<Int>, close: () -> Unit) {
         DropdownMenu(expanded=expanded,onDismissRequest=close) {
-            DropdownMenuItem({ Text("Let's do it") },{ close(); start(id,emptySet()) },enabled=!busy)
+            DropdownMenuItem({ Text("Let's do it") },{ close(); start(id,excluded) },enabled=!busy)
             DropdownMenuItem({ Text("More like this") },{
                 close()
                 act("ideas.feedback",obj("id" to id,"feedback" to "more")) {
@@ -77,7 +77,7 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                                         }
                                         if(idea.optString("state")=="started") Text("✓",Modifier.semantics { contentDescription="Started" })
                                     }
-                                    actions(id,menu) { menu=false }
+                                    actions(id,menu,emptySet()) { menu=false }
                                 }
                             }
                         }
@@ -111,16 +111,34 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                 Text(idea.getString("summary"),color=scheme.onSurfaceVariant)
                 Text("What's included",style=MaterialTheme.typography.titleMedium)
                 SetupCard {
-                    idea.rows("parts").forEachIndexed { i,part ->
+                    val parts=idea.rows("parts")
+                    parts.forEachIndexed { i,part ->
                         if(i>0) HorizontalDivider(color=scheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth().toggleable(i !in skipped,role=Role.Checkbox) {
-                            skipped=if(it) skipped-i else skipped+i
-                        }.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
-                                Text(part.getString("detail"),color=scheme.onSurfaceVariant)
+                        val included=i !in skipped
+                        val locked=included && parts.size-skipped.size==1
+                        Row(Modifier.fillMaxWidth().toggleable(included,enabled=!busy,role=Role.Checkbox) {
+                            if(!locked) skipped=if(it) skipped-i else skipped+i
+                        }.semantics { if(locked) stateDescription="At least one part stays" }.padding(12.dp,10.dp),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            val icon=when(part.getString("kind")) {
+                                "memory" -> "Identity"
+                                "schedule" -> "Schedules"
+                                "todo" -> "To-do"
+                                "space" -> "Library"
+                                "email" -> "Mail"
+                                else -> "Files"
                             }
-                            Checkbox(i !in skipped,onCheckedChange=null)
+                            Box(Modifier.size(28.dp).background(scheme.primaryContainer.copy(alpha=.6f),RoundedCornerShape(8.dp)),
+                                contentAlignment=Alignment.Center) { Glyph(icon,scheme.primary,14) }
+                            Column(Modifier.weight(1f).alpha(if(included) 1f else .5f)) {
+                                Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
+                                Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                            }
+                            Box(Modifier.size(20.dp).alpha(if(locked) .5f else 1f)
+                                .then(if(included) Modifier.background(scheme.primary,capsule) else Modifier.border(1.dp,scheme.onSurfaceVariant,capsule)),
+                                contentAlignment=Alignment.Center) {
+                                if(included) Glyph("Done",scheme.onPrimary,13,true)
+                            }
                         }
                     }
                 }
@@ -131,7 +149,7 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
             Row(Modifier.padding(24.dp,14.dp),verticalAlignment=Alignment.CenterVertically) {
                 Box {
                     IconAction("More","Idea actions") { menu=true }
-                    actions(id,menu) { menu=false }
+                    actions(id,menu,skipped) { menu=false }
                 }
                 Button(onClick={ start(id,skipped) },enabled=!busy,modifier=Modifier.weight(1f)) { Text("Let's do it") }
             }

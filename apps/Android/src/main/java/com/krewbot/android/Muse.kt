@@ -117,6 +117,8 @@ val capsule = RoundedCornerShape(50)
                 "Search" -> { drawCircle(color,7f,Offset(10f,10f),style=stroke);line(15,15,21,21) }
                 "QR" -> {rect(2,2,7,7,1f);rect(15,2,7,7,1f);rect(2,15,7,7,1f)
                     line(14,14,18,14);line(14,14,14,18);line(18,18,22,18);line(22,18,22,22);line(14,22,17,22)}
+                "Mail" -> {rect(2,5,20,14);line(2,6,12,13);line(12,13,22,6)}
+                "Files" -> {rect(5,2,14,20);line(8,9,16,9);line(8,13,16,13);line(8,17,13,17)}
                 "Schedules" -> for (y in listOf(5,12,19)) {drawCircle(color,1.7f,Offset(4f,y.toFloat()));line(10,y,22,y)}
                 "Approvals" -> {line(3,5,12,2);line(12,2,21,5);line(3,5,4,15);line(21,5,20,15)
                     line(4,15,12,22);line(20,15,12,22);line(8,12,11,15);line(11,15,16,8)}

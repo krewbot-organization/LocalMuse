@@ -729,7 +729,9 @@ class PhoneTest {
             find("What's included").assertIsDisplayed()
             find("About you").performClick()
             find("About you").assertIsOff()
+            find("How you like things").assertIsOn().performClick()
             find("How you like things").assertIsOn()
+            find("About you").assertIsOff()
             find("Close idea").performClick()
             find("To-do").performClick()
             find("Sign the Acme PO").assertIsDisplayed()
@@ -822,7 +824,9 @@ class PhoneTest {
             find("What's included").assertIsDisplayed()
             find("About you").performClick()
             find("About you").assertIsOff()
+            find("How you like things").assertIsOn().performClick()
             find("How you like things").assertIsOn()
+            find("About you").assertIsOff()
             find("Close idea").performClick()
             if(theme=="Dark") {
                 firstIdea.performTouchInput { longClick() }
