@@ -10,6 +10,7 @@ import { CATALOG, MESSAGES } from "../connections/connections.ts";
 import type { ConnectionId } from "../protocol/models.ts";
 import { shellWords } from "../vault/plain-send.ts";
 import { commandHosts } from "../vault/vault.ts";
+import { ANY_SITE, FORM_ON } from "./any-site.ts";
 import { FULL_ACCESS_KEEP } from "./sandbox.ts";
 
 export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name" | "file";
@@ -281,7 +282,15 @@ export function folderOf(path: string, home: string): string {
 }
 
 /** Whether a remembered scope covers this one: the same, the whole kind (""), or a parent folder. */
+
 export function scopeCovers(kind: string, remembered: string, scope: string): boolean {
+  // "date of birth → any site" covers that detail going in a site's form ("date of birth → form on example.com", as
+  // approval.ts asks for a form), never a mail, a message or a chat on a site ("date of birth → messenger.com").
+  if (kind === "sensitive-send" && remembered.endsWith(ANY_SITE)) {
+    const [what, where = ""] = scope.split(" → ");
+    const host = where.startsWith(FORM_ON) ? where.slice(FORM_ON.length) : "";
+    return `${what}${ANY_SITE}` === remembered && (where === "any site" || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(host));
+  }
   if (remembered === "" && kindOf(kind)?.scope === "none") return true;
   if (remembered === scope) return remembered !== "" || kindOf(kind)?.scope === "none";
   if (kindOf(kind)?.scope === "folder") return scope.startsWith(remembered.endsWith("/") ? remembered : remembered + "/");

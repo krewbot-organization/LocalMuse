@@ -379,6 +379,20 @@ export class TurnRunner {
     approvals.onDecision = (a, waiting) => this.approvalDecision(a, waiting);
   }
 
+  /**
+   * At start, after an update may have changed the rules: a waiting card whose shell command the guard now allows, with
+   * no link that carries data and no secret to fill, is approved as the person would (owner 2026-12-21).
+   */
+  recheckWaiting(): void {
+    const ctx = this.env.guardContext();
+    this.approvals.recheckWaiting((call) => {
+      const c = call as { kind?: unknown; command?: unknown };
+      if (c.kind !== "bash" || typeof c.command !== "string" || c.command.includes("{{vault")) return false;
+      const bash = { kind: "bash" as const, command: c.command };
+      return evaluate(bash, ctx).tier === "allow" && dataLinks(bash).length === 0;
+    });
+  }
+
   /** A user message: store it and run (or queue) a turn. */
   send(chatId: string, text: string, options: UserMessageOptions = {}): Message {
     const { attachmentIds = [], timeZone, clientMsgId, platform, via, asker = "", idea } = options;

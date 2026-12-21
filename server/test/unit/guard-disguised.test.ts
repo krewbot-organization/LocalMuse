@@ -189,6 +189,39 @@ describe("heredocs and here-strings are data", () => {
       expect([line, bash(line)]).toEqual([line, "ask"]);
   });
 
+  // Hosted scans 2026-12-14 to 12-21 (owner: "I don't want to have to approve any of these"): a note rebuilt with a group,
+  // a filter piped on another command, and a script handed to node all asked, because their bodies read as commands.
+  test("a pipe or a group elsewhere on the line doesn't make a note's text commands", () => {
+    const note = "Research only; no entries. Blackout in effect.\n- Prize ~$5,800 (18+); claim in 2 days.\n1. A ($10K) 2. B";
+    expect(
+      bash(
+        `cd contests; cp a.md /tmp/a.old\ncat > /tmp/a.new <<'EOF'\n${note}\nEOF\n{ cat /tmp/a.new; echo "---"; sed 's/^# /### /' /tmp/a.old; } > a.md; ls -la`,
+      ),
+    ).toBe("allow");
+    expect(
+      bash(
+        `cd /tmp; cat > f.pl <<'E'\nfor my $j (@{$d->{jobs}}) { print "$j->{title}\\n"; }\nE\nfor b in a c; do perl f.pl $b.json | grep -i infra | head -12; done`,
+      ),
+    ).toBe("allow");
+    expect(bash("cd notes; node - <<'JS'\nconst g = (b) => `https://example.com/${b}/jobs`; console.log(g('x'));\nJS")).toBe("allow");
+    expect(bash("python3 - <<'PY'\nprint(f'{1}; . x; $y')\nPY")).toBe("allow");
+  });
+
+  test("a body that does reach a shell, or runs something as the line is read, still asks", () => {
+    for (const line of [
+      "cat <<'EOF' | sh\ngit push\nEOF",
+      "cat <<'EOF' | tee x.sh\ngit push\nEOF",
+      "{ cat <<'EOF'\ngit push\nEOF\n} | sh",
+      "{ cat <<'EOF'; } | bash\ngit push\nEOF",
+      "cat > x.sh <<'EOF'\ngit push\nEOF\n{ echo; } > y; bash x.sh",
+      "cat > x.md <<'EOF'\ngit push\nEOF\n(ls)",
+      "node - <<EOF\n$(git push)\nEOF",
+      "cat > x.md <<EOF\n$(git push)\nEOF\nls | head",
+    ])
+      expect([line, bash(line)]).toEqual([line, "ask"]);
+    expect(bash("bash <<'EOF'\nsudo ls\nEOF\nls | head")).toBe("deny");
+  });
+
   test("a compound command's keywords don't hide the command after them", () => {
     expect(bash("if true; then git push; fi")).toBe("ask");
     expect(bash("for x in a; do sudo ls; done")).toBe("deny");

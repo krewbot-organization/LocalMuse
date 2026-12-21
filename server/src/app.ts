@@ -2171,6 +2171,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await browsers.closeFinished(chatId, (id) => waiting.has(id));
     },
   });
+  // Cards that the rules allow since they were asked (an update): approved, so a run still on one carries on.
+  services.turns.recheckWaiting();
 
   services.idleCompaction = new IdleCompaction({
     contexts: () => usage.contexts({ withWorkers: true }),
