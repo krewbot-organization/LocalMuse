@@ -192,29 +192,3 @@ fun MediaTile(connection: Connection?, item: JSONObject, save: () -> Unit, delet
         }
     }
 }
-
-@Composable
-fun PairingInvite(result: JSONObject, close: () -> Unit) {
-    val qr=remember(result) {
-        runCatching {
-            com.journeyapps.barcodescanner.BarcodeEncoder().encodeBitmap(
-                result.getString("link"),com.google.zxing.BarcodeFormat.QR_CODE,768,768)
-        }.getOrNull()
-    }
-    LaunchedEffect(result) {
-        kotlinx.coroutines.delay((result.getLong("expiresAt")-System.currentTimeMillis()).coerceIn(0L,300000L))
-        close()
-    }
-    AlertDialog(onDismissRequest=close, title={Text("Add device")},
-        properties=androidx.compose.ui.window.DialogProperties(securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
-        text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                if(qr==null) Text("Unable to display the pairing code. Try again.")
-                else {
-                    Text("Scan with KrewBot on the other device. Only show this code to someone you trust with your assistant.")
-                    Image(qr.asImageBitmap(),"Pairing QR code",Modifier.fillMaxWidth().aspectRatio(1f))
-                    Text("The code works once and expires in five minutes.")
-                }
-            }
-        }, confirmButton={TextButton(onClick=close) { Text("Done") }})
-}

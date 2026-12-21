@@ -65,7 +65,7 @@ private val keywords = mapOf(
 )
 
 @Composable
-fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notifications: () -> Unit, select: (String) -> Unit) {
+fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notifications: () -> Unit, assistant:@Composable ()->Unit, forget:@Composable ()->Unit, select: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
@@ -85,6 +85,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
         }
         for (group in groups.filter { it.isNotEmpty() }) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface)) {
+                if (needle.isEmpty() && "KrewBot" in group) assistant()
                 for ((i,title) in group.withIndex()) {
                     if (i>0) HorizontalDivider(Modifier.padding(start=60.dp,end=18.dp),color=scheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().heightIn(min=51.dp).clickable(role=Role.Button) { select(title) }
@@ -97,6 +98,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
                 }
             }
         }
+        if(needle.isEmpty()) forget()
         if (groups.all { it.isEmpty() } && !(notificationsOff && "notifications alerts".contains(needle,true))) Text("No results")
     }
     Row(Modifier.fillMaxWidth().raised(capsule).padding(horizontal=14.dp,vertical=10.dp),

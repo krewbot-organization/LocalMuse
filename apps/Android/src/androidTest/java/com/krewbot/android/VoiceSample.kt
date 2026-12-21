@@ -19,8 +19,16 @@ internal fun voiceSample(context: Context): ByteArray {
     val file = java.io.File.createTempFile("phrase", ".wav", context.cacheDir)
     try {
         check(ready.await(10,TimeUnit.SECONDS))
-        val installed = engine.voices.filter { it.locale == Locale.US && !it.isNetworkConnectionRequired &&
+        fun available() = engine.voices.filter { it.locale == Locale.US && !it.isNetworkConnectionRequired &&
             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
+        // The offline voice pack can finish installing just after the TTS callback.
+        val until=android.os.SystemClock.elapsedRealtime()+10000
+        var installed=available()
+        while(installed.isEmpty() && android.os.SystemClock.elapsedRealtime()<until) {
+            android.os.SystemClock.sleep(250)
+            installed=available()
+        }
+        check(installed.isNotEmpty()) { "No offline US English voice installed" }
         check(engine.setVoice(installed.firstOrNull { it == engine.defaultVoice } ?: installed.first()) == TextToSpeech.SUCCESS)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {}

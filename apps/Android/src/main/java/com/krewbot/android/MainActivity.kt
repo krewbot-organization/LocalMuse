@@ -656,15 +656,39 @@ class MainActivity : ComponentActivity() {
         show(Page.Thread)
     }
 
-    private fun inviteDevice() {
-        prompt("Give another device access to this assistant?") {
-            val session=connection
-            act("pairing.create",obj()) { result ->
-                if (session===connection && page==Page.Settings && category=="Devices" && unlocked && !guest) {
-                    popup={ PairingInvite(result) { popup=null } }
-                }
-            }
+    @Composable
+    private fun InviteDevice() {
+        var confirm by remember { mutableStateOf(false) }
+        var copied by remember { mutableStateOf(false) }
+        val session=connection
+        val device=thisDevice
+        val present=remember(session,device) { mutableStateOf(true) }
+        DisposableEffect(present) { onDispose { present.value=false } }
+        LaunchedEffect(copied) { if(copied) { kotlinx.coroutines.delay(2000); copied=false } }
+        Button(enabled=!busy && !copied,onClick={confirm=true},modifier=Modifier.fillMaxWidth()) {
+            Glyph("Link",scheme.onPrimary)
+            Spacer(Modifier.width(8.dp))
+            Text(if(copied) "Link copied" else "Copy pairing link")
         }
+        if(confirm) AlertDialog(onDismissRequest={confirm=false},
+            title={Text("Invite a device to "+info.getString("assistantName")+"?")},
+            text={Text("Anyone who uses this link can access this assistant’s chats, memory and connected apps. Share it privately. It works once and expires in five minutes.")},
+            confirmButton={TextButton(onClick={
+                confirm=false
+                act("pairing.create",obj()) { result ->
+                    if(present.value && session===connection && device==thisDevice && !guest &&
+                        page==Page.Settings && category=="Devices" && unlocked && lifecycle.currentState==androidx.lifecycle.Lifecycle.State.RESUMED &&
+                        result.getLong("expiresAt")>System.currentTimeMillis()) {
+                        val clip=android.content.ClipData.newPlainText("KrewBot invitation",result.getString("link"))
+                        clip.description.extras=android.os.PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE",true)
+                        }
+                        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                        copied=true
+                    }
+                }
+            }) { Text("Copy link") }},
+            dismissButton={TextButton(onClick={confirm=false}) { Text("Cancel") }})
     }
 
     private fun prompt(title: String, initial: String? = null, action: (String) -> Unit) {
@@ -682,7 +706,7 @@ class MainActivity : ComponentActivity() {
 
     private var confirmForget by mutableStateOf(false)
 
-    private fun switch(id: String?, forget: Boolean = false, reset: Boolean = false) {
+    private fun switch(id: String?, forget: Boolean = false, reset: Boolean = false, inSettings:Boolean=false) {
         subscription?.let { connection?.call("settings.signIn.cancel", obj("id" to it.id)) }
         subscription = null
         resumeSubscription = null
@@ -706,7 +730,10 @@ class MainActivity : ComponentActivity() {
             intent.replaceExtras(null as Bundle?)
             usage.edit().clear().apply()
             vault.reset()
-        } else if (forget) vault.forget() else vault.select(id)
+        } else if (forget) {
+            vault.forget()
+            vault.names().keys.firstOrNull()?.let { vault.select(it) }
+        } else vault.select(id)
         sharedText = ""
         pendingAsk = null
         asking = false
@@ -719,9 +746,10 @@ class MainActivity : ComponentActivity() {
         chat = ""
         category = ""
         pairFormOpen = false
+        addingAssistant = false
         panelOrigin = null
         settingsOrigin = Page.Chats
-        page = Page.Chats
+        page = if(inSettings) Page.Settings else Page.Chats
         draft = ""
         resumePairing()
     }
@@ -774,6 +802,12 @@ class MainActivity : ComponentActivity() {
                 }
                 "Ready" -> {
                     if (!busy && incoming != null) LaunchedEffect(incoming) { route() }
+                    if(addingAssistant) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            DirectPair { addingAssistant=false; menu=true }
+                        }
+                        return@Column
+                    }
                     popup?.invoke()
                     subscription?.let { session ->
                         connection?.let { SignInDialog(session, it) { subscription = null; refresh() } }
@@ -845,7 +879,36 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxSize().clickable { menu=false })
                             Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).safeDrawingPadding().padding(8.dp)) {
                                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                                    Text(name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(12.dp))
+                                    fun addAssistant() {
+                                        menu=false
+                                        popup={
+                                            AlertDialog(onDismissRequest={popup=null;menu=true},title={Text("Add an assistant")},
+                                                text={DrawerRow("Connect your own","Link",detail="Pair with a Mac or server you run.") {
+                                                    popup=null;link="";addingAssistant=true
+                                                }},
+                                                confirmButton={TextButton(onClick={popup=null;menu=true}) { Text("Cancel") }})
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                        if(assistants.size<2) IconAction("Attach","Add an assistant") { addAssistant() }
+                                        else TextButton(onClick={
+                                            menu=false
+                                            popup={
+                                                AlertDialog(onDismissRequest={popup=null;menu=true},title={Text("Assistants")},text={
+                                                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                                                        for((id,title) in assistants) DrawerRow(if(id==activeServer) name else title,active=id==activeServer) {
+                                                            popup=null
+                                                            if(id!=activeServer) switch(id)
+                                                        }
+                                                        DrawerRow("Add an assistant","Attach") { addAssistant() }
+                                                    }
+                                                },confirmButton={TextButton(onClick={popup=null;menu=true}) { Text("Cancel") }})
+                                            }
+                                        },modifier=Modifier.semantics { contentDescription="Switch assistant" }) { Text("⇄",fontSize=22.sp) }
+                                        Text(name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f),
+                                            textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)
+                                        IconAction("Menu","Close sidebar") { menu=false }
+                                    }
                                     val main=chats.find { it.optString("kind")=="main" }
                                     val tabs=listOf(Page.Thread,Page.Feed,Page.Ideas,Page.Tasks,Page.Library)
                                     if(query.isBlank()) {
@@ -877,8 +940,6 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     if(query.isBlank()) {
-                                        for((id,title) in assistants) if(id!=activeServer) DrawerRow(title) {menu=false;switch(id)}
-                                        DrawerRow("Add an assistant","Attach") {menu=false;switch(null)}
                                         DrawerHeading("More")
                                         for(choice in Page.entries.filter { it !in tabs && it !in listOf(Page.Settings,Page.Browsers) && (it!=Page.Friends || feature("friends")) }) {
                                             DrawerRow(choice.label,active=choice==page) { navigate(choice) }
@@ -1280,6 +1341,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var addingAssistant by mutableStateOf(false)
     private var pairFormOpen by mutableStateOf(false)
 
     @Composable
@@ -1305,7 +1367,7 @@ class MainActivity : ComponentActivity() {
         BackHandler { exitPairing() }
         TextButton(onClick=::exitPairing,modifier=Modifier.raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) { Text("Cancel",color=scheme.onSurface,style=MaterialTheme.typography.bodyLarge) }
         Text("Add an assistant",Modifier.padding(bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
-        for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
+        if(!addingAssistant) for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
         Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
             MuseFace(sizeDp=72,smiling=true)
             Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
@@ -1326,11 +1388,15 @@ class MainActivity : ComponentActivity() {
             HorizontalDivider(color=scheme.outlineVariant)
             val data = remember(link) { runCatching { pairing(link) }.getOrNull() }
             if (data != null) Text("Connect to " + data.optString("name") + " at " + Server.read(data).addresses.first())
+            else if(link.isNotEmpty() && addingAssistant) Text("That isn't a KrewBot code.",color=scheme.error)
             else if(link.isNotEmpty()) Text("Use a direct KrewBot pairing link. Relay-only links aren't supported.",color=scheme.error)
             Button(enabled=data!=null,colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),disabledContentColor=scheme.onPrimary),onClick={
                 if (data!=null) {
                     if (!vault.accepts(data)) warning = "The certificate changed. Verify the new link and forget the old pairing first."
-                    else { link = ""; pairFormOpen=false; connect(data) }
+                    else {
+                        if(addingAssistant) switch(null)
+                        link=""; pairFormOpen=false; connect(data)
+                    }
                 }
             }) { Text("Connect",style=MaterialTheme.typography.titleMedium) }
         }
@@ -1360,6 +1426,36 @@ class MainActivity : ComponentActivity() {
                 SettingsList(hosting, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
                     startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                }, assistant={
+                    val many=assistants.size>1
+                    val current=info.optString("assistantName","KrewBot")
+                    val select=if(many) Modifier.clickable {
+                        popup={
+                            AlertDialog(onDismissRequest={popup=null},title={Text("Assistants")},text={
+                                Column(Modifier.verticalScroll(rememberScrollState())) {
+                                    for((id,title) in assistants) DrawerRow(if(id==activeServer) current else title,
+                                        active=id==activeServer) {
+                                        popup=null
+                                        if(id!=activeServer) switch(id,inSettings=true)
+                                    }
+                                }
+                            },confirmButton={TextButton(onClick={popup=null}) { Text("Cancel") }})
+                        }
+                    } else Modifier
+                    Row(Modifier.fillMaxWidth().then(select).padding(16.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        MuseFace(info.optJSONObject("appearance")?.optString("avatarColor").orEmpty(),40)
+                        Column(Modifier.weight(1f)) {
+                            Text(current,style=MaterialTheme.typography.titleMedium)
+                            Text(if(info.optBoolean("hosted")) "In the cloud" else if(info.optBoolean("headless")) "On a server" else "On another Mac",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                        }
+                        if(many) Text("⇄",color=scheme.primary,fontSize=23.sp)
+                    }
+                    HorizontalDivider(color=scheme.outlineVariant)
+                }, forget={
+                    if(!guest && !info.optBoolean("hosted")) TextButton(onClick={confirmForget=true}) {
+                        Text("Forget this assistant",color=scheme.error)
+                    }
                 }) { title ->
                     category=title
                 }
@@ -1671,44 +1767,24 @@ class MainActivity : ComponentActivity() {
                 "Devices" -> {
                     RemoteGroup(connection,"devices.list",revision) { data ->
                         val devices=data.rows("devices")
-                        val host=devices.firstOrNull { it.optBoolean("isHost") }
-                        Column(Modifier.fillMaxWidth().raised().padding(16.dp)) {
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                                Box(Modifier.background(scheme.primaryContainer,RoundedCornerShape(12.dp)).padding(12.dp)) { Glyph("Mac",scheme.primary,28) }
-                                Column {
-                                    Text("Your assistant runs on",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
-                                    Text(if(info.optBoolean("hosted")) "KrewBot Cloud" else host?.optString("name") ?: "Your server",style=MaterialTheme.typography.titleMedium)
-                                    Text("●  Connected",color=Color(0xff438566),style=MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            FilledTonalButton(onClick={confirmForget=true}) { Text("Forget and pair again") }
-                        }
-                        for(device in devices.sortedByDescending { it.optBoolean("isHost") }) {
+                        val clients=devices.filterNot { it.optBoolean("isHost") }
+                        for(device in clients) {
                             val id=device.getString("id")
-                            val isHost=device.optBoolean("isHost")
                             Row(Modifier.fillMaxWidth().raised().padding(14.dp),verticalAlignment=Alignment.CenterVertically,
                                 horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.background(scheme.primaryContainer,RoundedCornerShape(10.dp)).padding(10.dp)) { Glyph(if(isHost)"Mac" else "Devices",scheme.primary) }
+                                Box(Modifier.background(scheme.primaryContainer,RoundedCornerShape(10.dp)).padding(10.dp)) { Glyph("Devices",scheme.primary) }
                                 Column(Modifier.weight(1f)) {
                                     Text(device.getString("name"),style=MaterialTheme.typography.titleMedium)
-                                    if(isHost || id==thisDevice) Text(if(isHost)"Assistant" else "This device",style=MaterialTheme.typography.bodySmall,color=scheme.primary)
+                                    if(id==thisDevice) Text("This device",style=MaterialTheme.typography.bodySmall,color=scheme.primary)
                                     val date=java.text.DateFormat.getDateInstance().format(java.util.Date(device.getLong("pairedAt")))
                                     Text("Paired "+date+if(device.optBoolean("connected")) " · connected" else "",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                                 }
-                                if(!isHost && (!guest || id==thisDevice)) IconAction("Trash","Remove "+device.getString("name")) {
+                                if(!guest && id!=thisDevice && device.optString("joinedVia")!="account" && clients.any { it.optString("id")==thisDevice }) IconAction("Trash","Remove "+device.getString("name")) {
                                     prompt("Remove "+device.getString("name")+"?") { act("devices.remove",obj("deviceId" to id)) }
                                 }
                             }
                         }
-                        if (!guest && !info.optBoolean("hosted")) {
-                            Column(Modifier.fillMaxWidth().padding(vertical=10.dp).border(1.dp,scheme.outlineVariant,RoundedCornerShape(24.dp)).padding(24.dp),
-                                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                                Glyph("Devices",scheme.primary,30)
-                                Text("Add a device, share with someone",style=MaterialTheme.typography.titleMedium)
-                                Button(enabled=!busy,onClick={ inviteDevice() }) { Text("＋ Add device") }
-                            }
-                        }
-                        TextButton(onClick={switch(null)}) { Text("Add or switch assistant") }
+                        if(!guest && clients.any { it.optString("id")==thisDevice && it.optString("role")!="guest" }) InviteDevice()
                     }
                 }
                 "Connections" -> {

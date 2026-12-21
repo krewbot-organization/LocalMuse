@@ -14,7 +14,10 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneAppLockUITests.testLockCoversOpenSheetsAndAHandedOverAskWaitsForTheUnlock` | Covered | lockAndShare | Cover Settings, hide shared text, ignore untrusted intent text and send a confirmed Ask question once after unlock while preserving the draft |
 | `PhoneAsDeviceUITests.testChatHeaderOpensAssistantPanel` | Covered | pairedJourney | Open the assistant panel from the face and visit schedules |
 | `PhoneAsDeviceUITests.testAnUnreachableAssistantCanAlwaysBeForgotten` | Covered | offlineForget | Forget a stored assistant while unreachable |
-| `PhoneAsDeviceUITests.testDevicesSaysWhereTheAssistantRunsWithAWayOut` | Covered | navigationAndQuotes | Check the host and local forget confirmation |
+| `PhoneAsDeviceUITests.testBackgroundReply` | Covered | assistantContinuity | Background during streaming, resume and verify the completed report against server history. Android does not exercise iOS Live Activities. |
+| `PhoneAsDeviceUITests.testSwitchFromSettingsAndReturnToSingleAssistant` | Covered | assistantContinuity | Pair two isolated servers, switch without leaving Settings, forget one locally and verify the remaining server ID and composer. |
+| `PhoneAsDeviceUITests.testAddUsesPairingAndCancelKeepsExistingAssistant` | Covered | assistantContinuity | Open Connect your own, reject a broken link, cancel back to the drawer and pair the other server. |
+| `PhoneAsDeviceUITests.testDevicesRecapsClientsAndOffersInvitation` | Covered | assistantContinuity | Hide host and self removal, confirm invitation, check the sensitive clipboard marker and server identity, then clear the test clipboard. |
 | `PhoneAsDeviceUITests.testAQuotedDraftHasItsOwnCopy` | Covered | navigationAndQuotes | Clipboard contains only the quoted lines and Copied appears |
 | `PhoneAsDeviceUITests.testStartFreshFromTheMainChat` | Covered | navigationAndQuotes | Check model recall before and after the divider using actual scripted model input |
 | `PhoneAsDeviceUITests.testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn` | Covered | sleepAndStream | Stream interrupted by server sleep. Check Devices, delayed send exactly once, resumed reply and answer after wake |

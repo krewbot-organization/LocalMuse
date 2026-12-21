@@ -156,6 +156,7 @@ try {
   let approved = 0,
     workerRequest = 0;
   for (const method of [
+    "assistantContinuity",
     "localModels",
     "modelProvider",
     "modelUpgrade",
@@ -181,6 +182,81 @@ try {
     "asleepWhileLocked",
     "showcase",
   ]) {
+    if (method === "assistantContinuity") {
+      const fresh = async (name: string) => {
+        const server = await startTestServer({
+          ...(process.env.KREWBOT_SCRIPTED_TEST === "1"
+            ? { sandbox: false }
+            : {}),
+          provider:
+            process.env.ANDROID_ENGINE === "opencode"
+              ? "anthropic"
+              : "claude-subscription",
+        });
+        try {
+          server.app.services.settings.finishSetup();
+          await server.host.call("settings.setAssistantName", { name });
+          const route = "tcp:" + server.app.ports.lan;
+          const data = decodePairingLink(
+            (await server.host.call("pairing.create", {})).link,
+          );
+          data.addresses = ["wss://127.0.0.1:" + server.app.ports.lan];
+          if (await adb("reverse", route, route).exited)
+            throw Error("Assistant port");
+          return { server, route, link: encodePairingLink(data) };
+        } catch (e) {
+          await server.stop();
+          throw e;
+        }
+      };
+      const servers: Awaited<ReturnType<typeof fresh>>[] = [];
+      try {
+        servers.push(await fresh("Cedar"));
+        servers.push(await fresh("River"));
+        const [first, second] = servers;
+        const answer =
+          "The report is ready. I checked every entry and found three matching items.";
+        first.server.fake.fallback = () => ({
+          text: answer,
+          chunkDelayMs: 950,
+        });
+        const test = adb(
+          "shell",
+          "am",
+          "instrument",
+          "-w",
+          "-e",
+          "class",
+          "com.krewbot.android.PhoneTest#" + method,
+          "-e",
+          "firstLink",
+          first.link,
+          "-e",
+          "secondLink",
+          second.link,
+          "com.krewbot.android.test/androidx.test.runner.AndroidJUnitRunner",
+        );
+        const output = await new Response(test.stdout).text();
+        console.log(
+          method,
+          output.replace(/krewbot:\/\/pair\?\S+/g, "[redacted]"),
+        );
+        if ((await test.exited) || !output.includes("OK (1 test)"))
+          throw Error("Phone test failed: " + method);
+        const messages = await first.server.host.call("messages.list", {
+          chatId: first.server.mainChatId,
+        });
+        if (!JSON.stringify(messages).includes(answer))
+          throw Error("Background reply missing");
+        console.log("Background reply confirmed in server history");
+      } finally {
+        for (const { server, route } of servers) {
+          await adb("reverse", "--remove", route).exited;
+          await server.stop();
+        }
+      }
+      continue;
+    }
     if (method === "modelProvider" || method === "modelUpgrade") {
       await withModelServer(
         method === "modelUpgrade",

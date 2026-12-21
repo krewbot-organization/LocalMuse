@@ -34,7 +34,7 @@ class PhoneTest {
         if (ui.onAllNodesWithContentDescription("Close settings").fetchSemanticsNodes().isNotEmpty())
             find("Close settings").performClick()
         find("Menu").performClick()
-        if(label=="Settings") ui.onNodeWithContentDescription("Settings").performClick()
+        if(label=="Settings" || label=="Add an assistant") ui.onNodeWithContentDescription(label).performClick()
         else ui.onAllNodes(hasText(label) and hasAnyAncestor(isDialog()) and hasAnyAncestor(hasScrollAction())).onLast().performScrollTo().performClick()
     }
 
@@ -538,6 +538,67 @@ class PhoneTest {
         find("Use it with your Mac")
     }
 
+    @Test fun assistantContinuity() {
+        val args=InstrumentationRegistry.getArguments()
+        val first=checkNotNull(args.getString("firstLink"))
+        val second=checkNotNull(args.getString("secondLink"))
+        find("Use it with your Mac").performClick()
+        find("Pairing link").performTextInput(first)
+        connectPairingLink()
+        find("Message").performTextInput("background-reply-test")
+        find("Send").performClick()
+        find("Stop reply").assertIsDisplayed()
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        android.os.SystemClock.sleep(14000)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        find("The report is ready. I checked every entry and found three matching items.").assertIsDisplayed()
+        menu("Settings")
+        find("Devices").performScrollTo().performClick()
+        find("This device").assertIsDisplayed()
+        ui.onNodeWithText("This Mac").assertDoesNotExist()
+        ui.onNodeWithText("Forget and pair again").assertDoesNotExist()
+        ui.onNodeWithText("Scan QR code").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Remove "+android.os.Build.MODEL).assertDoesNotExist()
+        find("Copy pairing link").performScrollTo().performClick()
+        find("Copy link").performClick()
+        find("Link copied").assertIsDisplayed()
+        ui.runOnUiThread {
+            val manager=ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+            val clip=checkNotNull(manager.primaryClip)
+            check(clip.description.extras.getBoolean("android.content.extra.IS_SENSITIVE"))
+            check(pairing(clip.getItemAt(0).text.toString()).getString("serverId")==pairing(first).getString("serverId"))
+            manager.setPrimaryClip(android.content.ClipData.newPlainText("",""))
+        }
+        menu("Add an assistant")
+        find("Connect your own").performClick()
+        find("Scan QR code")
+        find("Pairing link").performTextInput("broken")
+        find("That isn't a KrewBot code.").performScrollTo().assertIsDisplayed()
+        find("Connect").assertIsNotEnabled()
+        find("Cancel").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Add an assistant").performClick()
+        find("Connect your own").performClick()
+        find("Pairing link").performTextInput(second)
+        connectPairingLink()
+        find("Message")
+        menu("Settings")
+        find("River").performScrollTo().performClick()
+        ui.onNode(hasText("Cedar") and hasAnyAncestor(isDialog())).performClick()
+        find("Close settings").assertIsDisplayed()
+        find("Cedar").assertIsDisplayed()
+        find("Forget this assistant").performScrollTo().performClick()
+        find("Forget").performClick()
+        find("Message").assertIsDisplayed()
+        check(Vault(ui.activity).names().keys==setOf(pairing(second).getString("serverId")))
+        menu("Add an assistant")
+        find("Connect your own")
+        find("Cancel").performClick()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        menu("Forget device")
+        find("Forget").performClick()
+        find("Use it with your Mac")
+    }
+
     @Test fun showcase() {
         val link = InstrumentationRegistry.getArguments().getString("signInLink")
         assumeNotNull(link)
@@ -579,15 +640,14 @@ class PhoneTest {
                 Triple("KrewBot","Appearance","System"), Triple("Model","Model","Web search"),
                 Triple("Usage","Usage","Today"), Triple("Connections","Connections","Your Device"),
                 Triple("Privacy & Security","PrivacySettings","Set to Always by you"),
-                Triple("Devices","Devices","Your assistant runs on"), Triple("Account","Account","KrewBot account"),
+                Triple("Devices","Devices","Copy pairing link"), Triple("Account","Account","KrewBot account"),
                 Triple("Advanced","Advanced","Background check-in"))) {
                 find(label).performScrollTo().performClick()
                 find(ready)
                 capture(key)
                 if(key=="Devices") {
-                    find("＋ Add device").performScrollTo().performClick()
-                    find("Give another device access to this assistant?")
-                    find("Confirm").assertIsEnabled()
+                    find("Copy pairing link").performScrollTo().performClick()
+                    find("Copy link").assertIsEnabled()
                     find("Cancel").performClick()
                 }
                 if(key=="Model") {
