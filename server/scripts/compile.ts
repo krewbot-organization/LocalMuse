@@ -28,9 +28,12 @@ async function compile() {
   // resvg (app logos, render-logo.ts) loads its addon the same way: by a platform switch the bundler can't follow.
   const resvg = `@resvg/resvg-js-${suffix}/resvgjs.${suffix}.node`;
   const r = await Bun.build({
-    entrypoints: [`${import.meta.dir}/../src/main.ts`],
+    entrypoints: [`${import.meta.dir}/../src/compiled.ts`],
     compile: target ? { outfile, target: target as Bun.Build.CompileTarget } : { outfile },
     minify: true,
+    // In pieces that load when needed: a helper process (src/compiled.ts) starts in a fraction of the time.
+    splitting: true,
+    format: "esm",
     // The version (src/core/version.ts): bundle-server.sh passes the app's, so the server says what the app does.
     define: { "process.env.KREWBOT_VERSION": JSON.stringify(process.env.KREWBOT_VERSION ?? "") },
     plugins: [

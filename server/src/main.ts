@@ -70,12 +70,6 @@ function fail(message: string, code = 1): never {
   process.exit(code);
 }
 
-// The logo renderer's own process (logos.ts): not a command for people, and before anything else loads.
-if (command === "render-logo") {
-  await (await import("./apps/render-logo.ts")).renderLogoFromStdin(args);
-  process.exit(0);
-}
-
 // The Mac app at launch in Connect mode (no server runs there): erases the read-only local copy a move to the cloud
 // left, once its days are over, as the server's own start does (migration/local-copy.ts). Not a command for people.
 if (command === "erase-local-copy") {

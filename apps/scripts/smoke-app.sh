@@ -18,6 +18,10 @@ done
 "$server/claude" --version >/dev/null || fail "the bundled claude doesn't run"
 "$server/opencode" --version >/dev/null || fail "the bundled opencode doesn't run"
 "$server/krewbot-disclaim" /usr/bin/true || fail "the bundled krewbot-disclaim doesn't run"
+# The server's logo helper (server/src/compiled.ts): the only process that loads resvgjs.node, and its failure is silent.
+logo='<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>'
+png="$("$server/krewbot-server" render-logo width 64 <<<"$logo" | head -c 4 | xxd -p)" || true
+[ "$png" = 89504e47 ] || fail "the bundled server doesn't draw logos"
 
 # Open the app as a user would, already set to Host mode (the first-launch choice).
 curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 && fail "something already answers on port $port"
