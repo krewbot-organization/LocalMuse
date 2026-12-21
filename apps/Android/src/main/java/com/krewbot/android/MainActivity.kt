@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import android.app.Notification
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -875,6 +876,17 @@ class MainActivity : ComponentActivity() {
                     }
                     if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
                         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+                        // Edge-to-edge dialogs own their system bars separately from the activity.
+                        val view=androidx.compose.ui.platform.LocalView.current
+                        val lightBackground=scheme.background.luminance()>.5f
+                        SideEffect {
+                            val drawerWindow=(view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                            if(drawerWindow!=null) {
+                                val bars=androidx.core.view.WindowCompat.getInsetsController(drawerWindow,view)
+                                bars.isAppearanceLightStatusBars=lightBackground
+                                bars.isAppearanceLightNavigationBars=lightBackground
+                            }
+                        }
                         var chats by remember { mutableStateOf(emptyList<JSONObject>()) }
                         var spaces by remember { mutableStateOf(emptyList<JSONObject>()) }
                         var query by remember { mutableStateOf("") }
