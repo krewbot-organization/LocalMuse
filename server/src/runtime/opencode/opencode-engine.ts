@@ -490,8 +490,10 @@ export class OpenCodeEngine implements ModelRuntime {
     // A reply the main session started on its own goes first (a message waits for the reply under way).
     if (chat?.wake) {
       await this.take(chat, chat.wake, req, sink);
-      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      if (req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
     }
+    /** OpenCode was handed the prompt: until then a stopped turn's message never reached the model. */
+    let handed = false;
     const turn = newTurn(req, sink);
     this.turns.set(sessionId, turn);
     const id = sessionId;
@@ -513,6 +515,7 @@ export class OpenCodeEngine implements ModelRuntime {
         req.signal.throwIfAborted();
       }
       req.signal.throwIfAborted();
+      handed = true;
       await oc.client.session.prompt({
         sessionID: id,
         text: req.prompt,
@@ -526,7 +529,7 @@ export class OpenCodeEngine implements ModelRuntime {
       if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
       return result;
     } catch (err) {
-      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      if (req.signal.aborted) return { ok: false, cancelled: true, ...(handed ? {} : { unsent: true as const }), error: "Cancelled" };
       return { ok: false, cancelled: false, error: describeError(err) };
     } finally {
       req.signal.removeEventListener("abort", onAbort);
