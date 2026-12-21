@@ -731,6 +731,24 @@ class PhoneTest {
             ui.onNode(hasText("Osteria Verde",substring=true) and hasClickAction()).performClick()
             find("How I did this").assertIsDisplayed()
             find("Done").performClick()
+            // Exercise a partially visible approval in a short viewport without changing
+            // the fixture data used for the two screenshot sets.
+            val tray=ui.onNodeWithContentDescription("Review pending approval")
+            tray.assertDoesNotExist()
+            val content=ui.activity.findViewById<android.view.View>(android.R.id.content)
+            val originalHeight=content.layoutParams.height
+            val compactHeight=content.height*2/3
+            fun resize(height:Int) {
+                ui.runOnUiThread { content.layoutParams=content.layoutParams.apply { this.height=height } }
+                ui.waitForIdle()
+            }
+            try {
+                resize(compactHeight)
+                ui.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+                find("Review pending approval").assertIsDisplayed()
+                ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+                tray.assertDoesNotExist()
+            } finally { resize(originalHeight) }
             capture("Drawer")
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.onNodeWithTag("assistant").performClick()

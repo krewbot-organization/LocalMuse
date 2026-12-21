@@ -1098,10 +1098,10 @@ class MainActivity : ComponentActivity() {
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val listState = remember(page, chat) { androidx.compose.foundation.lazy.LazyListState() }
+                    val atEnd by remember(listState) { derivedStateOf {
+                        listState.layoutInfo.visibleItemsInfo.isNotEmpty() && !listState.canScrollBackward
+                    } }
                     if (page == Page.Thread && !worker) {
-                        val atEnd by remember(listState) { derivedStateOf {
-                            listState.layoutInfo.visibleItemsInfo.isNotEmpty() && !listState.canScrollBackward
-                        } }
                         val through = rows.takeWhile { it.optString("status") != "streaming" }.lastOrNull()?.getString("id")
                         LaunchedEffect(chat, through, atEnd) {
                             if (atEnd && through != null) connection?.call("chats.markRead", obj("chatId" to chat, "through" to through))
@@ -1246,17 +1246,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (page == Page.Thread && !worker) {
-                        val inlineApprovalVisible by remember(listState,rows,requests) {
-                            derivedStateOf {
-                                val pending=requests.singleOrNull()?.optInt("id") ?: return@derivedStateOf false
-                                listState.layoutInfo.visibleItemsInfo.any { item ->
-                                    item.key=="request-$pending" || (item.key is String && item.key.toString().startsWith("message-") &&
-                                        rows.any { row -> item.key=="message-"+row.optString("id") &&
-                                            row.rows("parts").any { it.optInt("approvalId",-1)==pending } })
-                                }
-                            }
-                        }
-                        if(requests.isNotEmpty() && !inlineApprovalVisible && !WindowInsets.isImeVisible) {
+                        // As in ChatView.trayShows, only the last message at the end of the
+                        // conversation can replace the shortcut. A partially visible row cannot.
+                        val pending=requests.singleOrNull()?.optInt("id")
+                        val onLastMessage=atEnd && pending!=null && rows.lastOrNull()?.rows("parts")?.any {
+                            it.optInt("approvalId",-1)==pending
+                        }==true
+                        if(requests.isNotEmpty() && !onLastMessage && !WindowInsets.isImeVisible) {
                             Row(Modifier.fillMaxWidth().raised(capsule).clickable { panelOrigin=page; show(Page.Requests) }.clearAndSetSemantics { contentDescription="Review pending approval"; onClick { panelOrigin=page; show(Page.Requests); true } }.padding(10.dp,6.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 MuseFace(palette,30)
