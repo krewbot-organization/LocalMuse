@@ -2761,13 +2761,15 @@ class MainActivity : ComponentActivity() {
     private fun directory(apps: List<JSONObject>) {
         popup = {
             var adding by remember { mutableStateOf<JSONObject?>(null) }
+            var query by remember { mutableStateOf("") }
+            val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(query) { scroll.scrollToItem(0) }
             val appToAdd = adding
             val client = connection
             if (appToAdd != null && client != null) {
                 AddConnector(client,appToAdd.optString("url"),appToAdd.optString("name"),
                     cancel={ adding=null },changed={ refresh() },close={ popup=null })
             } else ConnectionPage("All connections") {
-                var query by remember { mutableStateOf("") }
                 val sections=remember(query,apps) {
                     val term=query.trim()
                     val matches=apps.filter { app ->
@@ -2779,9 +2781,8 @@ class MainActivity : ComponentActivity() {
                 }
                 OutlinedTextField(query, { query=it }, Modifier.fillMaxWidth(), singleLine=true,
                     shape=RoundedCornerShape(28.dp), label={ Text("Search apps") })
-                val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
-                LaunchedEffect(query) { scroll.scrollToItem(0) }
                 LazyColumn(Modifier.testTag("app-directory"),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if (sections.all { it.second.isEmpty() }) item { HelpText("No more apps match.") }
                     for ((heading,entries) in sections) {
                         if (entries.isEmpty()) continue
                         item { GroupTitle(heading) }

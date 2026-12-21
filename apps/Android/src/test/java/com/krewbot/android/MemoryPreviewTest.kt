@@ -21,7 +21,9 @@ class MemoryPreviewTest {
 
     @Test fun keepsCodeAndUnclosedMarkers() {
         val source = "```\n# literal\n**text**\n```\n*unfinished\n"
-        assertEquals(source, memoryPreview(source).text)
+        assertEquals("# literal\n**text**\n*unfinished\n", memoryPreview(source).text)
+        assertEquals("Use *literal* here", memoryPreview("Use \\*literal\\* here").text)
+        assertEquals("3 * 5 and check logs", memoryPreview("3 * 5 and **check logs**").text)
         assertEquals("**example**", memoryPreview("`**example**`").text)
     }
 }
