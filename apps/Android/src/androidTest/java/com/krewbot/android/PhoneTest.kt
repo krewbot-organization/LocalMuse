@@ -1162,6 +1162,7 @@ class PhoneTest {
         find("Composio API key")
         find("Cancel").performClick()
         find("All apps").performClick()
+        find("All connections").assertIsDisplayed()
         val add="＋  Add by URL…"
         ui.onNodeWithTag("app-directory").performScrollToNode(hasText(add))
         find(add).performClick()
@@ -1329,6 +1330,7 @@ class PhoneTest {
         find("Back").performClick()
         captureSetup("MacHelp") {
             find("＋  Add an app…").performScrollTo().performClick()
+            find("All connections").assertIsDisplayed()
             val help="An MCP server that runs on your Mac is added in KrewBot on that Mac."
             ui.onNodeWithTag("app-directory").performScrollToNode(hasText(help))
             find(help).assertIsDisplayed()
