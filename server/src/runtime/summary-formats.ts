@@ -29,8 +29,8 @@ export interface SummaryFormat {
 const room = (had: unknown, tokens: number) => Math.max(typeof had === "number" ? had : 0, tokens);
 const obj = (v: unknown): Body | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Body) : undefined);
 
-/** A response streamed as server-sent events (rather than one JSON body). */
-export const isStream = (raw: string): boolean => /^\s*(data|event):/.test(raw);
+/** A response streamed as server-sent events (rather than one JSON body); it may open with a comment (": processing"). */
+export const isStream = (raw: string): boolean => /^\s*(data|event|id|retry)?:/.test(raw);
 
 /** A streamed response's events, or a whole one's body: as JSON objects, in order. */
 function events(raw: string): Body[] {
@@ -74,8 +74,8 @@ export const CHAT_COMPLETIONS: SummaryFormat = {
     // Some servers end a tool call with "stop": the call itself says so.
     const key = isStream(raw) ? "delta" : "message";
     const called = events(raw).some((e) => arr((arr(e.choices)[0]?.[key] as Body | undefined)?.tool_calls).length > 0);
-    if (called || /"finish_reason"\s*:\s*"tool_calls"/.test(raw)) return "tool";
-    return /"finish_reason"\s*:\s*"stop"/.test(raw) ? "stop" : undefined;
+    if (called || /"finish_reason"\s*:\s*"(tool_calls|function_call)"/.test(raw)) return "tool";
+    return /"finish_reason"\s*:\s*"(stop|end)"/.test(raw) ? "stop" : undefined;
   },
   text(raw) {
     const key = isStream(raw) ? "delta" : "message";
@@ -133,7 +133,7 @@ function contentText(content: unknown): string {
 /** Anthropic's Messages API. */
 export const ANTHROPIC_MESSAGES: SummaryFormat = {
   end(raw) {
-    if (/"stop_reason"\s*:\s*"max_tokens"/.test(raw)) return "length";
+    if (/"stop_reason"\s*:\s*"(max_tokens|model_context_window_exceeded)"/.test(raw)) return "length";
     if (/"stop_reason"\s*:\s*"tool_use"/.test(raw)) return "tool";
     return /"stop_reason"\s*:\s*"(end_turn|stop_sequence)"/.test(raw) ? "stop" : undefined;
   },

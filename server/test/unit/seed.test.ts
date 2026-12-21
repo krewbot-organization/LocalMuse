@@ -19,22 +19,23 @@ test("a reminder that fired during a reply is told after a compaction, in the sa
   const chats = new ChatStore(db, new EventHub(db));
   const chat = chats.mainChatId();
   const say = (author: "user" | "agent", text: string) => chats.addMessage(chat, author, [{ type: "text", text }]).id;
-  const seed = (before: string, notices?: string) => buildSeed(chats, chat, "opencode", before, notices) ?? "";
+  const seed = (before: string) => buildSeed(chats, chat, "opencode", before) ?? "";
 
   chats.setEngineSession(chat, "opencode", "s1");
   say("user", "hello");
-  const told = chats.lastMessageId(chat)!;
-  say("agent", "a long reply");
+  // The reply's row is there before its turn is told what it missed.
+  const told = say("agent", "a long reply");
   chats.addMessage(chat, "system", [{ type: "card", card: "notice", notice: { text: "Reminder: Bins", level: "info" } }]);
   chats.setEngineSeenUpTo(chat, "opencode", chats.lastMessageId(chat)!, told);
   const next = say("user", "snooze that");
   expect(seed(next)).toContain("Reminder: Bins");
 
   const seen = chats.engineSeen(chat, "opencode")!;
-  chats.addCheckpoint(chat, "opencode", "They said hello.", seen.upTo);
+  // As compactNow records it.
+  chats.addCheckpoint(chat, "opencode", "They said hello.", seen.notices);
   expect(seed(next)).toContain("Reminder: Bins");
   chats.clearEngineSession(chat, "opencode");
-  const fresh = seed(next, seen.notices);
+  const fresh = seed(next);
   expect(fresh).toContain("They said hello.");
   expect(fresh).toContain("Reminder: Bins");
   expect(fresh).not.toContain("a long reply");

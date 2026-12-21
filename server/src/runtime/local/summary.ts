@@ -6,7 +6,7 @@
 // if that isn't one either, KrewBot writes the checkpoint itself from the latest turns, and the chat goes on without the
 // older ones. The person sees none of it.
 import { logger } from "../../core/log.ts";
-import { withNote } from "../stable-request.ts";
+import { MEMORY_HEADING, withNote } from "../stable-request.ts";
 import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
 
 const log = logger("local-model");
@@ -63,7 +63,7 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
   const first = await whole(await ask(body));
   const why = problem(first.end, first.text);
-  if (!why) return first.res;
+  if (!why || req.signal.aborted) return first.res;
   log.warn(`a summary ${why}: asked again, thinking least`);
   const kwargs = (body.chat_template_kwargs as Body | undefined) ?? {};
   // The lowest reasoning each engine takes: llama-server and oMLX through the template, ds4-server by its own fields;
@@ -136,7 +136,11 @@ async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; 
 
 /** KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a quarter of the context. */
 export function trimmed(format: SummaryFormat, body: Body, context: number): string {
-  const turns = format.turns(body).slice(0, -1);
+  // Without the memory message, which every request gets anew.
+  const turns = format
+    .turns(body)
+    .slice(0, -1)
+    .filter((t) => !t.text.startsWith(MEMORY_HEADING));
   // About four characters a token.
   let room = context;
   const kept: string[] = [];

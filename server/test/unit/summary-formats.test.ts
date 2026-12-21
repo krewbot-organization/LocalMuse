@@ -196,6 +196,24 @@ test("an error, or a call of another kind, is kept as it came", () => {
   expect(ANTHROPIC_MESSAGES.end(JSON.stringify({ stop_reason: "max_tokens" }))).toBe("length");
 });
 
+test("a stream that opens with a comment, as some providers keep a call alive, is read as one", async () => {
+  for (const { path, format, request, called } of formats) {
+    const body = JSON.stringify({ ...request, stream: true });
+    const events = await format.reply(request, WITH_HEADING, true).text();
+    const calls = called.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+    for (const opening of [": PROCESSING\n\n", ":\n\n", "id: 1\n", "retry: 1000\n\n"]) {
+      expect(checkedSummary(path, body, opening + events, 1000)).toBeUndefined();
+      expect(checkedSummary(path, body, opening + calls, 1000)).toHaveProperty("retry");
+    }
+  }
+});
+
+test("the other ways an API names an answer's end", () => {
+  const chat = (finish_reason: string) => CHAT_COMPLETIONS.end(JSON.stringify({ choices: [{ finish_reason, message: { content: "x" } }] }));
+  expect([chat("end"), chat("function_call")]).toEqual(["stop", "tool"]);
+  expect(ANTHROPIC_MESSAGES.end(JSON.stringify({ stop_reason: "model_context_window_exceeded" }))).toBe("length");
+});
+
 test("a tool call in a whole answer is no summary, whatever text comes with it", () => {
   const text = WITH_HEADING;
   const chat = { finish_reason: "stop", message: { content: text, tool_calls: [{ function: { name: "mail_read", arguments: "{}" } }] } };

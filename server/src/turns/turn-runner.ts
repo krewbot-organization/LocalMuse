@@ -1312,7 +1312,9 @@ export class TurnRunner {
     if (!r.ok) throw new Error(r.error);
     if (signal.aborted || this.chats.engineSession(chatId, runtime.engine) !== sessionId) return false;
     if (!r.summary.trim()) throw new Error("The model returned an empty summary.");
-    this.chats.addCheckpoint(chatId, runtime.engine, r.summary, through);
+    // A notice the session wasn't told of isn't in its summary: the checkpoint ends before it, so a new session is told.
+    const notices = this.chats.engineSeen(chatId, runtime.engine)?.notices;
+    this.chats.addCheckpoint(chatId, runtime.engine, r.summary, through && notices && notices < through ? notices : through);
     this.mcp.compacted(chatId);
     this.env.usage?.compacted(chatId, runtime.engine);
     this.env.compacted?.(chatId);
@@ -1820,7 +1822,6 @@ export class TurnRunner {
     let checkingInput = false;
     /** The chat's last message when this turn was told what it missed. */
     let told: string | undefined;
-    let noticesUpTo: string | undefined;
 
     try {
       const base = {
@@ -1856,8 +1857,7 @@ export class TurnRunner {
         signal.throwIfAborted();
         if (plan === "split") throw new Error(SPLIT_MESSAGE);
         if (plan === "compact" && prior) {
-          const seen = this.chats.engineSeen(chatId, runtime.engine);
-          const through = seen?.upTo;
+          const through = this.chats.engineSeen(chatId, runtime.engine)?.upTo;
           if (
             this.env.runtime() !== runtime ||
             this.chats.engineSession(chatId, runtime.engine) !== prior ||
@@ -1874,13 +1874,12 @@ export class TurnRunner {
           runtime.closeChat?.(chatId);
           this.sessionChats.delete(prior);
           this.chats.clearEngineSession(chatId, runtime.engine);
-          noticesUpTo = seen?.notices;
         }
       }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
-        return buildSeed(this.chats, chatId, runtime.engine, firstId, noticesUpTo);
+        return buildSeed(this.chats, chatId, runtime.engine, firstId);
       };
       const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual

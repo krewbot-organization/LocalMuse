@@ -2,6 +2,7 @@
 // KrewBot's own checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
 import { expect, test } from "bun:test";
 import { SUMMARY_RETRY_NOTE, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
+import { memoryText } from "../../src/runtime/stable-request.ts";
 
 const messages = [
   { role: "system", content: "You are KrewBot." },
@@ -137,4 +138,25 @@ test("a reply to the conversation, a tool call or no text isn't a summary: asked
   // OpenCode's check, as it reads a line: a heading inside a line doesn't count.
   expect(hasHeading("Notes: ## Objective")).toBe(false);
   expect(hasHeading("text\n  ## Next Move  \nmore")).toBe(true);
+});
+
+test("stopped during the first ask: no second one", async () => {
+  const stop = new AbortController();
+  let asks = 0;
+  const handle = async () => (asks++, stop.abort(), streamed("stop", "Not a summary."));
+  await summarize(new Request(request(true), { signal: stop.signal }), "/v1/chat/completions", handle, 65_536);
+  expect(asks).toBe(1);
+});
+
+test("the checkpoint leaves out the memory message, which every request gets anew", async () => {
+  const memory = { role: "user", content: memoryText("- Likes tea") };
+  const req = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({ model: "m", messages: [messages[0], memory, ...messages.slice(1)] }),
+  });
+  const e = engine([whole("stop", "No."), whole("stop", "No.")]);
+  const text = await content(await summarize(req, "/v1/chat/completions", e.handle, 65_536));
+  expect(text).toContain("CITRUS-7279");
+  expect(text).not.toContain("Likes tea");
 });
