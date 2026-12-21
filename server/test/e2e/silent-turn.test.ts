@@ -172,6 +172,22 @@ test("a worker's result the agent never answers: its report is shown, with Retry
   expect(last.parts[0]).toMatchObject({ type: "card", card: "stuck" });
 }, 90_000);
 
+test("a scheduled run under way in the chat doesn't hold back a worker's report the agent never answers", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent wake, a scheduled run" });
+  const run = t.app.services.chats.createWorker(chat.id, "Daily", { scheduleId: "daily" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chat.id, "count in the background");
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  const from = Date.now();
+  await t.app.services.turns.idle(chat.id);
+  expect(Date.now() - from).toBeLessThan(10_000);
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Three.");
+  expect(t.app.services.chats.unendedWorkers().some((w) => w.id === run.id)).toBe(true);
+  await t.host.call("chats.delete", { chatId: chat.id });
+}, 60_000);
+
 test("a worker's result slow to be answered doesn't cut off the chat's other workers", async () => {
   t.fake.reset();
   const { chat } = await t.host.call("chats.create", { title: "Two workers" });

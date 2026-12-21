@@ -1650,9 +1650,11 @@ export class TurnRunner {
     const watched = this.watch(stop);
     if (watched) {
       watched.session = this.chats.engineSession(chatId, runtime.engine);
-      // Stopping it stops the chat's other workers too: not before a message waits.
+      // Stopping it stops the chat's other workers too (not scheduled runs, on their own): not before a message waits.
       watched.hold = () =>
-        !stream && !this.queues.get(chatId)?.length && this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question);
+        !stream &&
+        !this.queues.get(chatId)?.length &&
+        this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question && !w.scheduleId);
     }
     const shown: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => out().text(key, text),
