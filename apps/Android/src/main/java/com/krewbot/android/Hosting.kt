@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 // Screens consume offers supplied by the store. No default price or synthetic receipt ships in the app.
-data class Offer(val id: String, val name: String, val price: String, val storage: String, val cpus: Int, val memoryGB: Int, val hours: Int)
+data class Offer(val id: String, val name: String, val price: String, val storage: String, val cpus: Int, val memoryGB: Int, val hours: Int, val freeWeek: Boolean = false)
 interface Hosting {
     val offers: List<Offer>
     val currentPlan: String?
@@ -147,6 +147,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                         Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp,letterSpacing=.05.sp)
                     }
                     Column(horizontalAlignment=Alignment.End) {
+                        if(!settings && offer.freeWeek) Text("1 week free, then",style=MaterialTheme.typography.titleMedium)
                         Text(offer.price,fontSize=17.sp,letterSpacing=0.25.sp,fontWeight=FontWeight.SemiBold)
                         if (settings && !current) TextButton(onClick = { pending=offer.id }) { Text("Upgrade to " + offer.name) }
                     }
@@ -154,7 +155,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
             }
             if (!settings) {
                 Button(modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
-                    Text("Subscribe",fontSize=17.sp)
+                    Text(if(host.offers.any { it.id==selected && it.freeWeek }) "Start your free week" else "Subscribe",fontSize=17.sp)
                 }
                 PlanTerms(host) { pending="restore" }
             }

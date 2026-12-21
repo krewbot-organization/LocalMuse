@@ -111,6 +111,7 @@ val capsule = RoundedCornerShape(50)
                     },color)
                     drawCircle(color,2f,Offset(12f,20f))
                 }
+                "Branch" -> { line(12,21,12,12); line(12,12,4,4);line(12,12,20,4);line(4,4,4,9);line(4,4,9,4);line(20,4,15,4);line(20,4,20,9) }
                 "Wand" -> {
                     rotate(45f,Offset(12f,12f)) { rect(10,5,4,20,1f);line(10,10,14,10) }
                     line(5,3,5,9);line(2,6,8,6);line(18,14,18,20);line(15,17,21,17)
@@ -499,4 +500,17 @@ fun ToolChip(label:String,status:String,indent:Boolean=false,onClick:()->Unit) {
         }
         Text(label,color=scheme.onSurfaceVariant)
     }
+}
+
+// ChatView.timeLabel uses local calendar days and a 30-minute gap between groups.
+internal fun messageTime(millis:Long):String {
+    val date=java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault())
+    val today=java.time.LocalDate.now(date.zone)
+    val day=when(date.toLocalDate()) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d"))
+    }
+    val clock=date.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+    return "$day $clock"
 }

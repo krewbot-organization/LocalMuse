@@ -31,6 +31,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -674,10 +675,12 @@ class MainActivity : ComponentActivity() {
         val present=remember(session,device) { mutableStateOf(true) }
         DisposableEffect(present) { onDispose { present.value=false } }
         LaunchedEffect(copied) { if(copied) { kotlinx.coroutines.delay(2000); copied=false } }
-        Button(enabled=!busy && !copied,onClick={confirm=true},modifier=Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+        Button(enabled=!busy && !copied,onClick={confirm=true},modifier=Modifier.heightIn(min=44.dp)) {
             Glyph("Link",scheme.onPrimary)
             Spacer(Modifier.width(8.dp))
             Text(if(copied) "Link copied" else "Copy pairing link")
+        }
         }
         if(confirm) AlertDialog(onDismissRequest={confirm=false},
             title={Text("Invite a device to "+info.getString("assistantName")+"?")},
@@ -781,8 +784,8 @@ class MainActivity : ComponentActivity() {
         }.then(if(status=="Pair" && !pairFormOpen) Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(
             listOf(Color(0xfff5b562).copy(alpha=.17f),scheme.tertiary.copy(alpha=.12f),scheme.primary.copy(alpha=.10f)))) else Modifier)
             .then(if(sheet) Modifier.background(Color.Black.copy(alpha=.20f)).safeDrawingPadding()
-                .padding(top=24.dp).background(scheme.background,RoundedCornerShape(topStart=38.dp,topEnd=38.dp)).padding(top=10.dp)
-                else Modifier.safeDrawingPadding()).imePadding().padding(horizontal=if(space!=null) 0.dp else 16.dp,vertical=6.dp),
+                .padding(top=21.dp).background(scheme.background,RoundedCornerShape(topStart=42.dp,topEnd=42.dp)).padding(top=6.dp)
+                else Modifier.safeDrawingPadding().padding(top=if(status=="Ready" && setupStep==0) 18.dp else 0.dp)).imePadding().padding(horizontal=if(space!=null) 0.dp else if(sheet || page==Page.Thread && status=="Ready") 18.dp else 16.dp,vertical=6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (status != "Ready" && status != "Locked" && status != "Pair") Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1063,7 +1066,7 @@ class MainActivity : ComponentActivity() {
                         Text("Your assistant runs on $host")
                         TextButton(onClick = { switch(null) }) { Text(if(guest) "Switch assistant" else "Add or switch assistant") }
                     }
-                    if (page == Page.Library) Row(Modifier.fillMaxWidth().padding(top=22.dp,bottom=8.dp,start=6.dp,end=6.dp).background(scheme.surfaceContainerHighest,capsule).padding(4.dp)) {
+                    if (page == Page.Library) Row(Modifier.fillMaxWidth().padding(top=15.dp,bottom=8.dp,start=8.dp,end=8.dp).background(scheme.surfaceContainerHighest,capsule).padding(4.dp)) {
                         for (choice in listOf("Files","Media","Links")) {
                             Box(Modifier.weight(1f).background(if(section==choice) scheme.surface else Color.Transparent,capsule)
                                 .clickable { section=choice }.semantics { selected=section==choice }.padding(vertical=8.dp),contentAlignment=Alignment.Center) {
@@ -1110,7 +1113,7 @@ class MainActivity : ComponentActivity() {
                         val snoozed = if (page == Page.Tasks) rows.filter { it.optLong("snoozedUntil") > System.currentTimeMillis() } else emptyList()
                         var expanded by remember { mutableStateOf(false) }
                         LazyColumn(Modifier.weight(1f), state = listState, reverseLayout = page == Page.Thread,
-                            verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
+                            verticalArrangement = Arrangement.spacedBy(if(page==Page.Library) 0.dp else if(page==Page.Thread) 14.dp else 12.dp,if(page==Page.Thread) Alignment.Bottom else Alignment.Top)) {
                             if (page == Page.Feed) {
                                 val today=java.time.LocalDate.now()
                                 val zone=java.time.ZoneId.systemDefault()
@@ -1216,14 +1219,19 @@ class MainActivity : ComponentActivity() {
                                 TextButton(onClick = { expanded = !expanded }) { Text("Snoozed (" + snoozed.size + ")") }
                             }
                             if(expanded) items(snoozed,key={it.getString("id")}) { RowCard(it) }
-                            items(when (page) {
+                            val listed=when (page) {
                                 Page.Tasks, Page.Feed -> emptyList()
                                 Page.Schedules -> rows.sortedWith(compareBy<JSONObject> { it.optBoolean("paused") }
                                     .thenBy { it.optLong("nextRunAt",Long.MAX_VALUE) })
                                 Page.Thread -> rows.asReversed()
                                 Page.Library -> if(section=="Media") emptyList() else rows.filter { librarySection(it)==section }
                                 else -> rows
-                            }) { row ->
+                            }
+                            if(page==Page.Thread) {
+                                items(listed.size,key={ index -> "message-"+listed[index].getString("id") }) { index ->
+                                    RowCard(listed[index],listed.getOrNull(index+1)?.optLong("createdAt"))
+                                }
+                            } else items(listed) { row ->
                                 key(row.optString("id", row.optString("name"))) { RowCard(row) }
                             }
                             if (page==Page.Schedules && rows.isNotEmpty()) item {
@@ -1238,7 +1246,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (page == Page.Thread && !worker) {
-                        if(requests.isNotEmpty() && !WindowInsets.isImeVisible) {
+                        val inlineApprovalVisible by remember(listState,rows,requests) {
+                            derivedStateOf {
+                                val pending=requests.singleOrNull()?.optInt("id") ?: return@derivedStateOf false
+                                listState.layoutInfo.visibleItemsInfo.any { item ->
+                                    item.key=="request-$pending" || (item.key is String && item.key.toString().startsWith("message-") &&
+                                        rows.any { row -> item.key=="message-"+row.optString("id") &&
+                                            row.rows("parts").any { it.optInt("approvalId",-1)==pending } })
+                                }
+                            }
+                        }
+                        if(requests.isNotEmpty() && !inlineApprovalVisible && !WindowInsets.isImeVisible) {
                             Row(Modifier.fillMaxWidth().raised(capsule).clickable { panelOrigin=page; show(Page.Requests) }.clearAndSetSemantics { contentDescription="Review pending approval"; onClick { panelOrigin=page; show(Page.Requests); true } }.padding(10.dp,6.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 MuseFace(palette,30)
@@ -1298,17 +1316,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Setup() {
         val center = androidx.compose.ui.text.style.TextAlign.Center
-        Column(Modifier.fillMaxSize().verticalScroll(key(setupStep) { rememberScrollState() }).padding(horizontal=16.dp,vertical=8.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(key(setupStep.coerceAtMost(3)) { rememberScrollState() }).padding(horizontal=20.dp,vertical=8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 22.dp else 16.dp, Alignment.CenterVertically)) {
+            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 17.dp else 13.dp, Alignment.CenterVertically)) {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
                 var suggestion by remember(original) { mutableStateOf(original) }
                 var name by remember(original) { mutableStateOf(original) }
                 MuseFace(sizeDp=84,smiling=true)
                 Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Meet your assistant",fontSize=34.sp,lineHeight=38.sp,fontWeight=FontWeight.Bold,textAlign=center)
-                    Text("This is its name: keep it, type another, or draw again. You can rename it any time in Settings.",
+                    Text("Welcome to KrewBot",fontSize=34.sp,lineHeight=38.sp,fontWeight=FontWeight.Bold,textAlign=center)
+                    Text("A personal assistant for your mail, calendar, the web and your Mac. To set it up here, start with its name: keep this one, type another, or draw again. You can rename it any time in Settings.",
                         color=scheme.onSurfaceVariant,textAlign=center)
                 }
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
@@ -1335,7 +1353,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else if(setupStep==2) {
                 Text("Choose your AI",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
-                Text("Your assistant thinks with the AI you choose. You can change it any time in Settings.",
+                Text("Choose the AI it thinks with. You can change it any time in Settings.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 SetupCard {
                     SetupChoice("Use free models","No account or subscription needed.",
@@ -1359,7 +1377,7 @@ class MainActivity : ComponentActivity() {
                 Text("Sign in with a plan or enter an API key.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 ProviderChoices(info.optJSONObject("model") ?: obj(),true)
-                if(setupStep==4) FilledTonalButton(onClick=::back) { Text("Back") }
+
             }
         }
     }
@@ -1409,7 +1427,7 @@ class MainActivity : ComponentActivity() {
         fun exitPairing() { link = ""; warning = ""; cancel() }
         BackHandler { exitPairing() }
         TextButton(onClick=::exitPairing,modifier=Modifier.raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) { Text("Cancel",color=scheme.onSurface,style=MaterialTheme.typography.bodyLarge) }
-        Text("Add an assistant",Modifier.padding(bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
+        Text(if(addingAssistant) "Add an assistant" else "KrewBot",Modifier.padding(bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
         if(!addingAssistant) for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
         Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
             MuseFace(sizeDp=72,smiling=true)
@@ -1471,7 +1489,7 @@ class MainActivity : ComponentActivity() {
                 Text(category,style=MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
             }
-            IconAction("Close","Close settings",true,::close)
+            if(category.isEmpty()) IconAction("Close","Close settings",true,::close) else Spacer(Modifier.width(44.dp))
         }
         if (category.isEmpty()) Text("Settings",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
@@ -1512,12 +1530,12 @@ class MainActivity : ComponentActivity() {
             }
         } else if (row == null) LinearProgressIndicator() else key(category) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement=Arrangement.spacedBy(10.dp)) { More(row) }
+                verticalArrangement=Arrangement.spacedBy(15.dp)) { More(row) }
         }
     }
 
     @Composable
-    private fun RowCard(row: JSONObject) {
+    private fun RowCard(row: JSONObject, previousTime:Long?=null) {
         if(page==Page.Library) { More(row); return }
         if (page==Page.Schedules) {
             val id = row.getString("id")
@@ -1531,7 +1549,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val thread = page == Page.Thread
-        Box(Modifier.fillMaxWidth().then(if(thread) Modifier.padding(horizontal=4.dp) else Modifier.raised())) {
+        Box(Modifier.fillMaxWidth().then(if(thread) Modifier.padding(horizontal=2.dp) else Modifier.raised())) {
             Column(Modifier.padding(if(thread) 0.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val id = row.optString("id")
                 when (page) {
@@ -1553,16 +1571,30 @@ class MainActivity : ComponentActivity() {
                     Page.Thread -> {
                         val mine = row.optString("author")=="user"
                         val parts = row.rows("parts")
-                        val tools = parts.filter { it.optString("type")=="tool" && !it.has("approvalId") }
-                        var expandedTools by remember(id) { mutableStateOf(true) }
+                        val time=row.optLong("createdAt")
+                        if(time>0 && (previousTime==null || time-previousTime>=30*60*1000L)) {
+                            Text(messageTime(time),Modifier.fillMaxWidth().padding(vertical=5.dp),
+                                textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+                                style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                        }
+                        val steps=parts.filter { it.optString("type")=="tool" && it.isNull("approvalId") &&
+                            it.optString("status")=="done" && !it.optBoolean("changes") }
+                        val hasText=parts.any { it.optString("type")=="text" && it.optString("text").isNotBlank() }
+                        var showSteps by remember(id) { mutableStateOf(false) }
+                        if(steps.isNotEmpty() && !hasText) {
+                            ToolChip("How I did this  ›",steps.last().optString("status")) { showSteps=true }
+                        }
+                        if(showSteps) AlertDialog(onDismissRequest={showSteps=false},title={Text("How I did this")},text={
+                            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                for(step in steps) {
+                                    Text(step.optString("name"),style=MaterialTheme.typography.titleMedium)
+                                    Text(step.optString("summary"),color=scheme.onSurfaceVariant)
+                                }
+                            }
+                        },confirmButton={TextButton(onClick={showSteps=false}) { Text("Done") }})
                         for (part in parts) {
                             if (part.optString("type")=="tool") {
-                                if (tools.size>1 && part===tools.first()) {
-                                    val status=listOf("awaiting_approval","running","error","denied","done")
-                                        .firstOrNull { state -> tools.any { it.optString("status")==state } }.orEmpty()
-                                    ToolChip("Used ${tools.size} tools  "+if(expandedTools)"⌄" else "›",status) { expandedTools=!expandedTools }
-                                }
-                                if (expandedTools || part.has("approvalId")) {
+                                if (part !in steps) {
                                     var detail by remember(part) { mutableStateOf(false) }
                                     ToolChip(part.optString("name")+"  ›",part.optString("status"),!part.has("approvalId")) { detail=!detail }
                                     if(detail) Text(part.optString("summary"))
@@ -1581,9 +1613,10 @@ class MainActivity : ComponentActivity() {
                                     ChatNotice(text,notice.optString("level")=="warning")
                                 }
                             } else if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=340.dp)
-                                    .background(if(mine) scheme.primaryContainer else scheme.surfaceVariant,RoundedCornerShape(20.dp)).padding(16.dp,10.dp)) {
-                                    Text(text,style=MaterialTheme.typography.bodyLarge)
+                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 352.dp else 370.dp)
+                                    .then(if(steps.isNotEmpty()) Modifier.clickable(onClickLabel="How I did this") { showSteps=true } else Modifier)
+                                    .background(if(mine) scheme.primary else scheme.surfaceVariant,RoundedCornerShape(topStart=18.dp,topEnd=if(mine) 6.dp else 18.dp,bottomEnd=18.dp,bottomStart=18.dp)).padding(14.dp,10.dp)) {
+                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,letterSpacing=.1.sp)
                                 }
                             }
                         }
@@ -1711,7 +1744,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ApprovalCard(row: JSONObject) {
-        Column(Modifier.fillMaxWidth().padding(horizontal=4.dp).raised().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
+        Column(Modifier.fillMaxWidth().raised().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) { RequestActions(row) }
     }
 
     @Composable
@@ -1776,6 +1809,10 @@ class MainActivity : ComponentActivity() {
                 "Account" -> {
                     SectionIntro(category,"Your KrewBot account, only for cloud features.")
                     GroupTitle("KrewBot account")
+                    if(hosting==null) {
+                        FormGroup { Text("This build of KrewBot can’t sign in with Apple. Pair your devices with a code instead.") }
+                        HelpText("KrewBot account access is unavailable in this build. Use a pairing code to connect another device.")
+                    }
                     hosting?.let { store ->
                         FormGroup { AccountSignIn(store,primary=true) }
                         HelpText("Sign in with Apple to get your private server (KrewBot Cloud) on this phone.")
@@ -1863,11 +1900,29 @@ class MainActivity : ComponentActivity() {
                                     }
                                     HorizontalDivider(color=scheme.outlineVariant)
                                 }
+                                if(group=="productivity") RemoteGroup(connection,"connectors.list",revision) { result ->
+                                    for(connector in result.rows("connectors")) {
+                                        Row(Modifier.fillMaxWidth().clickable { show(Page.Connectors) }.padding(vertical=8.dp),
+                                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                            Box(Modifier.background(scheme.primaryContainer,RoundedCornerShape(8.dp)).padding(6.dp)) {
+                                                Glyph("Connections",scheme.primary,20)
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(connector.getString("name"),style=MaterialTheme.typography.titleMedium)
+                                                if(connector.optString("status")=="error") Text("Couldn't connect just now. Try again in a moment.",
+                                                    color=scheme.error,style=MaterialTheme.typography.bodySmall)
+                                            }
+                                            Glyph("Forward",scheme.onSurfaceVariant,16)
+                                        }
+                                        HorizontalDivider(color=scheme.outlineVariant)
+                                    }
+                                }
                                 if(group=="productivity") TextButton(onClick={ connection?.call("apps.directory") {
                                     if(page==Page.Settings && category=="Connections") directory(it.rows("apps"))
                                 } }) { Text("＋  Add an app…") }
                             }
                         }
+                        HelpText("Google Calendar, Gmail, Apple Mail and hundreds more. Set what each app may do, which actions need your approval and which are always off.")
                         for(target in listOf(Page.Connectors,Page.Accounts,Page.VaultItems,Page.Skills,Page.Browsers))
                             FormGroup { SettingLine(target.label,"View") { show(target) } }
                     }
@@ -1899,7 +1954,7 @@ class MainActivity : ComponentActivity() {
                         FormGroup {
                             if (!data.optBoolean("connected")) Text("Your Mac isn’t connected. Open KrewBot on it to see what macOS lets it do.",color=scheme.onSurfaceVariant)
                             for(permission in data.rows("permissions")) SettingLine(permission.getString("name"),permission.getString("state"))
-                            TextButton(onClick={refreshPermissions++}) { Text("Check again") }
+                            FilledTonalButton(onClick={refreshPermissions++}) { Text("Check again") }
                         }
                     }
                     HelpText("What macOS lets KrewBot do on your Mac. They belong to the Mac itself.")
@@ -2155,7 +2210,7 @@ class MainActivity : ComponentActivity() {
                 subscription=Subscription(result.getString("id"),id,result.getJSONObject("state"))
             }
         }
-        if(onboarding && !expanded) {
+        if(onboarding) {
             val options=SetupProviders(model.optString("provider"),model.optString("status"))
             val current=options.connected
             var picked by remember(current) { mutableStateOf(options.initial) }
@@ -2165,11 +2220,32 @@ class MainActivity : ComponentActivity() {
                     SetupProvider(id,picked==id,current==id) { picked=id }
                 }
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                TextButton(onClick={
-                    form("Connect Claude","settings.setModel",obj("provider" to "claude-subscription"),"token" to "Paste a token")
-                }) { Text("Use a Claude token") }
-                TextButton(onClick={setupStep=4}) { Text("More providers") }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("You can change this any time in Settings.",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                    TextButton(onClick={
+                        form("Connect Claude","settings.setModel",obj("provider" to "claude-subscription"),"token" to "Paste a token")
+                    },contentPadding=PaddingValues(0.dp)) { Text("Use a Claude token",fontSize=12.sp) }
+                }
+                TextButton(onClick={setupStep=4},contentPadding=PaddingValues(0.dp)) {
+                    ProviderLogo("claude-subscription",16)
+                    ProviderLogo("openrouter",16)
+                    Text("More providers",fontSize=16.sp)
+                }
+            }
+            if(expanded) MoreProviders(info.optJSONObject("localModel")!=null && !info.optBoolean("hosted"),{setupStep=3}) { id ->
+                setupStep=3
+                if(id=="model-server") {
+                    val client=connection
+                    if(client!=null) popup={
+                        ModelServerDialog(client, { popup=null }) { params,model ->
+                            popup=null
+                            act("localModel.setServer",params) {
+                                if(connection===client) act("settings.setModel",obj("provider" to "model-server","model" to model))
+                            }
+                        }
+                    }
+                } else apiKey(id)
             }
             Column(Modifier.widthIn(max=280.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -2209,11 +2285,11 @@ class MainActivity : ComponentActivity() {
                 OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Search providers")})
                 for(provider in listOf("anthropic","openai","openrouter").filter { it.contains(query,true) }) {
                     DrawerRow("Use $provider","Model") {
-                        if(onboarding) setupStep=3 else more=false
+                        more=false
                         apiKey(provider)
                     }
                 }
-                if(!onboarding) TextButton(onClick={more=false}) { Text("Back to providers") }
+                TextButton(onClick={more=false}) { Text("Back to providers") }
             }
         }
     }
@@ -2381,7 +2457,7 @@ class MainActivity : ComponentActivity() {
         // As in ClientUsage.follow, a direct pairing has no relay enrollment. Keep
         // the user's preference without collecting activity or requesting a pass.
         PrivacyToggle("Share app usage on this device",
-            if (enabled) "Waiting for a relay-registered assistant. This direct connection does not send usage reports."
+            if (enabled) "A random ID links daily activity totals and hardware details. No chat content or account IDs. This direct connection does not send usage reports."
             else "Usage sharing is off.", enabled, onboarding) { next ->
             enabled=next
             usage.edit().clear().putBoolean("enabled", next).apply()

@@ -26,7 +26,7 @@ fun Welcome(host: Hosting?, mac: () -> Unit, cloud: () -> Unit = {}, signIn: () 
         WelcomeChoice("Mac", "Use it with your Mac", "Free. KrewBot runs on your Mac: pair with the code it shows.", action = mac)
         if (host != null) {
             WelcomeChoice("Privacy & Security", "Get a private, secure server",
-                "No Mac needed. We run your assistant for you, 24/7.", host.offers.first().price, cloud)
+                "No Mac needed. We run your assistant for you, 24/7.", host.offers.first().let { if(it.freeWeek) "1 week free, then "+it.price else it.price }, cloud)
             TextButton(onClick = signIn) { Text("Already have an account? Sign in", fontSize = 13.sp) }
             PlanTerms(host,restore)
         }
@@ -50,8 +50,8 @@ private fun WelcomeChoice(icon: String, title: String, detail: String, price: St
 
 // SettingsPages.swift groups and search terms for the phone.
 private val settingGroups = listOf(
-    listOf("KrewBot","Model","Usage"), listOf("Connections","Privacy & Security","Devices"),
-    listOf("Account","Advanced","Alpha features")
+    listOf("Account"), listOf("KrewBot","Model","Usage","Connections","Privacy & Security","Devices"),
+    listOf("Advanced","Alpha features")
 )
 private val keywords = mapOf(
     "KrewBot" to "name color colour theme dark light appearance avatar soul memory",
@@ -71,7 +71,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement=Arrangement.spacedBy(32.dp)) {
+        verticalArrangement=Arrangement.spacedBy(22.dp)) {
         if (needle.isEmpty() && store != null) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             AccountSignIn(store)
             HelpText("Reach your assistants from all your devices.")
@@ -85,21 +85,27 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
             }
         }
         for (group in groups.filter { it.isNotEmpty() }) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface)) {
-                if (needle.isEmpty() && "KrewBot" in group) assistant()
-                for ((i,title) in group.withIndex()) {
-                    if (i>0) HorizontalDivider(Modifier.padding(start=60.dp,end=18.dp),color=scheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth().heightIn(min=51.dp).clickable(role=Role.Button) { select(title) }
-                        .padding(horizontal=18.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                        Glyph(title,dp=24)
-                        Text(title,Modifier.weight(1f))
-                        Glyph("Forward",scheme.onSurface.copy(alpha=.26f),18,true)
+            Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                if(needle.isEmpty() && ("KrewBot" in group || "Account" in group)) {
+                    Text(if("KrewBot" in group) "Assistant" else "Account",Modifier.padding(start=18.dp).clearAndSetSemantics { },
+                        style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface)) {
+                    if (needle.isEmpty() && "KrewBot" in group) assistant()
+                    for ((i,title) in group.withIndex()) {
+                        if (i>0) HorizontalDivider(Modifier.padding(start=60.dp,end=18.dp),color=scheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth().heightIn(min=51.dp).clickable(role=Role.Button) { select(title) }
+                            .padding(horizontal=18.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                            Glyph(title,dp=24)
+                            Text(title,Modifier.weight(1f))
+                            Glyph("Forward",scheme.onSurface.copy(alpha=.26f),18,true)
+                        }
                     }
+                    if(needle.isEmpty() && "KrewBot" in group) forget()
                 }
             }
         }
-        if(needle.isEmpty()) forget()
         if (groups.all { it.isEmpty() } && !(notificationsOff && "notifications alerts".contains(needle,true))) Text("No results")
     }
     Row(Modifier.fillMaxWidth().raised(capsule).padding(horizontal=14.dp,vertical=10.dp),
@@ -186,13 +192,13 @@ val panelPages = linkedMapOf(Page.Schedules to "Schedules", Page.Requests to "Ap
 @Composable
 fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, close: () -> Unit, select: (Page) -> Unit) {
     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
-        verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Box(Modifier.align(Alignment.Start).size(40.dp).clip(capsule).background(scheme.surface)
             .border(1.dp,scheme.outlineVariant,capsule).clickable(onClick=close)
             .semantics { contentDescription="Close assistant" },contentAlignment=Alignment.Center) {
             Glyph("Close",scheme.onSurfaceVariant,15,true)
         }
-        Box(Modifier.shadow(8.dp,capsule).background(scheme.surface,capsule).padding(6.dp)) { MuseFace(palette,88,smiling=true) }
+        Box(Modifier.shadow(8.dp,capsule).background(scheme.surface,capsule).padding(6.dp)) { MuseFace(palette,90,smiling=true) }
         Text(name,style=MaterialTheme.typography.titleLarge)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(8.dp).background(Color(0xff4f8a6b),capsule))

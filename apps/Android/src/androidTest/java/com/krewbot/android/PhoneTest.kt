@@ -30,9 +30,15 @@ class PhoneTest {
         for (digit in code) find(digit.toString()).performClick()
     }
 
+    private fun closeSettings() {
+        if(ui.onAllNodesWithContentDescription("Settings categories").fetchSemanticsNodes().isNotEmpty())
+            find("Settings categories").performClick()
+        find("Close settings").performClick()
+    }
+
     private fun menu(label: String) {
-        if (ui.onAllNodesWithContentDescription("Close settings").fetchSemanticsNodes().isNotEmpty())
-            find("Close settings").performClick()
+        if (ui.onAllNodes(hasContentDescription("Close settings") or hasContentDescription("Settings categories")).fetchSemanticsNodes().isNotEmpty())
+            closeSettings()
         find("Menu").performClick()
         if(label=="Settings" || label=="Add an assistant") ui.onNodeWithContentDescription(label).performClick()
         else ui.onAllNodes(hasText(label) and hasAnyAncestor(isDialog()) and hasAnyAncestor(hasScrollAction())).onLast().performScrollTo().performClick()
@@ -104,8 +110,8 @@ class PhoneTest {
     }
 
     private class TestStore(val link: String) : Hosting {
-        override val offers = listOf(Offer("base", "Base", "$9.99/month", "10 GB storage",2,2,232),
-            Offer("plus", "Plus", "$19.99/month", "100 GB storage",4,4,256), Offer("pro", "Pro", "$39.99/month", "250 GB storage",8,8,275))
+        override val offers = listOf(Offer("base", "Base", "$9.99/month", "10 GB storage",2,2,232,freeWeek=true),
+            Offer("plus", "Plus", "$19.99/month", "100 GB storage",4,4,256,freeWeek=true), Offer("pro", "Pro", "$39.99/month", "250 GB storage",8,8,275,freeWeek=true))
         override val currentPlan = "base"
         val purchases = mutableListOf<String>()
         var authorized=false
@@ -148,7 +154,7 @@ class PhoneTest {
         find("Select Pro")
         check(!store.authorized && store.purchases.isEmpty())
         captureSetup("Plans")
-        find("Subscribe").performScrollTo().performClick()
+        find("Start your free week").performScrollTo().performClick()
         find("Creating your private server")
         enterCode("2468")
         find("Message")
@@ -179,7 +185,7 @@ class PhoneTest {
         find("Pair with a code instead")
         captureSetup("SignIn")
         find("Back").performClick()
-        find("$9.99/month")
+        find("1 week free, then $9.99/month")
         find("Restore purchases")
         find("Terms")
         find("Privacy")
@@ -191,7 +197,7 @@ class PhoneTest {
         find("100 GB storage · 256 hours a month")
         find("Select Base").performClick()
         check(store.purchases.isEmpty())
-        find("Subscribe").performScrollTo().performClick()
+        find("Start your free week").performScrollTo().performClick()
         find("Creating your private server")
         enterCode("2468")
         menu("Chats")
@@ -537,7 +543,7 @@ class PhoneTest {
         enterCode("2468")
         find("Assistant name")
         find("Locked share")
-        find("Close settings").performClick()
+        closeSettings()
         menu("Chats")
         ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Test conversation"))
         find("Test conversation").performClick()
@@ -610,8 +616,8 @@ class PhoneTest {
         find("Scan QR code")
         find("Pairing link").performTextInput("broken")
         val invalidCode=find("That isn't a KrewBot code.")
-        ui.waitUntil(5000) { invalidCode.performScrollTo().isDisplayed() }
-        invalidCode.assertIsDisplayed()
+        // Insets can move the warning again while the software keyboard opens.
+        ui.waitUntil(5000) { invalidCode.performScrollTo().isDisplayed() && invalidCode.isDisplayed() }
         find("Connect").assertIsNotEnabled()
         find("Cancel").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Add an assistant").performClick()
@@ -660,7 +666,7 @@ class PhoneTest {
         find("Pairing link").performTextInput(link!!)
         connectPairingLink()
         enterCode("2468")
-        ui.runOnUiThread { ui.activity.hosting = TestStore(link); ui.activity.previewBuild=false }
+        ui.runOnUiThread { ui.activity.previewBuild=false }
         val backgrounds = mutableSetOf<Int>()
         for (theme in listOf("Light", "Dark")) {
             fun capture(screen: String) {
@@ -698,6 +704,7 @@ class PhoneTest {
                 Triple("Advanced","Advanced","Background check-in"))) {
                 find(label).performScrollTo().performClick()
                 find(ready)
+                if(key=="Connections") find("Example Notes")
                 capture(key)
                 if(key=="Devices") {
                     find("Copy pairing link").performScrollTo().performClick()
@@ -712,7 +719,7 @@ class PhoneTest {
                 }
                 find("Settings categories").performClick()
             }
-            find("Close settings").performClick()
+            closeSettings()
             menu("Chats")
             find("Main chat").performClick()
             find("Allow once").assertIsDisplayed()
@@ -721,6 +728,9 @@ class PhoneTest {
             check(find("Friday at 7:30 is free in the quiet room. Approve and I'll book it and add it to your calendar.").fetchSemanticsNode().boundsInRoot.bottom <=
                 find("Message").fetchSemanticsNode().boundsInRoot.top)
             capture("Chat")
+            ui.onNode(hasText("Osteria Verde",substring=true) and hasClickAction()).performClick()
+            find("How I did this").assertIsDisplayed()
+            find("Done").performClick()
             capture("Drawer")
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.onNodeWithTag("assistant").performClick()
@@ -840,7 +850,7 @@ class PhoneTest {
             find("KrewBot").performClick()
             find(theme).performScrollTo().performClick()
             ui.waitForIdle()
-            find("Close settings").performClick()
+            closeSettings()
             menu("Chats")
             find("Main chat").performClick()
             find("Review synthetic change").assertIsDisplayed()
@@ -1299,7 +1309,7 @@ class PhoneTest {
             ui.onNodeWithText("Model").assertDoesNotExist()
             find("KrewBot").performClick()
             find("Assistant name")
-            find("Close settings").performClick()
+            closeSettings()
             find("Message")
             if (round == 0) menu("Settings")
         }
@@ -1315,9 +1325,9 @@ class PhoneTest {
         assumeNotNull(link)
         ui.runOnUiThread { ui.activity.hosting = TestStore(link!!) }
         find("Get a private, secure server").performClick()
-        find("Subscribe").performScrollTo().performClick()
+        find("Start your free week").performScrollTo().performClick()
         enterCode("2468")
-        find("Meet your assistant")
+        find("Welcome to KrewBot")
         captureSetup("Name")
         fun name() = find("Assistant name").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         val initial = name()
@@ -1335,6 +1345,7 @@ class PhoneTest {
         fun usage() = find("Share app usage on this device")
         fun sharing() = find("Share my conversations to help improve KrewBot")
         sharing().assertIsOff()
+        captureSetup("Privacy")
         usage().performScrollTo().assertIsOn().performClick()
         usage().assertIsOff()
         sharing().assertIsOff().performClick()
@@ -1346,7 +1357,6 @@ class PhoneTest {
         ui.waitUntil(5000) { ui.onAllNodes(isOff() and hasText("Share my conversations to help improve KrewBot")).fetchSemanticsNodes().isNotEmpty() }
         usage().assertIsOff()
         sharing().performScrollTo()
-        captureSetup("Privacy")
         find("Back").performScrollTo().performClick()
         check(name() == "Android setup")
         find("Skip").performClick()
@@ -1355,13 +1365,24 @@ class PhoneTest {
         find("Connect my AI provider").performScrollTo().performClick()
         find("Gemini")
         captureSetup("Providers")
-        ui.onNodeWithText("Use anthropic").assertDoesNotExist()
+        ui.onNodeWithText("Anthropic API").assertDoesNotExist()
+        // The sheet inherits the activity's secure flag when it is created.
+        // Only the empty fixture is captured, before any key can be entered.
+        val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
+        ui.runOnUiThread { ui.activity.window.clearFlags(flag) }
+        try {
+            find("More providers").performScrollTo().performClick()
+            find("Anthropic API")
+            captureSetup("OtherOptions")
+        } finally { ui.runOnUiThread { ui.activity.window.addFlags(flag) } }
+        find("Your model server").performClick()
+        find("Server URL")
+        ui.onNode(hasText("Connect") and hasAnyAncestor(isDialog())).assertIsNotEnabled()
+        find("Cancel").performClick()
         find("More providers").performScrollTo().performClick()
-        find("Use anthropic")
-        captureSetup("OtherOptions")
         find("Search providers").performTextInput("router")
-        ui.onNodeWithText("Use anthropic").assertDoesNotExist()
-        find("Use openrouter").performClick()
+        ui.onNodeWithText("Anthropic API").assertDoesNotExist()
+        find("OpenRouter").performClick()
         find("API key")
         find("Cancel").performClick()
         find("ChatGPT Plus or Pro plan")

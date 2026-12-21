@@ -34,12 +34,12 @@ fun HelpText(label: String) {
 
 @Composable
 fun SectionIntro(title: String, detail: String) {
-    Column(Modifier.padding(16.dp,8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(start=16.dp,end=16.dp,top=8.dp,bottom=15.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Glyph(title,scheme.onSurfaceVariant,23)
             Text(title,style=MaterialTheme.typography.titleLarge,color=scheme.onSurfaceVariant)
         }
-        Text(detail,color=scheme.onSurfaceVariant)
+        Text(detail,color=scheme.onSurface.copy(alpha=.48f),style=MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -153,12 +153,12 @@ fun UsageGroups(data:JSONObject) {
 @Composable
 fun BlankPanel(icon:String,title:String,description:String) {
     val browser=icon=="Browser"
-    Column(Modifier.fillMaxWidth().padding(top=if(icon=="Link") 86.dp else 128.dp),
+    Column(Modifier.fillMaxWidth().padding(top=if(icon=="Link") 50.dp else 145.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
         if(browser) Glyph(icon,scheme.onSurfaceVariant,56)
         else Box(Modifier.size(172.dp).background(Brush.radialGradient(listOf(scheme.tertiary.copy(alpha=.48f),Color.Transparent))),
             contentAlignment=Alignment.Center) {
-            Box(Modifier.size(90.dp).raised(RoundedCornerShape(30.dp)),contentAlignment=Alignment.Center) {
+            Box(Modifier.size(98.dp).raised(RoundedCornerShape(30.dp)),contentAlignment=Alignment.Center) {
                 Glyph(icon,scheme.tertiary,42)
             }
             Box(Modifier.offset(47.dp,(-42).dp)) { Glyph("Sparkle",Color(0xfff5b562),16) }
@@ -249,7 +249,7 @@ fun SetupCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun ProviderLogo(provider:String, size:Int) {
+internal fun ProviderLogo(provider:String, size:Int) {
     val shape=RoundedCornerShape((size/4).dp)
     Box(Modifier.size(size.dp).clip(shape).background(Color.White).border(1.dp,scheme.outlineVariant,shape),
         contentAlignment=Alignment.Center) {
@@ -259,7 +259,11 @@ private fun ProviderLogo(provider:String, size:Int) {
             else -> null
         }
         if(logo!=null) Image(androidx.compose.ui.res.painterResource(logo),null,Modifier.size((size*.72f).dp))
-        else Glyph("Sparkle",Color(0xff4875d9),size*3/4)
+        else if(provider=="openrouter") {
+            Box(Modifier.fillMaxSize().background(Color(0xff6255fc)),contentAlignment=Alignment.Center) {
+                Glyph("Branch",Color.White,size*3/4,true)
+            }
+        } else Glyph("Sparkle",Color(0xff4875d9),size*3/4)
     }
 }
 
@@ -312,8 +316,87 @@ fun SetupProvider(id:String, picked:Boolean, connected:Boolean, select:()->Unit)
         ProviderLogo(id,28)
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Text(name,style=MaterialTheme.typography.titleMedium)
-            Text(if(connected) "Connected" else detail,
+            Text(detail,
                 color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+            if(connected) Text("Connected",color=Color(0xff4F8A6B),style=MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MoreProviders(allowServer:Boolean, dismiss:()->Unit, choose:(String)->Unit) {
+    var search by remember { mutableStateOf("") }
+    val options=linkedMapOf("anthropic" to "Anthropic API","openai" to "OpenAI","openrouter" to "OpenRouter")
+    if(allowServer) options["model-server"]="Your model server"
+    ModalBottomSheet(onDismissRequest=dismiss,containerColor=scheme.background,
+        sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
+        dragHandle={ Box(Modifier.padding(top=6.dp).size(38.dp,5.dp).background(scheme.onSurface.copy(alpha=.2f),capsule)) }) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.51f).verticalScroll(rememberScrollState()).padding(horizontal=18.dp),
+            verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("More options",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick=dismiss) { Text("Cancel",fontSize=17.sp) }
+            }
+            androidx.compose.foundation.text.BasicTextField(search,{ search=it },
+                Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(12.dp))
+                    .border(1.dp,scheme.outlineVariant,RoundedCornerShape(12.dp)).padding(12.dp)
+                    .semantics { contentDescription="Search providers" },
+                singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),
+                cursorBrush=SolidColor(scheme.primary),decorationBox={ field ->
+                    Box { if(search.isEmpty()) Text("Search",color=scheme.onSurface.copy(alpha=.32f));field() }
+                })
+            for((id,label) in options.filterValues { it.contains(search.trim(),true) }) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(scheme.surface)
+                    .clickable(role=Role.Button) { choose(id) }.padding(14.dp,12.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    if(id=="model-server") Glyph("Browser",scheme.onSurfaceVariant,26) else ProviderLogo(id,28)
+                    Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    Glyph("Forward",scheme.onSurfaceVariant,14)
+                }
+            }
+        }
+    }
+}
+
+// Credentials live only for this sheet. Listing models checks the endpoint without saving it.
+@Composable
+internal fun ModelServerDialog(client: Connection, dismiss:()->Unit, save:(JSONObject,String)->Unit) {
+    var address by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var fetching by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf(emptyList<String>()) }
+    var selected by remember { mutableStateOf("") }
+    fun reset() { error=""; models=emptyList();selected="" }
+    fun credentials()=obj("url" to address.trim()).apply {
+        if(key.isNotBlank()) put("key",key.filterNot { it.isWhitespace() })
+    }
+    AlertDialog(onDismissRequest=dismiss,title={Text("Your model server")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(address,{address=it.take(500);reset()},enabled=!fetching,singleLine=true,label={Text("Server URL")})
+            OutlinedTextField(key,{key=it.take(2000);reset()},enabled=!fetching,singleLine=true,label={Text("Key (optional)")},
+                visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+            if(error.isNotBlank()) Text(error,color=scheme.error)
+            for(id in models) Row(Modifier.fillMaxWidth().clickable { selected=id }.padding(8.dp)) {
+                RadioButton(selected==id,null)
+                Text(id,Modifier.padding(start=8.dp))
+            }
+        }
+    },confirmButton={
+        TextButton(enabled=!fetching && address.isNotBlank(),onClick={
+            if(selected.isNotEmpty()) save(credentials(),selected)
+            else {
+                fetching=true
+                error=""
+                client.call("settings.listModels",credentials().put("provider","model-server"),
+                    failure={fetching=false;error=it}) { response ->
+                    fetching=false
+                    models=response.rows("models").map { it.optString("id") }.filter { it.isNotBlank() }.distinct()
+                    selected=models.firstOrNull().orEmpty()
+                    if(models.isEmpty()) error="No models found."
+                }
+            }
+        }) { Text(if(selected.isEmpty()) "Connect" else "Save") }
+    },dismissButton={TextButton(onClick=dismiss) { Text("Cancel") }})
 }
