@@ -58,7 +58,7 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
   app.onDataChannel((ch) => ch.sendMessage(JSON.stringify({ t: "hello", name: "Phone", platform: "iphone" })));
   sessions.accepted("S", phone.id, "pass");
   sessions.message({ t: "ice", session: "S", iceServers: [] });
-  for (let i = 0; i < 100 && !peers.length; i++) await Bun.sleep(30);
+  await until("the connection", () => peers.length > 0);
   expect(peers.length).toBe(1);
   return {
     peer: peers[0]!,
@@ -76,7 +76,7 @@ describe("the video track's negotiation", () => {
     const c = await connect({ offerVideo: true });
     expect(c.offer).toContain("m=video");
     expect(c.offer).toContain("m=application");
-    for (let i = 0; i < 50 && !c.peer.video?.open; i++) await Bun.sleep(20);
+    await until("the track to open", () => c.peer.video?.open);
     expect(c.peer.video?.open).toBe(true);
     c.close();
   });
@@ -99,7 +99,7 @@ describe("the video track's negotiation", () => {
 
   test("on the track: frames as RTP, a NACKed packet again as RTX, a key frame request heard", async () => {
     const c = await connect({ offerVideo: true });
-    for (let i = 0; i < 50 && !c.peer.video?.open; i++) await Bun.sleep(20);
+    await until("the track to open", () => c.peer.video?.open);
     const got: Buffer[] = [];
     c.track()!.onMessage((m) => void got.push(Buffer.from(m)));
     const feedback: VideoFeedback[] = [];
@@ -107,7 +107,7 @@ describe("the video track's negotiation", () => {
     const idr = Buffer.alloc(3000, 1);
     idr[0] = 0x65;
     c.peer.video!.sendFrame([Buffer.from([0x67, 1, 2]), Buffer.from([0x68, 3]), idr], 1000);
-    for (let i = 0; i < 50 && got.filter((p) => p[1]! >= 0x80 && p[1]! !== 200).length < 1; i++) await Bun.sleep(20);
+    await until("the frame", () => got.some((p) => p[1]! >= 0x80 && p[1]! !== 200));
     const rtp = got.filter((p) => (p[1]! & 0x7f) === 96);
     // SPS, PPS, then the IDR in FU-A pieces; the marker on the last.
     expect(rtp.length).toBe(2 + fragment(idr).length);
@@ -123,7 +123,7 @@ describe("the video track's negotiation", () => {
     c.track()!.sendMessageBinary(nack);
     const pli = Buffer.from([0x81, 206, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0]);
     c.track()!.sendMessageBinary(pli);
-    for (let i = 0; i < 50 && feedback.length < 2; i++) await Bun.sleep(20);
+    await until("the feedback", () => feedback.length >= 2);
     const rtx = got.find((p) => (p[1]! & 0x7f) === RTX_PT);
     expect(rtx?.readUInt16BE(12)).toBe(lost);
     expect(rtx!.subarray(14)).toEqual(rtp[2]!.subarray(12));

@@ -16,6 +16,8 @@ afterAll(async () => {
   await t?.stop();
 }, 30_000);
 
+// 1x1 PNG
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const agentEnded = (chatId: string) =>
   t.host.waitFor(
     (e) => e.type === "message.upserted" && e.message.chatId === chatId && e.message.author === "agent" && e.message.status !== "streaming",
@@ -100,11 +102,11 @@ const agentSaid = async (chatId: string) =>
   (await t.host.call("messages.list", { chatId, limit: 200 })).messages.filter((m) => m.author === "agent");
 const never = { text: "never", hangMs: 30_000 };
 /** A message queued while the reply that started the worker still runs; the worker's result comes right after it. */
-const queuedBehind = async (chatId: string) => {
+const queuedBehind = async (chatId: string, attachmentIds?: string[]) => {
   t.fake.enqueueWorker({ text: "Three.", hangMs: 500 });
   await t.host.call("messages.send", { chatId, text: "count in the background" });
   await until("the reply's last model call", () => t.fake.mainRequests.length === 2);
-  await t.host.call("messages.send", { chatId, text: "and this?" });
+  await t.host.call("messages.send", { chatId, text: "and this?", ...(attachmentIds ? { attachmentIds } : {}) });
   await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
 };
 
@@ -131,6 +133,30 @@ test("a message stopped behind a worker's result: the next one tells the agent o
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
 }, 90_000);
 
+test("a picture and a file stopped behind a worker's result go with the next message, once", async () => {
+  t.fake.reset();
+  const picture = await t.app.services.attachments.save(new Blob([PNG]), "photo.png", "image/png");
+  const file = await t.app.services.attachments.save(new Blob(["quarterly numbers"]), "Q3 report.txt", "text/plain");
+  const { chat } = await t.host.call("chats.create", { title: "Picture stopped behind one" });
+  t.fake.enqueue(startWorker, { text: "Counting.", hangMs: 2_000 }, never, { text: "Seen." }, { text: "Done." });
+  await queuedBehind(chat.id, [picture.id, file.id]);
+  await Bun.sleep(300);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests.at(-1)!.hasImage).toBe(false);
+  await t.ask(chat.id, "go on");
+  const next = t.fake.mainRequests.at(-1)!;
+  expect(next.hasImage).toBe(true);
+  expect(next.lastUser).toContain("and this?");
+  expect(next.lastUser).toContain("[Attached image: photo.png]");
+  expect(next.lastUser).toContain("[Attached file: Q3 report.txt, saved at ");
+  expect(next.lastUser).toContain("go on");
+  // What they say came from outside, as when they're sent.
+  expect(t.app.services.approvals.afterUntrusted(chat.id)).toBe(true);
+  await t.ask(chat.id, "thanks");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("photo.png");
+}, 90_000);
+
 test("a worker's result the agent never answers: its report is shown, with Retry", async () => {
   t.fake.reset();
   const { chat } = await t.host.call("chats.create", { title: "Silent wake" });
@@ -145,6 +171,22 @@ test("a worker's result the agent never answers: its report is shown, with Retry
   const last = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
   expect(last.parts[0]).toMatchObject({ type: "card", card: "stuck" });
 }, 90_000);
+
+test("a scheduled run under way in the chat doesn't hold back a worker's report the agent never answers", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent wake, a scheduled run" });
+  const run = t.app.services.chats.createWorker(chat.id, "Daily", { scheduleId: "daily" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chat.id, "count in the background");
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  const from = Date.now();
+  await t.app.services.turns.idle(chat.id);
+  expect(Date.now() - from).toBeLessThan(10_000);
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Three.");
+  expect(t.app.services.chats.unendedWorkers().some((w) => w.id === run.id)).toBe(true);
+  await t.host.call("chats.delete", { chatId: chat.id });
+}, 60_000);
 
 test("a worker's result slow to be answered doesn't cut off the chat's other workers", async () => {
   t.fake.reset();
@@ -185,3 +227,140 @@ test("a message stopped behind a worker's result is still told after another res
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
   expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
 }, 90_000);
+
+/** The message is handed over just as Claude Code starts its reply to the result, before it says so. */
+const handedOver = async (chatId: string, attachmentIds: string[] = []) => {
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chatId, "count in the background");
+  const runtime = (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, object> } } }).env.runtime();
+  const live = runtime.lives.get(chatId)! as { tasks(m: { subtype: string }): void; send(m: unknown): void };
+  const tasks = live.tasks.bind(live);
+  live.tasks = (m) => void (m.subtype !== "status" && tasks(m));
+  const send = live.send.bind(live);
+  let sent = 0;
+  live.send = (m) => void (sent++, send(m));
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  await t.host.call("messages.send", { chatId, text: "and this?", attachmentIds });
+  await until("the message's hand-over", () => sent === 1);
+  await Bun.sleep(300);
+};
+
+/** How many times the model's last call has these words. */
+const timesSeen = (words: string) => JSON.stringify(t.fake.mainRequests.at(-1)!.body).split(words).length - 1;
+
+test("Stop also stops a message Claude Code holds behind its own reply: no answer comes, the next message tells of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped inside" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.fallback = (q) => ({ text: q.lastUser.includes("go on") ? "Both." : "Answered after Stop." });
+  const picture = await t.app.services.attachments.save(new Blob([PNG]), "photo.png", "image/png");
+  await handedOver(chat.id, [picture.id]);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  await Bun.sleep(1_500);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(3);
+  await t.ask(chat.id, "go on");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
+  // The picture was taken back with its message, and comes with it.
+  expect(t.fake.mainRequests.slice(0, 3).some((q) => q.hasImage)).toBe(false);
+  expect(t.fake.mainRequests.at(-1)!.hasImage).toBe(true);
+  expect((await agentSaid(chat.id)).map(textOf)).not.toContain("Answered after Stop.");
+  // Told once: not again with the message after that.
+  await t.ask(chat.id, "go on, please");
+  expect(timesSeen("and this?")).toBe(1);
+}, 90_000);
+
+test('a message Claude Code holds behind its own silent reply is sent itself, not "continue"', async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent inside" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.fallback = () => ({ text: "Mine." });
+  await handedOver(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(4);
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Mine.");
+}, 90_000);
+
+for (const [when, reply] of [
+  ["before its first words", { text: "Never said.", hangMs: 30_000 }],
+  ["while it's being said", { text: "one two three four five six seven eight nine ten", chunkDelayMs: 1_000 }],
+] as const)
+  test(`Stop ends the answer Claude Code has started on, and its message isn't told again: ${when}`, async () => {
+    t.fake.reset();
+    const { chat } = await t.host.call("chats.create", { title: "Stopped under way" });
+    t.fake.enqueue({ text: "Hello." }, reply);
+    t.fake.fallback = () => ({ text: "Going on." });
+    await t.ask(chat.id, "hi");
+    await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+    await until("its model call", () => t.fake.mainRequests.length === 2);
+    if ("chunkDelayMs" in reply) await Bun.sleep(1_500);
+    t.app.services.turns.cancel(chat.id);
+    const stopped = Date.now();
+    await t.app.services.turns.idle(chat.id);
+    expect(Date.now() - stopped).toBeLessThan(3_000);
+    expect((await agentSaid(chat.id)).at(-1)!.error).toBe("Stopped");
+    await Bun.sleep(1_000);
+    expect(t.fake.mainRequests).toHaveLength(2);
+    await t.ask(chat.id, "go on");
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("While you were away");
+    expect(timesSeen("and this?")).toBe(1);
+  }, 60_000);
+
+test("Stop the instant a message is handed over: it ends at once, the process stays, the next message tells of it", async () => {
+  t.fake.reset();
+  t.fake.fallback = () => ({ text: "Going on." });
+  const { chat } = await t.host.call("chats.create", { title: "Stopped at once" });
+  await t.ask(chat.id, "hi");
+  const runtime = (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, object> } } }).env.runtime();
+  const live = runtime.lives.get(chat.id)! as { ended: unknown[]; send(m: unknown): void };
+  const send = live.send.bind(live);
+  // Several times: Claude Code drops it, or has it waiting, by the moment.
+  for (const text of ["first one", "second one", "third one"]) {
+    let stopped = 0;
+    live.ended = [{ taskId: "none", person: "" }]; // as when a result has just come in
+    live.send = (m) => {
+      live.send = send;
+      send(m);
+      stopped = Date.now();
+      t.app.services.turns.cancel(chat.id);
+    };
+    await t.host.call("messages.send", { chatId: chat.id, text });
+    await until("the stopped reply", () => stopped > 0);
+    await t.app.services.turns.idle(chat.id);
+    expect(Date.now() - stopped).toBeLessThan(3_000);
+    expect((await agentSaid(chat.id)).at(-1)!.error).toBe("Stopped");
+    await Bun.sleep(700);
+    await t.app.services.turns.idle(chat.id);
+    expect((await agentSaid(chat.id)).at(-1)!.error).toBe("Stopped");
+    expect(runtime.lives.get(chat.id)).toBe(live);
+    await t.ask(chat.id, "go on");
+    expect(timesSeen(text)).toBe(1);
+  }
+}, 60_000);
+
+test("a message stopped while its process is set up: the next one tells the agent of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped in setup" });
+  await t.ask(chat.id, "hi there");
+  const { turns } = t.app.services;
+  const engine = (turns as unknown as { env: { runtime(): object } }).env.runtime() as {
+    options(req: unknown): Promise<unknown>;
+    closeChat(id: string): void;
+  };
+  engine.closeChat(chat.id);
+  const options = engine.options;
+  engine.options = async (req) => {
+    engine.options = options;
+    turns.cancel(chat.id);
+    return options.call(engine, req);
+  };
+  await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+  await turns.idle(chat.id);
+  expect(t.fake.mainRequests).toHaveLength(1);
+  await t.ask(chat.id, "go on");
+  expect(JSON.stringify(t.fake.mainRequests.at(-1))).toContain("and this?");
+  await t.host.call("chats.delete", { chatId: chat.id });
+}, 60_000);

@@ -1,6 +1,10 @@
 // A summary on a model on this Mac that reaches the output limit, or isn't one: asked again thinking least, then
 // KrewBot's own checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
 import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LocalGate } from "../../src/runtime/local/gate.ts";
 import { SUMMARY_RETRY_NOTE, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
 import { memoryText } from "../../src/runtime/stable-request.ts";
 
@@ -159,4 +163,44 @@ test("the checkpoint leaves out the memory message, which every request gets ane
   const text = await content(await summarize(req, "/v1/chat/completions", e.handle, 65_536));
   expect(text).toContain("CITRUS-7279");
   expect(text).not.toContain("Likes tea");
+});
+
+test("on oMLX the retry gets its longer answer, within the context; everything else keeps a reply's limit", async () => {
+  const limits: unknown[] = [];
+  let count = 100;
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname === "/v1/tokenize") return Response.json({ count });
+      limits.push(((await req.json()) as { max_tokens: number }).max_tokens);
+      return limits.length === 1 ? streamed("length", "I need to") : streamed("stop", SUMMARY);
+    },
+  });
+  try {
+    const target = { url: `http://127.0.0.1:${server.port}`, key: "k", slots: 1, omlx: { id: "q", publicId: "m", context: 65_536 } };
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first: () => false,
+      activity() {},
+      slotsDir: mkdtempSync(join(tmpdir(), "lm-summary-")),
+      used() {},
+    });
+    const handle = (req: Request, path: string) => gate.handle(req, path);
+    const res = await summarize(request(true), "/v1/chat/completions", handle, 65_536);
+    expect(await content(res)).toBe(SUMMARY);
+    expect(limits).toEqual([8192, SUMMARY_RETRY_TOKENS]);
+    const ask = async (max_tokens: number) => {
+      const body = JSON.stringify({ messages, stream: true, max_tokens });
+      const headers = { "x-opencode-session": "s1" };
+      await (await handle(new Request("http://x/v1/chat/completions", { method: "POST", headers, body }), "/v1/chat/completions")).text();
+      return limits.at(-1);
+    };
+    expect(await ask(32_000)).toBe(8192);
+    count = 60_000;
+    expect(await ask(SUMMARY_RETRY_TOKENS)).toBe(5536);
+  } finally {
+    await server.stop(true);
+  }
 });

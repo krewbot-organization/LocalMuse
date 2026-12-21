@@ -3,14 +3,24 @@
 // - no session yet: the latest checkpoint (from either engine) and the messages since, trimmed;
 // - an older session (switching back, or a reminder posted since): just the messages since it last took part.
 import type { ChatStore } from "../chats/chat-store.ts";
-import type { Message } from "../protocol/models.ts";
+import type { AttachmentPart, Message } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import { oneLine } from "./tool-display.ts";
 
 /** Roughly how much earlier conversation a new session is seeded with. */
 const SEED_BUDGET_CHARS = 60_000;
 
-export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string, tz: string): string | undefined {
+/** What a message's attachment says instead of its name (a message that never reached the engine: as when it's sent). */
+type Attached = (m: Message, p: AttachmentPart) => string | undefined;
+
+export function buildSeed(
+  chats: ChatStore,
+  chatId: string,
+  engine: string,
+  beforeMessageId: string,
+  tz: string,
+  attached?: Attached,
+): string | undefined {
   const sessionId = chats.engineSession(chatId, engine);
   if (sessionId) {
     const seen = chats.engineSeen(chatId, engine);
@@ -22,7 +32,7 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
         .filter((m) => sent(m) && (noticeOf(m) ? m.id > seen.notices : m.id > seen.upTo && m.id < beforeMessageId)),
     );
     if (!missed.length) return undefined;
-    return `While you were away from this chat, it continued:\n\n${transcript(missed, tz)}`;
+    return `While you were away from this chat, it continued:\n\n${transcript(missed, tz, attached)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
@@ -40,7 +50,7 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   if (checkpoint?.summary) parts.push(`Summary of the earlier conversation:\n${checkpoint.summary}`);
   if (omitted)
     parts.push(`(${omitted} earlier message${omitted === 1 ? "" : "s"} not shown; use search_chats or read_chat if you need them.)`);
-  if (kept.length) parts.push(`Messages${checkpoint?.summary ? " since the summary" : ""}:\n\n${transcript(kept, tz)}`);
+  if (kept.length) parts.push(`Messages${checkpoint?.summary ? " since the summary" : ""}:\n\n${transcript(kept, tz, attached)}`);
   return parts.join("\n\n");
 }
 
@@ -73,20 +83,20 @@ function trimToBudget(messages: Message[], budget: number, tz: string): { kept: 
   return { kept: kept.reverse(), omitted: 0 };
 }
 
-function transcript(messages: Message[], tz: string): string {
-  return messages.map((m) => render(m, tz)).join("\n\n");
+function transcript(messages: Message[], tz: string, attached?: Attached): string {
+  return messages.map((m) => render(m, tz, attached)).join("\n\n");
 }
 
-function render(m: Message, tz: string): string {
+function render(m: Message, tz: string, attached?: Attached): string {
   const who = m.author === "user" ? "User" : m.author === "agent" ? "You" : "KrewBot";
-  return `${who} (${withOffset(m.createdAt, tz)}):\n${bodyOf(m)}`;
+  return `${who} (${withOffset(m.createdAt, tz)}):\n${bodyOf(m, attached)}`;
 }
 
-function bodyOf(m: Message): string {
+function bodyOf(m: Message, attached?: Attached): string {
   return m.parts
     .map((p) => {
       if (p.type === "text") return p.text;
-      if (p.type === "attachment") return `[attachment: ${p.name}]`;
+      if (p.type === "attachment") return attached?.(m, p) ?? `[attachment: ${p.name}]`;
       if (p.type === "tool") return `[${p.name}: ${oneLine(p.summary, 120)} (${p.status})]`;
       // What KrewBot told the person there (a reminder that fired): they may answer it.
       if (p.type === "card" && p.card === "notice") return p.notice?.text ?? "";

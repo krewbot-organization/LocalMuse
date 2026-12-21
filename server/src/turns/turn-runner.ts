@@ -432,6 +432,8 @@ export class TurnRunner {
       this.chats.updateMessage({ ...stopped, error: STOPPED });
       return true;
     }
+    // Also as the server stops: what the person stopped doesn't run after the restart.
+    this.cutOff.delete(chatId);
     ctl.abort();
     return true;
   }
@@ -560,8 +562,20 @@ export class TurnRunner {
     return this.running.get(chatId)?.signal ?? this.desktopWorkers.get(chatId)?.signal;
   }
 
-  /** Chats whose last message never reached the engine: it counts as unseen until a turn's does. */
-  private unsent = new Set<string>();
+  /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
+  private unsent = new Map<string, Message[]>();
+
+  /** At shutdown: each chat's first waiting message, and the chats whose turn it stopped. */
+  private waitedAtStop = new Map<string, string | undefined>();
+  private cutOff = new Set<string>();
+
+  /** The oldest message waiting in the chat's queue. */
+  private firstWaiting(chatId: string): string | undefined {
+    return oldest((this.queues.get(chatId) ?? []).flatMap((i) => (i.kind === "wake" ? [] : [i.message.id])));
+  }
+
+  /** Chats whose running turn is a reply the agent started on its own (runWake). */
+  private waking = new Set<string>();
 
   /** The chat's last message its engine session knows of: what a summary of it covers. */
   private toldThrough(chatId: string, engine: EngineId): string | null {
@@ -676,6 +690,9 @@ export class TurnRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    // What waited, and the turns this stops (not those the person stopped just before): they run after a restart.
+    for (const id of this.queues.keys()) this.waitedAtStop.set(id, this.firstWaiting(id));
+    for (const [id, ctl] of this.running) if (!ctl.signal.aborted) this.cutOff.add(id);
     for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const id of this.queues.keys()) this.discardQueue(id);
     for (const ctl of this.running.values()) ctl.abort();
@@ -1108,8 +1125,11 @@ export class TurnRunner {
         this.enqueue(chatId, { kind: "wake", results, ...(asker !== undefined ? { asker } : {}) }, true);
       },
       // A command's that read from outside (a curl or wget): what the turn sends out asks first, as after a foreground one.
+      // A person's turn has its reply already: the note is answered there. A wake's, once its reply appears (runWake).
       taken: (results) => {
-        for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        for (const r of results)
+          if (this.waking.has(chatId)) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+          else this.took(chatId, r.taskId);
         if (results.some((r) => r.untrusted)) this.approvals.readUntrusted(chatId);
       },
       // Into a turn of the same person's (or no one's results): answered there, so its note isn't resumed after a
@@ -1626,16 +1646,29 @@ export class TurnRunner {
     if (!runtime || !open || !this.chats.exists(chatId)) return;
     const stable = this.env.stable?.(chatId) ?? false;
     const through = this.toldThrough(chatId, runtime.engine);
+    const notesOf = () => results.flatMap((r) => this.resultNotes.get(`${chatId} ${r.taskId}`) ?? []);
+    const notes = notesOf(); // the engine's `taken` drops them
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
-    const out = () =>
-      (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, this.mcp));
+    const out = () => {
+      if (stream) return stream;
+      const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+      const first = this.firstWaiting(chatId) ?? this.waitedAtStop.get(chatId);
+      if (first) {
+        this.chats.setWaiting(reply.id, first);
+        // It answers its results, whose notes may have come after that message: a restart doesn't resume them with it.
+        for (const n of [...notes, ...notesOf()]) this.chats.markTaken(n.message.id);
+      }
+      return (stream = new ReplyStream(reply, this.chats, this.events, this.mcp));
+    };
     const watched = this.watch(stop);
     if (watched) {
       watched.session = this.chats.engineSession(chatId, runtime.engine);
-      // Stopping it stops the chat's other workers too: not before a message waits.
+      // Stopping it stops the chat's other workers too (not scheduled runs, on their own): not before a message waits.
       watched.hold = () =>
-        !stream && !this.queues.get(chatId)?.length && this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question);
+        !stream &&
+        !this.queues.get(chatId)?.length &&
+        this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question && !w.scheduleId);
     }
     const shown: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => out().text(key, text),
@@ -1648,6 +1681,7 @@ export class TurnRunner {
       waiting: (on) => out().waiting(on),
     });
     const sink: TurnSink = gone ? { ...shown, textDelta: stop, toolStarted: stop, toolFinished: () => {}, waiting: () => {} } : shown;
+    this.waking.add(chatId);
     try {
       const o = this.limited(
         await runtime.runTurn(
@@ -1692,6 +1726,7 @@ export class TurnRunner {
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
       else this.finishFailure(chatId, stream, o);
     } finally {
+      this.waking.delete(chatId);
       this.unwatch(watched);
     }
   }
@@ -1747,7 +1782,9 @@ export class TurnRunner {
       const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
       this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
     }
-    if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
+    // Attachments of messages that never reached the engine come with this turn too.
+    const unsent = this.unsent.get(chatId) ?? [];
+    if ([...unsent.flatMap((m) => m.parts), ...said].some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
     // A resumed result of a worker or a scheduled run, or one answered apart for its person, carries what it read from
     // outside (as it did live).
     if (items.some((i) => i.kind === "system" && (i.resumed || i.result) && RESULT_NOTE.test(textOf(i.message))))
@@ -1894,10 +1931,15 @@ export class TurnRunner {
           this.chats.clearEngineSession(chatId, runtime.engine);
         }
       }
-      const sessionId = this.chats.engineSession(chatId, runtime.engine);
+      let sessionId = this.chats.engineSession(chatId, runtime.engine);
+      /** The pictures of unsent messages the seed tells of: they go with it. */
+      let missed: ImageInput[] = [];
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
-        return buildSeed(this.chats, chatId, runtime.engine, firstId, timeZone);
+        missed = [];
+        return buildSeed(this.chats, chatId, runtime.engine, firstId, timeZone, (m, p) =>
+          unsent.some((u) => u.id === m.id) ? this.missedAttachment(p, missed) : undefined,
+        );
       };
       const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
@@ -1927,7 +1969,12 @@ export class TurnRunner {
             closed: () => this.closed(runtime.engine, chatId, token),
             ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
           });
-          const attempt = async (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
+          const attempt = async (
+            sessionId: string | undefined,
+            seed: string | undefined,
+            prompt = base.prompt,
+            images = [...missed, ...base.images],
+          ) => {
             const mcp = mcpFor();
             const guard = (g: GuardRequest) => this.guard(g, stream);
             const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
@@ -1941,6 +1988,9 @@ export class TurnRunner {
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);
+            // Nothing had taken the message, and the turn now starts without a session.
+            sent = false;
+            sessionId = undefined;
             o = await attempt(undefined, seedNow());
           }
           // Stopped for silence: the model call is tried again, the reply saying so (owner, 2026-12-04). A session
@@ -1998,7 +2048,18 @@ export class TurnRunner {
       // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
       // Never sent: the next turn is told of it.
       if (sent) this.unsent.delete(chatId);
-      else this.unsent.add(chatId);
+      else {
+        this.unsent.set(chatId, [...unsent, ...items.map((i) => i.message)]);
+        // Cut off by the server stopping: it runs after the restart.
+        if (this.cutOff.has(chatId)) this.chats.setWaiting(reply.id, oldest(items.map((i) => i.message.id))!);
+        // A new session that got nothing knows nothing of the chat: the next turn starts one that's told.
+        const made = this.chats.engineSession(chatId, runtime.engine);
+        if (!sessionId && made) {
+          runtime.closeChat?.(chatId);
+          this.sessionChats.delete(made);
+          this.chats.clearEngineSession(chatId, runtime.engine);
+        }
+      }
       if (sent && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
@@ -2309,6 +2370,16 @@ export class TurnRunner {
     return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
   }
 
+  /** An unsent message's attachment; one that can't be read any more is only named, so the chat can go on. */
+  private missedAttachment(p: AttachmentPart, images: ImageInput[]): string | undefined {
+    try {
+      return this.attachmentLine(p, images);
+    } catch (err) {
+      log.warn("an earlier attachment couldn't be read", { error: String(err) });
+      return undefined;
+    }
+  }
+
   private attachmentLine(p: AttachmentPart, images: ImageInput[]): string {
     const a = this.attachments.get(p.attachmentId);
     if (this.attachments.isModelImage(a)) {
@@ -2318,6 +2389,9 @@ export class TurnRunner {
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
+
+/** Ids sort by when they were made. */
+const oldest = (ids: string[]): string | undefined => ids.reduce<string | undefined>((a, b) => (a && a < b ? a : b), undefined);
 
 /** A link's path as the person would read it: `John%20Smith` is “John Smith”. */
 function readable(s: string): string {
