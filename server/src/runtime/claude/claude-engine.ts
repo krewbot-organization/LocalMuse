@@ -396,6 +396,9 @@ class Turn {
   /** A wake's: the results it carries, and whether they're several people's (no runner turn takes it: it's stopped). */
   results: BackgroundResult[] = [];
   split = false;
+  /** A wake's: the model has said something; and it's to be stopped once it does (its results aren't the next turn's). */
+  spoke = false;
+  unwanted = false;
 
   constructor(
     public req: TurnRequest,
@@ -408,9 +411,9 @@ class Turn {
   }
 
   /** A runner turn takes this one: what it said so far is replayed, the rest goes straight there. */
-  attach(req: TurnRequest, sink: TurnSink) {
+  attach(req: TurnRequest, sink: TurnSink, person = req.asker) {
     this.req = req;
-    this.person = req.asker;
+    this.person = person;
     this.sink = sink;
     this.held?.attach(sink);
     this.held = undefined;
@@ -532,15 +535,26 @@ class Live {
     if (w && (w.split || (w.person !== undefined && w.person !== req.asker))) {
       // A split one's were answered apart as it woke.
       if (!w.split) this.workers?.during(w.results, req.asker);
-      if (this.cur === w) this.stop(w);
-      await w.done;
-      if (req.live?.wake || req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      const stop = () => this.cur === w && this.stop(w);
+      if (w.spoke) stop();
+      else {
+        // Not before its first words: its results would be left unanswered, right before the next message. Until then
+        // its signs of life are this turn's (a retry or a compaction isn't silence).
+        w.unwanted = true;
+        const life = { activity: sink.activity, quiet: sink.quiet, waiting: sink.waiting };
+        w.attach(w.req, { ...life, textDelta() {}, toolStarted() {}, toolFinished() {}, checkpoint() {}, session() {} }, w.person);
+      }
+      req.signal.addEventListener("abort", stop);
+      if (req.signal.aborted) stop();
+      await w.done.finally(() => req.signal.removeEventListener("abort", stop));
+      if (req.live?.wake) return { ok: false, cancelled: true, error: "Cancelled" };
     } else if (w) {
       this.workers?.taken(w.results);
       w.attach(req, sink);
       const outcome = await this.track(w, req);
-      if (req.live?.wake || req.signal.aborted) return outcome;
+      if (req.live?.wake) return outcome;
     } else if (req.live?.wake) return { ok: true, empty: true };
+    if (w && req.signal.aborted) return { ok: false, cancelled: true, unsent: true, error: "Cancelled" };
     // A held reply may have ended by retiring this process while we waited.
     if (this.closing) return { ok: false, cancelled: false, unsent: true, error: "Claude Code closed before receiving the message" };
     const t = new Turn(req, sink);
@@ -670,8 +684,11 @@ class Live {
           continue;
         }
         // The main agent speaking with no turn of ours: a background task's result woke it. It's the person's whose
-        // results it carries (several people's: the runner stops it and answers each apart).
-        if (!this.cur && this.workers && (m.type === "stream_event" || m.type === "assistant")) {
+        // results it carries (several people's: the runner stops it and answers each apart). From its model call on, not
+        // its first words: a turn starting between the two would take the reply for its own.
+        const words = m.type === "stream_event" || m.type === "assistant";
+        const asked = m.type === "system" && m.subtype === "status" && m.status === "requesting" && this.taken.length > 0;
+        if (!this.cur && this.workers && (asked || words)) {
           clearTimeout(this.idle);
           const results = this.taken.splice(0);
           const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
@@ -680,6 +697,10 @@ class Live {
           this.cur.results = results;
           this.cur.split = people.size > 1;
           this.workers.woke(results);
+        }
+        if (this.cur && words) {
+          this.cur.spoke = true;
+          if (this.cur.unwanted && !this.cur.cancelled) this.stop(this.cur);
         }
         if (this.cur) await this.handle(this.cur, m);
       }

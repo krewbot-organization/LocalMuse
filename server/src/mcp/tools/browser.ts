@@ -15,6 +15,7 @@ import {
   passwordForm,
   inspect,
   keyNeedsApproval,
+  pressKey,
   snapshot,
 } from "../../browser/actions.ts";
 import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
@@ -31,6 +32,7 @@ import { maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
 import { privateQuery } from "../../permissions/search.ts";
 import { withApproval } from "../approval.ts";
 import { challengeOn } from "../../browser/challenge.ts";
+import { ButtonAnswers } from "../../browser/pays.ts";
 import type { HarnessGate } from "../../browser/harness-gate.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 
@@ -107,6 +109,8 @@ export function browserTools(
       body: reason,
     });
   };
+  /** Buttons only the assistant can tell about, on pages that take payments (pays.ts): both paths. */
+  const buttons = new ButtonAnswers();
   /** Pages where the agent already had its one try at a bot check: the next time, the user is asked. */
   const triedCheck = new WeakMap<Tab, Set<string>>();
   /**
@@ -333,6 +337,10 @@ export function browserTools(
         log.info("bot check: borrowed the site's cookies, loading the page again", { chatId, url });
         await p.goto(url).catch(() => {});
       },
+      unclear: (chatId, id, p, info, press) => {
+        const wait = buttons.check({ chatId }, id, p, info, press);
+        return wait && `KrewBot: ${wait}`;
+      },
       approve: async (chatId, id, p, verb, info) => {
         const ctx = { chatId, timeZone: "", turnId: "" };
         let ran = false;
@@ -365,7 +373,13 @@ export function browserTools(
     if (!b) throw new Error("There's no browser open in this chat.");
     return b;
   };
-  const HARNESS_KEEPS = new Set(["browser_show_user", "browser_login", "browser_import_cookies", "browser_keep_open"]);
+  const HARNESS_KEEPS = new Set([
+    "browser_button_does",
+    "browser_show_user",
+    "browser_login",
+    "browser_import_cookies",
+    "browser_keep_open",
+  ]);
 
   return [
     defineTool({
@@ -475,6 +489,8 @@ export function browserTools(
             await p.click(byRef(args.ref));
             return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`);
           };
+          const wait = buttons.check(ctx, args.browser, p, info, "click");
+          if (wait) return { text: wait };
           if (!clickNeedsApproval(info)) return click();
           await p.ensureUncovered(byRef(args.ref));
           return held(ctx.chatId, args.browser, () =>
@@ -518,6 +534,8 @@ export function browserTools(
             return after(ctx, args.browser, p, "Typed and pressed Enter.");
           };
           const info = await focused(p, ref);
+          const wait = info && buttons.check(ctx, args.browser, p, info, "Enter");
+          if (wait) return { text: wait };
           if (!info || !keyNeedsApproval("Enter", info)) return press();
           return held(ctx.chatId, args.browser, () =>
             withApproval(
@@ -562,6 +580,9 @@ export function browserTools(
             return after(ctx, args.browser, p, `Pressed ${args.key}.`);
           };
           const info = await focused(p);
+          const key = pressKey(args.key);
+          const wait = info && key && buttons.check(ctx, args.browser, p, info, key);
+          if (wait) return { text: wait };
           if (!keyNeedsApproval(args.key, info)) return press();
           return held(ctx.chatId, args.browser, () =>
             withApproval(
@@ -575,6 +596,23 @@ export function browserTools(
             ),
           );
         }),
+    }),
+    defineTool({
+      name: "browser_button_does",
+      core: true,
+      title: "Say what a button does",
+      description:
+        "Only after KrewBot held a click or key because it can't tell what the button does: say what it does, then do the same again.",
+      input: {
+        browser,
+        held: z.string().max(20).describe("The code KrewBot gave when it held the press"),
+        does: z.string().min(3).max(200).describe('What pressing it does, from what you see, e.g. "Opens the order\'s details"'),
+        pays: z.boolean().describe("Whether pressing it pays, places an order or could charge the user. Not sure: true"),
+      },
+      handler: (ctx, args) =>
+        browsing(ctx, args.browser, async () => ({
+          text: buttons.answer(ctx, args.browser, page(ctx, args.browser), args.held, args.does, args.pays),
+        })),
     }),
     defineTool({
       name: "browser_scroll",

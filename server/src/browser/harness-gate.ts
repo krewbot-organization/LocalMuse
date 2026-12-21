@@ -24,6 +24,7 @@ import {
   sendsSensitive,
   type ElementInfo,
 } from "./actions.ts";
+import type { Press } from "./pays.ts";
 import { maskDeep } from "../vault/vault.ts";
 import { logger } from "../core/log.ts";
 
@@ -36,6 +37,8 @@ export interface GateHooks {
   open(chatId: string, url: string): Promise<{ id: string; page: Tab } | string>;
   /** Asks for an action that commits: undefined to go ahead (approved, Always), or the text for the agent. */
   approve(chatId: string, id: string, page: Tab, verb: string, info: ElementInfo): Promise<string | undefined>;
+  /** Before a click or key: undefined to go on, or the text for the agent while it has to say what the button does (pays.ts). */
+  unclear?(chatId: string, id: string, page: Tab, info: ElementInfo, press: Press): string | undefined;
   /**
    * Before a page goes to a URL: undefined to go, or the text for the agent (a card asks to sign KrewBot's
    * browser in to the site from the user's own browser, site-logins.ts).
@@ -398,7 +401,7 @@ export class HarnessGate {
           editable: false,
         });
       }
-      return this.decide(c, id, page, "Click", info, false);
+      return this.hooks?.unclear?.(c.chatId, id, page, info, "click") ?? this.decide(c, id, page, "Click", info, false);
     }
     if (m.method !== "Input.dispatchKeyEvent") return undefined;
     const key = commitKey(p);
@@ -414,10 +417,12 @@ export class HarnessGate {
     const found = await page.evaluateAll<undefined, ElementInfo | undefined>(FOCUSED).catch(() => undefined);
     if (!found) return "KrewBot couldn't check where the focus is (the page may be changing): look again, then press the key.";
     const info = found.find(Boolean);
+    const unclear = info && this.hooks?.unclear?.(c.chatId, id, page, info, key);
     const held =
-      info && keyNeedsApproval(combo, info)
+      unclear ??
+      (info && keyNeedsApproval(combo, info)
         ? await this.decide(c, id, page, `Press ${combo} in`, info, key === "Enter" && info.composer && !info.search)
-        : undefined;
+        : undefined);
     if (!held) c.pass.add(press);
     return held;
   }

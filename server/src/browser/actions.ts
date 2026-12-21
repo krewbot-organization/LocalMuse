@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { formDetails } from "./details.ts";
+import { paysInWords, type PaymentSigns } from "./pays.ts";
 import type { Tab } from "./tab.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
 
@@ -31,8 +32,8 @@ const SPEAKS = /\b(send|post|publish|reply|comment|tweet)\b/i;
 const DESTROYS =
   /\b(delete|unsubscribe|cancel (?:my |your |the |this )?(?:order|subscription|account|booking|reservation|plan|membership|trip|flight))\b|\bclose (?:my |your )?account\b/i;
 
-/** Whether the button's label pays: a payment phrase, a price it spends, or subscribing to a paid plan. */
-function pays(info: ElementInfo): boolean {
+/** Whether the button's label pays: a payment phrase (in any language pays.ts has), a price it spends, or subscribing to a paid plan. */
+export function labelPays(info: ElementInfo): boolean {
   // A cart subtotal on the way to checkout is not a payment instruction.
   // Match the entire label. Keep forms, payment frames and final review protected.
   const toCheckout =
@@ -45,7 +46,10 @@ function pays(info: ElementInfo): boolean {
     /^(?:(?:go|continue|proceed) to )?check ?out\s?[$€£¥]\s?\d+(?:[.,]\d+)*$/i.test(info.name);
   const priced = !toCheckout && PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
   return (
-    PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
+    PAYING.test(info.name) ||
+    paysInWords(info.name) ||
+    priced ||
+    (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
   );
 }
 
@@ -63,7 +67,7 @@ function reversibleStep(info: ElementInfo): boolean {
 
 /** Whether a click on this label commits to something hard to undo. */
 export function commits(info: ElementInfo): boolean {
-  return pays(info) || SPEAKS.test(info.name) || DESTROYS.test(info.name);
+  return labelPays(info) || SPEAKS.test(info.name) || DESTROYS.test(info.name);
 }
 
 /**
@@ -195,6 +199,14 @@ export interface ElementInfo {
   storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
   paymentFrame?: boolean;
+  /** Not a button by its markup, but it shows the hand pointer: a page's script may act on a click. */
+  clickable?: boolean;
+  /** For a one-line field: the label of the button Enter would press ("" when there's none). */
+  presses?: string;
+  /** Signs of a payment on the page, for a control that could make one (pays.ts judges them). */
+  payment?: PaymentSigns;
+  /** Set by the server, never by the page: pressing it pays (its form's button says so, or the assistant did, pays.ts). */
+  pays?: boolean;
   /**
    * For the card only, when there's no row around it: the text of the smallest block around the control (or its
    * form) that says more than the control itself, such as a booking's details above its Cancel button.
@@ -206,7 +218,7 @@ export interface ElementInfo {
 
 /** Payment providers' frames, by host: a click in one pays (security review 2026-11-26). */
 export const PAYMENT_FRAMES =
-  /(^|\.)(stripe\.com|stripe\.network|paypal\.com|paypalobjects\.com|venmo\.com|adyen\.com|adyenpayments\.com|braintreegateway\.com|braintree-api\.com|pay\.google\.com|shop\.app|shopify\.com|klarna\.com|klarnaservices\.com|affirm\.com|afterpay\.com|squareup\.com|squarecdn\.com|checkout\.com|authorize\.net|recurly\.com|chargebee\.com|worldpay\.com|cybersource\.com|mollie\.com|razorpay\.com)$/i;
+  /(^|\.)(stripe\.com|stripe\.network|paypal\.com|paypalobjects\.com|venmo\.com|adyen\.com|adyenpayments\.com|braintreegateway\.com|braintree-api\.com|pay\.google\.com|shop\.app|shopify\.com|klarna\.com|klarnaservices\.com|affirm\.com|afterpay\.com|squareup\.com|squarecdn\.com|checkout\.com|authorize\.net|recurly\.com|chargebee\.com|worldpay\.com|cybersource\.com|mollie\.com|razorpay\.com|secure\.cardcom\.solutions|(?:direct|directng|hf|pay)\.tranzila\.com)$/i;
 
 /**
  * Whether an action pays (decision 12, Ask-only): a paying label or price, a checkout's own commit, or a
@@ -214,7 +226,7 @@ export const PAYMENT_FRAMES =
  * 2026-11-26: the gate had a shorter list of its own, and a checkout's commit or a reservation went through).
  */
 export function isPurchase(info: ElementInfo): boolean {
-  return !!info.paymentFrame || pays(info) || AT_CHECKOUT.test(info.context ?? "") || commitsAtCheckout(info);
+  return !!info.paymentFrame || !!info.pays || labelPays(info) || AT_CHECKOUT.test(info.context ?? "") || commitsAtCheckout(info);
 }
 
 /** The page's accessibility tree with refs (e1, e2…), as the agent sees it. Password values are hidden. */
@@ -430,6 +442,122 @@ function describeElement(el: Element): ElementInfo {
           .join("\n")
           .slice(0, 4000)
       : "";
+  // What could pay, for pays.ts: a control that acts on a click, or a field whose Enter presses its form's button. Not a
+  // plain link (it only opens a page), a menu or section opener, or a search.
+  const plainLink =
+    control instanceof HTMLAnchorElement &&
+    /^https?:$/.test(control.protocol) &&
+    !(control.getAttribute("href") || "#").startsWith("#") &&
+    !control.hasAttribute("onclick") &&
+    role !== "button";
+  const opener = control.hasAttribute("aria-expanded") || control.hasAttribute("aria-haspopup") || ctype === "reset";
+  const clickable =
+    !activates &&
+    !["input", "select", "textarea", "label", "option", "summary"].includes(ctag) &&
+    !control.closest("label, summary") &&
+    getComputedStyle(control).cursor === "pointer";
+  const presser =
+    isTextInput && form
+      ? (Array.from(form.elements).find((e) => (e as HTMLButtonElement).type === "submit") ?? form.querySelector("input[type=image]"))
+      : null;
+  const presses = isTextInput
+    ? clean(
+        presser?.getAttribute("aria-label") ||
+          (presser as HTMLElement | null)?.innerText ||
+          (presser as HTMLInputElement | null)?.value ||
+          presser?.getAttribute("title") ||
+          "",
+        120,
+      )
+    : undefined;
+  // A form of one box, for searching: not a whole checkout with a search in it.
+  const boxesIn = form
+    ? Array.from(form.elements).filter((e) => e.matches("input:not([type=hidden], [type=submit], [type=button], [type=image]), textarea"))
+    : [];
+  // Nor one with a number (a price, a card) or a frame in it.
+  const plainForm = !!form && boxesIn.length === 1 && !/\p{Nd}/u.test(form.innerText) && !form.querySelector("iframe");
+  const searching = searchy(control) || (plainForm && (searchy(form) || searchy(boxesIn[0]!)));
+  let payment: PaymentSigns | undefined;
+  if (!searching && !plainLink && !opener && (activates || clickable || isTextInput)) {
+    // The page around the control: its own document, those above it, and the frames in them it can read.
+    const docs: Array<Document | ShadowRoot> = [document];
+    try {
+      for (let w: Window = window; w !== w.parent; w = w.parent) docs.unshift(w.parent.document);
+    } catch {
+      // another site's page around this one: not readable
+    }
+    const root = control.getRootNode();
+    if (root instanceof ShadowRoot) docs.push(root);
+    for (let i = 0; i < docs.length; i++)
+      for (const f of Array.from(docs[i]!.querySelectorAll("iframe")))
+        if (f.contentDocument && !docs.includes(f.contentDocument)) docs.push(f.contentDocument);
+    const seen = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden";
+    };
+    const all = <E extends Element>(sel: string) => docs.flatMap((d) => Array.from(d.querySelectorAll<E>(sel)));
+    const text = docs
+      .flatMap((d) => (d instanceof ShadowRoot ? Array.from(d.children) : [d.body]) as HTMLElement[])
+      .map((e) => e?.innerText ?? "")
+      .join("\n");
+    const cardField = all<HTMLInputElement>("input").some(
+      (i) =>
+        (/(^|\s)cc-/i.test(i.getAttribute("autocomplete") || "") ||
+          (/card.?(num|no$)|cc.?num/i.test(`${i.name} ${i.id}`) && !/gift|loyal|member/i.test(`${i.name} ${i.id}`)) ||
+          /([\d•*x]{4}[ -]){3}[\d•*x]{4}/i.test(i.placeholder)) &&
+        i.type !== "hidden" &&
+        seen(i),
+    );
+    const savedCard =
+      /[$€£¥₪₽₺₩₹₫₴]\s?\p{Nd}|\p{Nd}\s?([$€£¥₪₽₺₩₹₫₴]|zł|kr|Kč|Ft|TL|ש[״"]ח|руб|円|元|원)|(USD|EUR|GBP|ILS|CHF|PLN|SEK|NOK|DKK|BRL|AED|SAR)\s?\p{Nd}|\p{Nd}\s?(USD|EUR|GBP|ILS|CHF|PLN|SEK|NOK|DKK|BRL|AED|SAR)/u.test(
+        text,
+      ) &&
+      /[•●∙·*]{2}[\s-]{0,5}\p{Nd}{4}(?!\p{Nd})|(?<!\p{Script=Latin})(visa|master ?card|amex|american express|maestro|diners|jcb|union ?pay|ויזה|מאסטרקארד|מסטרקארד|ישראכרט|אמריקן אקספרס|فيزا|ماستركارد)(?:(?!copyright)[^\n©,]){0,45}?(?<!\p{Nd})(?!20(1[5-9]|2\p{Nd}|3[0-5])(?!\p{Nd}))\p{Nd}{4}(?!\p{Nd})/iu.test(
+        text,
+      );
+    const goesTo = [
+      ...all<HTMLIFrameElement>("iframe")
+        .filter(seen)
+        .map((f) => f.src),
+      ...all<HTMLFormElement>("form").map((f) => f.getAttribute("action") || ""),
+    ].filter((u) => /^https?:/i.test(u));
+    const place: number[] = [];
+    const above = (n: Node) =>
+      n.parentNode ?? (n instanceof ShadowRoot ? n.host : n instanceof Document ? (n.defaultView?.frameElement ?? null) : null);
+    for (let n: Node | null = control; n; n = above(n))
+      place.push(n.parentNode ? Array.from(n.parentNode.childNodes).indexOf(n as ChildNode) : -1);
+    // What's ticked or picked, by any markup: another plan is another page.
+    const picked = all<HTMLInputElement>(
+      "input[type=radio], input[type=checkbox], select, [aria-checked], [aria-selected], [aria-pressed]",
+    ).map(
+      (e) =>
+        `${e.checked ?? ""}${e.tagName === "SELECT" ? e.value : ""}${["checked", "selected", "pressed"].map((a) => e.getAttribute(`aria-${a}`) ?? "")}`,
+    );
+    // What's typed on the page (an amount), but never a password or a card's details.
+    const typed = all<HTMLInputElement>("input").filter(
+      (i) =>
+        /^(text|number|tel|range|date)$/.test(i.type) &&
+        !/(^|\s)cc-/i.test(i.getAttribute("autocomplete") || "") &&
+        !/(^|[^a-z])(cc|csc|pin|otp)([^a-z]|$)|cv[cv]|passw|passcode|card.?(num|no|code|pin)|(pin|sms).?code|security|expir|verif/i.test(
+          `${i.name} ${i.id} ${i.placeholder} ${i.getAttribute("aria-label")}`.replace(/([a-z])([A-Z])/g, "$1 $2"),
+        ) &&
+        i.value.replace(/\D/g, "").length < 10,
+    );
+    // A countdown on the button itself ("Confirm (30)").
+    const own = (control as HTMLElement).innerText ?? "";
+    const unticked = (t: string) => t.replace(/\(\p{Nd}{1,3}\)/gu, "#");
+    const around = own && unticked(own) !== own ? text.split(own).join(" ") : text;
+    const frame = window === window.top ? undefined : location.href;
+    if (cardField || savedCard || goesTo.length || frame)
+      payment = {
+        cardField,
+        savedCard,
+        ...(frame ? { frame } : {}),
+        goesTo: goesTo.map((u) => u.slice(0, 300)).slice(0, 50),
+        place: JSON.stringify([location.href, place, picked, typed.map((i) => i.value.slice(0, 100))]),
+        words: `${unticked(control.innerHTML).slice(0, 2000)}\n${around.replace(/\s+/g, " ").slice(0, 200_000)}`,
+      };
+  }
   return {
     name,
     tag: tag === ctag ? tag : ctag,
@@ -447,6 +575,9 @@ function describeElement(el: Element): ElementInfo {
     editable,
     checkout,
     storefront: opensCheckout,
+    ...(clickable ? { clickable } : {}),
+    ...(presses !== undefined ? { presses } : {}),
+    ...(payment ? { payment } : {}),
     ...(about ? { about } : {}),
     ...(siteName ? { siteName } : {}),
   };
@@ -465,6 +596,7 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
 
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
+  if (info.pays) return "pays";
   if (sendsSensitive(info)) return "sends a sensitive detail";
   // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
   const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
@@ -472,6 +604,13 @@ export function clickNeedsApproval(info: ElementInfo): string | undefined {
   if (!textBox && commits(info)) return "looks like it commits to something";
   if (info.submits && !info.search && !info.loginStep && !reversibleStep(info)) return "submits a form";
   return undefined;
+}
+
+/** The keys that press a button, whatever modifiers come with them. */
+export function pressKey(key: string): "Enter" | "Space" | undefined {
+  const main = key.split("+").at(-1)!.trim().toLowerCase();
+  if (main === "enter" || main === "numpadenter") return "Enter";
+  return main === "space" || key.endsWith(" ") ? "Space" : undefined;
 }
 
 /**
@@ -482,10 +621,9 @@ export function clickNeedsApproval(info: ElementInfo): string | undefined {
 export function keyNeedsApproval(key: string, info: ElementInfo | undefined): string | undefined {
   if (!info) return undefined;
   const parts = key.split("+").map((p) => p.trim().toLowerCase());
-  const main = parts.at(-1) ?? "";
-  const enter = main === "enter" || main === "numpadenter";
-  const space = main === "space" || main === " " || key === " ";
-  if (!enter && !space) return undefined;
+  const space = pressKey(key) === "Space";
+  if (!pressKey(key)) return undefined;
+  if (info.pays) return "pays";
   if (info.button) return clickNeedsApproval(info);
   if (space) return undefined;
   if (info.composer) {
@@ -499,7 +637,7 @@ export function keyNeedsApproval(key: string, info: ElementInfo | undefined): st
 }
 
 /** Hidden inputs that are machinery, not what the person decides on: tokens, signatures, long encoded IDs. */
-const MACHINERY = /csrf|token|nonce|session|signature|auth|state|client|hash|^_/i;
+export const MACHINERY = /csrf|token|nonce|session|signature|auth|state|client|hash|^_/i;
 const PRICE = /[$€£¥]\s?\d+(?:[.,]\d{1,2})?/;
 
 /** The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. */
