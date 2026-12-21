@@ -1915,6 +1915,11 @@ from the default Mac browser.
   that nor a plain step is held until the agent says what it does (`browser_button_does`).
   The answer holds while the page stays the same, or only a countdown on it moves. Known limit: on a page with a
   number that keeps going up ("updated 5 seconds ago"), such a button can be held again each time.
+  A Buy card for a button without a label adds the assistant's description, apart from the page's text and marked as its
+  words ("KrewBot says: Pays ₪120 for a desk lamp"): one short line, no links (2026-12-21). A button that gets the card
+  anyway is held for it too, three times at most, on a page that takes a payment. The approval covers the total the assistant gave:
+  another total asks again. On every Buy card the approval covers the amounts of money it shows: a changed amount asks
+  again, up or down; the same amount written another way, and numbers that aren't prices, don't.
   **What a browser card says** (2026-12-19): the action and its control ("Click “Cancel booking”"), then
   where, then a line naming what it acts on (the row or card around the control; when it stands alone, as a
   Cancel button alone in its form, the smallest block around it that says more, such as the booking's

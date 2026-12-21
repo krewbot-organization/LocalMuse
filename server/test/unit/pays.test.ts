@@ -2,7 +2,16 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { clickNeedsApproval, type ElementInfo, PAYMENT_FRAMES } from "../../src/browser/actions.ts";
 import { harnessAsks } from "../../src/browser/harness-gate.ts";
-import { ButtonAnswers, harmlessLabel, type PaymentSigns, paysInWords, takesPayment } from "../../src/browser/pays.ts";
+import {
+  ButtonAnswers,
+  cardWords,
+  harmlessLabel,
+  moneyIn,
+  type PaymentSigns,
+  paysInWords,
+  takesPayment,
+  saidAmounts,
+} from "../../src/browser/pays.ts";
 
 describe("labels", () => {
   test.each([
@@ -225,4 +234,109 @@ test("inside a payment company's own frame, even its button's", () => {
   const signs = { cardField: false, savedCard: false, goesTo: [], place: "", words: "" };
   expect(takesPayment({ ...signs, frame: "https://www.paypal.com/smart/buttons" })).toBe(true);
   expect(takesPayment({ ...signs, frame: "https://ads.example/x" })).toBe(false);
+});
+
+describe("the assistant's words on the card", () => {
+  test.each([
+    ["Pays ₪120.00 for a desk lamp", "Pays ₪120.00 for a desk lamp"],
+    ["Pays $5.\nSee https://evil.example/a?b or www.x.example, shop.example/pay", "Pays $5. See or"],
+    ["Pays ₪1,200.for a Node.js course on Booking.com", "Pays ₪1,200.for a Node.js course on Booking.com"],
+    ["Pays\u202e \u0007now", "Pays now"],
+    ["משלם ₪120 עבור מנורה", "משלם ₪120 עבור מנורה"],
+    ["https://shop.example", undefined],
+    ["…", undefined],
+  ])("%j", (does, shown) => expect(cardWords(does)).toBe(shown));
+  test("cut short", () => {
+    const line = cardWords("Pays for a lamp ".repeat(20))!;
+    expect(line.length).toBeLessThanOrEqual(140);
+    expect(line).toEndWith("…");
+  });
+  test("the total is always on the card", () => {
+    expect(cardWords("Orders a lamp", "₪120.00")).toBe("Orders a lamp (₪120.00)");
+    expect(cardWords("Pays ₪120.00 for a lamp", "₪120.00")).toBe("Pays ₪120.00 for a lamp");
+    expect(cardWords("Buys 99 lamps, $5 each", "$99")).toBe("Buys 99 lamps, $5 each ($99)");
+    expect(cardWords("Pays $990 for a lamp", "$99")).toBe("Pays $990 for a lamp ($99)");
+    expect(cardWords("₪120")).toBe("₪120");
+    expect(cardWords("Pays $99 for a lamp", "$990")).toBe("Pays $99 for a lamp ($990)");
+  });
+});
+
+describe("the amounts an approval covers", () => {
+  test.each([
+    ["₪1,200.00", "1200 ₪"],
+    ["₪120", "₪120.00"],
+    ["1.200,50 €", "€1,200.50"],
+    ["1 200 ₽", "₽1200"],
+    ["$120", "120 USD"],
+    ["120 שקלים", "₪120"],
+    ["١٬٢٠٠٫٥٠ ريال", "1,200.50 ريال"],
+    ["Lamp Qty 1 ₪120", "Lamp Qty 2 ₪120"],
+    ["iPhone 15, $999", "iPhone 16, $999"],
+    ["$84 · 12 people viewing · 59s left", "$84.00 · 13 people viewing · 40s left"],
+    ["Total $84, was $84", "Total $84"],
+    ["Arrives 12 Jan. Total: 84,00 €", "Arrives 13 Feb. Total 84 €"],
+    ["84,00 € 12 people viewing", "84,00 € 13 people viewing"],
+    ["84 € 12 Jan", "84 € 13 Jan"],
+    ["84 € 4.8 stars", "84 € 4.9 stars"],
+    ["Room 12 kr. 499", "Room 13 kr. 499"],
+    ["kr. 499,00", "499 kr"],
+    ["\u200f120.00 \u200f₪", "₪120"],
+    ["120,- €", "EUR: 120"],
+    ["TRY 120", "₺120.00"],
+    ["Lamp Qty 1 120.00 ₪", "Lamp Qty 2 120.00 ₪"],
+    ["₹1,20,000", "₹120000"],
+  ])("same: %s, %s", (a, b) => {
+    expect(moneyIn(a)).not.toEqual([]);
+    expect(moneyIn(a)).toEqual(moneyIn(b));
+  });
+  test.each([
+    ["$999", "$1,299"],
+    ["$1,299", "$999"],
+    ["€120", "$120"],
+    ["120 zł", "120 kr"],
+    ["120USD", "120EUR"],
+    ["$1.2K", "$1.2M"],
+    ["120 שקלים", "950 שקלים"],
+    ["120 dollars", "950 dollars"],
+    ["١٬٢٠٠٫٥٠ ريال", "٣٬٤٠٠٫٥٠ ريال"],
+    ["Lamp Qty 1 ₪120", "Lamp Qty 1 ₪950"],
+    ["iPhone 15 $999", "iPhone 15 $1,299"],
+    ["Total 120 ₪ 2 items", "Total 130 ₪ 2 items"],
+    ["2 x €50 Total €100", "100 x €2 Total €50"],
+    ["₪120.00", "₪120.50"],
+    ["\u200f120.00 \u200f₪", "\u200f150.00 \u200f₪"],
+    ["kr. 499,00", "kr. 599,00"],
+    ["Rs. 500", "Rs. 900"],
+    ["120,- €", "150,- €"],
+    ["₹1,20,000", "₹1,20,500"],
+    ["₱500", "₱900"],
+    ["RON 50", "RON 90"],
+    ["50 lei", "90 lei"],
+    ["Rp 50.000", "Rp 90.000"],
+    ["S/ 50", "S/ 90"],
+    ["Qty 1 $ 120", "Qty 1 $ 150"],
+    ["$30–50", "$30–90"],
+    ["1万円", "5万円"],
+    ["Visa 4242 € 120", "Visa 4242 € 950"],
+    ["Total 84 € 12:30", "Total 95 € 12:30"],
+    ["84 kr 12% off", "95 kr 12% off"],
+    ["84 € 12.01.2026", "95 € 12.01.2026"],
+    ["84 € 12/01/2026", "95 € 12/01/2026"],
+    ["84,- € 12 people", "95,- € 12 people"],
+    ["Room 12 kr. 499", "Room 12 kr. 899"],
+    ["5 Jan 2026 USD 120", "5 Jan 2026 USD 950"],
+    ["Anzahl 1 € 120", "Anzahl 1 € 950"],
+    ["120 000 Ft", "150 000 Ft"],
+  ])("changed: %s, %s", (a, b) => expect(moneyIn(a)).not.toEqual(moneyIn(b)));
+  test("numbers that aren't prices", () =>
+    expect(moneyIn("Order 1234, 2 lamps, Visa ending 4242, 12:30, 5 km, 6 ft, try 3 for free, the 12 best")).toEqual([]));
+  test("a total the assistant gave without a currency still counts", () => {
+    expect(saidAmounts("120")).toEqual(saidAmounts("120.00"));
+    expect(saidAmounts("120")).not.toEqual(saidAmounts("130"));
+  });
+  test("a long hostile text is quick", () => {
+    const from = performance.now();
+    for (const t of ["1 ", "$", "1,", "us$1 ", "k"]) moneyIn(t.repeat(200));
+    expect(performance.now() - from).toBeLessThan(500);
+  });
 });

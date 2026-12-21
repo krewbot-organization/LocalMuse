@@ -815,6 +815,9 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var alwaysLabel: String?
     /// The user's details this form sends: the card can let them go in forms on any site.
     public var offersDetails: [String]?
+    /// A Buy card for a button without a label: what the assistant says it does, shown as its words.
+    public var says: String?
+    public var saysLine: String? { says.map { "KrewBot says: \($0)" } }
 }
 
 /// A kind the user set to Always (Settings → Privacy & Security, with "Back to Ask").
