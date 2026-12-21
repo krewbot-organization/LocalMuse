@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.22](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.21...v1.7.22) (2026-12-21)
+
+
+### Bug Fixes
+
+* A throttled assistant's browser moves to its browser machine ([#301](https://github.com/krewbot-organization/LocalMuse/issues/301)) ([8f69bce](https://github.com/krewbot-organization/LocalMuse/commit/8f69bce15dac1d79c0543dee0328082a538edbe7))
+* Files the assistant moves into its workspace open in the app ([#298](https://github.com/krewbot-organization/LocalMuse/issues/298)) ([4304917](https://github.com/krewbot-organization/LocalMuse/commit/430491763d29317d25e97b9fbf6db9fb7c167ee1))
+* scans enter contests without needless cards ([#300](https://github.com/krewbot-organization/LocalMuse/issues/300)) ([94cf7e9](https://github.com/krewbot-organization/LocalMuse/commit/94cf7e979db14db5d6bb4e13c44ffa5716d2fd24))
+
 ## [1.7.21](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.20...v1.7.21) (2026-12-21)
 
 
