@@ -217,8 +217,9 @@ const handedOver = async (chatId: string, attachmentIds: string[] = []) => {
   t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
   await t.ask(chatId, "count in the background");
   const runtime = (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, object> } } }).env.runtime();
-  const live = runtime.lives.get(chatId)! as { taken: unknown[]; send(m: unknown): void };
-  Object.defineProperty(live, "taken", { get: () => [], set: () => {} });
+  const live = runtime.lives.get(chatId)! as { tasks(m: { subtype: string }): void; send(m: unknown): void };
+  const tasks = live.tasks.bind(live);
+  live.tasks = (m) => void (m.subtype !== "status" && tasks(m));
   const send = live.send.bind(live);
   let sent = 0;
   live.send = (m) => void (sent++, send(m));
@@ -291,3 +292,35 @@ for (const [when, reply] of [
     expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("While you were away");
     expect(timesSeen("and this?")).toBe(1);
   }, 60_000);
+
+test("Stop the instant a message is handed over: it ends at once, the process stays, the next message tells of it", async () => {
+  t.fake.reset();
+  t.fake.fallback = () => ({ text: "Going on." });
+  const { chat } = await t.host.call("chats.create", { title: "Stopped at once" });
+  await t.ask(chat.id, "hi");
+  const runtime = (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, object> } } }).env.runtime();
+  const live = runtime.lives.get(chat.id)! as { ended: unknown[]; send(m: unknown): void };
+  const send = live.send.bind(live);
+  // Several times: Claude Code drops it, or has it waiting, by the moment.
+  for (const text of ["first one", "second one", "third one"]) {
+    let stopped = 0;
+    live.ended = [{ taskId: "none", person: "" }]; // as when a result has just come in
+    live.send = (m) => {
+      live.send = send;
+      send(m);
+      stopped = Date.now();
+      t.app.services.turns.cancel(chat.id);
+    };
+    await t.host.call("messages.send", { chatId: chat.id, text });
+    await until("the stopped reply", () => stopped > 0);
+    await t.app.services.turns.idle(chat.id);
+    expect(Date.now() - stopped).toBeLessThan(3_000);
+    expect((await agentSaid(chat.id)).at(-1)!.error).toBe("Stopped");
+    await Bun.sleep(700);
+    await t.app.services.turns.idle(chat.id);
+    expect((await agentSaid(chat.id)).at(-1)!.error).toBe("Stopped");
+    expect(runtime.lives.get(chat.id)).toBe(live);
+    await t.ask(chat.id, "go on");
+    expect(timesSeen(text)).toBe(1);
+  }
+}, 60_000);
