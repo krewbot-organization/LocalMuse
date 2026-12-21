@@ -357,10 +357,10 @@ export class McpEndpoint {
     return this.stable?.core();
   }
 
-  /** Our tools a chat on the stable context lists: the core (or all), never a pass's own. */
+  /** Our tools a chat on the stable context lists: the core (or all), never a pass's own, nor an alpha's while it's off. */
   private stableTools(): McpTool<any>[] {
     const core = this.stable?.core();
-    return this.tools.filter((t) => !t.passOnly && (!core || core.has(t.name)));
+    return this.tools.filter((t) => !t.passOnly && (t.alpha?.() ?? true) && (!core || core.has(t.name)));
   }
 
   /** A tool's description, with its how-to on the stable context. */
@@ -621,7 +621,7 @@ export class McpEndpoint {
       const catalogStable = !ctx.chatId && !!this.stable?.on();
       const tools = this.tools.filter(
         (t) =>
-          (catalogStable || (t.available?.() ?? true)) &&
+          ((catalogStable && (t.alpha?.() ?? true)) || (t.available?.() ?? true)) &&
           (!only || only.includes(t.name)) &&
           (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)) &&
           // The catalog connection (chatId "") lists a pass's tools too: every other turn switches them off (hiddenFor).

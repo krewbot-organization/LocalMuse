@@ -250,3 +250,16 @@ test("a reminder that fired since the chat's last turn, or during it: the agent 
   expect((await ask(chat.id, "snooze that")).end).toContain("Reminder: Turn the oven off");
   expect(tells(from, "Turn the oven off")).toHaveLength(1);
 }, 90_000);
+
+test("an alpha feature's tools are listed only while it's on: off, a chat's start says nothing of it", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Friends" });
+  const friends = async () => {
+    const { body } = await ask(chat.id, "hello");
+    return (body as unknown as { tools: Array<{ name: string }> }).tools.map((x) => x.name).filter((n) => n.includes("friend_"));
+  };
+  expect(await friends()).toEqual([]);
+  t.app.services.settings.file.update((d) => void (d.alpha = { friends: true }));
+  expect(await friends()).toContain("mcp__krewbot__friend_ask");
+  t.app.services.settings.file.update((d) => void (d.alpha = { friends: false }));
+  expect(await friends()).toEqual([]);
+}, 60_000);
