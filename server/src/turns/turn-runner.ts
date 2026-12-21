@@ -1312,9 +1312,7 @@ export class TurnRunner {
     if (!r.ok) throw new Error(r.error);
     if (signal.aborted || this.chats.engineSession(chatId, runtime.engine) !== sessionId) return false;
     if (!r.summary.trim()) throw new Error("The model returned an empty summary.");
-    // A notice the session wasn't told of isn't in its summary: the checkpoint ends before it, so a new session is told.
-    const notices = this.chats.engineSeen(chatId, runtime.engine)?.notices;
-    this.chats.addCheckpoint(chatId, runtime.engine, r.summary, through && notices && notices < through ? notices : through);
+    this.chats.addCheckpoint(chatId, runtime.engine, r.summary, through);
     this.mcp.compacted(chatId);
     this.env.usage?.compacted(chatId, runtime.engine);
     this.env.compacted?.(chatId);

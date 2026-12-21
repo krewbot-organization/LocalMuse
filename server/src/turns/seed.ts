@@ -25,8 +25,12 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
+  const from = checkpoint?.upToMessageId ?? "";
+  const notices = checkpoint?.noticesUpTo ?? from;
   const since = latestNotices(
-    chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined).filter((m) => sent(m) && (m.id < beforeMessageId || noticeOf(m))),
+    chats
+      .messagesBetween(chatId, notices < from ? notices : from)
+      .filter((m) => sent(m) && (noticeOf(m) ? m.id > notices : m.id > from && m.id < beforeMessageId)),
   );
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;

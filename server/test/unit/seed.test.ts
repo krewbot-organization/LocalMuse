@@ -27,18 +27,22 @@ test("a reminder that fired during a reply is told after a compaction, in the sa
   const told = say("agent", "a long reply");
   chats.addMessage(chat, "system", [{ type: "card", card: "notice", notice: { text: "Reminder: Bins", level: "info" } }]);
   chats.setEngineSeenUpTo(chat, "opencode", chats.lastMessageId(chat)!, told);
-  const next = say("user", "snooze that");
-  expect(seed(next)).toContain("Reminder: Bins");
 
-  const seen = chats.engineSeen(chat, "opencode")!;
-  // As compactNow records it.
-  chats.addCheckpoint(chat, "opencode", "They said hello.", seen.notices);
+  // A reply to a worker's result, which tells the session of no notice: the summary has it, so it isn't repeated.
+  say("agent", "the worker is done");
+  chats.setEngineSeenUpTo(chat, "opencode", chats.lastMessageId(chat)!);
+  const last = chats.lastMessageId(chat)!;
+  chats.addCheckpoint(chat, "opencode", "They said hello.");
+  // The whole chat is summarized: idle compaction has nothing left to do.
+  expect(chats.latestCheckpoint(chat)!.upToMessageId).toBe(last);
+  const next = say("user", "snooze that");
   expect(seed(next)).toContain("Reminder: Bins");
   chats.clearEngineSession(chat, "opencode");
   const fresh = seed(next);
   expect(fresh).toContain("They said hello.");
   expect(fresh).toContain("Reminder: Bins");
   expect(fresh).not.toContain("a long reply");
+  expect(fresh).not.toContain("the worker is done");
 
   chats.setEngineSession(chat, "opencode", "s2");
   chats.setEngineSeenUpTo(chat, "opencode", next, next);
