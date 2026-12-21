@@ -29,13 +29,18 @@ public final class FolderAccess: @unchecked Sendable {
 
     private func key(_ id: String) -> String { "folderAsked.\(id)" }
 
-    /// Never asks: until `ask` has had an answer it only says "not asked". Blocks briefly: off the main thread.
+    /// Until `ask` has had an answer it only says "not asked", without opening the folder. Blocks briefly: off the main
+    /// thread. If macOS lost its answer since (tccutil, another signature), the first read here brings its prompt up
+    /// once: that read isn't waited for, and the folder is "not asked" again, so no later read opens it.
     public func state(_ id: String) -> MacPermission.State {
         guard let name = Self.folders.first(where: { $0.id == id })?.name else { return .unknown }
         guard defaults.bool(forKey: key(id)) else { return .notAsked }
-        // The answer was reset outside KrewBot (tccutil): macOS asks again, and this mustn't wait on it.
         let open = open
-        switch try? KeychainWait.run(wait, { open(name) }) {
+        guard let result = try? KeychainWait.run(wait, { open(name) }) else {
+            defaults.removeObject(forKey: key(id))
+            return .notAsked
+        }
+        switch result {
         case 0: return .on
         case EPERM, EACCES: return .off
         default: return .unknown

@@ -40,7 +40,7 @@ struct AlphaFeaturesSection: View {
                         }
                         if !session.macUse.allowed { Text("First allow the assistant in Settings → This Mac.") }
                         if session.desktopAllowed {
-                            Text("KrewBot installs a verified Cua Driver on this Mac. Allow Accessibility and Screen Recording for KrewBot in System Settings, then reopen KrewBot if prompted. macOS then asks to let KrewBot bypass its private window picker (again about once a month) to let KrewBot control the Finder, and to let it use your Desktop, Documents and Downloads folders (to check a file it renamed): click Allow, so none comes up during a task.")
+                            Text("KrewBot installs a verified Cua Driver on this Mac. Allow Accessibility and Screen Recording for KrewBot in System Settings, then reopen KrewBot if prompted. macOS then asks to let KrewBot bypass its private window picker (again about once a month), to let KrewBot control the Finder, and to let it use your Desktop, Documents and Downloads folders (to check a file it renamed): click Allow, so none comes up during a task.")
                                 .font(.caption).foregroundStyle(.secondary)
                             DesktopPermissions(host: host)
                             Button("Retry driver setup") { Task {

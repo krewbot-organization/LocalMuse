@@ -64,9 +64,13 @@ final class CuaRenamePromptTests: XCTestCase {
         XCTAssertEqual(access.state("folder-desktop"), .on)
         XCTAssertEqual(access.state("folder-documents"), .off)
         XCTAssertEqual(access.state("folder-downloads"), .notAsked)
-        // A reset outside KrewBot: macOS would ask again, and reading the list doesn't wait on it.
-        let reset = FolderAccess(defaults: store, wait: 0.2) { _ in Thread.sleep(forTimeInterval: 2); return 0 }
-        XCTAssertEqual(reset.state("folder-desktop"), .unknown)
+        // macOS lost its answer: one read may bring the prompt up, isn't waited for, and no later read opens the folder.
+        let opened = expectation(description: "opened once")
+        opened.assertForOverFulfill = true
+        let reset = FolderAccess(defaults: store, wait: 0.2) { _ in opened.fulfill(); Thread.sleep(forTimeInterval: 2); return 0 }
+        XCTAssertEqual(reset.state("folder-desktop"), .notAsked)
+        XCTAssertEqual(reset.state("folder-desktop"), .notAsked)
+        wait(for: [opened], timeout: 1)
     }
 }
 #endif
