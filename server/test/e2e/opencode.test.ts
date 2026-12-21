@@ -46,16 +46,19 @@ describe("OpenCode engine", () => {
     expect(info.model).toMatchObject({ provider: "anthropic", status: "ok" });
   }, 60_000);
 
-  test("a cloud model's prompt is as before: the turn's notes open the message, memory and the device are in the instructions", async () => {
+  test("a cloud model's prompt: the memory opens the chat, the turn's notes close the message, the instructions hold neither", async () => {
     writeFileSync(join(t.dirs.userDir, "memory/MEMORY.md"), "# MEMORY.md\n\n- Plays the cello\n");
+    const { chat } = await t.host.call("chats.create", { title: "Cello" });
     t.fake.enqueue({ text: "Noted." });
-    await t.ask(t.mainChatId, "what do I play?");
+    await t.ask(chat.id, "what do I play?");
     const req = t.fake.mainRequests.at(-1)!;
-    expect(req.lastUser).toMatch(/^<context>\nCurrent time: [\s\S]*<\/context>\n\nwhat do I play\?$/);
+    expect(JSON.stringify(req.body.messages[0])).toContain("Plays the cello");
+    expect(req.lastUser).toMatch(/^what do I play\?\n\n<context>\nCurrent time: [\s\S]*<\/context>$/);
+    expect(req.lastUser).toContain("Writing from their");
     expect(req.lastUser).not.toContain("Memory updated");
     const system = JSON.stringify(req.body.system);
-    expect(system).toContain("Plays the cello");
-    expect(system).toContain("(right now from their");
+    expect(system).not.toContain("Plays the cello");
+    expect(system).not.toContain("(right now from their");
   }, 60_000);
 
   test("tools run in the workspace, show as tool activity, and the session resumes on the next turn", async () => {

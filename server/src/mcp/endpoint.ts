@@ -708,7 +708,8 @@ export class McpEndpoint {
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
-          return result({ ...r, text: fitResult(r.text, name, this.resultsDir) });
+          // An app's through run_tool already did: cut again, its note would name a copy of the cut one.
+          return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir) });
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {

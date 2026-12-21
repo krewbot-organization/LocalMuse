@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { startApp } from "../../src/app.ts";
 import { pairDevice } from "../../src/client/client.ts";
 import { setupDone, watchSetupCards } from "../../src/mcp/tools/setup.ts";
+import { FIRST_RUN_NOTE } from "../../src/memory/instructions.ts";
 import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -49,7 +50,9 @@ describe("first run", () => {
 
     const greeting = t.fake.mainRequests.at(0)!;
     expect(greeting.lastUser).toContain(`[KrewBot] ${SETUP_DONE_TEXT}`);
-    expect(JSON.stringify(greeting.body.system)).toContain("## First run");
+    // How to greet comes with it, not in the instructions, which stay the same after setup.
+    expect(greeting.lastUser).toContain(FIRST_RUN_NOTE);
+    expect(JSON.stringify(greeting.body.system)).not.toContain("## First run");
     const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
     const cards = messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "card" && p.card === "setup" ? [p.setup!.what] : [])));
     expect(cards).toEqual(["connection", "iphone"]);
