@@ -177,6 +177,23 @@ final class MacMCPTests: XCTestCase {
         XCTAssertNil(try mcp.saved(assistant: "a1", id: "c1"))
     }
 
+    @MainActor
+    func testTurnedOffAndOnWhileItStartsTheNextCallRuns() async throws {
+        let mcp = MacMCP(disclaim: try disclaim(), store: memory())
+        defer { mcp.remove(assistant: "a1", id: "c1") }
+        var saved = server(try fakeServer())
+        saved.toolsDigest = "changed"
+        try mcp.save(saved, assistant: "a1", id: "c1")
+        async let stopped = mcp.call(assistant: "a1", args: call("search")) { _, _, _ in try await Task.sleep(for: .seconds(1)) }
+        for _ in 0..<100 where starts() == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        mcp.stop(assistant: "a1")
+        let next = await mcp.call(assistant: "a1", args: call("search")) { _, _, _ in }
+        XCTAssertTrue(next.text.contains("tools changed"), next.text)
+        _ = await stopped
+        let after = await mcp.call(assistant: "a1", args: call("search")) { _, _, _ in }
+        XCTAssertFalse(after.isError, after.text)
+    }
+
     /// npx, uvx and shells start the real server as a child of their own, which a kill of the first left running.
     @MainActor
     func testStoppingOneStopsWhatItStarted() async throws {

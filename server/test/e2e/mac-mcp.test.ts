@@ -187,6 +187,29 @@ describe("MCP servers on a person's Mac", () => {
     expect(calls[1]).not.toContain("search_notes");
     expect(settings.file.value.connectors?.permissions?.notes?.["*"]).toBe("ask");
     expect(connectors.mayAllow("github/x", "someone")).toBe(true);
+
+    // A guest's change to their own apps keeps what they aren't shown (a change replaces the whole map).
+    const mine = { connectors: { permissions: { sam_notes: { "*": "ask" }, linear: { list: "ask" } }, disabled: ["linear"] } };
+    t.fake.enqueue(
+      { tools: [tool("settings_update", { change: mine })] },
+      (req) => (calls.push(req.toolResults.at(-1)!.text), { text: "ok" }),
+    );
+    const before = settings.file.value.connectors!.permissions!.notes;
+    await askFrom(guestPhone, "ask before listing Linear");
+    expect(calls[2]).toContain("Changed");
+    expect(settings.file.value.connectors?.permissions).toMatchObject({ notes: before, linear: { list: "ask" } });
+    settings.file.update((d) => {
+      delete d.connectors!.permissions!.linear;
+      delete d.connectors!.disabled;
+    });
+
+    // A card only about a sensitive detail (the tool itself is on Allow) is its person's too.
+    const only = approvals.queue(t.mainChatId, "notes__search_notes", "k", "Search", {
+      asks: [{ kind: "sensitive-send", scope: "card → notes" }],
+    });
+    await expect(guestPhone.call("approvals.decide", { id: only.id, decision: "approve" })).rejects.toThrow("someone else's Mac");
+    await ownerMac.call("approvals.decide", { id: only.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
   }, 90_000);
 
   test("the assistant can't turn on check-ins reading it without asking", async () => {
@@ -205,7 +228,9 @@ describe("MCP servers on a person's Mac", () => {
     const { db, connectors, settings } = t.app.services;
     const { connector } = await ownerMac.call("connectors.setMac", { name: "Old", tools: [SEARCH] });
     settings.file.update((d) => void (d.connectors = { ...d.connectors, feed: { old: true } }));
-    db.query("UPDATE connectors SET mac_device = 'gone' WHERE id = ?").run(connector.id);
+    const gone = await device("Old Mac", "mac", OWNER_OH);
+    db.query("UPDATE devices SET removed_at = 1 WHERE id = ?").run(gone.id);
+    db.query("UPDATE connectors SET mac_device = ? WHERE id = ?").run(gone.id, connector.id);
     await connectors.dropWithoutMac();
     expect((await ownerMac.call("connectors.list", {})).connectors.map((c) => c.id)).toEqual([notes]);
     expect(settings.file.value.connectors?.permissions?.old).toBeUndefined();
@@ -221,6 +246,20 @@ describe("MCP servers on a person's Mac", () => {
     t.fake.enqueue({ tools: [tool("notes__search_notes", {})] }, echo);
     expect(await askFrom(t.host, "search my notes")).toContain("Notes runs on Lee's Mac, which isn't connected now");
   }, 90_000);
+
+  test("removing a connected Mac removes all it ran, and says so", async () => {
+    const mac = await device("Lee's other Mac", "mac", OWNER_OH);
+    const added = [];
+    for (const name of ["One", "Two"]) added.push((await mac.client.call("connectors.setMac", { name, tools: [SEARCH] })).connector.id);
+    for (const slug of ["one", "two"])
+      t.app.services.settings.file.update((d) => void (d.connectors!.permissions![slug] = { search_notes: "allow" }));
+    const removed: string[] = [];
+    t.host.onEvent((e) => void (e.type === "connector.removed" && removed.push(e.connectorId)));
+    await t.app.services.devices.remove(mac.id);
+    await Bun.sleep(300);
+    expect(removed.sort()).toEqual(added.sort());
+    expect((await t.host.call("connectors.list", {})).connectors.map((c) => c.id)).toEqual([notes]);
+  });
 
   test("unpairing the Mac removes what it ran", async () => {
     await t.app.services.connectors.macRemoved(ownerMacId);

@@ -1571,13 +1571,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     cua,
     transcripts,
     eventFor: (e, deviceId) => {
+      if (e.type !== "always.changed" && e.type !== "connector.upserted") return e;
+      // A device that's being removed still listens for a moment: it's nobody's.
+      const device = devices.list().find((d) => d.id === deviceId);
+      const who = device ? account.macAccount(device) : "removed";
       if (e.type === "always.changed") {
-        const who = account.macAccount(devices.get(deviceId));
         return { ...e, always: e.always.filter((x) => !isAppAction(x.kind) || connectors.mayAllow(x.scope, who)) };
       }
-      return e.type === "connector.upserted" &&
-        e.connector.kind === "mac" &&
-        !connectors.isFor(e.connector.id, account.macAccount(devices.get(deviceId)))
+      return e.connector.kind === "mac" && !connectors.isFor(e.connector.id, who)
         ? { type: "connector.removed", connectorId: e.connector.id, seq: e.seq }
         : e;
     },

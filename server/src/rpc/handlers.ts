@@ -240,8 +240,9 @@ export function buildRouter(s: Services): RpcRouter {
       const now = s.settings.file.value;
       const change = a.tool === "settings_update" ? (s.approvals.argsOf(id) as SettingsChange | undefined) : undefined;
       if (
-        s.approvals.appActions(id).some((scope) => !s.connectors.mayAllow(scope, account)) ||
-        (change && s.connectors.changesOthersMac(now, merge(now, change), account))
+        !s.connectors.mayAllow(a.tool.replace("__", "/"), account) ||
+        (change &&
+          s.connectors.changesOthersMac(now, merge(now, s.connectors.keepOthersMacs(now, change, s.chats.askerOf(a.chatId))), account))
       )
         throw RpcError.forbidden(OTHERS_MAC);
     }

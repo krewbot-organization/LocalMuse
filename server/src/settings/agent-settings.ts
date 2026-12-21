@@ -98,7 +98,7 @@ export function checkChange(current: SettingsData, change: SettingsChange): stri
 /** Applies a change and posts its card in `chatId`. */
 export function applyChange(s: Services, chatId: string, change: SettingsChange, undoable: boolean): Message {
   const prev = s.settings.file.value;
-  const next = merge(prev, change);
+  const next = merge(prev, s.connectors.keepOthersMacs(prev, change, s.chats.askerOf(chatId)));
   const changes = differences(prev, next);
   const previous: Record<string, unknown> = {};
   for (const k of Object.keys(change)) previous[k] = (prev as Record<string, unknown>)[k] ?? null;

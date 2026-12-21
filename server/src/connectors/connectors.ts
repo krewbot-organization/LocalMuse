@@ -9,6 +9,7 @@ import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
 import type { SettingsData, SettingsFile } from "../settings/settings-file.ts";
+import type { SettingsChange } from "../settings/agent-settings.ts";
 import { withApproval } from "../mcp/approval.ts";
 import { fitResult } from "../mcp/fit-result.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
@@ -354,6 +355,29 @@ export class Connectors {
     return this.othersMacs(account).some((slug) => of(prev, slug) !== of(next, slug));
   }
 
+  /**
+   * A settings change made in `account`'s chat, with what it would drop unseen put back: a change replaces a whole map
+   * (connectors.permissions), and what it says about other people's Macs is never shown there. Naming one stays in, for
+   * changesOthersMac to refuse.
+   */
+  keepOthersMacs(prev: SettingsData, change: SettingsChange, account: string): SettingsChange {
+    const hidden = this.othersMacs(account);
+    const now = prev.connectors as Record<string, unknown> | undefined;
+    if (!hidden.length || !now || !("connectors" in change)) return change;
+    const asked = (change.connectors ?? Object.fromEntries(Object.keys(now).map((k) => [k, null]))) as Record<string, unknown>;
+    const connectors = { ...asked };
+    for (const key of ["permissions", "feed"]) {
+      if (!(key in asked)) continue;
+      const theirs = Object.entries((now[key] ?? {}) as object).filter(([slug]) => hidden.includes(slug));
+      if (theirs.length) connectors[key] = { ...Object.fromEntries(theirs), ...(asked[key] as object | null) };
+    }
+    if ("disabled" in asked) {
+      const theirs = ((now.disabled ?? []) as string[]).filter((slug) => hidden.includes(slug));
+      if (theirs.length) connectors.disabled = [...new Set([...((asked.disabled ?? []) as string[]), ...theirs])];
+    }
+    return { ...change, connectors };
+  }
+
   /** The settings without what they say about MCP servers on other people's Macs. */
   settingsFor(d: SettingsData, account: string): SettingsData {
     const hidden = new Set(this.othersMacs(account));
@@ -425,7 +449,9 @@ export class Connectors {
 
   /** Those whose Mac isn't a device any more (the assistant moved to the cloud, so its Mac paired again): nothing can run them. */
   async dropWithoutMac(): Promise<void> {
-    const rows = this.db.query("SELECT id FROM connectors WHERE kind = 'mac' AND mac_device NOT IN (SELECT id FROM devices)").all();
+    const rows = this.db
+      .query("SELECT id FROM connectors WHERE kind = 'mac' AND mac_device NOT IN (SELECT id FROM devices WHERE removed_at IS NULL)")
+      .all();
     for (const { id } of rows as Array<{ id: string }>) await this.remove(id);
   }
 

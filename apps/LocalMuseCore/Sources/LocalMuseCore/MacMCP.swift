@@ -104,14 +104,14 @@ final class MacMCP {
     }
 
     func remove(assistant: String, id: String) {
-        opening[key(assistant, id)]?.cancel()
+        opening.removeValue(forKey: key(assistant, id))?.cancel()
         running.removeValue(forKey: key(assistant, id))?.stop()
         store.delete(key(assistant, id))
     }
 
     /// Stops an assistant's (it may no longer use this Mac); their setups stay.
     func stop(assistant: String) {
-        for (key, task) in opening where key.hasPrefix(assistant + ":") { task.cancel() }
+        for key in opening.keys where key.hasPrefix(assistant + ":") { opening.removeValue(forKey: key)?.cancel() }
         for key in running.keys where key.hasPrefix(assistant + ":") { running.removeValue(forKey: key)?.stop() }
     }
 
@@ -174,7 +174,7 @@ final class MacMCP {
         if let live = running[key], live.ready { return live }
         if let task = opening[key] { return try await task.value }
         let task = Task {
-            defer { opening[key] = nil }
+            defer { if !Task.isCancelled { opening[key] = nil } } // cancelled: it's another start's by now
             guard var server = try saved(assistant: assistant, id: id) else {
                 throw CuaProcess.Failure("This Mac no longer has that server's setup. Remove it in Settings → Connections and add it again on the Mac.")
             }

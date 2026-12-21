@@ -105,12 +105,13 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       },
       handler: async (ctx, { change }) => {
         const c = change as SettingsChange;
-        const errors = checkChange(s.settings.file.value, c);
+        const prev = s.settings.file.value;
+        const whole = s.connectors.keepOthersMacs(prev, c, s.chats.askerOf(ctx.chatId));
+        const errors = checkChange(prev, whole);
         if (errors.length) return { text: `Not changed: ${errors.join("; ")}`, isError: true };
         if (!s.onMac && (c as { fullAccess?: unknown }).fullAccess === false)
           return { text: "A server without a Mac (a container, VPS or cloud machine) always works with full access.", isError: true };
-        const prev = s.settings.file.value;
-        const next = merge(prev, c);
+        const next = merge(prev, whole);
         const diff = differences(prev, next);
         if (!diff.length) return { text: "Nothing to change: that's how it's set already." };
         const forbidden = forbiddenChanges(prev, next);

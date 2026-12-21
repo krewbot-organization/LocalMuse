@@ -75,21 +75,22 @@ public final class CuaProcess {
         let stream = stdout.fileHandleForReading
         // A thread of its own: the reads block for as long as the program runs, and Swift's shared threads are few.
         Thread.detachNewThread { [weak self] in
-            var buffer = Data()
-            while true {
-                let bytes = stream.availableData
-                if bytes.isEmpty { break }
-                // Retina PNGs span many pipe reads. Scan each byte for a newline only once.
-                if buffer.count + bytes.count > 32_000_000 { break }
-                var start = bytes.startIndex
-                while let end = bytes[start...].firstIndex(of: 10) {
-                    buffer.append(bytes[start..<end])
-                    let line = buffer
-                    DispatchQueue.main.sync { MainActor.assumeIsolated { self?.receive(line, from: process) } }
-                    buffer.removeAll(keepingCapacity: true)
-                    start = bytes.index(after: end)
+            var buffer = Data(), open = true
+            while open {
+                autoreleasepool {
+                    let bytes = stream.availableData
+                    // Retina PNGs span many pipe reads. Scan each byte for a newline only once.
+                    guard !bytes.isEmpty, buffer.count + bytes.count <= 32_000_000 else { return open = false }
+                    var start = bytes.startIndex
+                    while let end = bytes[start...].firstIndex(of: 10) {
+                        buffer.append(bytes[start..<end])
+                        let line = buffer
+                        DispatchQueue.main.sync { MainActor.assumeIsolated { self?.receive(line, from: process) } }
+                        buffer.removeAll(keepingCapacity: true)
+                        start = bytes.index(after: end)
+                    }
+                    buffer.append(bytes[start...])
                 }
-                buffer.append(bytes[start...])
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(process) } }
         }
