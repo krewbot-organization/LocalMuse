@@ -1127,6 +1127,16 @@ class MainActivity : ComponentActivity() {
                     val atEnd by remember(listState) { derivedStateOf {
                         listState.layoutInfo.visibleItemsInfo.isNotEmpty() && !listState.canScrollBackward
                     } }
+                    if (page == Page.Thread) {
+                        // The reversed list normally anchors by ID on insert. Keep the
+                        // newest message visible only for readers already at the end.
+                        val newest=rows.lastOrNull()?.optString("id")
+                        DisposableEffect(listState,newest) {
+                            if(newest!=null && !listState.canScrollBackward && !listState.isScrollInProgress)
+                                listState.requestScrollToItem(0)
+                            onDispose {}
+                        }
+                    }
                     if (page == Page.Thread && !worker) {
                         val through = rows.takeWhile { it.optString("status") != "streaming" }.lastOrNull()?.getString("id")
                         LaunchedEffect(chat, through, atEnd) {
