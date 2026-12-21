@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.18...v1.7.19) (2026-12-21)
+
+
+### Bug Fixes
+
+* only a real summary replaces a chat's older turns ([#280](https://github.com/krewbot-organization/LocalMuse/issues/280)) ([98b290e](https://github.com/krewbot-organization/LocalMuse/commit/98b290e7e3da5d4c389fb8eea7a671aef68fba07))
+* stable context by default on every provider; reminders post in their chat ([#279](https://github.com/krewbot-organization/LocalMuse/issues/279)) ([8ea189e](https://github.com/krewbot-organization/LocalMuse/commit/8ea189e07cf52219f70461ac7c55913c8a132d16))
+
 ## [1.7.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.17...v1.7.18) (2026-12-20)
 
 
