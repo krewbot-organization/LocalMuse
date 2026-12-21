@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.7.21](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.20...v1.7.21) (2026-12-21)
+
+
+### Features
+
+* Buy cards say what a button without a label does, and ask again when the price changes ([#292](https://github.com/krewbot-organization/LocalMuse/issues/292)) ([58c5c58](https://github.com/krewbot-organization/LocalMuse/commit/58c5c58d3e1a5f99269b251866c0847429fcf464))
+* **connections:** MCP servers that run on your Mac ([#286](https://github.com/krewbot-organization/LocalMuse/issues/286)) ([6d3124c](https://github.com/krewbot-organization/LocalMuse/commit/6d3124c6c31f3a92b0a41fd1b953c6fc76039a26))
+* **mail:** attachments can be listed, opened and searched ([#295](https://github.com/krewbot-organization/LocalMuse/issues/295)) ([7bf60bb](https://github.com/krewbot-organization/LocalMuse/commit/7bf60bb91f872b569ee4baec89bba6bbe2b297e9))
+* **mail:** search and threads cover every folder but Trash, Junk and Drafts ([#288](https://github.com/krewbot-organization/LocalMuse/issues/288)) ([d60312f](https://github.com/krewbot-organization/LocalMuse/commit/d60312f9fa3ae4251f77548fbed0ae5de4b1b58c))
+
+
+### Bug Fixes
+
+* **mail:** mail and calendar times are shown in the person's own time zone ([#291](https://github.com/krewbot-organization/LocalMuse/issues/291)) ([7732b7a](https://github.com/krewbot-organization/LocalMuse/commit/7732b7a49a15463552a7e0b74bf23149a95b2b8e))
+* Messages waiting behind a worker's answer survive a restart, and stopped ones stay stopped ([#297](https://github.com/krewbot-organization/LocalMuse/issues/297)) ([c138a18](https://github.com/krewbot-organization/LocalMuse/commit/c138a18fe0b08d485954b9d785191347d86d8601))
+* Stop also stops a message waiting behind a worker's answer ([#296](https://github.com/krewbot-organization/LocalMuse/issues/296)) ([9d77665](https://github.com/krewbot-organization/LocalMuse/commit/9d7766588d4ed08e480eb519b7e9f5f977e6f0fe))
+* the times and days the agent reads are in the person's own time zone ([#294](https://github.com/krewbot-organization/LocalMuse/issues/294)) ([442afca](https://github.com/krewbot-organization/LocalMuse/commit/442afcaf5e7cfc76de50f8fe2580fd58fae39855))
+
+
+### Performance Improvements
+
+* **mac:** the Mac server's helper processes start without loading the whole server ([#293](https://github.com/krewbot-organization/LocalMuse/issues/293)) ([7ec9777](https://github.com/krewbot-organization/LocalMuse/commit/7ec97779f260c90d02bb1b37177d09670ef9882f))
+* **mail:** a search over every folder takes fewer round trips ([#290](https://github.com/krewbot-organization/LocalMuse/issues/290)) ([acbfb87](https://github.com/krewbot-organization/LocalMuse/commit/acbfb875336adb5002e25e1bd0bf2d07785a1af4))
+
 ## [1.7.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.19...v1.7.20) (2026-12-21)
 
 
