@@ -111,6 +111,11 @@ val capsule = RoundedCornerShape(50)
                     },color)
                     drawCircle(color,2f,Offset(12f,20f))
                 }
+                "Wand" -> {
+                    rotate(45f,Offset(12f,12f)) { rect(10,5,4,20,1f);line(10,10,14,10) }
+                    line(5,3,5,9);line(2,6,8,6);line(18,14,18,20);line(15,17,21,17)
+                    line(20,1,20,5);line(18,3,22,3)
+                }
                 "Sparkle" -> { line(10,4,10,21);line(2,13,18,13);line(17,2,17,8);line(14,5,20,5);drawCircle(color,3f,Offset(10f,13f)) }
                 "Forward" -> { line(9,5,16,12); line(16,12,9,19) }
                 "Close" -> { line(5,5,19,19);line(19,5,5,19) }

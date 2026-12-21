@@ -13,12 +13,24 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 private val reasons = linkedMapOf("not_relevant" to "Not relevant", "repetitive" to "Too repetitive",
     "too_specific" to "Too specific", "dislike" to "I don't like it", "hide" to "I just want to hide it")
+
+@Composable
+private fun IdeaCheck(checked: Boolean, tint: Color = scheme.primary, size: Int = 20) {
+    Box(Modifier.size(size.dp).then(if(checked) Modifier.background(tint,capsule)
+        else Modifier.border(1.dp,scheme.onSurfaceVariant,capsule)), contentAlignment=Alignment.Center) {
+        if(checked) Glyph("Done",scheme.onPrimary,size-7,true)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,7 +87,10 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                                             Text(idea.getString("title"),style=MaterialTheme.typography.titleMedium)
                                             Text(idea.getString("summary"),color=scheme.onSurfaceVariant,maxLines=5,overflow=TextOverflow.Ellipsis)
                                         }
-                                        if(idea.optString("state")=="started") Text("✓",Modifier.semantics { contentDescription="Started" })
+                                        if(idea.optString("state")=="started") Box(Modifier.semantics { contentDescription="Started" }) {
+                                            val sage=if(scheme.background.luminance()<.5f) Color(0xff8CC7A6) else Color(0xff4F8A6B)
+                                            IdeaCheck(true,sage,18)
+                                        }
                                     }
                                     actions(id,menu,emptySet()) { menu=false }
                                 }
@@ -135,11 +150,7 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                                     Text(part.getString("title"),style=MaterialTheme.typography.titleMedium)
                                     Text(part.getString("detail"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                                 }
-                                Box(Modifier.size(20.dp).alpha(if(locked) .5f else 1f)
-                                    .then(if(included) Modifier.background(scheme.primary,capsule) else Modifier.border(1.dp,scheme.onSurfaceVariant,capsule)),
-                                    contentAlignment=Alignment.Center) {
-                                    if(included) Glyph("Done",scheme.onPrimary,13,true)
-                                }
+                                Box(Modifier.alpha(if(locked) .5f else 1f)) { IdeaCheck(included) }
                             }
                         }
                     }
@@ -154,12 +165,21 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                 Spacer(Modifier.height(6.dp))
             }
             HorizontalDivider(color=scheme.outlineVariant)
-            Row(Modifier.padding(24.dp,14.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.padding(24.dp,14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 Box {
-                    IconAction("More","Idea actions") { menu=true }
+                    Box(Modifier.size(40.dp).clip(capsule).background(scheme.primaryContainer)
+                        .clickable { menu=true }.semantics { contentDescription="Idea actions" },
+                        contentAlignment=Alignment.Center) { Glyph("More",scheme.primary,15,true) }
                     actions(id,menu,skipped) { menu=false }
                 }
-                Button(onClick={ start(id,skipped) },enabled=!busy,modifier=Modifier.weight(1f)) { Text("Let's do it") }
+                Button(onClick={ start(id,skipped) },enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=44.dp),
+                    colors=ButtonDefaults.buttonColors(disabledContainerColor=scheme.primary.copy(alpha=.35f),
+                        disabledContentColor=scheme.onPrimary)) {
+                    if(busy) CircularProgressIndicator(Modifier.size(16.dp),color=scheme.onPrimary,strokeWidth=2.dp)
+                    else Glyph("Wand",scheme.onPrimary,18,true)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Let's do it",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -174,10 +194,11 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                 }
                 SetupCard {
                     for((code,label) in reasons) {
-                        Row(Modifier.fillMaxWidth().clickable { reason=if(reason==code) null else code }
+                        if(code!=reasons.keys.first()) HorizontalDivider(color=scheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth().clickable { reason=if(reason==code) null else code }.semantics { selected=reason==code }
                             .padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically) {
                             Text(label,Modifier.weight(1f))
-                            RadioButton(reason==code,onClick=null)
+                            IdeaCheck(reason==code)
                         }
                     }
                 }

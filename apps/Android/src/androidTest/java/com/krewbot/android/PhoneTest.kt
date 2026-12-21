@@ -441,6 +441,42 @@ class PhoneTest {
         leaveModelSettings()
     }
 
+    @Test fun ideaStartActions() {
+        val idea = org.json.JSONObject("""{
+            "id":"demo","title":"Demo idea","summary":"Summary","emoji":"💡","state":"started",
+            "howItWorks":"","parts":[{"kind":"memory","title":"First","detail":"One"},
+            {"kind":"schedule","title":"Second","detail":"Two"}]
+        }""")
+        for (dark in listOf(false,true)) {
+            var opened = ""
+            var sent = 0
+            ui.runOnUiThread {
+                ui.activity.setContent {
+                    MuseTheme(dark) {
+                        IdeaList(androidx.compose.ui.Modifier,listOf(idea),"Demo",false,false,
+                            { method, params, finish ->
+                                check(method=="ideas.start" && params.getString("id")=="demo")
+                                check(params.getJSONArray("skipParts").toString()=="[0]")
+                                sent++
+                                finish(obj("chatId" to "main"))
+                            }, { opened=it })
+                    }
+                }
+            }
+            find("Started").assertIsDisplayed()
+            find("Demo idea").performClick()
+            find("First").performClick()
+            find("First").assertIsOff()
+            ui.onNodeWithText("How it works").assertDoesNotExist()
+            if(dark) {
+                find("Idea actions").performClick()
+                ui.onNode(hasText("Let's do it") and hasAnyAncestor(isPopup())).performClick()
+            } else find("Let's do it").performClick()
+            ui.waitForIdle()
+            check(sent==1 && opened=="main")
+        }
+    }
+
     @Test fun localModels() {
         val hardware = org.json.JSONObject("""{
             "available":true,"memoryGB":64,"mode":"recommended","state":"ready","recommended":"old",
