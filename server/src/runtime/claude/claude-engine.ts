@@ -401,7 +401,7 @@ class Turn {
   spoke = false;
   unwanted = false;
   /** Its message's id, when another reply may be under way in the process; stopped: whether it was still waiting. */
-  messageId: string | undefined;
+  messageId: ReturnType<typeof randomUUID> | undefined;
   withdrawn: Promise<boolean> | undefined;
 
   constructor(
