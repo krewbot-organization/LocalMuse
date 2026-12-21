@@ -64,7 +64,8 @@ The container starts as root only to take ownership of `/data` (a fresh volume o
 owned by root), then the `krewbot` command drops to the `krewbot` user. The server runs as `krewbot` and the engines (and so every command the agent runs) as `agent`. They
 share only the folders the agent works in (`/data/files`: workspace, memory, skills; and the engines' own
 state). The database, secrets and their key, the host token, certificates and attachments are readable by
-`krewbot` only. `sudo` lets `krewbot` start exactly the two engine binaries as `agent`, nothing else. The
+`krewbot` only. `sudo` lets `krewbot` run only these as `agent`: the two engine binaries, `vault-curl` (a vault secret's plain send)
+and `share-files.sh` (gives the server access to files `agent` moved in from elsewhere, e.g. `/tmp`). The
 wrapper scripts the server runs for that live in `/data/engine-bin` (0700, `krewbot` only), never in a
 folder `agent` can write, so the agent can't swap one for a script of its own.
 
