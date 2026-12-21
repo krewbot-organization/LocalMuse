@@ -23,7 +23,11 @@ let lastBody = "";
 
 const lastUser = (path: string, b: Body): string => {
   if (path.endsWith("/responses")) return JSON.stringify((b.input as Body[]).findLast((i) => i.role === "user") ?? "");
-  if (/generateContent/i.test(path)) return JSON.stringify((b.contents as Body[]).findLast((c) => c.role === "user") ?? "");
+  if (/generateContent/i.test(path)) {
+    // KrewBot's summary note is a message of its own, after the summary request.
+    const contents = b.contents as Body[];
+    return JSON.stringify(contents.slice(contents.findLastIndex((c) => c.role === "model") + 1));
+  }
   return JSON.stringify((b.messages as Body[]).at(-1)?.content ?? "");
 };
 

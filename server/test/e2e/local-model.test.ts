@@ -54,6 +54,8 @@ beforeAll(async () => {
     localModel: {
       hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      // Not this machine's disk: below 20 GB free, no cache is saved.
+      disk: () => ({ free: 100e9, total: 1000e9 }),
     },
   });
 }, 30_000);
@@ -138,7 +140,8 @@ describe("Run on this Mac", () => {
     await t.ask(chat.id, "hi from another chat");
     await t.ask(t.mainChatId, "back here");
     const slots = llamaLog().filter((e) => e.action);
-    const saved = slots.filter((s) => s.action === "save").map((s) => s.filename);
+    // The chats' own caches, not the start every chat shares.
+    const saved = slots.filter((s) => s.action === "save" && s.filename.startsWith("ses_")).map((s) => s.filename);
     const restored = slots.filter((s) => s.action === "restore").map((s) => s.filename);
     expect(saved.length).toBeGreaterThanOrEqual(2);
     expect(restored).toContain(saved[0]);

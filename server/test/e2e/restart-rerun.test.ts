@@ -9,7 +9,7 @@ import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
 import type { Message } from "../../src/protocol/models.ts";
 import type { TurnRequest } from "../../src/runtime/types.ts";
 import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
-import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { REAL_TOKEN, startTestServer, textOf, wordsOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 test("restart retires interactive workers and their requests without replaying or deleting their history", async () => {
@@ -87,7 +87,7 @@ test("what the chats' agents were still to answer runs after a restart, once; wh
       await until("the resumed turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes("and then this follow-up")), 15_000);
       await t.app.services.turns.idle(chatId);
       // What each turn was asked (the earlier conversation it's seeded with comes before the context).
-      const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)).join("\n");
+      const asked = t.fake.mainRequests.map((r) => wordsOf(r)).join("\n");
       expect(asked).toContain("#7 approved, do it now");
       expect(asked).not.toContain("answered already");
       expect(asked).not.toContain("dropped by start fresh");
@@ -142,7 +142,7 @@ test("resuming: a stale message of the person's, or any with guests here, is ans
     expect((await t.host.call("messages.list", { chatId: ancient })).messages.map((m) => m.author)).toEqual(["user"]);
     const againReplies = (await t.host.call("messages.list", { chatId: again })).messages.filter((m) => m.author === "agent");
     expect(againReplies.map((m) => m.error ?? "")).toEqual([RESTARTED_NOTE, ""]); // no second ask-again
-    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)).join("\n");
+    const asked = t.fake.mainRequests.map((r) => wordsOf(r)).join("\n");
     expect(asked).toContain('The worker "Prices" finished.');
     expect(asked).toContain("#4 approved, do it now");
     expect(asked).toContain('The worker "Flights" finished.');
@@ -170,7 +170,7 @@ test("resuming: a stale message of the person's next to a fresh one goes with it
     chats.addMessage(chatId, "user", [{ type: "text", text: "and now this" }]);
     await turns.resumeQueued();
     // No ask-again (a later restart would take it for an answer to the fresh one too): one turn answers both.
-    const asked = t.fake.mainRequests.at(-1)!.lastUser.split("</context>").at(-1)!;
+    const asked = wordsOf(t.fake.mainRequests.at(-1)!);
     expect(asked).toContain("first, two hours ago");
     expect(asked).toContain("and now this");
     // The old one reads as old ("tonight" was then); the fresh one as now.
@@ -211,7 +211,7 @@ test("resuming with guests here: each message runs as its sender, one sender per
     t.fake.mainRequests.length = 0;
     await turns.resumeQueued();
     await turns.idle(chatId);
-    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    const asked = t.fake.mainRequests.map((r) => wordsOf(r));
     expect(asked.filter((a) => a.includes("asks"))).toEqual(["the guest asks", "the owner asks"]);
     expect(askers).toEqual(["guest-account", ""]);
     expect(asked).toContain("the owner again");
@@ -247,7 +247,7 @@ test("queued live behind a running turn, each person's messages run as their own
     ] as const)
       turns.send(chatId, text, { asker });
     await turns.idle(chatId);
-    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    const asked = t.fake.mainRequests.map((r) => wordsOf(r));
     expect(asked.slice(-4)).toEqual(["owner 1", "guest 1", "owner 2", "guest 2"]);
     expect(askers).toEqual(["", "", "guest-account", "", "guest-account"]);
     // friend_ask is the owner's alone: a guest's turn isn't the owner's.
@@ -861,7 +861,7 @@ test("resuming runs a few chats at a time, the latest active first; the others s
     expect(chats.get(ids[1]!).busy).toBe(false);
     await done;
     clearInterval(look);
-    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    const asked = t.fake.mainRequests.map((r) => wordsOf(r));
     // The two latest start together (in either order); the others were stopped or started fresh meanwhile.
     expect(asked.sort()).toEqual(["message 3", "message 4"]);
     expect(most).toBe(2);

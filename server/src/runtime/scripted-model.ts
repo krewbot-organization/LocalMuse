@@ -38,7 +38,7 @@ export class ScriptedModel {
   readonly authHeaders: string[] = [];
   readonly mainRequests: MainRequest[] = [];
   private script: Step[] = [];
-  /** A worker's own model calls (workers: their instructions end with WORKER_NOTE), apart from the main loop's. */
+  /** A worker's own model calls (WORKER_NOTE ends its instructions, or opens its brief on the stable context), apart from the main loop's. */
   private workerScript: Step[] = [];
   readonly workerRequests: MainRequest[] = [];
   private server: ReturnType<typeof Bun.serve>;
@@ -137,7 +137,10 @@ export class ScriptedModel {
       reply = this.tidying(main);
     } else if (isMain) {
       const main = toMainRequest(body);
-      const worker = JSON.stringify(body.system ?? "").includes("You are a KrewBot worker");
+      // The brief comes before any reply, after the memory message (and what happened so far, resumed in a new session).
+      const replied = (body.messages ?? []).findIndex((m: { role: string }) => m.role === "assistant");
+      const opening = (body.messages ?? []).slice(0, replied < 0 ? undefined : replied);
+      const worker = JSON.stringify([body.system ?? "", opening]).includes("You are a KrewBot worker: you run");
       (worker ? this.workerRequests : this.mainRequests).push(main);
       const routed = worker ? undefined : this.route?.(main);
       if (routed) reply = routed;

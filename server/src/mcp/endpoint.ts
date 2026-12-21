@@ -379,9 +379,9 @@ export class McpEndpoint {
     this.coreOnly = on;
   }
 
-  /** Only the core is listed now (a small context, off the stable context, which has its own core). */
+  /** Only the core is listed now, in chats off the stable context (which has its own core): a small context. */
   private coreOnlyNow(): boolean {
-    return !!this.reveals && (this.coreOnly?.() ?? false) && !this.stable?.on();
+    return !!this.reveals && (this.coreOnly?.() ?? false);
   }
 
   /** Our tools behind find_tools right now: all but the core while only the core is listed. */
@@ -517,7 +517,7 @@ export class McpEndpoint {
     const stableExtra = this.stable?.on()
       ? [
           ...this.tools.filter((t) => !(t.available?.() ?? true)).map((t) => t.name),
-          ...(this.offeredExternal(chatId).anyHidden ? [] : ["find_tools", "run_tool"]),
+          ...(this.offeredExternal(chatId).anyHidden || this.coreOnlyNow() ? [] : ["find_tools", "run_tool"]),
         ]
       : [];
     if (!this.reveals) return [...passOnly, ...stableExtra];
@@ -701,14 +701,15 @@ export class McpEndpoint {
             return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
           }
           // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
-          if (this.reveals && this.onDemandOwn().includes(tool)) {
+          if (this.reveals && !ctx.stable && this.onDemandOwn().includes(tool)) {
             if (this.reveals.revealed(callCtx.chatId).has(tool.name)) this.reveals.used(callCtx.chatId, tool.name);
             else this.reveals.reveal(callCtx.chatId, [tool.name]);
           }
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
-          return result({ ...r, text: fitResult(r.text, name, this.resultsDir) });
+          // An app's through run_tool already did: cut again, its note would name a copy of the cut one.
+          return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir) });
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {

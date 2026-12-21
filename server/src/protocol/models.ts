@@ -629,7 +629,9 @@ export const CardPart = Type.Object({
           ]),
         ),
       },
-      { description: "notice: a security notice (wrong passcode, a critical change from the host, a new device)" },
+      {
+        description: "notice: a security notice (wrong passcode, a critical change from the host, a new device), or a reminder that fired",
+      },
     ),
   ),
   stuck: Type.Optional(
@@ -832,7 +834,7 @@ export type ScheduleWhen = Static<typeof ScheduleWhen>;
 export const Schedule = Type.Object({
   id: Id,
   kind: Type.Union([Type.Literal("reminder"), Type.Literal("task")], {
-    description: "Reminders only notify (clients schedule them locally); tasks run a prompt in their chat",
+    description: "Reminders notify (clients schedule that locally) and are posted in their chat; tasks run a prompt in their chat",
   }),
   title: Type.String(),
   prompt: Type.Optional(Type.String()),

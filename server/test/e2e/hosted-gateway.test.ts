@@ -369,11 +369,12 @@ describe("Add device on a hosted assistant", () => {
       t.fake.enqueue({ text: "ok" });
       await phone.call("messages.send", { chatId: t.mainChatId, text: "I connected Google Calendar" });
       await t.app.services.turns.idle(t.mainChatId);
-      const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
-      expect(system).toContain("right now from their iPhone");
+      const { body, lastUser } = t.fake.mainRequests.at(-1)!;
+      const system = JSON.stringify(body.system);
+      expect(lastUser).toContain("Writing from their iPhone");
       expect(system).toContain("in the KrewBot cloud");
       expect(system).toContain("never at home or on their Mac");
-      expect(system).not.toContain("right now from their Mac");
+      expect(lastUser).not.toContain("from their Mac");
       // The guided setup's steps (krewbot_status lists them) leave out the iPhone they're on.
       expect(t.app.services.setupSteps()).toEqual(["mail and calendar", "web search"]);
     } finally {

@@ -1226,12 +1226,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
   // On a small context (a Mac with little memory) only the core tools are listed: the rest wait behind find_tools.
-  // The stable context has its own core (STABLE_CORE): this applies only while it's off.
-  // Omitted means automatic for oMLX. An explicit false keeps the original layout.
-  const stableContext = (): boolean =>
-    settingsFile.value.model?.stableContext ?? (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx");
-  const coreOnly = () =>
-    !stableContext() && isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
+  // Chats on the stable context have their own core (STABLE_CORE): this is for those started before it.
+  const stableContext = (): boolean => settings.stableContext;
+  const coreOnly = () => isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
   mcp.useCoreOnly(coreOnly);
   // A mail or calendar account added or removed: KrewBot's mail and calendar tools come or go there.
   events.subscribe((e) => {
@@ -1847,7 +1844,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   /**
    * A chat on the stable context (its snapshot taken again when its cache is gone); one starting while it's on joins
-   * it (one that has run before keeps its layout). A worker is on it when its chat is.
+   * it (one that has run before keeps its layout). A worker is on it when its chat is; one starting before its chat ever
+   * ran (a scheduled task's, after Start fresh) puts the chat on it, or its layout would change once the chat runs.
    */
   const stableChat = (chatId: string): boolean => {
     if (onStable(chatId)) {
@@ -1862,14 +1860,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }
       return true;
     }
+    const owner = snapOf(chatId);
     if (
       !stableContext() ||
-      chats.parentOf(chatId) ||
-      !chats.exists(chatId) ||
-      (["claude", "opencode"] as const).some((e) => chats.engineSession(chatId, e))
+      !chats.exists(owner) ||
+      (["claude", "opencode"] as const).some((e) => chats.engineSession(owner, e) || chats.engineSession(chatId, e))
     )
       return false;
-    chatSnapshots.take(chatId);
+    chatSnapshots.take(owner);
     return true;
   };
   /** The platform the person writing now last wrote from (each person's own: a guest's never changes the owner's). */
@@ -1965,7 +1963,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notesLast: local,
     startedFresh: (chatId) => {
       // The new session has seen neither the old memory notes nor the connected apps.
+      const was = onStable(chatId);
       chatSnapshots.drop(chatId);
+      // A scheduled run goes on meanwhile, and reads its chat's snapshot.
+      if (was && chats.unendedWorkers().some((w) => w.chatId === chatId)) chatSnapshots.take(chatId);
       if (local() && !stableContext()) memorySnapshot.refresh();
     },
     compacted: (chatId) => {

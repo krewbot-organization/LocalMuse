@@ -1600,7 +1600,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 ## 12. Schedules and reminders
 
 - **Created by asking the agent.** It confirms in one line.
-- **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
+- **Reminders** never run the agent. Their notification is scheduled locally on the devices so it fires exactly, and
+  the server posts "Reminder: <title>" in the chat it was set in, so it isn't lost once the notification is gone. The agent
+  reads the post with the person's next message there, so they can answer it. A
+  worker's goes to the chat the worker belongs to, a deleted chat's to the main chat. It's an info `notice` card, which
+  every published app shows, and brings no alert of its own. One missed while the server was off or asleep is posted
+  once, at the next start, with when it was due (`postReminder` in `server/src/schedules/schedules.ts`; checked in
+  `server/test/e2e/schedules.test.ts`).
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
   An accepted report waits in the existing database until its batch enters the chat queue. Group by
   chat and person, and keep each report separate from the task that produced it. A restart during that

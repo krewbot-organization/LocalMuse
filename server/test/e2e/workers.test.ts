@@ -8,7 +8,7 @@ import { heldSink } from "../../src/runtime/held-sink.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { BackgroundResult, TurnRequest, TurnSink } from "../../src/runtime/types.ts";
 import { TurnRunner } from "../../src/turns/turn-runner.ts";
-import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { settle, startTestServer, textOf, wordsOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -218,9 +218,9 @@ describe("workers", () => {
     t.fake.fallback = (req) =>
       req.toolResults.length
         ? { text: req.toolResults.at(-1)!.text }
-        : req.lastUser.endsWith("push in the background")
+        : wordsOf(req).endsWith("push in the background")
           ? startWorker("Push the code, then wait.", "Push")
-          : req.lastUser.endsWith("don't push after all") && worker
+          : wordsOf(req).endsWith("don't push after all") && worker
             ? { tools: [{ name: "mcp__krewbot__worker_stop", input: { worker: worker.id } }] }
             : { text: "Noted." };
     t.fake.enqueueWorker(
@@ -255,7 +255,7 @@ describe("workers", () => {
       t.fake.fallback = (req) =>
         req.toolResults.length
           ? { text: "Started." }
-          : req.lastUser.endsWith("count in the background")
+          : wordsOf(req).endsWith("count in the background")
             ? startWorker("Count.", "Count")
             : { text: "Done." };
       t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10", chunkDelayMs: 400 });
@@ -303,9 +303,9 @@ describe("workers", () => {
     t.fake.fallback = (req) =>
       req.toolResults.length
         ? { text: "Started." }
-        : req.lastUser.endsWith("read in the background")
+        : wordsOf(req).endsWith("read in the background")
           ? startWorker("Read every page slowly.", "Slow read")
-          : req.lastUser.endsWith("what's the weather?")
+          : wordsOf(req).endsWith("what's the weather?")
             ? { text: "It's sunny." }
             : { text: "Done." };
     t.fake.enqueueWorker({ text: "a b c d e f g h", chunkDelayMs: 1_000 });

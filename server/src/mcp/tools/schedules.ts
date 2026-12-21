@@ -37,7 +37,7 @@ export function scheduleTools(schedules: Schedules) {
       name: "create_schedule",
       title: "Create a reminder or scheduled task",
       description:
-        "Create a reminder (just a notification on the user's devices) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted). Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
+        "Create a reminder (a notification on the user's devices, also posted in this chat; you don't run) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted). Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
       input: {
         kind: z.enum(["reminder", "task"]),
         title: z.string().min(1).max(200).describe("Short name shown in notifications and on the Schedules screen"),

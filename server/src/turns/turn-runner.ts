@@ -1685,13 +1685,14 @@ export class TurnRunner {
   }
 
   // Messages already queued are in the transcript, but this turn has not seen them.
-  private markSeen(chatId: string, engine: string) {
+  // `told`: the last message when it was told of the chat's notices (none for a wake).
+  private markSeen(chatId: string, engine: string, told?: string) {
     const queued = this.queues
       .get(chatId)
       ?.flatMap((item) => (item.kind === "wake" ? [] : [item.message.id]))
       .sort()[0];
     const through = this.chats.lastMessageId(chatId, queued);
-    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through);
+    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through, told);
   }
 
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
@@ -1817,6 +1818,8 @@ export class TurnRunner {
     const started = Date.now();
     let counted = false;
     let checkingInput = false;
+    /** The chat's last message when this turn was told what it missed. */
+    let told: string | undefined;
 
     try {
       const base = {
@@ -1852,7 +1855,7 @@ export class TurnRunner {
         signal.throwIfAborted();
         if (plan === "split") throw new Error(SPLIT_MESSAGE);
         if (plan === "compact" && prior) {
-          const through = this.chats.engineSeenUpTo(chatId, runtime.engine);
+          const through = this.chats.engineSeen(chatId, runtime.engine)?.upTo;
           if (
             this.env.runtime() !== runtime ||
             this.chats.engineSession(chatId, runtime.engine) !== prior ||
@@ -1872,7 +1875,11 @@ export class TurnRunner {
         }
       }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
-      const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
+      const seedNow = () => {
+        told = this.chats.lastMessageId(chatId);
+        return buildSeed(this.chats, chatId, runtime.engine, firstId);
+      };
+      const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
       // seed too, before OpenCode can persist either the history or this new input.
       if (checkingInput && seed && this.env.promptFit) {
@@ -1912,7 +1919,7 @@ export class TurnRunner {
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);
-            o = await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+            o = await attempt(undefined, seedNow());
           }
           // Stopped for silence: the model call is tried again, the reply saying so (owner, 2026-12-04). A session
           // the engine already has continues where it was (its tool results kept); none yet, the turn starts over.
@@ -1924,9 +1931,7 @@ export class TurnRunner {
             attemptCtl = new AbortController();
             stream.retrying(retryLine(n, retries));
             const now = this.chats.engineSession(chatId, runtime.engine);
-            o = now
-              ? await attempt(now, undefined, SILENT_CONTINUE, [])
-              : await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+            o = now ? await attempt(now, undefined, SILENT_CONTINUE, []) : await attempt(undefined, seedNow());
           }
           stream.retrying(undefined);
           return o;
@@ -1967,8 +1972,8 @@ export class TurnRunner {
       }
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
-      // Everything up to now was part of this turn (including messages its tools posted).
-      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
+      // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
         // started has no message to send again: a stuck card offers Retry.

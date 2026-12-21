@@ -28,7 +28,6 @@ const until = async (what: string, ok: () => boolean, ms = 10_000) => {
     await Bun.sleep(50);
   }
 };
-const systemOf = (body: any) => (Array.isArray(body.system) ? body.system.map((b: any) => b.text).join("\n") : String(body.system ?? ""));
 
 describe("a chat's engine process", () => {
   test("stays open between replies: the second reply runs in the same process and session", async () => {
@@ -95,7 +94,7 @@ describe("a chat's engine process", () => {
     expect(lives().get(chat.id)).toBe(live);
   }, 60_000);
 
-  test("a new MEMORY.md: the next reply gets a new process, on the same session, with it in its instructions", async () => {
+  test("a new MEMORY.md: the next reply hears it as a note, in the same process", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Prompt" });
     t.fake.enqueue({ text: "one" });
     await t.ask(chat.id, "first");
@@ -104,14 +103,12 @@ describe("a chat's engine process", () => {
     writeFileSync(join(t.app.services.paths.memory, "MEMORY.md"), "# MEMORY.md\n\n- My dog is called Pepper.\n");
     let saw = "";
     t.fake.enqueue((req) => {
-      saw = systemOf(req.body);
+      saw = req.lastUser;
       return { text: "two" };
     });
     await t.ask(chat.id, "second");
     expect(saw).toContain("Pepper");
-    const again = lives().get(chat.id)!;
-    expect(again).not.toBe(first);
-    expect(again.sessionId).toBe(first.sessionId);
+    expect(lives().get(chat.id)).toBe(first);
   }, 60_000);
 
   test("a skill added between replies: the next reply gets a new process that has it", async () => {
