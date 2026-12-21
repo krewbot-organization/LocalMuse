@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type IdeaForPass, type Ideas, LIMITS, MAX_ADDED_PER_PASS, MAX_LIVE_PERSONAL, PART_KINDS, PART_LIMITS } from "../../ideas/ideas.ts";
-import { localToInstant } from "../../schedules/recurrence.ts";
+import { localToInstant, withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 
 /** The ideas pass's own tools (ideas.md): no other session lists or calls them. */
@@ -52,7 +52,7 @@ export function ideaTools(ideas: Ideas) {
         const expiresAt = expiresOn ? localToInstant(`${expiresOn}T23:59`, ctx.timeZone) + 60_000 : undefined;
         const r = ideas.add({ ...input, ...(expiresAt !== undefined ? { expiresAt } : {}) }, ctx.turnId);
         if (typeof r === "string") return { text: r, isError: true };
-        return { text: `Added ${describe(r)}` };
+        return { text: `Added ${describe(r, ctx.timeZone)}` };
       },
     }),
     defineTool({
@@ -61,10 +61,10 @@ export function ideaTools(ideas: Ideas) {
       description: "Take a personal idea off the user's Ideas page because it no longer fits (done another way, past, no longer relevant).",
       input: { id: z.string().min(1).max(64) },
       passOnly: true,
-      handler: (_ctx, { id }) => {
+      handler: (ctx, { id }) => {
         const r = ideas.retire(id);
         if (typeof r === "string") return { text: r, isError: true };
-        return { text: `Retired ${describe(r)}` };
+        return { text: `Retired ${describe(r, ctx.timeZone)}` };
       },
     }),
     defineTool({
@@ -75,19 +75,19 @@ export function ideaTools(ideas: Ideas) {
       input: {},
       readOnly: true,
       passOnly: true,
-      handler: () => ({ text: ideasText(ideas) }),
+      handler: (ctx) => ({ text: ideasText(ideas, ctx.timeZone) }),
     }),
   ];
 }
 
 /** What the pass knows of the ideas so far (its prompt and idea_list). */
-export function ideasText(ideas: Ideas): string {
+export function ideasText(ideas: Ideas, tz: string): string {
   const live = ideas.live();
   const past = ideas.past(30);
   const catalog = ideas.catalogActed();
   return [
-    live.length ? `Live ideas (newest first):\n${live.map((i) => `- ${describe(i)}`).join("\n")}` : "No live ideas.",
-    past.length ? `Past ideas (most recent first):\n${past.map((i) => `- ${describe(i)}`).join("\n")}` : "No past ideas yet.",
+    live.length ? `Live ideas (newest first):\n${live.map((i) => `- ${describe(i, tz)}`).join("\n")}` : "No live ideas.",
+    past.length ? `Past ideas (most recent first):\n${past.map((i) => `- ${describe(i, tz)}`).join("\n")}` : "No past ideas yet.",
     catalog.length
       ? `Catalog ideas the user acted on:\n${catalog.map((i) => `- ${i.id} “${i.title}”: ${stateOf(i)}`).join("\n")}`
       : "The user hasn't acted on any catalog idea.",
@@ -106,7 +106,7 @@ function stateOf(i: IdeaForPass): string {
   return [i.state === "dismissed" ? "" : i.state, fb, i.feedbackText ? `“${i.feedbackText}”` : ""].filter(Boolean).join(", ");
 }
 
-function describe(i: IdeaForPass): string {
-  const when = new Date(i.createdAt ?? 0).toISOString().slice(0, 10);
-  return `${i.id} ${i.emoji} “${i.title}” (${stateOf(i) || i.state}, made ${when}${i.expiresAt ? `, expires ${new Date(i.expiresAt).toISOString().slice(0, 10)}` : ""})${i.basis ? ` — basis: ${i.basis}` : ""}`;
+function describe(i: IdeaForPass, tz: string): string {
+  const day = (ms: number) => withOffset(ms, tz).slice(0, 10);
+  return `${i.id} ${i.emoji} “${i.title}” (${stateOf(i) || i.state}, made ${day(i.createdAt ?? 0)}${i.expiresAt ? `, expires ${day(i.expiresAt - 1)}` : ""})${i.basis ? ` — basis: ${i.basis}` : ""}`;
 }

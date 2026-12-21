@@ -4,6 +4,7 @@ import type { EventHub } from "../../core/events.ts";
 import type { Library } from "../../library/library.ts";
 import type { LibraryItem } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 
 /**
@@ -20,9 +21,13 @@ export function attachmentTools(library: Library, approvals: Approvals, events: 
         "The files and photos the user attached in chats, newest first: id, name, kind, size and when it was sent. Use the id with attachment_delete.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const all = library.list().filter((i) => i.source === "attachment");
-        return { text: all.length ? all.map((i) => `- [${i.id.slice(4)}] ${describe(i)}`).join("\n") : "No attachments." };
+        return {
+          text: all.length
+            ? all.map((i) => `- [${i.id.slice(4)}] ${i.name}, ${describe(i, `sent ${withOffset(i.modifiedAt, ctx.timeZone)}`)}`).join("\n")
+            : "No attachments.",
+        };
       },
     }),
     defineTool({
@@ -43,7 +48,7 @@ export function attachmentTools(library: Library, approvals: Approvals, events: 
           ctx,
           "attachment_delete",
           { id },
-          `Delete the attachment “${item.name}” (${describe(item, false)}). Where it was sent, it shows as missing. This can't be undone.`,
+          `Delete the attachment “${item.name}” (${describe(item, `sent ${new Date(item.modifiedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`)}). Where it was sent, it shows as missing. This can't be undone.`,
           async () => {
             library.delete(item.id);
             events.publish({ type: "library.changed" });
@@ -56,8 +61,7 @@ export function attachmentTools(library: Library, approvals: Approvals, events: 
   ];
 }
 
-function describe(i: LibraryItem, named = true): string {
+function describe(i: LibraryItem, sent: string): string {
   const size = i.size < 1024 * 1024 ? `${Math.max(1, Math.round(i.size / 1024))} KB` : `${(i.size / 1024 / 1024).toFixed(1)} MB`;
-  const sent = `sent ${new Date(i.modifiedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  return [named ? i.name : "", i.kind === "image" ? "photo" : "file", size, sent].filter(Boolean).join(", ");
+  return [i.kind === "image" ? "photo" : "file", size, sent].join(", ");
 }

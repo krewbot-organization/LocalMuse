@@ -19,7 +19,7 @@ test("a reminder that fired during a reply is told after a compaction, in the sa
   const chats = new ChatStore(db, new EventHub(db));
   const chat = chats.mainChatId();
   const say = (author: "user" | "agent", text: string) => chats.addMessage(chat, author, [{ type: "text", text }]).id;
-  const seed = (before: string) => buildSeed(chats, chat, "opencode", before) ?? "";
+  const seed = (before: string) => buildSeed(chats, chat, "opencode", before, "UTC") ?? "";
 
   chats.setEngineSession(chat, "opencode", "s1");
   say("user", "hello");

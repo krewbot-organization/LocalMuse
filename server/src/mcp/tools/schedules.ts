@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Schedule, ScheduleWhen } from "../../protocol/models.ts";
 import type { Schedules } from "../../schedules/schedules.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
 
 const timing = {
@@ -50,7 +51,7 @@ export function scheduleTools(schedules: Schedules) {
         ...watchInputs,
       },
       handler: (ctx, args) => {
-        const when = pickWhen(args);
+        const when = pickWhen(args, ctx.timeZone);
         if ("error" in when) return when.error;
         const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
         if (often) return { text: often, isError: true };
@@ -98,7 +99,7 @@ export function scheduleTools(schedules: Schedules) {
         if (args.at || args.cron) {
           // New recurring timing keeps the skip dates unless they're given too.
           const kept = schedules.get(args.id).when;
-          const picked = pickWhen({ ...args, skip: args.skip ?? (args.cron && "cron" in kept ? kept.skip : undefined) });
+          const picked = pickWhen({ ...args, skip: args.skip ?? (args.cron && "cron" in kept ? kept.skip : undefined) }, ctx.timeZone);
           if ("error" in picked) return picked.error;
           when = picked.when;
           timeZone = ctx.timeZone;
@@ -147,10 +148,12 @@ export function scheduleTools(schedules: Schedules) {
   ];
 }
 
-function pickWhen(args: { at?: string; cron?: string; skip?: string[] }): { when: ScheduleWhen } | { error: ToolResult } {
+function pickWhen(args: { at?: string; cron?: string; skip?: string[] }, tz: string): { when: ScheduleWhen } | { error: ToolResult } {
   if (!!args.at === !!args.cron) return { error: { text: "Give exactly one of `at` (one time) or `cron` (recurring).", isError: true } };
   if (args.at && args.skip?.length) return { error: { text: "Skip dates are for recurring schedules (`cron`).", isError: true } };
-  return { when: args.at ? { at: args.at } : { cron: args.cron!, ...(args.skip?.length ? { skip: args.skip } : {}) } };
+  // A time copied from another tool has its offset: kept as the local time it is.
+  const at = args.at && /T.*(Z|[+-]\d{2}:\d{2})$/.test(args.at) ? withOffset(args.at, tz).slice(0, 16) : args.at;
+  return { when: at ? { at } : { cron: args.cron!, ...(args.skip?.length ? { skip: args.skip } : {}) } };
 }
 
 function describe(s: Schedule, schedules: Schedules): string {

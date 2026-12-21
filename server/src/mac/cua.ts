@@ -1,6 +1,7 @@
 import { landmarks } from "./cua-landmarks.ts";
 import { randomToken } from "../core/ids.ts";
 import { kvGet, kvSet, type Db } from "../db/database.ts";
+import { withOffset } from "../schedules/recurrence.ts";
 import type { ExternalTool, ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
 import { fitResult } from "../mcp/fit-result.ts";
 import type { ParamsOf, ResultOf } from "../protocol/methods.ts";
@@ -73,6 +74,8 @@ export class CuaDriver implements ExternalToolSource {
       resume: (chat: string, text: string, done: () => void) => void;
       untrusted: (chat: string) => void;
       label: (chat: string) => string;
+      /** The user's time zone. */
+      timeZone: () => string;
       known: (id: string) => boolean;
       /** The wake clock's hold: a hosted machine stays awake until the release. */
       hold?: (reason: string) => () => void;
@@ -302,7 +305,7 @@ export class CuaDriver implements ExternalToolSource {
               this.env.resume(
                 j.chat,
                 "The selected Mac is available again for the pending desktop task requested at " +
-                  new Date(j.created).toISOString() +
+                  withOffset(j.created, this.env.timeZone()) +
                   ". " +
                   check,
                 () => {
