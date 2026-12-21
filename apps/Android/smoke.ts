@@ -158,6 +158,7 @@ try {
   for (const method of [
     "assistantContinuity",
     "localModels",
+    "ideaStartActions",
     "modelProvider",
     "modelUpgrade",
     "invalidLink",
