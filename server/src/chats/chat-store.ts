@@ -724,6 +724,14 @@ export class ChatStore {
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }
 
+  /** The agent's last message before this one. */
+  lastReplyId(chatId: string, before: string): string | undefined {
+    const r = this.db
+      .query("SELECT id FROM messages WHERE chat_id = ? AND author = 'agent' AND id < ? ORDER BY id DESC LIMIT 1")
+      .get(chatId, before) as { id: string } | null;
+    return r?.id;
+  }
+
   /** Messages strictly between two ids (either end open), oldest first. */
   messagesBetween(chatId: string, afterId: string | undefined, beforeId: string): Message[] {
     const rows = this.db

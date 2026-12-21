@@ -14,13 +14,19 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
   if (sessionId) {
     const seen = chats.engineSeenUpTo(chatId, engine);
     if (!seen) return undefined; // a session from before seen tracking: assume it's current
-    const missed = chats.messagesBetween(chatId, seen, beforeMessageId).filter(sent);
+    // A notice posted while the last reply was under way (after it began) wasn't in what that turn sent either.
+    const reply = chats.lastReplyId(chatId, beforeMessageId);
+    const missed = latestNotices(
+      chats
+        .messagesBetween(chatId, reply && reply < seen ? reply : seen, beforeMessageId)
+        .filter((m) => sent(m) && (m.id > seen || noticeOf(m))),
+    );
     if (!missed.length) return undefined;
     return `While you were away from this chat, it continued:\n\n${transcript(missed)}`;
   }
 
   const checkpoint = chats.latestCheckpoint(chatId);
-  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId).filter(sent);
+  const since = latestNotices(chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId).filter(sent));
   // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
   if (!checkpoint?.summary && !since.length) return undefined;
   const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));
@@ -38,6 +44,15 @@ function sent(message: Message) {
   if (!bodyOf(message)) return false;
   if (message.author !== "agent") return message.status !== "error";
   return !message.error || message.parts.length > 0;
+}
+
+const noticeOf = (m: Message): string | undefined =>
+  m.parts.map((p) => (p.type === "card" && p.card === "notice" ? p.notice?.text : undefined)).find(Boolean);
+
+/** The same notice several times (an hourly reminder in an idle chat): only the latest. */
+function latestNotices(messages: Message[]): Message[] {
+  const last = new Map(messages.map((m) => [noticeOf(m), m.id]));
+  return messages.filter((m) => !noticeOf(m) || last.get(noticeOf(m)) === m.id);
 }
 
 function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {

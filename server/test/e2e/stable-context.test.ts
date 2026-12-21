@@ -185,24 +185,39 @@ test("Start fresh while a scheduled task runs: the task keeps its memory message
   schedules.delete(s.id);
 }, 60_000);
 
-test("a reminder that fired since the chat's last turn: the agent reads it with the person's answer to it", async () => {
-  const { schedules } = t.app.services;
+test("a reminder that fired since the chat's last turn, or during it: the agent reads it with the person's next message, once", async () => {
+  const { schedules, turns } = t.app.services;
   const { chat } = await t.host.call("chats.create", { title: "Reminded" });
   await ask(chat.id, "hello");
-  const s = schedules.create({
-    kind: "reminder",
-    title: "Call the dentist",
-    chatId: chat.id,
-    timeZone: "America/New_York",
-    when: { cron: "* * * * *" },
-  });
   const clock = schedules as unknown as { now: () => number };
   const real = clock.now;
-  clock.now = () => Date.now() + 61_000;
-  await schedules.tick();
-  clock.now = real;
-  schedules.delete(s.id);
-  expect((await ask(chat.id, "snooze that")).end).toContain("Reminder: Call the dentist");
-  // Told once.
-  expect((await ask(chat.id, "thanks")).end).not.toContain("While you were away");
-}, 60_000);
+  const fire = async (title: string, times = 1) => {
+    const s = schedules.create({ kind: "reminder", title, chatId: chat.id, timeZone: "America/New_York", when: { cron: "0 * * * *" } });
+    for (let i = 0; i < times; i++) {
+      const due = schedules.get(s.id).nextRunAt!;
+      clock.now = () => due;
+      await schedules.tick();
+    }
+    clock.now = real;
+    schedules.delete(s.id);
+  };
+  // Hourly in an idle chat: only the latest one.
+  await fire("Drink water", 5);
+  await fire("Call the dentist");
+  const { end } = await ask(chat.id, "snooze that");
+  expect(end).toContain("Reminder: Call the dentist");
+  expect(end.split("Reminder: Drink water")).toHaveLength(2);
+  expect((await ask(chat.id, "thanks")).end).not.toContain("Reminder: ");
+
+  t.fake.enqueue({ text: "a long reply in several parts", chunkDelayMs: 300 });
+  const at = t.fake.mainRequests.length;
+  await t.host.call("messages.send", { chatId: chat.id, text: "long one" });
+  await until("the reply under way", () => t.fake.mainRequests.length > at);
+  await fire("Take the bins out");
+  expect(turns.isBusy(chat.id)).toBe(true);
+  await turns.idle(chat.id);
+  const next = (await ask(chat.id, "snooze that too")).end;
+  expect(next).toContain("Reminder: Take the bins out");
+  expect(next).not.toContain("long reply");
+  expect((await ask(chat.id, "thanks again")).end).not.toContain("Reminder: ");
+}, 90_000);
