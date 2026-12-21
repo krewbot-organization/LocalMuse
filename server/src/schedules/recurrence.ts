@@ -85,6 +85,21 @@ function sameWall(t: LocalTime, y: number, mo: number, d: number, h: number, mi:
   return t.year === y && t.month === mo && t.day === d && t.hour === h && t.minute === mi;
 }
 
+/**
+ * An instant ("2026-12-21T14:30:00.000Z") as the time in a time zone, with its offset: "2026-12-21T09:30-05:00". A local
+ * time ("2026-12-21T09:30") is one in that zone. A date alone (an all-day event) and anything that isn't a time stay as
+ * they are.
+ */
+export function withOffset(iso: string, tz: string): string {
+  if (Number.isNaN(Date.parse(iso)) || /^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const local = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/.exec(iso);
+  const ms = local ? localToInstant(local[1]!, tz) : Date.parse(iso);
+  const offset = offsetMs(ms, tz) / 60_000;
+  const wall = new Date(ms + offset * 60_000).toISOString().slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${wall}${offset < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
 /** The time zone's offset from UTC at an instant. */
 function offsetMs(ms: number, tz: string): number {
   const t = localTime(ms, tz);

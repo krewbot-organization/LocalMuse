@@ -6,7 +6,8 @@ import type { CalendarEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
-import { localTime, localToInstant } from "../schedules/recurrence.ts";
+import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
 import type { Feed } from "../feed/feed.ts";
 import type { Tracking } from "../tracking/tracking.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
@@ -422,14 +423,16 @@ export class CheckIn {
       else {
         lines.push(`- New in the inbox (${c.mail.length}):`);
         for (const m of c.mail)
-          lines.push(`  - thread ${m.threadId}: ${m.date} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`);
+          lines.push(
+            `  - thread ${m.threadId}: ${withOffset(m.date, tz) || "no date"} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`,
+          );
       }
       if (c.calendar === "unknown") lines.push("- Calendar: couldn't tell what changed; list today's and tomorrow's events if it matters.");
       else if (!c.calendar.length) lines.push("- Calendar: no changes.");
       else {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
         for (const e of c.calendar.slice(0, MAX_LISTED)) {
-          lines.push(`  - event ${e.id}: ${e.status === "cancelled" ? "CANCELLED" : `“${e.summary}” ${e.start} – ${e.end}`}`);
+          lines.push(`  - event ${e.id}: ${e.status === "cancelled" ? "CANCELLED" : `“${e.summary}” ${eventTimes(e, tz)}`}`);
         }
       }
       context.push(lines.join("\n"));
