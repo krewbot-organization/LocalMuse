@@ -3,7 +3,7 @@
 // tools, the check-in and the Feed use this.
 import type { Account } from "../protocol/models.ts";
 import type { MailAccounts } from "./mail-accounts.ts";
-import type { AccountProvider, CalendarEvent, InviteAnswer, MailMessage, MailSummary, NewEvent, OutgoingMail } from "./types.ts";
+import type { AccountProvider, CalendarEvent, Found, InviteAnswer, MailMessage, MailSummary, NewEvent, OutgoingMail } from "./types.ts";
 
 export class AccountsApi {
   constructor(private readonly mail: MailAccounts) {}
@@ -21,10 +21,10 @@ export class AccountsApi {
     return this.mail.provider(accountId);
   }
 
-  async searchMail(accountId: string, query: string, max = 10): Promise<MailSummary[]> {
+  async searchMail(accountId: string, query: string, max = 10): Promise<Found<MailSummary>> {
     return (await this.of(accountId)).searchMail(query, max);
   }
-  async readThread(accountId: string, threadId: string): Promise<MailMessage[]> {
+  async readThread(accountId: string, threadId: string): Promise<Found<MailMessage>> {
     return (await this.of(accountId)).readThread(threadId);
   }
   async threadInfo(accountId: string, threadId: string): Promise<{ from: string; subject: string }> {

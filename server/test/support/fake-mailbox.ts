@@ -81,8 +81,8 @@ export class FakeMailbox {
   }
 
   readonly provider: AccountProvider = {
-    searchMail: async (_q, max) => this.mail.slice(-max).map((m) => this.summary(m)),
-    readThread: async (t) => this.thread(t),
+    searchMail: async (_q, max) => ({ messages: this.mail.slice(-max).map((m) => this.summary(m)), unsearched: [] }),
+    readThread: async (t) => ({ messages: this.thread(t), unsearched: [] }),
     threadInfo: async (t) => {
       const [first] = this.thread(t);
       return { from: first!.from, subject: first!.subject };
