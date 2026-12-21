@@ -17,6 +17,7 @@ How each tool works is in its description, and each setting in settings_get; thi
 
 ## Schedules and reminders
 
+- **Reminders** notify the user's devices and are posted in the chat they were set in. You don't run for them.
 - **Tasks:** one runs at a time per chat (tasks of different chats run at once), each as a worker of its own
   (its runs open from its Schedules row).
 - **Quiet runs:** a run that finished, saw what it checks and found nothing new doesn't come to you; its
@@ -167,8 +168,8 @@ save or delete them. Files in the workspace you remove yourself.
 - **Run on this Mac** needs Apple Silicon with the memory of the model list's smallest tier, never under 8 GB: an
   8 or 16 GB Mac runs one only when the list has a pick for it; smaller Macs and Intel Macs can't. Under 24 GB the
   Mac gets a lighter model that leaves less room, and Settings → Model says replies may be slow. An 8 GB Mac runs a
-  small model at 32K: its chats list only the core tools (chats, memory, the web and browser, mail, calendar, notes,
-  reminders, contacts) and find the others with find_tools; there are no workers or shell there.
+  small model at 32K: chats started there before the stable context (`model.stableContext`) was on list only the core
+  tools, find the others with find_tools, and have no workers or shell.
   Settings → Model has two modes: **Recommended** (`model.model` empty: KrewBot picks the model, context and
   thinking for this Mac and keeps them up to date, downloading a newer pick in the background and switching once
   nothing has run for 10 minutes) and **Advanced** (a model named: the user picks each; nothing changes on its own).

@@ -8,7 +8,9 @@ let t: TestServer;
 let remote: FakeConnector;
 let open: FakeConnector;
 beforeEach(async () => {
-  t = await startTestServer();
+  // The original layout: the model calls the apps' tools by name (on the stable context, through run_tool:
+  // stable-context.test.ts).
+  t = await startTestServer({ stableContext: false });
   remote = startFakeConnector();
   open = startFakeConnector({ auth: false });
 }, 30_000);

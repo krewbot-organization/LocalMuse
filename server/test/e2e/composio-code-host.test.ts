@@ -53,7 +53,8 @@ beforeAll(async () => {
       return new Response("not found", { status: 404 });
     },
   });
-  t = await startTestServer({ composioUrl: `http://127.0.0.1:${api.port}/api/v3.1` });
+  // The original layout: the model calls the app's tools by name (on the stable context, through run_tool).
+  t = await startTestServer({ stableContext: false, composioUrl: `http://127.0.0.1:${api.port}/api/v3.1` });
   await t.host.call("apps.setComposioKey", { key: KEY });
 }, 30_000);
 afterAll(async () => {

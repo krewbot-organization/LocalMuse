@@ -8,13 +8,14 @@ import { startFakeConnector, type FakeConnector } from "../support/fake-connecto
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
+// The original layout: the model calls the apps' tools by name (on the stable context, through run_tool).
 let t: TestServer;
 let remote: FakeConnector;
 let hub: FakeComposioConnect;
 beforeAll(async () => {
   hub = startFakeComposioConnect();
   remote = startFakeConnector();
-  t = await startTestServer({ composioConnectUrl: hub.url });
+  t = await startTestServer({ composioConnectUrl: hub.url, stableContext: false });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();

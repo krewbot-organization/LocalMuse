@@ -169,3 +169,15 @@ test("the catalog connection lists our tools behind find_tools too: a friend's t
   small = false;
   await catalog.close();
 });
+
+test("the stable context on for new chats: one from before still lists only the core, and find_tools", async () => {
+  small = true;
+  mcp.useStable({ on: () => true, core: () => new Set(["memory_search"]), howTo: () => undefined });
+  db.query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('old', 'side', 'old', 0, 0)").run();
+  expect(await names(await connect("old"))).toEqual(expect.arrayContaining(["find_tools", "memory_search", "run_tool"]));
+  expect(await names(await connect("old"))).not.toContain("create_schedule");
+  const hidden = mcp.hiddenFor("old");
+  expect(hidden).toContain("create_schedule");
+  expect(hidden).not.toContain("find_tools");
+  expect(hidden).not.toContain("run_tool");
+});

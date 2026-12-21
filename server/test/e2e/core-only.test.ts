@@ -2,12 +2,16 @@
 // model server, a stand-in here): the model is offered KrewBot's core tools and find_tools, no coding or shell tools,
 // and told so; at 64K it's offered everything again.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MEMORY_HEADING } from "../../src/runtime/stable-request.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
 const enc = new TextEncoder();
 const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
 const base = { id: "chatcmpl-fake", object: "chat.completion.chunk", created: 1, model: "small" };
-const requests: Array<{ tools: string[]; system: string }> = [];
+const requests: Array<{ tools: string[]; system: string; all: string }> = [];
 const server = Bun.serve({
   port: 0,
   async fetch(req) {
@@ -22,6 +26,7 @@ const server = Bun.serve({
     if (body.tools?.length)
       requests.push({
         tools: body.tools.map((t) => t.function.name),
+        all: JSON.stringify(body.messages),
         system: body.messages
           .filter((m) => m.role === "system")
           .map((m) => JSON.stringify(m.content))
@@ -50,7 +55,11 @@ const server = Bun.serve({
 
 let t: TestServer;
 beforeAll(async () => {
-  t = await startTestServer({ configureModel: false });
+  // The original layout, which chats from before the stable context keep.
+  const home = mkdtempSync(join(tmpdir(), "krewbot-core-only-"));
+  mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
+  writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: false } }));
+  t = await startTestServer({ home, configureModel: false });
   await t.host.call("localModel.setServer", { url: `http://127.0.0.1:${server.port}` });
   await t.host.call("settings.setModel", { provider: "model-server", model: "small" });
 }, 60_000);
@@ -90,4 +99,26 @@ test("at 32K the model gets the core tools and find_tools, no shell or workers, 
   expect(full.system).not.toContain("Only your core tools are listed");
   expect(full.tools.length).toBeGreaterThan(smallCount + 20);
   console.log(`tools offered: ${smallCount} at 32K, ${full.tools.length} at 64K`);
+}, 120_000);
+
+test("the stable context is the default: a new chat lists its short core; one from before keeps its own core at 32K", async () => {
+  await t.host.call("localModel.setContext", { tokens: 32_768 });
+  const { chat: old } = await t.host.call("chats.create", { title: "Before" });
+  await t.ask(old.id, "hello");
+  const before = requests.at(-1)!;
+
+  t.app.services.settings.file.update((d) => void delete d.model!.stableContext);
+  await t.ask(old.id, "still there?");
+  const after = requests.at(-1)!;
+  expect(after.tools.sort()).toEqual(before.tools.sort());
+  expect(after.system).toContain("Only your core tools are listed");
+  expect(after.all).not.toContain(MEMORY_HEADING);
+
+  await t.host.call("localModel.setContext", { tokens: 65_536 });
+  const { chat: fresh } = await t.host.call("chats.create", { title: "New" });
+  await t.ask(fresh.id, "hello");
+  const stable = requests.at(-1)!;
+  expect(stable.all).toContain(MEMORY_HEADING);
+  expect(ours(stable.tools)).toEqual(expect.arrayContaining(["memory_search", "find_tools", "run_tool"]));
+  expect(ours(stable.tools)).not.toContain("settings_update");
 }, 120_000);

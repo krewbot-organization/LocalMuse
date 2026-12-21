@@ -2,19 +2,16 @@
 // to a chat's own requests only, a snapshot taken again once the provider's cache is gone anyway, and a forget that
 // reaches every snapshot.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { MEMORY } from "../../src/memory/wiki.ts";
 import { MEMORY_HEADING, SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
+import { startFakeConnector } from "../support/fake-connector.ts";
+import { until } from "../support/wait.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
-  const home = mkdtempSync(join(tmpdir(), "krewbot-stable-"));
-  mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
-  writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: true } }));
-  t = await startTestServer({ home });
+  // No setting: it's on by default, on a cloud provider too.
+  t = await startTestServer();
   await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
 }, 30_000);
 afterAll(() => t?.stop(), 30_000);
@@ -106,3 +103,50 @@ test("after a forget, no chat's next request holds the forgotten words, not even
 
   expect(JSON.stringify((await ask(chat.id, "what's next?")).body.messages).toLowerCase()).not.toContain("zorbel");
 }, 90_000);
+
+test("a connected app on a cloud model: found with find_tools, run with run_tool; one set to Ask still asks", async () => {
+  const remote = startFakeConnector();
+  try {
+    const added = await t.host.call("connectors.add", { url: remote.url, name: "Tracker" });
+    const back = (await fetch(added.authUrl!, { redirect: "manual" })).headers.get("location")!;
+    await t.host.call("connectors.completeSignIn", { callbackUrl: back });
+    const { chat } = await t.host.call("chats.create", { title: "Apps" });
+    const call = (name: string, input: Record<string, unknown>) => ({ tools: [{ name: `mcp__krewbot__${name}`, input }] });
+    const run = (name: string, input: Record<string, unknown>) => call("run_tool", { name, input });
+    let found = "";
+    t.fake.enqueue(
+      call("find_tools", { query: "tracker list issues" }),
+      (req) => ((found = req.toolResults[0]!.text), run("tracker__list_issues", { query: "open" })),
+      (req) => ({ text: req.toolResults[0]!.text }),
+    );
+    expect(textOf(await t.ask(chat.id, "my open issues"))).toContain("ENG-1 Fix the gripper");
+    expect(found).toContain("tracker__list_issues");
+    const listed = (t.fake.mainRequests.at(-1)!.body.tools as Array<{ name: string }>).map((x) => x.name);
+    expect(listed).toContain("mcp__krewbot__run_tool");
+    expect(listed).not.toContain("mcp__krewbot__tracker__list_issues");
+
+    await t.host.call("connectors.setPermission", { id: added.connector.id, tool: "create_issue", permission: "ask" });
+    const calls = remote.calls.length;
+    t.fake.enqueue(run("tracker__create_issue", { title: "Order grippers" }), (req) => ({ text: req.toolResults[0]!.text }));
+    expect(textOf(await t.ask(chat.id, "file one"))).toMatch(/approval|queued/i);
+    expect(remote.calls).toHaveLength(calls);
+  } finally {
+    remote.stop();
+  }
+}, 90_000);
+
+test("a worker that starts before its chat ever ran keeps its layout once the chat runs", async () => {
+  const { chats, turns } = t.app.services;
+  const { chat } = await t.host.call("chats.create", { title: "Unstarted" });
+  const w = chats.createWorker(chat.id, "Early", { waiting: true });
+  chats.addMessage(w.id, "system", [{ type: "text", text: "Compare two lamps" }]);
+  const at = t.fake.workerRequests.length;
+  t.fake.enqueueWorker({ text: "Compared." });
+  turns.fillSlots();
+  await until("the worker's request", () => t.fake.workerRequests.length > at);
+  const first = t.fake.workerRequests[at]!.body as { system: unknown; messages: unknown[] };
+  expect(JSON.stringify(first.messages)).toContain(MEMORY_HEADING);
+  expect(JSON.stringify(first.system)).not.toContain("You are a KrewBot worker: you run");
+  await until("its end", () => !!chats.worker(w.id).endedAt);
+  await turns.idle(chat.id);
+}, 60_000);

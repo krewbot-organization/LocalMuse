@@ -27,6 +27,14 @@ async function agentCreates(chatId: string, input: Record<string, unknown>): Pro
   return ((await created) as Extract<EventEnvelope, { type: "schedule.upserted" }>).schedule;
 }
 
+/** The reminders posted in a chat. */
+const reminded = async (chatId: string) =>
+  (await t.host.call("messages.list", { chatId })).messages
+    .flatMap((m) => m.parts.map((p) => (p.type === "card" && p.card === "notice" ? p.notice!.text : "")))
+    .filter((x) => x.startsWith("Reminder: "))
+    // macOS writes the date as "Nov 6, 2026 at 4:30 PM".
+    .map((x) => x.replace(/ at (\d+:\d\d)/, ", $1"));
+
 describe("schedules", () => {
   test("the agent sets skip dates on a recurring task, and changes them without touching its timing", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Carpool" });
@@ -78,7 +86,7 @@ describe("schedules", () => {
     expect(after.lastRunAt).toBe(now);
   }, 120_000);
 
-  test("reminders are notification-only: clients get upcoming times, and one-time ones go away after firing", async () => {
+  test("reminders notify and post in their chat: clients get upcoming times, and one-time ones go away after firing", async () => {
     now = localToInstant("2026-11-06T10:00", NY);
     const once = await agentCreates(t.mainChatId, { kind: "reminder", title: "Call the dentist", at: "2026-11-06T16:30" });
     expect(once.upcoming.map(local)).toEqual(["2026-11-06T16:30"]);
@@ -99,6 +107,39 @@ describe("schedules", () => {
     await deleted;
     expect(t.fake.mainRequests.length).toBe(requestsBefore); // reminders never run the agent
     expect(t.app.services.schedules.list().map((s) => s.title)).toEqual(["Water plants"]);
+    // Half an hour late (the server was off): it says when it was due.
+    expect(await reminded(t.mainChatId)).toEqual(["Reminder: Call the dentist (was due Nov 6, 2026, 4:30 PM)"]);
+  }, 120_000);
+
+  test("a reminder posts once in the chat it was set in, or the main chat once that's deleted; paused, not at all", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const schedules = t.app.services.schedules;
+    const set = async (title: string) => {
+      const { chat } = await t.host.call("chats.create", { title });
+      const s = schedules.create({ kind: "reminder", title, chatId: chat.id, timeZone: NY, when: { cron: "0 * * * *" } });
+      return { chatId: chat.id, id: s.id };
+    };
+    const [stretch, gone, paused] = [await set("Stretch"), await set("Gone"), await set("Paused")];
+    await t.host.call("chats.delete", { chatId: gone.chatId });
+    await t.host.call("schedules.setPaused", { id: paused.id, paused: true });
+    const alerts: unknown[] = [];
+    const off = t.app.services.events.subscribe((e) => void (e.type === "alert" && alerts.push(e)));
+
+    now = localToInstant("2026-11-06T11:00", NY);
+    await schedules.tick();
+    await schedules.tick();
+    off();
+    expect(await reminded(stretch.chatId)).toEqual(["Reminder: Stretch"]);
+    expect((await reminded(t.mainChatId)).filter((r) => r.includes("Gone"))).toEqual(["Reminder: Gone"]);
+    expect(await reminded(paused.chatId)).toEqual([]);
+    // The devices' own notification is the only one.
+    expect(alerts).toEqual([]);
+
+    // Missed several times, it posts once.
+    now = localToInstant("2026-11-06T15:00", NY);
+    await schedules.tick();
+    expect(await reminded(stretch.chatId)).toEqual(["Reminder: Stretch", "Reminder: Stretch (was due Nov 6, 2026, 12:00 PM)"]);
+    for (const s of [stretch, gone, paused]) schedules.delete(s.id);
   }, 120_000);
 
   test("Schedules screen: pause stops runs, run now runs once, and a deleted chat falls back to the main chat", async () => {

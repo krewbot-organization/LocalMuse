@@ -15,6 +15,8 @@ const RESUME_TRIES = 2;
 /** How many future fire times a reminder carries for clients to schedule as local notifications. */
 const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
+/** A reminder posted this long after its time says when it was due (the server was off or asleep). */
+const LATE_MS = 5 * 60_000;
 /** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
 const LOOK_AHEAD_MS = 8 * 86_400_000;
 /** An ongoing watch's runs see its last this many reports, each cut to REPORTED_LINES lines and REPORTED_CHARS. */
@@ -117,8 +119,8 @@ export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "whe
 };
 
 /**
- * Schedules and reminders (design §12). Reminders are notification-only: the server keeps their next
- * fire times and clients schedule local notifications from them. Tasks run their prompt as a turn in the
+ * Schedules and reminders (design §12). Reminders never run the agent: the server keeps their next fire
+ * times, clients schedule local notifications from them, and each is posted in its chat when it fires. Tasks run their prompt as a turn in the
  * chat they were created from and alert when done. A recurring task missed several times (the Mac was
  * off) runs once. One-time schedules are removed after they fire. A task run cut off by a server stop runs
  * again at the next start, told to check what the cut-off run already did.
@@ -330,6 +332,20 @@ export class Schedules {
     ]);
   }
 
+  /** A reminder that fired, in the chat it was set in (its devices notify on their own); late, with when it was due. */
+  private postReminder(s: Schedule, dueAt: number): void {
+    const due = new Date(dueAt).toLocaleString("en-US", { timeZone: s.timeZone, dateStyle: "medium", timeStyle: "short" });
+    const late = this.now() - dueAt > LATE_MS ? ` (was due ${due})` : "";
+    this.chats.addMessage(
+      this.chats.parentOf(s.chatId) ?? s.chatId,
+      "system",
+      [{ type: "card", card: "notice", notice: { text: `Reminder: ${s.title}${late}`, level: "info" } }],
+      "complete",
+      undefined,
+      this.chats.creatorOf(s.id),
+    );
+  }
+
   /** The user opened the task in Schedules: no longer highlighted. */
   markSeen(id: string): Schedule {
     this.row(id);
@@ -392,6 +408,7 @@ export class Schedules {
       // Advance first, past any missed runs, so a schedule missed many times fires once. A task is
       // marked owed until its run finishes; a finished one-time task is removed then (finishRun).
       const next = nextRun(s.when, s.timeZone, now);
+      if (!task) this.postReminder(s, row.next_run_at!);
       if (next === undefined && !task) {
         this.db.query("DELETE FROM schedules WHERE id = ?").run(s.id);
         this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
