@@ -657,7 +657,14 @@ describe("workers", () => {
       told.length = 0;
       let finish!: (o: unknown) => void;
       const attached: unknown[] = [];
-      const wake = { person: "", results, split: false, attach: (r: unknown) => attached.push(r), done: new Promise((r) => (finish = r)) };
+      const wake = {
+        person: "",
+        results,
+        split: false,
+        spoke: true,
+        attach: (r: unknown) => attached.push(r),
+        done: new Promise((r) => (finish = r)),
+      };
       const stopped: unknown[] = [];
       const claude = Object.assign(Object.create(proto) as object, {
         unclaimed: wake,
@@ -695,6 +702,34 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 30_000);
 
+  test("a message sent before a worker's result is answered (the model hasn't said a word yet) gets its own answer", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Between" });
+    t.fake.enqueue(startWorker("Count.", "Count"), { text: "Counting." }, { text: "Counted.", hangMs: 1_500 }, { text: "Mine." });
+    t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+    await t.ask(chat.id, "count in the background");
+    await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+    await t.ask(chat.id, "and this?");
+    expect(wordsOf(t.fake.mainRequests.at(-1)!)).toBe("and this?");
+    expect((await messagesOf(chat.id)).filter((m) => m.author === "agent").map(textOf)).toEqual(["Counting.", "Counted.", "Mine."]);
+  }, 30_000);
+
+  test("Stop on a worker's result being answered, a message behind it: the message gets its answer", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Stopped between" });
+    t.fake.enqueue(startWorker("Count.", "Count"), { text: "Counting." }, { text: "Never said.", hangMs: 20_000 }, { text: "Mine." });
+    t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+    await t.ask(chat.id, "count in the background");
+    await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+    await t.host.call("messages.send", { chatId: chat.id, text: "and this?" });
+    await Bun.sleep(200);
+    t.app.services.turns.cancel(chat.id);
+    await t.app.services.turns.idle(chat.id);
+    expect(t.fake.mainRequests).toHaveLength(4);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+    const said = (await messagesOf(chat.id)).filter((m) => m.author === "agent").map(textOf);
+    expect(said.at(-1)).toBe("Mine.");
+    expect(said.join()).not.toContain("Never said.");
+  }, 30_000);
+
   test("a split wake's results, answered apart as it woke, aren't answered apart again when a runner turn stops it", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Split" });
     await t.ask(chat.id, "hi");
@@ -710,7 +745,7 @@ describe("workers", () => {
 
     // Claude Code.
     const proto = Object.getPrototypeOf(lives().get(chat.id)) as { turn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
-    const wake = { person: undefined, results, split: true, done: Promise.resolve(cancelled) };
+    const wake = { person: undefined, results, split: true, spoke: true, done: Promise.resolve(cancelled) };
     const claude = Object.assign(Object.create(proto) as object, { unclaimed: wake, cur: wake, workers, stop: () => {} });
     expect(await proto.turn.call(claude, req, sink)).toEqual(cancelled);
     expect([...runner.apartEarly].filter((k) => k.startsWith(`${chat.id} `))).toEqual([]);

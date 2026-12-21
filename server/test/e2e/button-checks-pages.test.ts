@@ -1,0 +1,426 @@
+// Everyday shop pages (test/support/shop-pages.ts), on which card each button brings and when the assistant is asked
+// what a button does; then the held press itself, through the browser tools and the browser-harness gate. Real Chromium.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Approvals } from "../../src/approvals/approvals.ts";
+import { actionKind, clickNeedsApproval, describeElementSource, type ElementInfo } from "../../src/browser/actions.ts";
+import { Browsers } from "../../src/browser/browsers.ts";
+import { HarnessGate, harnessAsks } from "../../src/browser/harness-gate.ts";
+import { ButtonAnswers } from "../../src/browser/pays.ts";
+import type { Tab } from "../../src/browser/tab.ts";
+import { ChatStore } from "../../src/chats/chat-store.ts";
+import { EventHub } from "../../src/core/events.ts";
+import { openDatabase } from "../../src/db/database.ts";
+import { McpEndpoint } from "../../src/mcp/endpoint.ts";
+import { Reveals } from "../../src/mcp/reveals.ts";
+import { howTo, STABLE_CORE } from "../../src/memory/instructions.ts";
+import { browserTools } from "../../src/mcp/tools/browser.ts";
+import { type Button, type Lang, NOT_LISTED, shopPages, WORDS } from "../support/shop-pages.ts";
+
+const LANGS = Object.keys(WORDS) as Lang[];
+let extra = "";
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: (req) => {
+    const [, lang, page] = decodeURIComponent(new URL(req.url).pathname).split("/");
+    const html = lang === "extra" ? extra : lang && lang in WORDS ? shopPages(lang as Lang)[page!]?.html : undefined;
+    return new Response(html ?? "", { headers: { "content-type": "text/html; charset=utf-8" } });
+  },
+});
+const dir = mkdtempSync(join(tmpdir(), "button-checks-"));
+const db = openDatabase(join(dir, "db.sqlite"));
+const events = new EventHub(db);
+const chats = new ChatStore(db, events);
+const approvals = new Approvals(db, events);
+const browsers = new Browsers({
+  profileDir: join(dir, "profile"),
+  events,
+  engine: () => "chromium",
+  chromeSandbox: process.getuid?.() !== 0,
+});
+const gate = new HarnessGate(browsers);
+const vault = { list: () => [], allValues: async () => [] } as never;
+const off = undefined;
+const tools = browserTools(
+  browsers,
+  approvals,
+  chats,
+  vault,
+  events,
+  off,
+  off,
+  off,
+  off,
+  off,
+  gate,
+  off,
+  () => true,
+  () => false,
+);
+let chatId: string;
+let id: string;
+let page: Tab;
+let ws: WebSocket;
+let session: string;
+
+const say = async (name: string, input: Record<string, unknown>) =>
+  (await tools.find((t) => t.name === name)!.handler({ chatId, timeZone: "UTC", turnId: "t" } as never, { browser: id, ...input } as never))
+    .text;
+const codeIn = (text: string) => /"held":"(\w+)"/.exec(text)?.[1] ?? "none";
+/** Clicks, and answers for the press that was held. */
+const answer = async (text: string, pays: boolean) => say("browser_button_does", { held: codeIn(text), does: "What it does", pays });
+const open = async (path: string) => {
+  await page.goto(`http://127.0.0.1:${server.port}/${path}`);
+};
+/** A page of its own for a test: its script counts presses in the title. */
+const show = async (body: string) => {
+  extra = `<!doctype html><meta charset="utf-8"><title>0</title><body style="margin:0">${body}
+    <script>document.addEventListener("click",(e)=>{if(e.target.closest("[data-hit]"))document.title=String(Number(document.title)+1)})</script></body>`;
+  await open(`extra/${Math.random()}`);
+};
+const presses = async () => Number(await page.title());
+const cards = () => approvals.list().filter((a) => a.status === "pending");
+/** A click as browser-harness sends it: undefined when it went through, or what the gate said. */
+let next = 0;
+const waiting = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
+const cdp = (method: string, params: object, s?: string) =>
+  new Promise<{ result?: any; error?: { message: string } }>((ok) => {
+    const n = ++next;
+    waiting.set(n, ok);
+    ws.send(JSON.stringify({ id: n, method, params, ...(s && { sessionId: s }) }));
+  });
+const gateClick = async (x: number, y: number) => {
+  const at = { x, y, button: "left", clickCount: 1 };
+  const down = await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...at }, session);
+  if (down.error) return down.error.message;
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...at }, session);
+  return undefined;
+};
+
+beforeAll(async () => {
+  browsers.start();
+  Object.defineProperty(gate, "available", { get: () => true });
+  gate.start();
+  chatId = chats.create("Shop").id;
+  ({ id, page } = await browsers.openPage(chatId, `http://127.0.0.1:${server.port}/`));
+  await page.waitForLoad("load");
+  ws = new WebSocket(gate.envFor(chatId).BU_CDP_WS!);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.id) waiting.get(m.id)?.(m);
+  };
+  await new Promise((ok) => (ws.onopen = ok));
+  session = (await cdp("Target.attachToTarget", { targetId: page.targetId, flatten: true })).result.sessionId;
+}, 60_000);
+afterAll(async () => {
+  ws?.close();
+  try {
+    await browsers.stop();
+  } finally {
+    db.close();
+    void server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+describe("which card, on everyday shop pages", () => {
+  const seen: { lang: Lang; page: string; button: Button; asked: boolean; card?: string; gate: boolean }[] = [];
+  test.each(LANGS)("%s", async (lang) => {
+    for (const [name, { buttons }] of Object.entries(shopPages(lang))) {
+      await open(`${lang}/${encodeURIComponent(name)}`);
+      const infos = await page.evaluate<undefined, ElementInfo[]>(
+        `() => [...document.querySelectorAll("[data-n]")].map((d) => (${describeElementSource()})(d.querySelector("button, a")))`,
+      );
+      buttons.forEach((button, i) => {
+        const info = infos[i]!;
+        const answers = new ButtonAnswers();
+        const text = answers.check({ chatId }, id, page, info, "click");
+        const asked = !!text;
+        if (asked) {
+          answers.answer({ chatId }, id, page, codeIn(text), "it", !!button.pays);
+          expect(answers.check({ chatId }, id, page, info, "click")).toBeUndefined();
+        }
+        const card = clickNeedsApproval(info) ? actionKind(page, info).kind : undefined;
+        seen.push({ lang, page: name, button, asked, card, gate: harnessAsks(info) });
+      });
+    }
+  });
+  afterAll(() => {
+    if (process.env.PURCHASE_REPORT)
+      for (const s of seen)
+        console.log(`PAGE\t${s.lang}\t${s.page}\t${s.button.name}\t${!!s.button.pays}\t${s.card ?? "no card"}\t${s.asked ? "asked" : ""}`);
+  });
+  const said = (s: (typeof seen)[number]) => `${s.lang}: ${s.page}: ${s.button.name}`;
+
+  test("no Buy card on a button that doesn't pay, but for what English checkouts already do", () => {
+    const extras = seen.filter((s) => !s.button.pays && s.card === "purchase").map(said);
+    expect(extras).toEqual(["en: cart: go to checkout with the total", "en: donation: donate, before the payment step"]);
+  });
+  test("a button that pays, on a payment page: the Buy card in every language, listed or not, on both paths", () => {
+    const paying = seen.filter((s) => s.button.pays && s.page.startsWith("payment"));
+    expect(paying.length).toBe(LANGS.length * 6);
+    expect(paying.filter((s) => s.card !== "purchase" || !s.gate).map(said)).toEqual([]);
+  });
+  test("the assistant is asked only on pages that take a payment, and not about a listed language's plain steps", () => {
+    const asked = seen.filter((s) => s.asked);
+    expect(asked.filter((s) => !/^payment|^add a card/.test(s.page)).map(said)).toEqual([]);
+    const plain = /^(back|edit|change address|apply coupon|save|continue|help|fewer|link home|summary section)/;
+    expect(asked.filter((s) => !NOT_LISTED.includes(s.lang) && plain.test(s.button.name)).map(said)).toEqual([]);
+  });
+});
+
+const PAYMENT = '<p>84,00 €</p><input autocomplete="cc-number">';
+const ICON = '<svg width="24" height="24"><circle cx="12" cy="12" r="10"/></svg>';
+const BUTTON = `<button type="button" data-hit style="position:absolute;left:100px;top:200px;width:80px;height:40px">${ICON}</button>`;
+
+describe("a held press, with the browser tools", () => {
+  const ref = async () => /- button.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+
+  test("it doesn't pay: the click goes ahead and the user isn't asked", async () => {
+    await show(PAYMENT + BUTTON);
+    const before = cards().length;
+    const r = await ref();
+    const told = await say("browser_click", { ref: r });
+    expect(told).toStartWith("Not pressed");
+    expect(await presses()).toBe(0);
+    await answer(told, false);
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+    expect(await presses()).toBe(1);
+    expect(cards().length).toBe(before);
+  });
+
+  test("it pays: the Buy card, and only the approval presses it", async () => {
+    await show(`${PAYMENT}${BUTTON}<button type="button">${ICON}</button>`);
+    const [r, other] = [...(await say("browser_snapshot", {})).matchAll(/- button.*?\[ref=(e\d+)\]/g)].map((m) => m[1]!);
+    const told = await say("browser_click", { ref: r! });
+    await answer(told, true);
+    // Said once: it can't be taken back to get around the card, not even after another button was held.
+    expect(await answer(told, false)).toStartWith("No button is waiting");
+    expect(await say("browser_click", { ref: other! })).toStartWith("Not pressed");
+    expect(await say("browser_click", { ref: r! })).toContain("queued as #");
+    expect(await presses()).toBe(0);
+    const card = cards().sort((a, b) => b.id - a.id)[0]!;
+    expect(card.kind).toBe("purchase");
+    approvals.decide(card.id, "approve");
+    expect(await say("browser_click", { ref: r! })).toStartWith("Clicked");
+    expect(await presses()).toBe(1);
+  });
+
+  test("an answer given before the press was held counts for nothing", async () => {
+    await show(PAYMENT + BUTTON);
+    expect(await answer("", false)).toStartWith("No button is waiting");
+    expect(await say("browser_click", { ref: await ref() })).toStartWith("Not pressed");
+  });
+
+  test("an answer holds for that element only, and only while the page says the same", async () => {
+    await show(
+      `${PAYMENT}<p id="t">Step one, 9:59</p><button type="button" data-hit>${ICON}</button><button type="button" data-hit>${ICON}</button>`,
+    );
+    const [first, second] = [...(await say("browser_snapshot", {})).matchAll(/- button.*?\[ref=(e\d+)\]/g)].map((m) => m[1]!);
+    await answer(await say("browser_click", { ref: first! }), false);
+    // Straight to the one next to it, before the first is pressed.
+    const told = await say("browser_click", { ref: second! });
+    expect(told).toStartWith("Not pressed");
+    await answer(told, false);
+    // A countdown moving on is the same page; other words aren't.
+    await page.evaluate(() => void (document.querySelector("#t")!.textContent = "Step one, 9:41"));
+    expect(await say("browser_click", { ref: second! })).toStartWith("Clicked");
+    await page.evaluate(() => void (document.querySelector("#t")!.textContent = "Last step"));
+    expect(await say("browser_click", { ref: second! })).toStartWith("Not pressed");
+  });
+
+  test("Enter and Space on it, and Enter in a field whose form it submits", async () => {
+    await show(PAYMENT + BUTTON);
+    for (const key of ["Enter", "Space"]) {
+      await page.evaluate(() => document.querySelector<HTMLElement>("[data-hit]")!.focus());
+      expect(await say("browser_press", { key })).toStartWith("Not pressed");
+    }
+    expect(await presses()).toBe(0);
+    await show(`<p>84,00 €</p><form method="post" action="/x"><input name="cvc" autocomplete="cc-csc"><button>${ICON}</button></form>`);
+    const field = /- textbox.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    expect(await say("browser_type", { ref: field, text: "x", submit: true })).toStartWith("Not pressed");
+    await show(`<p>84,00 €</p><form method="post" action="/x"><input name="note"><button>Jetzt bezahlen</button></form>`);
+    const note = /- textbox.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    expect(await say("browser_type", { ref: note, text: "x", submit: true })).toContain("queued as #");
+    expect(cards().sort((a, b) => b.id - a.id)[0]!.kind).toBe("purchase");
+  });
+});
+
+describe("the hold says how to answer, whichever tools the chat lists", () => {
+  let small = false;
+  let core: ReadonlySet<string> | undefined;
+  const mcp = new McpEndpoint();
+  mcp.useReveals(new Reveals(db));
+  mcp.useCoreOnly(() => small);
+  mcp.useStable({ on: () => !!core, core: () => core, howTo });
+  mcp.register(...tools);
+  const http = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => mcp.handle(req) });
+  afterAll(() => http.stop(true));
+
+  /** What each layout lists, and a held click answered only by what the hold's text says. */
+  test.each([
+    ["every tool", false, undefined, true],
+    ["the core tools of a small context", true, undefined, true],
+    ["the short list of a model the person runs", false, STABLE_CORE, false],
+  ] as const)("%s", async (_name, isSmall, isCore, lists) => {
+    small = isSmall;
+    core = isCore;
+    const c = new Client({ name: "engine", version: "1" });
+    const token = mcp.issueToken({ chatId, timeZone: "UTC", ...(isCore ? { stable: true } : {}) });
+    await c.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${http.port}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }),
+    );
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await c.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]!.text;
+    const listed = (await c.listTools()).tools.map((t) => t.name);
+    expect(listed.includes("browser_button_does")).toBe(lists);
+    // Told to use run_tool only where it's there to use.
+    if (!lists) expect(listed).toContain("run_tool");
+    await show(PAYMENT + BUTTON);
+    const r = /- button.*?\[ref=(e\d+)\]/.exec(await call("browser_snapshot", { browser: id }))![1]!;
+    const told = await call("browser_click", { browser: id, ref: r });
+    const input = { ...JSON.parse(/call browser_button_does with (\{.*?),"does"/.exec(told)![1]! + "}"), does: "Opens help", pays: false };
+    expect(told).toContain('call run_tool with {"name":"browser_button_does"');
+    const said = lists ? await call("browser_button_does", input) : await call("run_tool", { name: "browser_button_does", input });
+    expect(said).toStartWith("Noted: it doesn't pay");
+    expect(await call("browser_click", { browser: id, ref: r })).toStartWith("Clicked");
+    expect(await presses()).toBe(1);
+    await c.close();
+  });
+});
+
+describe("on less usual pages", () => {
+  /** What a script button at the end of the body gets: held, the card's kind, or nothing. */
+  const outcome = async (body: string, sel = "#x") => {
+    await show(body);
+    const info = await page.evaluate<undefined, ElementInfo>(`() => (${describeElementSource()})(document.querySelector("${sel}"))`);
+    if (new ButtonAnswers().check({ chatId }, id, page, info, "click")) return "held";
+    return clickNeedsApproval(info) ? actionKind(page, info).kind : "nothing";
+  };
+  const X = `<button type="button" id="x">${ICON}</button>`;
+
+  test("held: an icon in an English checkout's section, next to an address search, as a link by its looks", async () => {
+    expect(await outcome(`<section>Order total $120.00 Payment method <input autocomplete="cc-number">${X}</section>`)).toBe("held");
+    expect(
+      await outcome(`<form onsubmit="return false"><input type="search" name="find"><input autocomplete="cc-number" name="n">${X}</form>`),
+    ).toBe("held");
+    expect(await outcome(`${PAYMENT}<a id="x" role="button" href="/pay">${ICON}</a>`)).toBe("held");
+  });
+  test("not held: a search, a footer's card names and year, a travel page about visas", async () => {
+    expect(await outcome(`${PAYMENT}<form><input type="search" name="q">${X}</form>`)).toBe("nothing");
+    expect(await outcome(`<p>$84.00</p><footer>Visa Mastercard Copyright 2026</footer>${X}`)).toBe("nothing");
+    expect(await outcome(`<p>$84.00</p><footer>Visa Mastercard Copyright 2010-2026</footer>${X}`)).toBe("nothing");
+    expect(await outcome(`<p>$84.00</p><p>Visa requirements for 2026</p><p>Televisa 1234</p>${X}`)).toBe("nothing");
+  });
+  test("held: a page-wide form whose only box is the search; a saved card in other words", async () => {
+    const wide = `<form method="post"><input type="search" name="q"><button>Find</button><p>84,00 €</p><p>Visa •••• 4242</p>${X}</form>`;
+    expect(await outcome(wide)).toBe("held");
+    expect(await outcome(wide.replace("<button>Find</button>", ""))).toBe("held");
+    for (const card of ["Visa ending in 2045", "Visa ending in 1987", "お支払い方法はVisa 1234", "הויזה שלך 1234", "الفيزا 1234"])
+      expect(await outcome(`<p>$84.00</p><p>${card}</p>${X}`)).toBe("held");
+  });
+  test("a long run of asterisks doesn't slow the check", async () => {
+    const start = Date.now();
+    await outcome(`<p>$84.00</p><p>${"*".repeat(40_000)}</p>${X}`);
+    expect(Date.now() - start).toBeLessThan(1500);
+  });
+  test("a code or PIN typed on the page is never part of what's kept; an amount is", async () => {
+    const secret = ["cardCvv", "cvvNumber", "userPin", "pinCode", "smsCode", "passcode", "password", "security-code", "card_number"];
+    const amounts = ["shippingAmount", "giftCardAmount", "accountTopUp"];
+    await show(
+      PAYMENT +
+        [...secret, ...amounts].map((n, i) => `<input type="text" name="${n}" value="7${i}31">`).join("") +
+        `<button id="b">Potvrdit</button>`,
+    );
+    const info = (await page.evaluate(`() => (${describeElementSource()})(document.querySelector("#b"))`)) as ElementInfo;
+    const { place } = info.payment!;
+    for (const [i, n] of [...secret, ...amounts].entries()) expect([n, place.includes(`7${i}31`)]).toEqual([n, amounts.includes(n)]);
+  });
+  test("the same button with another label, and another amount typed, are asked about again", async () => {
+    await show(`${PAYMENT}<input id="a" aria-label="Shipping amount" value="5"><input type="button" data-hit id="b" value="Dál">`);
+    const r = /- button.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    await answer(await say("browser_click", { ref: r }), false);
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+    await page.evaluate(() => void (document.querySelector<HTMLInputElement>("#a")!.value = "50"));
+    await answer(await say("browser_click", { ref: r }), false);
+    await page.evaluate(() => void (document.querySelector<HTMLInputElement>("#b")!.value = "Hotovo teď"));
+    expect(await say("browser_click", { ref: r })).toStartWith("Not pressed");
+  });
+  test("a countdown on the button doesn't ask again; another plan picked does", async () => {
+    await show(
+      `${PAYMENT}<div id="p" role="radio" aria-checked="false">Premium</div><button type="button" data-hit id="b">Potvrdit (30)</button>`,
+    );
+    const r = /- button.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    await answer(await say("browser_click", { ref: r }), false);
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+    await page.evaluate(() => void (document.querySelector("#b")!.textContent = "Potvrdit (29)"));
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+    await page.evaluate(() => document.querySelector("#p")!.setAttribute("aria-checked", "true"));
+    expect(await say("browser_click", { ref: r })).toStartWith("Not pressed");
+  });
+  test("a countdown right around the button doesn't ask again", async () => {
+    await show(`${PAYMENT}<section><p id="t">Seats held 9:59</p>${BUTTON}</section>`);
+    const r = /- button.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    await answer(await say("browser_click", { ref: r }), false);
+    await page.evaluate(() => void (document.querySelector("#t")!.textContent = "Seats held 9:41"));
+    expect(await say("browser_click", { ref: r })).toStartWith("Clicked");
+  });
+  test("Enter in a newsletter's email field near a price isn't a purchase", async () => {
+    const before = cards().filter((a) => a.kind === "purchase").length;
+    await show(
+      '<li>Get $10 off your first order<form method="post" action="/x"><input type="email" name="email"><button>Subscribe</button></form></li>',
+    );
+    const field = /- textbox.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
+    await say("browser_type", { ref: field, text: "a@example.com", submit: true });
+    expect(cards().filter((a) => a.kind === "purchase").length).toBe(before);
+  });
+});
+
+describe("a held press, through the browser-harness gate", () => {
+  test("held, then through once it doesn't pay", async () => {
+    await show(PAYMENT + BUTTON);
+    const before = cards().length;
+    const told = await gateClick(140, 220);
+    expect(told).toStartWith("KrewBot: Not pressed");
+    expect(await presses()).toBe(0);
+    await answer(told!, false);
+    expect(await gateClick(140, 220)).toBeUndefined();
+    expect(await presses()).toBe(1);
+    expect(cards().length).toBe(before);
+  });
+  test("held, then the Buy card when it pays; a pay word in another language gets it at once", async () => {
+    await show(PAYMENT + BUTTON);
+    await answer((await gateClick(140, 220))!, true);
+    expect(await gateClick(140, 220)).toContain("queued as #");
+    expect(cards().sort((a, b) => b.id - a.id)[0]!.kind).toBe("purchase");
+    await show(BUTTON.replace(ICON, "שלם ₪120"));
+    expect(await gateClick(140, 220)).toContain("queued as #");
+    expect(await presses()).toBe(0);
+  });
+  test("a clickable box that isn't a button by its markup is held too; a click into a field isn't", async () => {
+    await show(
+      BUTTON.replace('<button type="button"', "<div").replace("</button>", "</div>").replace("position", "cursor:pointer;position") +
+        PAYMENT,
+    );
+    expect(await gateClick(140, 220)).toStartWith("KrewBot: Not pressed");
+    const field = await page.evaluate(() => {
+      const r = document.querySelector("input")!.getBoundingClientRect();
+      return { x: r.x + 5, y: r.y + 5 };
+    });
+    expect(await gateClick(field.x, field.y)).toBeUndefined();
+  });
+  test("Enter on it is held as well", async () => {
+    await show(PAYMENT + BUTTON);
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-hit]")!.focus());
+    const down = await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r" }, session);
+    expect(down.error?.message).toStartWith("KrewBot: Not pressed");
+    expect(await presses()).toBe(0);
+  });
+});

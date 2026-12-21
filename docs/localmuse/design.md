@@ -1916,6 +1916,11 @@ from the default Mac browser.
   - The tools, approvals, live view and cookie import below don't depend on the engine.
 - **A browser as tools** (always with a real window, never headless): open, click, type, read and
   screenshot. Its steps show as tool activity. Submits, purchases and posting go through approval cards.
+  A pay or place-order label gets the "Buy something" card in the languages listed in `browser/pays.ts`. On a page that
+  takes a payment (a card field, a saved card with a price, a payment company's form), a button whose label says neither
+  that nor a plain step is held until the agent says what it does (`browser_button_does`).
+  The answer holds while the page stays the same, or only a countdown on it moves. Known limit: on a page with a
+  number that keeps going up ("updated 5 seconds ago"), such a button can be held again each time.
   **What a browser card says** (2026-12-19): the action and its control ("Click “Cancel booking”"), then
   where, then a line naming what it acts on (the row or card around the control; when it stands alone, as a
   Cancel button alone in its form, the smallest block around it that says more, such as the booking's

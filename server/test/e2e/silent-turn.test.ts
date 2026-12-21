@@ -84,3 +84,104 @@ test("a turn KrewBot started that never answers doesn't say to send a message ag
   const replies = (await t.host.call("messages.list", { chatId: chat.id })).messages.filter((m) => m.author === "agent");
   expect(textOf(replies.at(-1)!)).toBe("Done it now.");
 }, 120_000);
+
+// A worker's result is answered by a reply the agent starts on its own; a message that comes meanwhile waits behind it.
+const until = async (what: string, ok: () => boolean) => {
+  const end = Date.now() + 30_000;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await Bun.sleep(50);
+  }
+};
+const startWorker = {
+  tools: [{ name: "Agent", input: { description: "Count", prompt: "Count.", subagent_type: "worker", run_in_background: true } }],
+};
+const agentSaid = async (chatId: string) =>
+  (await t.host.call("messages.list", { chatId, limit: 200 })).messages.filter((m) => m.author === "agent");
+const never = { text: "never", hangMs: 30_000 };
+/** A message queued while the reply that started the worker still runs; the worker's result comes right after it. */
+const queuedBehind = async (chatId: string) => {
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 500 });
+  await t.host.call("messages.send", { chatId, text: "count in the background" });
+  await until("the reply's last model call", () => t.fake.mainRequests.length === 2);
+  await t.host.call("messages.send", { chatId, text: "and this?" });
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+};
+
+test("a message behind a worker's result that's never answered is sent itself, not \"continue\"", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Behind a silent one" });
+  t.fake.enqueue(startWorker, { text: "Counting.", hangMs: 2_000 }, never, { text: "Mine." });
+  await queuedBehind(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("Mine.");
+}, 90_000);
+
+test("a message stopped behind a worker's result: the next one tells the agent of it", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped behind one" });
+  t.fake.enqueue(startWorker, { text: "Counting.", hangMs: 2_000 }, never, { text: "Both." }, { text: "Both." });
+  await queuedBehind(chat.id);
+  await Bun.sleep(300);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  await t.ask(chat.id, "go on");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
+}, 90_000);
+
+test("a worker's result the agent never answers: its report is shown, with Retry", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Silent wake" });
+  t.fake.enqueue(startWorker, { text: "Counting." }, never);
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 800 });
+  await t.ask(chat.id, "count in the background");
+  await until("the result reaching the model", () => t.fake.mainRequests.length === 3);
+  await t.app.services.turns.idle(chat.id);
+  const reply = (await agentSaid(chat.id)).at(-1)!;
+  expect(textOf(reply)).toBe("Three.");
+  expect(reply.error).toBe(SILENT_SYSTEM_NOTE);
+  const last = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
+  expect(last.parts[0]).toMatchObject({ type: "card", card: "stuck" });
+}, 90_000);
+
+test("a worker's result slow to be answered doesn't cut off the chat's other workers", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Two workers" });
+  t.fake.enqueue({ tools: [...startWorker.tools, ...startWorker.tools] }, { text: "Counting." });
+  // The first result's reply is silent past the limit (5 s) while the other worker still runs.
+  t.fake.enqueue({ text: "First.", hangMs: 9_000 }, { text: "Second." });
+  const busy = { tools: [{ name: "Bash", input: { command: "sleep 12", description: "Count slowly" } }] };
+  t.fake.enqueueWorker({ text: "Three.", hangMs: 500 }, busy, { text: "Four." });
+  await t.ask(chat.id, "count twice in the background");
+  await until("the first result reaching the model", () => t.fake.mainRequests.length === 3);
+  await until("both workers' end", () => !t.app.services.chats.unendedWorkers().some((w) => w.chatId === chat.id));
+  await until("the second result reaching the model", () => t.fake.mainRequests.length === 4);
+  await t.app.services.turns.idle(chat.id);
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("Four.");
+  expect((await agentSaid(chat.id)).map(textOf)).toEqual(["Counting.", "First.", "Second."]);
+}, 90_000);
+
+test("a message stopped behind a worker's result is still told after another result is answered", async () => {
+  t.fake.reset();
+  const { chat } = await t.host.call("chats.create", { title: "Stopped, then a result" });
+  const command = { name: "Bash", input: { command: "sleep 6; echo done", description: "Wait", run_in_background: true } };
+  t.fake.enqueue(
+    { tools: [...startWorker.tools, command] },
+    { text: "Counting.", hangMs: 2_000 },
+    never,
+    { text: "It ended." },
+    { text: "Both." },
+  );
+  await queuedBehind(chat.id);
+  await Bun.sleep(300);
+  t.app.services.turns.cancel(chat.id);
+  await t.app.services.turns.idle(chat.id);
+  await until("the command's result reaching the model", () => t.fake.mainRequests.length === 4);
+  await t.app.services.turns.idle(chat.id);
+  expect(textOf((await agentSaid(chat.id)).at(-1)!)).toBe("It ended.");
+  await t.ask(chat.id, "go on");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and this?");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("go on");
+}, 90_000);

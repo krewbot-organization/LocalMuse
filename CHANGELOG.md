@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.19...v1.7.20) (2026-12-21)
+
+
+### Bug Fixes
+
+* **cua:** a Finder rename no longer hangs behind macOS's folder prompt ([#283](https://github.com/krewbot-organization/LocalMuse/issues/283)) ([9a806b3](https://github.com/krewbot-organization/LocalMuse/commit/9a806b3ff05e789d1dbee67835f2edc3b4e97200))
+* list an alpha feature's tools only while it's on ([#284](https://github.com/krewbot-organization/LocalMuse/issues/284)) ([fcf65dc](https://github.com/krewbot-organization/LocalMuse/commit/fcf65dce00cd0a12d02f4b657f114580df04d077))
+* replies stay with their message, and the "Buy something" card works in more languages ([#287](https://github.com/krewbot-organization/LocalMuse/issues/287)) ([3e068c6](https://github.com/krewbot-organization/LocalMuse/commit/3e068c6a2e560107ba27a486bbf5a436ecf8f903))
+* write the enabled skills' folder only where it changed ([#282](https://github.com/krewbot-organization/LocalMuse/issues/282)) ([8bec27d](https://github.com/krewbot-organization/LocalMuse/commit/8bec27dec7135836f1c88fee6f87c955697f8cd4))
+
 ## [1.7.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.18...v1.7.19) (2026-12-21)
 
 

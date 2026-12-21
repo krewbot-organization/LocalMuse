@@ -171,6 +171,8 @@ interface Watched {
   stuckOn?: string;
   /** Stopped by the silence rule (SILENT_AFTER_MS). */
   silent?: boolean;
+  /** While true, silence doesn't stop it: that would cut off other work, for no one waiting. */
+  hold?(): boolean;
   /** Whether the 30-minute stuck rule applies too (hosted only). */
   stuckRule: boolean;
   /** The engine's session the task runs in, once it says. */
@@ -558,6 +560,14 @@ export class TurnRunner {
     return this.running.get(chatId)?.signal ?? this.desktopWorkers.get(chatId)?.signal;
   }
 
+  /** Chats whose last message never reached the engine: it counts as unseen until a turn's does. */
+  private unsent = new Set<string>();
+
+  /** The chat's last message its engine session knows of: what a summary of it covers. */
+  private toldThrough(chatId: string, engine: EngineId): string | null {
+    return (this.unsent.has(chatId) ? this.chats.engineSeen(chatId, engine)?.upTo : this.chats.lastMessageId(chatId)) ?? null;
+  }
+
   /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
   personWaits(session: string | undefined): boolean {
     const chatId = session && this.chatForSession(session);
@@ -841,6 +851,7 @@ export class TurnRunner {
     if (!stuck) return;
     for (const w of this.watched) {
       if (w.stuckOn || w.silent) continue;
+      if (w.hold?.()) w.watch.sign(Date.now());
       if (w.watch.silentFor(Date.now()) >= (stuck.silentAfterMs ?? SILENT_AFTER_MS)) {
         w.silent = true;
         log.warn("stopping a silent task");
@@ -1282,11 +1293,12 @@ export class TurnRunner {
     }
   }
 
-  private async compactNow(chatId: string, signal: AbortSignal, through = this.chats.lastMessageId(chatId) ?? null): Promise<boolean> {
+  private async compactNow(chatId: string, signal: AbortSignal, upTo?: string): Promise<boolean> {
     const runtime = this.env.runtime();
     const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
     if (!runtime?.compact || !sessionId) return false;
     const stable = this.env.stable?.(chatId) ?? false;
+    const through = upTo ?? this.toldThrough(chatId, runtime.engine);
     const r = await runtime.compact({
       chatId,
       sessionId,
@@ -1613,12 +1625,18 @@ export class TurnRunner {
     const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
     if (!runtime || !open || !this.chats.exists(chatId)) return;
     const stable = this.env.stable?.(chatId) ?? false;
-    const through = this.chats.lastMessageId(chatId) ?? null;
+    const through = this.toldThrough(chatId, runtime.engine);
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
     const out = () =>
       (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, this.mcp));
     const watched = this.watch(stop);
+    if (watched) {
+      watched.session = this.chats.engineSession(chatId, runtime.engine);
+      // Stopping it stops the chat's other workers too: not before a message waits.
+      watched.hold = () =>
+        !stream && !this.queues.get(chatId)?.length && this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question);
+    }
     const shown: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => out().text(key, text),
       toolStarted: (t) => out().toolStarted(t.toolCallId, t.rawName, t.input),
@@ -1654,9 +1672,9 @@ export class TurnRunner {
           sink,
         ),
       );
-      // A provider may refuse the follow-up before the first token. Deliver only the
+      // A provider may refuse the follow-up before the first token, or never answer. Deliver only the
       // completed reports for this wake, never the hidden instructions or tool output.
-      if (!stream?.hasReplyText() && !gone && !o.ok && !o.cancelled && !signal.aborted) {
+      if (!stream?.hasReplyText() && !gone && !o.ok && (watched?.silent || (!o.cancelled && !signal.aborted))) {
         for (const { taskId } of results) {
           const id = this.chats.workerOfTask(chatId, taskId);
           if (!id || this.chats.worker(id).state !== "done" || this.chats.askerOf(id) !== this.chats.askerOf(chatId)) continue;
@@ -1668,7 +1686,7 @@ export class TurnRunner {
         out();
       }
       if (!stream) return;
-      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
+      if (!this.unsent.has(chatId) && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
       else if (o.ok) stream.finish("complete");
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
@@ -1820,6 +1838,8 @@ export class TurnRunner {
     let checkingInput = false;
     /** The chat's last message when this turn was told what it missed. */
     let told: string | undefined;
+    /** The engine got its messages (not when it was stopped behind a reply of the engine's own). */
+    let sent = false;
 
     try {
       const base = {
@@ -1907,11 +1927,13 @@ export class TurnRunner {
             closed: () => this.closed(runtime.engine, chatId, token),
             ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
           });
-          const attempt = (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
+          const attempt = async (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
             const mcp = mcpFor();
             const guard = (g: GuardRequest) => this.guard(g, stream);
             const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
-            return runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
+            const o = await runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
+            if (o.ok || !o.unsent) sent = true;
+            return o;
           };
           let o = await attempt(sessionId, seed);
           // The old process closed while answering a background notification. Get a fresh token for the unsent prompt.
@@ -1931,7 +1953,8 @@ export class TurnRunner {
             attemptCtl = new AbortController();
             stream.retrying(retryLine(n, retries));
             const now = this.chats.engineSession(chatId, runtime.engine);
-            o = now ? await attempt(now, undefined, SILENT_CONTINUE, []) : await attempt(undefined, seedNow());
+            if (!now) o = await attempt(undefined, seedNow());
+            else o = sent ? await attempt(now, undefined, SILENT_CONTINUE, []) : await attempt(now, seed);
           }
           stream.retrying(undefined);
           return o;
@@ -1973,7 +1996,10 @@ export class TurnRunner {
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
-      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
+      // Never sent: the next turn is told of it.
+      if (sent) this.unsent.delete(chatId);
+      else this.unsent.add(chatId);
+      if (sent && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
         // started has no message to send again: a stuck card offers Retry.
