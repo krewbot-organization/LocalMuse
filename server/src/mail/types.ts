@@ -1,6 +1,7 @@
 // What the agent's mail and calendar tools, the check-in and the Feed need from any account (design §10,
 // decisions of 2026-11-08): mail over IMAP/SMTP, calendars over CalDAV. Gmail, Google Calendar and Outlook
 // come through Composio as apps (2026-11-15).
+import type { FileText } from "../files/file-text.ts";
 
 export interface MailSummary {
   id: string;
@@ -15,10 +16,52 @@ export interface MailSummary {
   unread: boolean;
 }
 
+/** A file in a mail. */
+export interface MailFile {
+  /** Its place among the mail's files, from 1: how it's opened. */
+  number: number;
+  name: string;
+  type: string;
+  /** Bytes, about. */
+  size: number;
+}
+
+/** A file's text, or why there's none: of a type that isn't read, too big, or a problem reading it. */
+export interface OpenedFile extends MailFile {
+  text?: string;
+  /** Only the first part was read: it's very long. */
+  cut?: boolean;
+  /** Of a PDF's pages, how many have no text that can be read. */
+  blank?: number;
+  pages?: number;
+  problem?: FileProblem;
+}
+/** "type": not of a kind that's read. "mail": it has some of the words, but its email's text, to look for the others, didn't come. */
+export type FileProblem = NonNullable<FileText["problem"]> | "type" | "mail";
+
+/** What a search inside files found, and what it couldn't look at. */
+export interface FileSearch {
+  matches: Array<{ mail: Omit<MailSummary, "snippet">; file: MailFile; line: string }>;
+  /** Files read. */
+  looked: number;
+  /** Files that couldn't be. */
+  unread: OpenedFile[];
+  /** Files read only in part: very long ones, and PDFs with pages that are pictures. */
+  partly: OpenedFile[];
+  /** How many files there were of kinds that aren't read (photos, zip files, older Office formats). */
+  others: number;
+  /** Everything since this day was looked at (ISO); older files weren't. Absent: all that the search's dates allow. */
+  back?: string;
+  /** The time was up before all were looked at. */
+  slow?: boolean;
+  unsearched: string[];
+}
+
 export interface MailMessage extends MailSummary {
   cc: string;
   messageIdHeader: string;
   body: string;
+  files?: MailFile[];
 }
 
 /** What a search or a thread read found, and the folders it couldn't look in (the server failed, or the time was up). */
@@ -75,6 +118,10 @@ export interface AccountProvider {
   /** With `messageId`, only that message's text is read; the others come without. */
   readThread(threadId: string, messageId?: string): Promise<Found<MailMessage>>;
   threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
+  /** Looks for the query's words inside files; undefined for a query without any. `share`: how many accounts are searched at once. */
+  searchFiles(query: string, max: number, share: number): Promise<FileSearch | undefined>;
+  /** A mail's file by its number, read. */
+  openFile(messageId: string, number: number): Promise<OpenedFile>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
   /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */

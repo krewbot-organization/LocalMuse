@@ -1442,6 +1442,24 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   then the text at most 10 more, or 30 for a thread, where a message whose text didn't come says so. A folder that
   fails or isn't reached is named in the result, so an empty one never reads as "no such mail". A mail in several
   folders is listed once, not from All Mail when it's elsewhere too.
+- **Attachments (IMAP accounts):** `mail_read` lists a message's files (number, name, type, size) and reads one with
+  `file`, in parts like a body. `mail_search` looks inside files when no email matched and no folder was missed, or
+  when the model asks (`files`): newest first, the last 12 months unless the search has dates; its sender and date
+  filters apply, and each word may be in the file or in its email. Same permission as reading email; the text counts
+  as written by someone else.
+  - *Types:* PDF with text, Word (.docx), Excel (.xlsx), plain text, CSV, web pages and calendar files. Not scans,
+    pictures, zip files, files with a password or the older Office formats: the answer says which and why, or how many
+    there were. It also names files read only in part (over 2 million characters, or a PDF with pages that are pictures).
+  - *Limits:* a search 20 seconds on top of the normal one, 25 files and 40 MB in all (shared by the accounts
+    searched), 10 MB and 5 seconds a file; opening one 20 seconds and 25 MB. The answer says how far back it looked and which files
+    it couldn't read, so it never reads as "there's nothing".
+  - *Untrusted files:* each is read in a process of its own (`server/src/files/`), one at a time, which has no network,
+    can't start or signal other programs, and can't write files or open the person's (seccomp on Linux, `sandbox-exec`
+    on a Mac). The server kills it at the time limit or above 512 MB, and takes only text of a limited size from it.
+    On Linux it gets only memory that's free, leaving 100 MB; with under 250 MB free it isn't started, and after one
+    more try the answer says to ask again later. After 60 seconds of computing it ends even without the server. Unpacking stops at 60 MB. Where the process can't be locked down, nothing is read.
+  - *Kept:* nothing on disk. The text stays in memory for up to an hour, 20 million characters in all, and goes when
+    the account is removed.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
   other way to learn them.
