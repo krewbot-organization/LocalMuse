@@ -150,6 +150,11 @@ val capsule = RoundedCornerShape(50)
                     line(15,10,21,21);line(3,21,21,21);line(7,15,17,15)}
                 "Muted" -> {line(2,2,22,22);line(4,17,16,17);line(4,17,6,9);line(10,21,14,21)
                     drawArc(color,240f,120f,false,Offset(6f,3f),Size(12f,12f),style=stroke);line(18,9,19,14)}
+                "Sidebar" -> {rect(2,4,20,16,3f);line(9,4,9,20)}
+                "Switch" -> repeat(2) { rotate(it*180f,Offset(12f,12f)) {
+                    drawArc(color,195f,145f,false,Offset(3f,3f),Size(18f,18f),style=stroke)
+                    line(21,4,21,9);line(21,9,16,9)
+                } }
                 "Menu" -> for(y in listOf(7,12,17)) line(2,y,22,y)
                 "Chat" -> drawPath(Path().apply {
                     moveTo(6f,4f);lineTo(18f,4f);quadraticTo(22f,4f,22f,8f);lineTo(22f,15f);quadraticTo(22f,18f,18f,18f)

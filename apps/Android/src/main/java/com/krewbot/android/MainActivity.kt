@@ -890,32 +890,26 @@ class MainActivity : ComponentActivity() {
                                     fun addAssistant() {
                                         menu=false
                                         popup={
-                                            AlertDialog(onDismissRequest={popup=null;menu=true},title={Text("Add an assistant")},
-                                                text={DrawerRow("Connect your own","Link",detail="Pair with a Mac or server you run.") {
-                                                    popup=null;link="";addingAssistant=true
-                                                }},
-                                                confirmButton={TextButton(onClick={popup=null;menu=true}) { Text("Cancel") }})
+                                            AddAssistantSheet(onClose={popup=null;menu=true}) {
+                                                popup=null;link="";addingAssistant=true
+                                            }
                                         }
                                     }
-                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                                         if(assistants.size<2) IconAction("Attach","Add an assistant") { addAssistant() }
-                                        else TextButton(onClick={
+                                        else IconAction("Switch","Switch assistant") {
                                             menu=false
                                             popup={
-                                                AlertDialog(onDismissRequest={popup=null;menu=true},title={Text("Assistants")},text={
-                                                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                                                        for((id,title) in assistants) DrawerRow(if(id==activeServer) name else title,active=id==activeServer) {
-                                                            popup=null
-                                                            if(id!=activeServer) switch(id)
-                                                        }
-                                                        DrawerRow("Add an assistant","Attach") { addAssistant() }
-                                                    }
-                                                },confirmButton={TextButton(onClick={popup=null;menu=true}) { Text("Cancel") }})
+                                                AssistantPickerSheet(assistants,activeServer,name,
+                                                    onClose={popup=null;menu=true},onAdd={addAssistant()}) { id ->
+                                                    popup=null
+                                                    if(id!=activeServer) switch(id)
+                                                }
                                             }
-                                        },modifier=Modifier.semantics { contentDescription="Switch assistant" }) { Text("⇄",fontSize=22.sp) }
+                                        }
                                         Text(name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f),
                                             textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)
-                                        IconAction("Menu","Close sidebar") { menu=false }
+                                        IconAction("Sidebar","Close sidebar") { menu=false }
                                     }
                                     val main=chats.find { it.optString("kind")=="main" }
                                     val tabs=listOf(Page.Thread,Page.Feed,Page.Ideas,Page.Tasks,Page.Library)

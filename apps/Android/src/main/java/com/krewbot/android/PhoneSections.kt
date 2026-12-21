@@ -192,3 +192,51 @@ fun MediaTile(connection: Connection?, item: JSONObject, save: () -> Unit, delet
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest=onClose, containerColor=scheme.background) {
+        Column(Modifier.fillMaxWidth().heightIn(min=320.dp).verticalScroll(rememberScrollState()).padding(horizontal=20.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick=onClose,modifier=Modifier.align(if(adding) Alignment.CenterStart else Alignment.CenterEnd)) {
+                    Text(if(adding) "Cancel" else "Done")
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+fun AddAssistantSheet(onClose: () -> Unit, onConnect: () -> Unit) {
+    AssistantSheet("Add an assistant",true,onClose) {
+        Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth().padding(vertical=6.dp),
+            textAlign=TextAlign.Center,color=scheme.onSurfaceVariant)
+        FormGroup {
+            DrawerRow("Connect your own","Link",detail="A Mac or server you run yourself: scan its code or paste its link.",action=onConnect)
+        }
+    }
+}
+
+@Composable
+fun AssistantPickerSheet(assistants: Map<String,String>, active: String?, name: String,
+                         onClose: () -> Unit, onAdd: () -> Unit, onSelect: (String) -> Unit) {
+    AssistantSheet("Assistants",false,onClose) {
+        FormGroup {
+            assistants.entries.forEachIndexed { index, (id,title) ->
+                if(index>0) HorizontalDivider(Modifier.padding(start=52.dp),color=scheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().clickable { onSelect(id) }.semantics { selected=id==active }.padding(vertical=6.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    MuseFace(sizeDp=40)
+                    Text(if(id==active) name else title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    if(id==active) Glyph("Done",scheme.primary)
+                }
+            }
+        }
+        HelpText("Each assistant has its own chats, memory and tools.")
+        FormGroup { DrawerRow("Add an assistant","Attach",action=onAdd) }
+    }
+}
