@@ -59,7 +59,7 @@ fun AccountSignIn(host: Hosting, primary:Boolean=false) {
 @Composable
 fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, closePlans: (() -> Unit)? = null, direct: @Composable (() -> Unit) -> Unit) {
     var screen by remember { mutableStateOf(if (closePlans != null) "plans" else if (settings) "settings" else "welcome") }
-    var selected by remember { mutableStateOf(host.offers.first().id) }
+    var selected by remember(host, host.offers.map { it.id }) { mutableStateOf(host.offers.firstOrNull()?.id) }
     var pending by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
     var authorizing by remember { mutableStateOf(false) }
@@ -131,6 +131,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
             }
             if (!settings) Text("No Mac needed. We run your assistant for you, 24/7. Change plans any time.",
                 textAlign=TextAlign.Center, color=scheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=8.dp,vertical=12.dp))
+            if (host.offers.isEmpty()) Text("Plans are currently unavailable.")
             for (offer in host.offers) {
                 val current = offer.id == host.currentPlan && settings
                 val chosen = if(settings) current else selected == offer.id
@@ -157,7 +158,7 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
                 }
             }
             if (!settings) {
-                Button(modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
+                Button(enabled=selected!=null,modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
                     Text(if(host.offers.any { it.id==selected && it.freeWeek }) "Start your free week" else "Subscribe",fontSize=17.sp)
                 }
                 PlanTerms(host) { pending="restore" }

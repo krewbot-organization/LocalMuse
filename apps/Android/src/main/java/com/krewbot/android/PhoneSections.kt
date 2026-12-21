@@ -204,7 +204,7 @@ fun MediaTile(connection: Connection?, item: JSONObject, save: () -> Unit, delet
 @Composable
 private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit,
                            edit: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val height=with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
     ModalBottomSheet(onDismissRequest=onClose, containerColor=scheme.background,
         dragHandle=null, shape=RoundedCornerShape(38.dp),
         scrimColor=Color.Black.copy(alpha=if(scheme.background.luminance()<.5f) .49f else .20f),
@@ -274,8 +274,9 @@ fun AssistantPickerSheet(assistants: Map<String,String>, colors: Map<String,Stri
     var order by remember(assistants.keys.toList()) { mutableStateOf(assistants.keys.toList()) }
     fun move(id:String, offset:Int):Boolean {
         val from=order.indexOf(id)
-        val to=from+offset
-        if(from<0 || to !in order.indices || to==from) return false
+        if (from < 0) return false
+        val to=(from+offset).coerceIn(order.indices)
+        if(to==from) return false
         val next=order.toMutableList().apply { add(to,removeAt(from)) }
         error=!save(next)
         if(!error) order=next
@@ -309,8 +310,7 @@ fun AssistantPickerSheet(assistants: Map<String,String>, colors: Map<String,Stri
                                     var delta=0f
                                     detectDragGestures(onDragStart={delta=0f},onDragEnd={
                                         val amount=kotlin.math.round(delta/(rowHeight+28.dp.toPx())).toInt()
-                                        val from=order.indexOf(id)
-                                        if(from>=0) latestMove((from+amount).coerceIn(order.indices)-from)
+                                        latestMove(amount)
                                     }) { change,drag -> change.consume();delta+=drag.y }
                                 },contentAlignment=Alignment.Center) { Glyph("Menu",scheme.onSurfaceVariant) }
                         }

@@ -115,7 +115,7 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
         val id=idea.getString("id")
         var skipped by remember(id) { mutableStateOf(emptySet<Int>()) }
         var menu by remember(id) { mutableStateOf(false) }
-        val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        val height=with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
         var expanded by remember(id) { mutableStateOf(false) }
         val limit=if(expanded || height<570.dp) height*.87f else height*.49f
         ModalBottomSheet(onDismissRequest={preview=null},containerColor=scheme.background,
@@ -124,7 +124,7 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
             sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
             MatchSheetDimming()
             Column(Modifier.fillMaxWidth().heightIn(max=limit)) {
-                Box(Modifier.fillMaxWidth().height(26.dp).semantics {
+                val expandGesture = if (height < 570.dp) Modifier else Modifier.semantics {
                     contentDescription=if(expanded) "Collapse idea" else "Expand idea"
                 }.clickable { expanded=!expanded }.pointerInput(id) {
                     var distance=0f
@@ -132,7 +132,8 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                         if(distance < -12.dp.toPx()) expanded=true
                         if(distance > 12.dp.toPx()) expanded=false
                     }) { change,dy -> change.consume(); distance+=dy }
-                },contentAlignment=Alignment.Center) {
+                }
+                Box(Modifier.fillMaxWidth().height(26.dp).then(expandGesture),contentAlignment=Alignment.Center) {
                     Box(Modifier.size(54.dp,5.dp).background(scheme.onSurface.copy(alpha=.20f),capsule))
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=24.dp),

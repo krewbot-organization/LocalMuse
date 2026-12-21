@@ -8,7 +8,7 @@
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:label="KrewBot" android:allowBackup="false" android:usesCleartextTraffic="false"
+    <application android:icon="@mipmap/krewbot" android:label="KrewBot" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.exports"
             android:exported="false" android:grantUriPermissions="true">

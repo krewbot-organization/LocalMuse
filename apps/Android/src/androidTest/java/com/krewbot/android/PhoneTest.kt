@@ -798,6 +798,15 @@ class PhoneTest {
             find("Connect your own")
             check(assistantStore.purchases.isEmpty())
             find("Cancel").performClick()
+            val unavailable = object : Hosting by TestStore(link) {
+                override val offers = emptyList<Offer>()
+            }
+            ui.runOnUiThread { ui.activity.hosting=unavailable }
+            ui.onNodeWithContentDescription("Add an assistant").performClick()
+            find("Manage cloud plan").performClick()
+            find("Plans are currently unavailable.")
+            find("Back").performClick()
+            find("Cancel").performClick()
             ui.runOnUiThread { ui.activity.hosting=null }
             find("Close sidebar").performClick()
             ui.waitUntil(5000) { ui.onAllNodesWithContentDescription("Close sidebar").fetchSemanticsNodes().isEmpty() }
