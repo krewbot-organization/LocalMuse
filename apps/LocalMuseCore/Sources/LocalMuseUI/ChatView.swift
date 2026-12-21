@@ -360,6 +360,9 @@ struct ChatView: View {
         let _ = Self.bodyRuns += 1
         #endif
         VStack(spacing: 0) {
+            if session.desktopGate.shows(.activity) && session.state == .connected {
+                DesktopActivity(session: session)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     ChatStack {

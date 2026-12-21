@@ -9,7 +9,9 @@ let t: TestServer;
 let bulky: FakeConnector;
 let side = "";
 beforeAll(async () => {
-  t = await startTestServer();
+  // The original layout: the model calls the apps' tools by name (on the stable context, through run_tool:
+  // stable-context.test.ts).
+  t = await startTestServer({ stableContext: false });
   bulky = startFakeConnector({ auth: false, bulk: 60 });
   const { connector } = await t.host.call("connectors.add", { url: bulky.url, name: "Bulky" });
   expect(connector.tools.length).toBe(62);

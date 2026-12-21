@@ -20,6 +20,12 @@ public enum AlphaFeatures {
         return feature.enabled
     }
 
+    /// For a feature newer than alpha features themselves (Computer use): on only when the server lists it and it's on.
+    /// A server that doesn't list it is older than the feature and has none of its methods.
+    public static func isListedOn(_ id: String, in info: ServerInfo?) -> Bool {
+        info?.alpha?.first(where: { $0.id == id })?.enabled == true
+    }
+
     /// Said wherever an alpha feature that's off is asked for (a link, a notification), with a button to Settings.
     public static func offMessage(_ title: String) -> String {
         "\(title) is an alpha feature: turn it on in Settings → Alpha features."

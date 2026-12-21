@@ -16,6 +16,31 @@ final class PhoneAsDeviceUITests: XCTestCase {
         app?.terminate()
     }
 
+    func testBackgroundReply() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("background-reply-test")
+        app.buttons["Send"].tap()
+        sleep(3)
+        attachSettled(app, "streaming", timeout: 1)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.001))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)))
+        sleep(2)
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "lock-screen"
+        screen.lifetime = .keepAlways
+        add(screen)
+        XCUIDevice.shared.press(.home)
+        sleep(12)
+        app.activate()
+        app.waitFor("The report is ready. I checked every entry and found three matching items.", timeout: 15)
+        attachSettled(app, "caught-up")
+    }
+
     /// Run on both Duo displays. The regular layout can open with its sidebar covering the chat.
     func testChatHeaderOpensAssistantPanel() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
@@ -36,12 +61,72 @@ final class PhoneAsDeviceUITests: XCTestCase {
         add(a)
     }
 
+    func testSwitchFromSettingsAndReturnToSingleAssistant() throws {
+        guard let extra = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_EXTRA_SERVERS"] else {
+            throw XCTSkip("Needs a second --phone test server")
+        }
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_EXTRA_SERVERS"] = extra
+        app.launch()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
+        app.phoneSettings()
+        let switcher = app.buttons["settings.assistant"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        let original = switcher.label
+        switcher.tap()
+        let other = app.buttons["assistant.other"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        attachSettled(app, "Two assistants")
+        other.tap()
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 20))
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        XCTAssertNotEqual(switcher.label, original)
+        attachSettled(app, "Settings after switching")
+        let forget = app.buttons["settings.forget"]
+        if !forget.isHittable { app.swipeUp() }
+        forget.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Forget this assistant' AND identifier != 'settings.forget'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawer()
+        XCTAssertTrue(app.buttons["drawer.addAssistant"].waitForExistence(timeout: 5))
+    }
+
+    func testAddUsesPairingAndCancelKeepsExistingAssistant() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawer()
+        attachSettled(app, "Drawer with one assistant")
+        app.buttons["drawer.addAssistant"].tap()
+        let own = app.buttons["addAssistant.connect"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        attachSettled(app, "Add an assistant")
+        own.tap()
+        XCTAssertTrue(app.buttons["Scan QR code"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
+        attachSettled(app, "Pairing without a camera")
+        let field = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "placeholderValue BEGINSWITH 'krewbot'")).firstMatch
+        field.tap()
+        field.typeText("broken")
+        let connect = app.buttons["Connect"]
+        if !connect.isHittable { app.swipeUp() }
+        connect.tap()
+        let error = app.staticTexts["That isn't a KrewBot code."]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(error.isHittable)
+        shot("Invalid pairing link")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["drawer.addAssistant"].waitForExistence(timeout: 5))
+    }
+
     private func openDevices() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         // Settings → Devices (owner, 2026-12-02).
         app.phoneSettings()
         let devices = app.descendants(matching: .any)["settings.devices"]
         XCTAssertTrue(devices.waitForExistence(timeout: 10), "no Devices in Settings")
+        attachSettled(app, "Assistant settings")
         devices.tap()
     }
 
@@ -61,16 +146,21 @@ final class PhoneAsDeviceUITests: XCTestCase {
         shot("Loading, pair again asks first")
     }
 
-    func testDevicesSaysWhereTheAssistantRunsWithAWayOut() {
+    func testDevicesRecapsClientsAndOffersInvitation() {
         openDevices()
-        app.waitFor("Your assistant runs on")
-        app.waitFor("Connected")
-        app.waitFor("Assistant")
-        XCTAssertTrue(app.buttons["Forget and pair again"].waitForExistence(timeout: 5))
+        let copy = app.buttons["devices.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Scan QR code"].exists)
+        XCTAssertFalse(app.buttons["Forget and pair again"].exists)
+        XCTAssertFalse(app.buttons["Remove UI test iPhone"].exists)
+        XCTAssertFalse(app.staticTexts["This Mac"].exists)
         attachSettled(app, "Devices, connected")
-        app.buttons["Forget and pair again"].tap()
-        XCTAssertTrue(app.buttons["Forget and pair again"].firstMatch.waitForExistence(timeout: 5))
-        attachSettled(app, "Devices, pair again asks first")
+        copy.tap()
+        XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 5))
+        attachSettled(app, "Confirm invite")
+        app.buttons["Copy link"].tap()
+        XCTAssertTrue(app.buttons["Link copied"].waitForExistence(timeout: 8))
+        shot("Copied single-use invitation")
     }
 
     /// A message to paste, in a quote, has its own Copy button on the iPhone, always shown; it says Copied.

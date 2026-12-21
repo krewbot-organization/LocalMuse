@@ -43,6 +43,9 @@ export interface TestServer {
  * Starts a real KrewBot server in a throwaway home folder, with the real Claude engine pointed at
  * the scripted fake API through the real key proxy.
  */
+/** The person's own words in a request's last message, without KrewBot's notes and recap before or after them. */
+export const wordsOf = (req: { lastUser: string }) => req.lastUser.replace(/<(context|earlier_conversation)>[\s\S]*?<\/\1>/g, "").trim();
+
 export async function startTestServer(
   opts: {
     sandbox?: boolean;
@@ -94,6 +97,8 @@ export async function startTestServer(
     systemCert?: CertSource;
     /** The Mac's Bonjour name for pairing links (default: none). */
     localHostName?: string;
+    /** settings.json model.stableContext at start (default: the app's, on); false: the original layout. */
+    stableContext?: boolean;
     /** Start on this home folder (a server restarted on its data), and leave it in place on stop. */
     home?: string;
     /** A gateway's policy file and identity key (hosted); default: none. */
@@ -164,6 +169,7 @@ export async function startTestServer(
           pairing: { localOnly: opts.pairingLocalOnly ?? true },
           ...own,
           ...(opts.tailscaleEnabled !== undefined ? { tailscale: { enabled: opts.tailscaleEnabled } } : {}),
+          ...(opts.stableContext !== undefined ? { model: { ...own.model, stableContext: opts.stableContext } } : {}),
           ...(opts.relayUrl !== undefined ? { relay: { url: opts.relayUrl } } : {}),
         },
         null,
@@ -407,9 +413,13 @@ export async function settle(t: TestServer, ms = 20_000): Promise<void> {
     await t.host.call("approvals.decide", { id: a.id, decision: "reject" }).catch(() => undefined);
   for (;;) {
     const running = (await t.host.call("workers.list", {})).workers.some((w) => w.state === "running" || w.state === "waiting");
-    const chats = (await t.host.call("chats.list", { includeArchived: true })).chats;
+    // A turn in a chat the test deleted (a worker's wake after the delete) isn't listed, and takes the next test's
+    // scripted replies just the same: wait for those too.
+    const turns = t.app.services.turns as unknown as { running: Map<string, unknown>; queues: Map<string, unknown> };
+    const listed = (await t.host.call("chats.list", { includeArchived: true })).chats.map((c) => c.id);
+    const chats = new Set([...listed, ...turns.running.keys(), ...turns.queues.keys()]);
     const busy = await Promise.all(
-      chats.map((c) => Promise.race([t.app.services.turns.idle(c.id).then(() => false), Bun.sleep(50).then(() => true)])),
+      [...chats].map((id) => Promise.race([t.app.services.turns.idle(id).then(() => false), Bun.sleep(50).then(() => true)])),
     );
     if (!running && !busy.some(Boolean)) return;
     if (Date.now() > end) throw new Error("settle: something still running after the test");

@@ -7,6 +7,7 @@ import type { MacAccess } from "../../mac/mac-access.ts";
 import type { MacBridge } from "../../mac/mac-bridge.ts";
 import type { ConnectionId, MacAccessKind } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
+import { sensitiveKinds } from "../../telemetry/mask.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 
 const iso = z.string().max(40).describe("ISO 8601 date-time, e.g. 2026-11-07T15:00:00-05:00");
@@ -19,6 +20,8 @@ const CHANGES = new Set([
   "mac_note_create",
   "mac_clipboard_write",
   "mac_message_send",
+  "mac_contact_create",
+  "mac_contact_update",
 ]);
 
 /** Tools that could show the screen, the clipboard or what any file holds: a card first, with Always (kinds.ts). */
@@ -36,6 +39,8 @@ const APPLE: Record<string, [ConnectionId, string]> = {
   mac_reminder_create: ["apple_reminders", "change_reminders"],
   mac_reminder_complete: ["apple_reminders", "change_reminders"],
   mac_contacts_search: ["apple_contacts", "read_contacts"],
+  mac_contact_create: ["apple_contacts", "change_contacts"],
+  mac_contact_update: ["apple_contacts", "change_contacts"],
 };
 
 /** The macOS permission each tool needs, checked before its approval card (decisions of 2026-11-15). */
@@ -47,8 +52,47 @@ const NEEDS: Record<string, MacAccessKind> = {
   mac_reminder_complete: "reminders",
   mac_contacts_search: "contacts",
   mac_window_screenshot: "screen-recording",
+  mac_contact_create: "contacts",
+  mac_contact_update: "contacts",
   mac_message_send: "automation-messages",
 };
+
+const postal = z
+  .object({
+    street: z.string().max(300).optional(),
+    city: z.string().max(100).optional(),
+    state: z.string().max(100).optional(),
+    postalCode: z.string().max(20).optional(),
+    country: z.string().max(100).optional(),
+  })
+  .describe("A postal address; give the parts you know");
+type Postal = z.infer<typeof postal>;
+const oneLine = (a?: Postal) => (a ? [a.street, a.city, a.state, a.postalCode, a.country].filter(Boolean).join(", ") : "");
+
+/** A contact card reads as what changes, not JSON. */
+function contactCard(tool: string, args: Record<string, unknown>): string | undefined {
+  const a = args as {
+    id?: string;
+    name?: string;
+    organization?: string;
+    phones?: string[];
+    emails?: string[];
+    phone?: string;
+    email?: string;
+    address?: Postal;
+  };
+  const details = [
+    ...(a.phones ?? []),
+    ...(a.emails ?? []),
+    a.organization,
+    a.phone && `phone → ${a.phone}`,
+    a.email && `email → ${a.email}`,
+    a.address && `${tool === "mac_contact_update" ? "address → " : ""}${oneLine(a.address)}`,
+  ].filter(Boolean);
+  if (tool === "mac_contact_create") return `Add contact “${a.name}”: ${details.join(" · ")}`;
+  if (tool === "mac_contact_update") return `Edit contact “${a.name}” (id ${a.id}): ${details.join(" · ")}`;
+  return undefined;
+}
 
 /** Messages is on when the Mac lists these: every Mac app version has them (the chat tools came later). */
 export const MESSAGES_ON = ["mac_messages_search", "mac_message_send"];
@@ -125,7 +169,9 @@ export function macTools(
     const kind = ASKS[tool];
     if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
     if (!apple) return call(ctx, tool, title, args);
-    return connections.gate(ctx, apple[0], apple[1], { tool, args, action }, () => call(ctx, tool, title, args));
+    return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action }, () =>
+      call(ctx, tool, title, args),
+    );
   };
   const mac = <S extends z.ZodRawShape>(t: Omit<McpTool<S>, "handler">) => {
     const apple = APPLE[t.name];
@@ -198,9 +244,39 @@ export function macTools(
       name: "mac_contacts_search",
       core: true,
       title: "Search Contacts",
-      description: "Look people up in the user's Contacts by name, email, phone or company.",
+      description:
+        "Look people up in the user's Contacts by name, email, phone or company; each comes with its id, phones, emails and postal addresses.",
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
+    }),
+    mac({
+      name: "mac_contact_create",
+      core: true,
+      title: "Add a contact",
+      description:
+        "Add a person or a place to the user's Contacts. Search first so you don't add a duplicate; to change someone already there use mac_contact_update.",
+      input: {
+        name: z.string().min(1).max(200).describe("The person's full name, or a business's or place's name"),
+        company: z.boolean().optional().describe("true for a business or place (a pool, a shop), not a person"),
+        organization: z.string().max(200).optional(),
+        phones: z.array(z.string().min(3).max(50)).max(5).optional(),
+        emails: z.array(z.string().email()).max(5).optional(),
+        address: postal.optional(),
+      },
+    }),
+    mac({
+      name: "mac_contact_update",
+      core: true,
+      title: "Edit a contact",
+      description:
+        "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; give only what changes.",
+      input: {
+        id: z.string().min(1).max(200),
+        name: z.string().min(1).max(200).describe("Its name as mac_contacts_search shows it"),
+        phone: z.string().min(3).max(50).optional(),
+        email: z.string().email().optional(),
+        address: postal.optional(),
+      },
     }),
     mac({
       name: "mac_notes_search",
@@ -338,7 +414,11 @@ export function macTools(
           args,
           `Send a message to ${recipient}:\n${body}`,
           () => call(ctx, "mac_message_send", "Sending a message", args),
-          { kind: "send-imessage", scope: args.chat ? `${recipient} [${args.chat}]` : recipient },
+          {
+            kind: "send-imessage",
+            scope: args.chat ? `${recipient} [${args.chat}]` : recipient,
+            sensitive: { what: sensitiveKinds(body), to: args.chat ? `${recipient} [${args.chat}]` : recipient },
+          },
         );
       },
     }),

@@ -27,7 +27,7 @@ enum MacPermissions {
     static let automation: [(id: String, app: String, bundle: String, purpose: String)] = [
         ("automation-notes", "Notes", "com.apple.Notes", "Searches, reads and creates notes when you ask."),
         ("automation-messages", "Messages", "com.apple.MobileSMS", "Sends the messages you approve (with Messages turned on)."),
-        ("automation-finder", "Finder", "com.apple.finder", "Reads the Finder selection when you add it to a Quick Ask."),
+        ("automation-finder", "Finder", "com.apple.finder", "Reads the Finder selection when you add it to a Quick Ask, and renames files in a desktop task."),
         ("automation-chrome", "Google Chrome", "com.google.Chrome", "Opens Chrome's remote-debugging page while setting up your Chrome."),
     ]
 
@@ -78,6 +78,15 @@ enum MacPermissions {
                                      howTo: howTo("Privacy & Security → \(pathName)", allowFirst: state == .notAsked),
                                      settingsUrl: pane(anchor), canRequest: state == .notAsked ? true : nil))
         }
+        for f in FolderAccess.folders where want(f.id) {
+            // Opening the folder can wait on macOS: off the main actor.
+            let state = await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: FolderAccess.shared.state(f.id)) } }
+            out.append(MacPermission(id: f.id, name: "\(f.name) folder",
+                                     purpose: "Checks that a file was renamed there in a desktop task.",
+                                     state: state,
+                                     howTo: howTo("Privacy & Security → Files & Folders", allowFirst: state == .notAsked),
+                                     settingsUrl: pane("Privacy_FilesAndFolders"), canRequest: state == .notAsked ? true : nil))
+        }
         if want("screen-recording") {
             out.append(MacPermission(id: "screen-recording", name: "Screen Recording",
                                      purpose: "Takes a screenshot of a window when you ask the assistant to look at it.",
@@ -113,10 +122,14 @@ enum MacPermissions {
                                      canRequest: notes == .notAsked ? true : nil))
         }
         if want("keychain-browsers") {
+            // Asked once, then remembered by KrewBot (BrowserKeys): the switch turns it on (macOS asks now) or off.
+            let state = await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: BrowserKeys.shared.state()) } }
             out.append(MacPermission(id: "keychain-browsers", name: "Keychain: browsers' Safe Storage",
-                                     purpose: "Reads the key to a browser's cookies (Chrome, Arc, Brave or Edge) to import a site's logins.",
-                                     state: .asks, detail: "macOS asks each time, unless you chose Always Allow.",
-                                     howTo: "macOS asks at each import: Allow once, Always Allow, or Deny. To take back Always Allow: Keychain Access → “Chrome Safe Storage” → Access Control → remove KrewBot."))
+                                     purpose: "Reads the key to a browser's cookies (Chrome, Arc, Brave or Edge) so your assistant's browser can use your logins.",
+                                     state: state,
+                                     detail: state == .notAsked ? "macOS asks once, the first time it's needed; KrewBot remembers your answer." : nil,
+                                     howTo: "The switch here: on asks macOS for Chrome's key now (choose Allow), off stops KrewBot using it. KrewBot keeps the answer, so macOS doesn't ask again. If Chrome's key changes, turn it off and on.",
+                                     canToggle: true))
         }
         if want("local-network") {
             out.append(MacPermission(id: "local-network", name: "Local Network",
@@ -197,6 +210,9 @@ enum MacPermissions {
         case "login-item":
             SMAppService.openSystemSettingsLoginItems()
             helper()
+            return
+        case _ where request && FolderAccess.folders.contains { $0.id == id }:
+            await withCheckedContinuation { c in DispatchQueue.global().async { FolderAccess.shared.ask(id); c.resume() } }
             return
         default:
             if request, let a = automation.first(where: { $0.id == id }) {

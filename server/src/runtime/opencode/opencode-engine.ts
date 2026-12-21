@@ -7,13 +7,14 @@ import { randomToken, sha256Hex } from "../../core/ids.ts";
 import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
-import { krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
+import { bareTool, krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
-import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { checkedSummary } from "../local/summary.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
@@ -181,7 +182,23 @@ function stopped(signal: AbortSignal): Promise<Ended> {
   });
 }
 
+// OpenCode persists every MCP file. Pass desktop images only to the per-request
+// context hook, keeping the latest observation until the turn ends.
+export function takeDesktopImages(response: { result?: { content?: { type: string; data?: string; mimeType?: string }[] } }) {
+  const images: { type: "media"; media: { source: { type: "base64"; data: string; mediaType: string } } }[] = [];
+  if (response.result?.content) {
+    response.result.content = response.result.content.filter((part) => {
+      if (part.type !== "image") return true;
+      if (part.data && part.mimeType?.startsWith("image/"))
+        images.push({ type: "media", media: { source: { type: "base64", data: part.data, mediaType: part.mimeType } } });
+      return false;
+    });
+  }
+  return images;
+}
+
 interface ActiveTurn {
+  desktopImages?: ReturnType<typeof takeDesktopImages>;
   /** A failed generation blocks provider retries until the next turn, even if the engine restarts. */
   localStream?: { terminalError?: string };
   req: TurnRequest;
@@ -1346,6 +1363,7 @@ export class OpenCodeEngine implements ModelRuntime {
     if (turn.localStream?.terminalError && !turn.req.signal.aborted)
       outcome = { ok: false, cancelled: false, error: turn.localStream.terminalError };
     turn.over = true;
+    delete turn.desktopImages;
     turn.end(outcome);
     if (turn.worker) this.workerEnded(sessionId, outcome);
   }
@@ -1459,6 +1477,7 @@ export class OpenCodeEngine implements ModelRuntime {
         if (!turn) return Response.json(memory ? { memory, ...note } : {});
         return Response.json({
           ...(memory ? { memory, ...note } : {}),
+          ...(!summary && !turn.req.signal.aborted && turn.desktopImages?.length ? { desktopImages: turn.desktopImages } : {}),
           // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
           // instructions are the chat's (its note opens its brief).
           system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
@@ -1474,6 +1493,24 @@ export class OpenCodeEngine implements ModelRuntime {
               }
             : {}),
         });
+      }
+      case "/summary": {
+        // A summary of OpenCode's own (its compaction), from the guard plugin: what to use in its place, if anything
+        // (local/summary.ts). Its text and the chat stay on this machine; nothing of them is logged.
+        if (typeof body.url !== "string" || !URL.canParse(body.url) || typeof body.response !== "string") return Response.json({});
+        // The checkpoint keeps the latest turns within about a quarter of the model's context (its own limit, at most
+        // the cap).
+        const ref = (body.model ?? {}) as { providerID?: unknown; id?: unknown; modelID?: unknown };
+        const model = typeof ref.providerID === "string" ? `${ref.providerID}/${String(ref.modelID ?? ref.id)}` : undefined;
+        const point = model && this.running ? await this.compactPoint(this.running, model) : undefined;
+        const request = typeof body.request === "string" ? body.request : "";
+        // `retried`: the answer to KrewBot's retry (the plugin sends it with OpenCode's own credentials), or that it failed.
+        const retried = body.retried === true ? { failed: body.failed === true } : undefined;
+        const context = Math.min(point ?? CONTEXT_CAP, CONTEXT_CAP);
+        const check = checkedSummary(new URL(body.url).pathname, request, body.response, context, retried);
+        if (!check) return Response.json({});
+        if ("retry" in check) return Response.json({ retry: check.retry });
+        return Response.json({ body: await check.use.text(), contentType: check.use.headers.get("content-type") ?? "application/json" });
       }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
@@ -1571,6 +1608,7 @@ export class OpenCodeEngine implements ModelRuntime {
     headers.delete("host");
     headers.delete("content-length");
     let body: string | undefined = req.method === "POST" ? await req.text() : undefined;
+    let desktop: ActiveTurn | undefined;
     if (body) {
       try {
         const msg = JSON.parse(body);
@@ -1583,6 +1621,9 @@ export class OpenCodeEngine implements ModelRuntime {
           if (call.arguments) delete call.arguments[WORKER_ARG];
           const turn = typeof sessionId === "string" ? this.turns.get(sessionId) : undefined;
           if (turn) headers.set("authorization", `Bearer ${turn.req.mcp.token}`);
+          const name = bareTool(call.name ?? "");
+          const tool = name === "run_tool" ? bareTool(String(call.arguments?.name ?? "")) : name;
+          if (tool.startsWith("cua_")) desktop = turn;
           if (turn?.worker) call.arguments = { ...call.arguments, [WORKER_ARG]: turn.worker.chatId };
           body = JSON.stringify(msg);
         }
@@ -1594,6 +1635,12 @@ export class OpenCodeEngine implements ModelRuntime {
     const out = new Headers(res.headers);
     out.delete("content-encoding");
     out.delete("content-length");
+    if (desktop && res.ok) {
+      const response = await res.json();
+      const images = takeDesktopImages(response);
+      if (!desktop.over && !desktop.req.signal.aborted) desktop.desktopImages = images;
+      return Response.json(response, { status: res.status, headers: out });
+    }
     return new Response(res.body, { status: res.status, headers: out });
   }
 }

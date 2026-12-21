@@ -12,6 +12,8 @@ const site = {
   deleted: [] as string[],
   /** What the passport field held, each time it changed. */
   typed: [] as string[],
+  /** The applications /visa received. */
+  visas: [] as string[],
   /** The password /change checks and sets. */
   password: "old-pass-1",
   server: Bun.serve({
@@ -30,6 +32,14 @@ const site = {
             <p id="more"></p>
             <a href="/checkout">Buy now</a>
             <form method="post" action="/buy"><label>Quantity <input name="qty" value="1"></label><button>Place order</button></form>`);
+        case "/booking/B1001":
+          // A local site whose Cancel button stands alone in its form, under the booking it cancels.
+          return new Response(
+            `<!doctype html><html><head><title>Booking B1001</title><meta property="og:site_name" content="Luigi's"></head><body><main>
+            <h1>Booking B1001</h1><p>Friday 19 December at 19:00, 4 guests, Elena Bassi.</p>
+            <form method="post" action="/booking/B1001/cancel"><button>Cancel booking</button></form></main></body></html>`,
+            { headers: { "content-type": "text/html" } },
+          );
         case "/check":
           return html(`<h1>Are you a robot?</h1>
             <label><input type="checkbox" onclick="document.body.innerHTML='<h1>Search results</h1>'"> I'm human</label>`);
@@ -126,6 +136,13 @@ const site = {
           return html(`<h1>Traveller details</h1><label>Passport number <input name="passport"
             oninput="document.getElementById('echo').textContent = 'You entered ' + this.value; fetch('/typed', { method: 'POST', body: this.value })"></label>
             <p id="echo"></p>`);
+        case "/visa":
+          if (req.method === "POST") {
+            site.visas.push(await req.text());
+            return html(`<h1>Application received</h1>`);
+          }
+          return html(`<h1>Visa application</h1><form method="post" action="/visa"><label>Surname <input name="surname"></label>
+            <label>Passport number <input name="passport"></label><button>Apply</button></form>`);
         case "/typed":
           site.typed.push(await req.text());
           return new Response("ok");
@@ -205,6 +222,27 @@ describe("browser", () => {
     expect(text).toContain("Time: 20:00");
   }, 90_000);
 
+  test("a click's card names what it acts on and the site, never a bare loopback address", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/booking/B1001") })] },
+      (req) => {
+        const snap = lastResult(req);
+        const id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(snap, "button", "Cancel booking") })] };
+      },
+      { text: "Waiting for your OK" },
+    );
+    await t.ask(t.mainChatId, "cancel my Friday table");
+    const [card] = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    expect(card!.action).toBe(
+      "Click “Cancel booking” on “Luigi's” (this computer)\nBooking B1001 Friday 19 December at 19:00, 4 guests, Elena Bassi",
+    );
+    expect(card!.action).not.toContain("127.0.0.1");
+    await t.host.call("approvals.decide", { id: card!.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+    for (const b of (await t.host.call("browsers.list", {})).browsers) await t.host.call("browser.close", { id: b.id });
+  }, 90_000);
+
   test("submitting a form or a buy-like link asks first; approved, exactly that click happens", async () => {
     let orderRef = "";
     let id = "";
@@ -238,7 +276,7 @@ describe("browser", () => {
     const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals;
     const order = pending.find((a) => a.id === queued[0])!;
     expect(order.tool).toBe("browser_click");
-    expect(order.action).toBe(`Click “Place order” on 127.0.0.1\nSends: qty = 2`);
+    expect(order.action).toBe(`Click “Place order” on “Test shop” (this computer)\nSends: qty = 2`);
     expect(pending.find((a) => a.id === queued[1])!.action).toContain("Click “Buy now”");
     // Waiting on the user's approval: the page stays open past the answer.
     expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);
@@ -563,7 +601,128 @@ describe("browser", () => {
   }, 90_000);
 });
 
+describe("unattended runs once granted", () => {
+  test("after one Always on the card, a scheduled task fills the form with a passport number on every run, no card", async () => {
+    const db = (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db;
+    let browser = "";
+    let clickRef = "";
+    const open = { tools: [tool("browser_open", { url: at("/visa") })] };
+    /** After opening /visa: type the surname and the passport number, click Apply. */
+    const typeAndApply = (req: { toolResults: Array<{ text: string }> }) => {
+      const snap = lastResult(req);
+      browser = browserIn(snap);
+      clickRef = refOf(snap, "button", "Apply");
+      return {
+        tools: [
+          tool("browser_type", { browser, ref: refOf(snap, "textbox", "Surname"), text: "Bassi" }),
+          tool("browser_type", { browser, ref: refOf(snap, "textbox", "Passport number"), text: "YA0000153" }),
+          tool("browser_click", { browser, ref: clickRef }),
+        ],
+      };
+    };
+    const firstLine = (req: { toolResults: Array<{ text: string }> }) => ({ text: lastResult(req).split("\n")[0]! });
+    site.visas.length = 0;
+    try {
+      // The first time, in the chat: the card, approved with Always (the site's forms and the passport number there).
+      t.fake.enqueue(open, typeAndApply, firstLine);
+      const text = textOf(await t.ask(t.mainChatId, "apply for my visa"));
+      const id = Number(/queued as #(\d+)/.exec(text)![1]);
+      const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
+      expect(card.alwaysLabel).toBe("Always allow: Act on a website on 127.0.0.1; Send your passport number to 127.0.0.1");
+      t.fake.enqueue(() => ({ tools: [tool("browser_click", { browser, ref: clickRef })] }), firstLine);
+      const done = t.host.waitFor(
+        (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("Clicked"),
+        60_000,
+      );
+      await t.host.call("approvals.decide", { id, decision: "approve", always: true });
+      await done;
+      await t.app.services.turns.idle(t.mainChatId);
+      expect(site.visas).toEqual(["surname=Bassi&passport=YA0000153"]);
+
+      // Then a task scheduled several times a day: each run fills the form on its own.
+      const s = t.app.services.schedules.create({
+        kind: "task",
+        title: "Visa form",
+        prompt: "Fill in the visa form",
+        chatId: t.mainChatId,
+        timeZone: "UTC",
+        when: { cron: "0 */4 * * *" },
+      });
+      for (const run of [1, 2]) {
+        const before = t.fake.workerRequests.length;
+        t.fake.enqueueWorker(open, typeAndApply, firstLine);
+        t.app.services.schedules.runNow(s.id);
+        await until(`run ${run} done`, () => t.fake.workerRequests.length >= before + 3 && site.visas.length === run + 1, 60_000);
+        // The run is over (its report delivered) before the next one fires.
+        const schedules = t.app.services.schedules as unknown as { running: Map<string, unknown> };
+        await until(`run ${run} reported`, () => !schedules.running.has(s.id), 60_000);
+        const last = t.fake.workerRequests.at(-1)!;
+        expect(last.toolResults.at(-1)!.text).toStartWith("Clicked");
+      }
+      expect(site.visas).toEqual(Array(3).fill("surname=Bassi&passport=YA0000153"));
+      expect((await t.host.call("approvals.list", { status: "pending" })).approvals).toEqual([]);
+      t.app.services.schedules.delete(s.id);
+    } finally {
+      db.query("DELETE FROM always_allowed WHERE kind IN (?, ?)").run("browser-act", "sensitive-send");
+    }
+  }, 120_000);
+});
+
 describe("browser safety", () => {
+  test("a form with a passport number asks even under Always for the site, until its own Always; without one, Always holds", async () => {
+    // As if the user had chosen Always for this site's forms before.
+    const db = (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db;
+    db.query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)").run("browser-act", "127.0.0.1", Date.now());
+    site.visas.length = 0;
+    const apply = (fields: Array<[string, string]>) =>
+      t.fake.enqueue(
+        { tools: [tool("browser_open", { url: at("/visa") })] },
+        (req) => {
+          const snap = lastResult(req);
+          const id = browserIn(snap);
+          return {
+            tools: [
+              ...fields.map(([name, text]) => tool("browser_type", { browser: id, ref: refOf(snap, "textbox", name), text })),
+              tool("browser_click", { browser: id, ref: refOf(snap, "button", "Apply") }),
+            ],
+          };
+        },
+        (req) => ({ text: lastResult(req).split("\n")[0]! }),
+      );
+    try {
+      apply([["Surname", "Bassi"]]);
+      expect(textOf(await t.ask(t.mainChatId, "apply"))).not.toMatch(/queued as #/);
+      expect(site.visas).toEqual(["surname=Bassi&passport="]);
+
+      apply([
+        ["Surname", "Bassi"],
+        ["Passport number", "YA0000153"],
+      ]);
+      const text = textOf(await t.ask(t.mainChatId, "apply with my passport"));
+      const id = Number(/queued as #(\d+)/.exec(text)![1]);
+      const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
+      expect(card.action).toContain("Click “Apply” on");
+      expect(card.action).toContain("It includes your passport number.");
+      expect(card.alwaysLabel).toBe("Always allow sending your passport number to 127.0.0.1");
+      expect(site.visas).toHaveLength(1);
+      await t.host.call("approvals.decide", { id, decision: "reject", always: false });
+      // Always for the passport number on this site: from then on it goes without a card.
+      db.query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)").run(
+        "sensitive-send",
+        "passport number → 127.0.0.1",
+        Date.now(),
+      );
+      apply([
+        ["Surname", "Bassi"],
+        ["Passport number", "YA0000153"],
+      ]);
+      expect(textOf(await t.ask(t.mainChatId, "apply again"))).not.toMatch(/queued as #/);
+      expect(site.visas).toEqual(["surname=Bassi&passport=", "surname=Bassi&passport=YA0000153"]);
+    } finally {
+      db.query("DELETE FROM always_allowed WHERE kind IN (?, ?)").run("browser-act", "sensitive-send");
+    }
+  }, 90_000);
+
   test("only web pages open, and never this server's own ports", async () => {
     t.fake.enqueue(
       {
@@ -814,7 +973,7 @@ describe("new passwords", () => {
   }, 90_000);
 });
 
-// Vault secrets on the regular tools (decisions of 2026-11-19): an ID number goes into a page as {{vault:name}}; KrewBot
+// Vault secrets on the regular tools (decisions of 2026-11-19): a vault secret goes into a page as {{vault:name}}; KrewBot
 // types it, and the value never comes back to the agent.
 describe("vault secrets in pages", () => {
   test("browser_type fills {{vault:name}}; the page gets the value, the agent and the model never do", async () => {

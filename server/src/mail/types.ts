@@ -29,9 +29,16 @@ export interface CalendarEvent {
   description?: string;
   attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
   organizer?: string;
+  /** The organizer is this account (under any of its addresses). */
+  organizerIsSelf?: boolean;
   status: string;
+  /** Repeats: an answer to it covers every occurrence. */
+  recurring?: boolean;
   htmlLink?: string;
 }
+
+/** An answer to a calendar invite. */
+export type InviteAnswer = "accept" | "decline" | "maybe";
 
 export interface OutgoingMail {
   to: string[];
@@ -59,6 +66,10 @@ export interface AccountProvider {
   threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
+  /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */
+  moveMail(id: string, to: string): Promise<{ id: string }>;
+  /** Sets or clears one message's flag (IMAP \Flagged: Mail's flag, Gmail's star). */
+  flagMail(id: string, flagged: boolean): Promise<void>;
   /** The cursor for `mailAddedSince`. */
   mailCursor(): Promise<string>;
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
@@ -70,6 +81,8 @@ export interface AccountProvider {
   createEvent(e: NewEvent): Promise<CalendarEvent>;
   moveEvent(eventId: string, start: string, end: string, timeZone: string): Promise<CalendarEvent>;
   cancelEvent(eventId: string): Promise<void>;
+  /** Answers an invite as this account; the calendar server tells the organizer. */
+  respondEvent(eventId: string, answer: InviteAnswer): Promise<CalendarEvent>;
 }
 
 /** A failed call, with an HTTP-like status (404: the message or event is gone). */

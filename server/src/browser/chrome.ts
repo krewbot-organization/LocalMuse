@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
@@ -98,6 +98,26 @@ export interface ChromeOptions {
    * sandbox closes.
    */
   pipe?: boolean;
+  /** The memory cgroup Chrome runs in (its `cgroup.procs`); default: browserCgroup(). */
+  cgroup?: string;
+}
+
+/**
+ * The browser's memory cap on a hosted machine (made by the container's browser-cgroup.sh, as root, before the server
+ * starts): Chrome and every process it starts run in this v1 memory cgroup, limited to the machine's memory less what
+ * the server, engines and storage need. Over it, the kernel reclaims and kills inside Chrome only (its renderers
+ * first), so a page-heavy session can't thrash the whole machine (a 2 GB hosted assistant, 2026-12-04 and 2026-12-20).
+ */
+export const BROWSER_CGROUP = "/sys/fs/cgroup/memory/krewbot-browser/cgroup.procs";
+
+/** The browser's memory cgroup where this server can join it; undefined elsewhere (a Mac, self-hosted Docker). */
+export function browserCgroup(path = BROWSER_CGROUP): string | undefined {
+  try {
+    accessSync(path, constants.W_OK);
+    return path;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A port on 127.0.0.1 that's free right now. */
@@ -175,6 +195,8 @@ export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, 
   return [
     `--user-data-dir=${profileDir}`,
     ...(pipe ? ["--remote-debugging-pipe"] : [`--remote-debugging-port=${o.port ?? 0}`, "--remote-debugging-address=127.0.0.1"]),
+    // Keep cached responses on the encrypted volume, with a smaller budget on hosted assistants.
+    ...(o.hosted ? ["--disk-cache-size=33554432"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-features=Translate",
@@ -226,7 +248,8 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   const args = chromeArgs(profileDir, o, pipe);
   const app = macApp(o.exe, pipe, process.platform);
   // Work below the server, with every process Chrome starts (renderers, GPU, zygote).
-  const [exe, ...argv] = lowPriority([o.exe, ...args]);
+  // In the browser's memory cgroup where there is one (BROWSER_CGROUP), joined before Chrome starts anything.
+  const [exe, ...argv] = lowPriority([o.exe, ...args], process.platform, undefined, o.cgroup ?? browserCgroup());
   // The pipe: Chrome reads commands on its fd 3 and writes on its fd 4.
   const child = pipe ? spawn(exe!, argv, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }) : undefined;
   const proc = child

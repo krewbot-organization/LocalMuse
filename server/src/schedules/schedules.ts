@@ -15,8 +15,19 @@ const RESUME_TRIES = 2;
 /** How many future fire times a reminder carries for clients to schedule as local notifications. */
 const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
+/** A reminder posted this long after its time says when it was due (the server was off or asleep). */
+const LATE_MS = 5 * 60_000;
 /** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
 const LOOK_AHEAD_MS = 8 * 86_400_000;
+/** An ongoing watch's runs see its last this many reports, each cut to REPORTED_LINES lines and REPORTED_CHARS. */
+const REPORTED = 5;
+const REPORTED_LINES = 3;
+const REPORTED_CHARS = 300;
+/**
+ * The shortest a repeating task the agent sets up may repeat, on every host and engine, unless the user gave that
+ * exact cadence (`exact` on its tools). Each run is a worker: a watch every few minutes wakes it hundreds of times.
+ */
+export const AGENT_MIN_REPEAT_MS = 15 * 60_000;
 
 /** A schedule's fire times over the next 8 days (at most 2,000). */
 function fireTimes(when: ScheduleWhen, tz: string, afterMs: number): number[] {
@@ -64,6 +75,12 @@ interface Row {
   agent_change: "created" | "changed" | null;
   /** A task not run since it was made or its instructions or timing changed: that run is never quiet (#21). */
   first_run: number;
+  /** A watch ("tell me only if …"): its first run may be quiet too when nothing matches. */
+  watch: number;
+  /** A watch that ends (is removed) once a run reports what it waits for; else ongoing ("tell me whenever …"). */
+  watch_ends: number;
+  /** An ongoing watch's last reports (JSON list, newest last). */
+  reported: string | null;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -75,9 +92,14 @@ export interface TaskTurns {
     scheduleId: string,
     title: string,
     brief: string,
-    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet. */
+    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet... */
     first: boolean,
-  ): Promise<{ result: string; accept?: () => Promise<void> | void }>;
+    /** ...unless it's a watch the user asked to hear from only when something matches: then a success with nothing
+     *  to tell stays quiet on the first run too. A failure is always told. */
+    watch?: boolean,
+    /** A watch that ends once it reports what it waits for: the run says whether it found it (`found`). */
+    ends?: boolean,
+  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string }>;
 }
 
 export interface NewSchedule {
@@ -87,13 +109,18 @@ export interface NewSchedule {
   chatId: string;
   timeZone: string;
   when: ScheduleWhen;
+  watch?: boolean;
+  /** A watch that keeps running after it reports; otherwise a watch ends after its report. */
+  ongoing?: boolean;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone">> & { paused?: boolean };
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "ongoing">> & {
+  paused?: boolean;
+};
 
 /**
- * Schedules and reminders (design §12). Reminders are notification-only: the server keeps their next
- * fire times and clients schedule local notifications from them. Tasks run their prompt as a turn in the
+ * Schedules and reminders (design §12). Reminders never run the agent: the server keeps their next fire
+ * times, clients schedule local notifications from them, and each is posted in its chat when it fires. Tasks run their prompt as a turn in the
  * chat they were created from and alert when done. A recurring task missed several times (the Mac was
  * off) runs once. One-time schedules are removed after they fire. A task run cut off by a server stop runs
  * again at the next start, told to check what the cut-off run already did.
@@ -101,7 +128,7 @@ export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "whe
 export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
-  private running = new Map<string, { started: boolean }>();
+  private running = new Map<string, { started: boolean; chatId: string; asker: string }>();
   private stopped = false;
 
   constructor(
@@ -195,6 +222,25 @@ export class Schedules {
     return this.toSchedule(this.row(id));
   }
 
+  /** Set up as a watch ("tell me only if …"). */
+  isWatch(id: string): boolean {
+    return this.row(id).watch === 1;
+  }
+
+  /** A watch that ends after its report. */
+  watchEnds(id: string): boolean {
+    const r = this.row(id);
+    return r.watch === 1 && r.watch_ends === 1;
+  }
+
+  /** Why a repeating task the agent sets up runs too often (AGENT_MIN_REPEAT_MS), or undefined when it doesn't. */
+  tooFrequent(when: ScheduleWhen, timeZone: string): string | undefined {
+    const gap = shortestGapMs(when, timeZone, this.now());
+    if (gap === undefined || gap >= AGENT_MIN_REPEAT_MS) return;
+    const min = AGENT_MIN_REPEAT_MS / 60_000;
+    return `This task would run ${Math.max(1, Math.round(gap / 60_000))} minutes apart. Tasks you set up repeat at most every ${min} minutes (a mail check: hourly). Choose ${min} minutes or longer, or set \`exact: true\` if the user asked for this cadence.`;
+  }
+
   create(s: NewSchedule): Schedule {
     const error = validateWhen(s.when, s.timeZone);
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
@@ -205,15 +251,16 @@ export class Schedules {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch, watch_ends)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         s.kind,
         s.title,
         s.kind === "task" ? s.prompt!.trim() : null,
-        s.chatId,
+        // A reminder a worker sets is its chat's: it posts there when the worker is long gone.
+        s.kind === "reminder" && this.chats.exists(s.chatId) ? (this.chats.parentOf(s.chatId) ?? s.chatId) : s.chatId,
         s.timeZone,
         JSON.stringify(s.when),
         next,
@@ -221,12 +268,15 @@ export class Schedules {
         // Its runs use the Mac of whoever asked for it (security #15).
         this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
         s.kind === "task" ? 1 : 0,
+        s.kind === "task" && s.watch ? 1 : 0,
+        s.kind === "task" && s.watch && !s.ongoing ? 1 : 0,
       );
     return this.publish(id);
   }
 
   update(id: string, change: ScheduleChange): Schedule {
     const current = this.get(id);
+    const wasWatch = this.isWatch(id);
     const when = change.when ?? current.when;
     const timeZone = change.timeZone ?? current.timeZone;
     const error = validateWhen(when, timeZone);
@@ -246,9 +296,15 @@ export class Schedules {
     this.db
       .query(
         `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?
-        ${rerun ? ", first_run = 1" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
+        ${rerun ? ", first_run = 1, reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
+    if (change.watch !== undefined && current.kind === "task")
+      this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
+    // Made a watch now, it ends after its report unless ongoing; a watch kept keeps its kind unless told.
+    const ends = change.ongoing !== undefined ? !change.ongoing : change.watch && !wasWatch ? true : undefined;
+    if (ends !== undefined && current.kind === "task")
+      this.db.query("UPDATE schedules SET watch_ends = ? WHERE id = ?").run(ends ? 1 : 0, id);
     if (cancel) this.running.delete(id);
     const s = this.publish(id);
     this.reschedule();
@@ -275,6 +331,20 @@ export class Schedules {
         schedule: { id, title: s.title, prompt: s.prompt ?? "", repeats: "cron" in s.when, runs, timeZone: s.timeZone, change },
       },
     ]);
+  }
+
+  /** A reminder that fired, in the chat it was set in (its devices notify on their own); late, with when it was due. */
+  private postReminder(s: Schedule, dueAt: number): void {
+    const due = new Date(dueAt).toLocaleString("en-US", { timeZone: s.timeZone, dateStyle: "medium", timeStyle: "short" });
+    const late = this.now() - dueAt > LATE_MS ? ` (was due ${due})` : "";
+    this.chats.addMessage(
+      this.chats.parentOf(s.chatId) ?? s.chatId,
+      "system",
+      [{ type: "card", card: "notice", notice: { text: `Reminder: ${s.title}${late}`, level: "info" } }],
+      "complete",
+      undefined,
+      this.chats.creatorOf(s.id),
+    );
   }
 
   /** The user opened the task in Schedules: no longer highlighted. */
@@ -339,6 +409,7 @@ export class Schedules {
       // Advance first, past any missed runs, so a schedule missed many times fires once. A task is
       // marked owed until its run finishes; a finished one-time task is removed then (finishRun).
       const next = nextRun(s.when, s.timeZone, now);
+      if (!task) this.postReminder(s, row.next_run_at!);
       if (next === undefined && !task) {
         this.db.query("DELETE FROM schedules WHERE id = ?").run(s.id);
         this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
@@ -366,9 +437,13 @@ export class Schedules {
     this.timer = setTimeout(() => void this.tick(), wait);
   }
 
+  activeChat(asker: string) {
+    for (const run of this.running.values()) if (run.started && run.asker === asker) return run.chatId;
+  }
+
   private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
-    const run = { started: false };
+    const run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
     const current = () => this.running.get(s.id) === run;
     const chat = () => (this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId());
@@ -378,27 +453,48 @@ export class Schedules {
         if (!current()) return;
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
+        run.chatId = chat();
         run.started = true;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
         const resumed = opts.resumed
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
-        const { result, accept } = await this.turns.runScheduled(
+        const ends = this.watchEnds(s.id);
+        // An ongoing watch's run can't see earlier runs: it's shown what they reported, not to report it again.
+        const before = this.isWatch(s.id) && !ends ? (JSON.parse(this.row(s.id).reported ?? "[]") as string[]) : [];
+        const already = before.length
+          ? `\n\nAlready reported by this watch (don't repeat):\n${before.map((r) => `- ${r}`).join("\n")}`
+          : "";
+        const { result, accept, found, reported } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
-          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${already}`,
           this.row(s.id).first_run === 1,
+          this.row(s.id).watch === 1,
+          ends,
         );
         if (!current()) return;
         if (this.stopped) return;
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
+          if (reported && !ends) {
+            const short = reported
+              .split("\n")
+              .filter((l) => l.trim())
+              .slice(0, REPORTED_LINES)
+              .join(" ")
+              .slice(0, REPORTED_CHARS);
+            const list = [...(JSON.parse(this.row(s.id).reported ?? "[]") as string[]), short].slice(-REPORTED);
+            this.db.query("UPDATE schedules SET reported = ? WHERE id = ?").run(JSON.stringify(list), s.id);
+          }
           const told = accept?.();
           this.publish(s.id);
-          this.finishRun(s.id);
+          // A watch for one thing ends once it reported it ("tell me when they answer").
+          if (ends && found) this.delete(s.id);
+          else this.finishRun(s.id);
           return { told };
         })();
         this.running.delete(s.id);

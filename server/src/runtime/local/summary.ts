@@ -1,0 +1,157 @@
+// A conversation summary (OpenCode's compaction). It replaces the chat's older turns, so an answer that isn't one loses
+// them: seen with local models, a reply to the person's last message, or a tool call, took the summary's place. One cut
+// off at the output limit, or without the template's headings, fails the compaction, and the chat stays stuck or its
+// reply comes back empty. So on every provider, whatever its API's format, an answer that isn't a summary (cut off, a
+// tool call, or none of the headings) is asked for once more, thinking least, with room and a reminder of what's asked;
+// if that isn't one either, KrewBot writes the checkpoint itself from the latest turns, and the chat goes on without the
+// older ones. The person sees none of it.
+import { logger } from "../../core/log.ts";
+import { MEMORY_HEADING, withNote } from "../stable-request.ts";
+import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
+
+const log = logger("local-model");
+
+/** The retry's output limit: twice a reply's. */
+export const SUMMARY_RETRY_TOKENS = 16_384;
+
+/** Added to the retry. The tools stay listed: without them the engine would read the whole chat again. */
+export const SUMMARY_RETRY_NOTE =
+  "[KrewBot] Reply with the summary only, under the headings asked for. Don't answer the conversation and don't call a tool.";
+
+/** What KrewBot's own checkpoint says: the model couldn't summarize, so older turns are left out. */
+export const TRIMMED_NOTE =
+  "Older parts of this conversation were too long to summarize and were left out. Its most recent turns follow, verbatim:";
+
+/** OpenCode's summary headings (it checks a summary has at least one), with the kept turns as the important context. */
+const TEMPLATE = [
+  "## Objective\n- Continue the conversation from its most recent turns below.",
+  "## Requirements\n- (none)",
+  "## Decisions\n- (none)",
+  "## Work State",
+  "### Completed\n- (none)",
+  "### Active\n- (none)",
+  "### Blocked\n- (none)",
+  "## Next Move\n- Answer the latest message.",
+  "## Relevant Files\n- (none)",
+  "## Important Context",
+].join("\n\n");
+const HEADINGS = new Set(TEMPLATE.split("\n").filter((l) => l.startsWith("##")));
+
+/** OpenCode's own check: a summary passes when one of its lines is one of the template's headings. */
+export function hasHeading(text: string): boolean {
+  return text.split("\n").some((l) => HEADINGS.has(l.trim()));
+}
+
+/** Why an answer isn't a summary; undefined: it is one, or it's an error (OpenCode's own handling). */
+function problem(end: SummaryEnd | undefined, text: string): string | undefined {
+  if (end === "length") return "reached the output limit";
+  if (end === "tool") return "called a tool";
+  return end === "stop" && !hasHeading(text) ? "came without the summary's headings" : undefined;
+}
+
+type Body = Record<string, unknown>;
+type Handle = (req: Request, path: string) => Promise<Response>;
+
+/**
+ * Sends a summary request on (`handle`, the local gate) unchanged and passes its answer on once it's whole: as it
+ * came, or after the retry, or KrewBot's own checkpoint. `context` is the model's context in tokens: the checkpoint keeps the
+ * latest turns up to about a quarter of it. Chat completions, as local engines and model servers take them.
+ */
+export async function summarize(req: Request, path: string, handle: Handle, context: number): Promise<Response> {
+  const body = (await req.json()) as Body;
+  const ask = (b: Body) =>
+    handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
+  const first = await whole(await ask(body));
+  const why = problem(first.end, first.text);
+  if (!why || req.signal.aborted) return first.res;
+  log.warn(`a summary ${why}: asked again, thinking least`);
+  const kwargs = (body.chat_template_kwargs as Body | undefined) ?? {};
+  // The lowest reasoning each engine takes: llama-server and oMLX through the template, ds4-server by its own fields;
+  // each ignores the ones it doesn't use.
+  const again = await whole(
+    await ask({
+      ...withNote(body, SUMMARY_RETRY_NOTE),
+      max_tokens: SUMMARY_RETRY_TOKENS,
+      reasoning_effort: "low",
+      think: false,
+      chat_template_kwargs: { ...kwargs, enable_thinking: false, reasoning_effort: "low" },
+    }),
+  );
+  if (req.signal.aborted) return again.res;
+  if (again.end === "stop" && hasHeading(again.text)) return again.res;
+  log.warn("a summary failed twice: the latest turns kept in its place");
+  return CHAT_COMPLETIONS.reply(body, trimmed(CHAT_COMPLETIONS, body, context), !!body.stream);
+}
+
+/** What to do with a summary OpenCode received: use another answer in its place, or ask again with this body. */
+export type SummaryCheck = { use: Response } | { retry: string } | undefined;
+
+/**
+ * A summary from any provider, in its API's format, read whole (OpenCode's own call, which KrewBot doesn't send:
+ * the guard plugin hands it over, and sends the retry itself with OpenCode's own credentials). Undefined keeps it as
+ * it came. An answer that isn't a summary is asked again (`retry`, in the provider's format: thinking least, with at
+ * least SUMMARY_RETRY_TOKENS of room); the plugin then hands over that answer (`retried`), or that it failed: it's used
+ * as it came, or, no summary either, replaced by the checkpoint.
+ */
+export function checkedSummary(path: string, request: string, raw: string, context: number, retried?: { failed?: boolean }): SummaryCheck {
+  const format = formatOf(path);
+  if (!format) return undefined;
+  let body: Body;
+  try {
+    body = JSON.parse(request) as Body;
+  } catch {
+    body = {};
+  }
+  const stream = streamed(path, body);
+  if (!retried) {
+    const why = problem(format.end(raw), format.text(raw));
+    if (!why) return undefined;
+    log.warn(`a summary ${why}: asked again, thinking least`);
+    return { retry: JSON.stringify(withNote(format.retry(body, SUMMARY_RETRY_TOKENS), SUMMARY_RETRY_NOTE)) };
+  }
+  // The retry's own answer, as it came, in place of the first.
+  if (!retried.failed && format.end(raw) === "stop" && hasHeading(format.text(raw)))
+    return { use: new Response(raw, { headers: { "content-type": stream ? "text/event-stream" : "application/json" } }) };
+  log.warn("a summary failed twice: the latest turns kept in its place");
+  return { use: format.reply(body, trimmed(format, body, context), stream) };
+}
+
+/** A response read to its end, nothing passed on yet: how it ended, its text, and the same response to pass on (its bytes as they came). */
+async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; text: string }> {
+  if (!res.ok || !res.body) return { res, text: "" };
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await res.arrayBuffer();
+  } catch {
+    // Dropped on the way (the caller went away, or the stream broke): the caller sees it end as the gate ended it.
+    return { res: new Response(null, { status: 499 }), text: "" };
+  }
+  const raw = new TextDecoder().decode(bytes);
+  return {
+    res: new Response(bytes, { status: res.status, headers: res.headers }),
+    end: CHAT_COMPLETIONS.end(raw),
+    text: CHAT_COMPLETIONS.text(raw),
+  };
+}
+
+/** KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a quarter of the context. */
+export function trimmed(format: SummaryFormat, body: Body, context: number): string {
+  // Without the memory message, which every request gets anew.
+  const turns = format
+    .turns(body)
+    .slice(0, -1)
+    .filter((t) => !t.text.startsWith(MEMORY_HEADING));
+  // About four characters a token.
+  let room = context;
+  const kept: string[] = [];
+  for (const t of turns.toReversed()) {
+    const line = `${t.role === "user" ? "User" : t.role === "tool" ? "Tool result" : "Assistant"}: ${t.text}`;
+    if (line.length > room) {
+      if (!kept.length) kept.push(line.slice(-room));
+      break;
+    }
+    kept.push(line);
+    room -= line.length;
+  }
+  return [TEMPLATE, TRIMMED_NOTE, ...kept.toReversed()].join("\n\n");
+}

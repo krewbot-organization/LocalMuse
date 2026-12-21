@@ -126,7 +126,11 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
             isError: true,
           };
         const critical = criticalChanges(prev, next);
-        const summary = diff.map((d) => `${d.key}: ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}`).join("; ");
+        const summary =
+          diff.map((d) => `${d.key}: ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}`).join("; ") +
+          (next.alpha?.cua && !prev.alpha?.cua
+            ? ". Allow the model to see and control Mac apps without per-action approvals, including unattended tasks. Batches can miss confirmations."
+            : "");
         const apply = async () => {
           applyChange(s, ctx.chatId, c, !critical.length);
           const restartNeeded = diff.some((d) => d.key === "network.lanPort" || d.key === "network.tailnetPort");

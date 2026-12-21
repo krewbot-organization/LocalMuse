@@ -1,6 +1,6 @@
 // Voice calls (design §16): the parts of a call with no audio. The reply is cut into sentences as it
-// streams, each said once; tool work gets one short status line, never on top of speech; approvals are read aloud
-// once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
+// streams, each said once; tool work gets one short status line, never on top of speech; an approval is announced
+// once and waits on screen for a tap (nothing said decides it).
 import AVFoundation
 import CryptoKit
 import XCTest
@@ -59,21 +59,6 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(BargeIn.isUser("we can take the trai", saying: reply))
         XCTAssertFalse(BargeIn.isUser("we can take the plane", saying: reply))
         XCTAssertFalse(BargeIn.isUser("park train please wait", saying: reply))
-    }
-
-    // MARK: Yes or no
-
-    func testShortYesOrNo() {
-        XCTAssertEqual(VoiceAnswer.parse("Yes."), .yes)
-        XCTAssertEqual(VoiceAnswer.parse("Yeah, go ahead"), .yes)
-        XCTAssertEqual(VoiceAnswer.parse("okay"), .yes)
-        XCTAssertEqual(VoiceAnswer.parse("No"), .no)
-        XCTAssertEqual(VoiceAnswer.parse("Don’t send it"), .no)
-        XCTAssertEqual(VoiceAnswer.parse("yes, no wait"), .no)
-        XCTAssertEqual(VoiceAnswer.parse("Not now"), .no)
-        XCTAssertNil(VoiceAnswer.parse("what's on my calendar"))
-        XCTAssertNil(VoiceAnswer.parse("yes and also tell her I'll be late tomorrow"))
-        XCTAssertNil(VoiceAnswer.parse(""))
     }
 
     // MARK: Following a turn
@@ -150,16 +135,16 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(WorkingTone.every, 4)
     }
 
-    func testApprovalsReadOnceAskOnlyNeedsATapAndTheTurnWaitsForThem() {
+    func testApprovalsAreAnnouncedOnceInOrderForATapAndTheTurnWaitsForThem() {
         let t0 = Date(timeIntervalSince1970: 0)
         var f = CallFollower(chatId: "c1", after: nil)
         f.userSent("u1")
         let m = [msg("u1", .user, "send it"), msg("a1", .agent, "Drafted it.")]
-        let pending = [approval(7, "Send the report to Ana."), approval(8, "Turn on full access", critical: true), approval(9, "Other chat", chat: "c2")]
+        let pending = [approval(8, "Turn on full access", critical: true), approval(7, "Send the report to Ana."), approval(9, "Other chat", chat: "c2")]
         XCTAssertEqual(f.update(messages: m, approvals: pending, now: t0), [
             .say("Drafted it."),
-            .approval(id: 7, prompt: "Okay to send the report to Ana?", byVoice: true),
-            .approval(id: 8, prompt: "I need your OK to turn on full access. That one needs a tap on your screen.", byVoice: false),
+            .approval(id: 7, prompt: "I need your OK on screen to send the report to Ana."),
+            .approval(id: 8, prompt: "I need your OK on screen to turn on full access."),
         ])
         XCTAssertEqual(f.update(messages: m, approvals: pending, now: t0), [])
         let decided = [approval(7, "Send the report to Ana.", status: .approved), approval(8, "x", critical: true, status: .approved)]
@@ -348,13 +333,94 @@ final class VoiceCallTests: XCTestCase {
         }
     }
 
-    /// A spoken yes while a tapped answer is on its way waits ("One moment."), never sent as a message; anything
-    /// longer, or no answer on its way, goes on as usual.
-    @MainActor
-    func testAYesDuringATappedAnswerWaits() {
-        XCTAssertTrue(VoiceCallController.waitsForAnswer(answering: 7, "yes"))
-        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: nil, "yes"))
-        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: 7, "what's the weather like tomorrow in Rome"))
+    /// A word said over the assistant ("yes") is kept to send once it's done; its own word coming back isn't.
+    func testAShortReplyOverTheAssistantIsKeptButItsEchoIsNot() {
+        let saying = ["It is midnight in London."]
+        XCTAssertFalse(BargeIn.isUser("yes", saying: saying), "too short to cut in")
+        XCTAssertFalse(BargeIn.isEcho("yes", saying: saying))
+        XCTAssertFalse(BargeIn.isEcho("yes send it", saying: saying))
+        XCTAssertTrue(BargeIn.isEcho("London", saying: saying))
+        XCTAssertTrue(BargeIn.isEcho("in London", saying: saying))
+    }
+
+    /// Recognition can split the assistant's word in its echo ("tomorrow" as "to morrow", the synthetic check with a
+    /// loud echo): the pieces are its own, not the user cutting in. The user's own words still are.
+    func testASplitWordOfItsOwnIsStillItsEcho() {
+        let reply = ["Your meeting is at the library tomorrow morning."]
+        XCTAssertFalse(BargeIn.isUser("your meeting is at the library to morrow morning", saying: reply))
+        XCTAssertFalse(BargeIn.isUser("to morrow", saying: reply))
+        XCTAssertTrue(BargeIn.isUser("your meeting change the subject", saying: reply))
+        XCTAssertTrue(BargeIn.isUser("stop", saying: reply))
+    }
+
+    /// The call screen shows the oldest approval waiting in this chat or its workers, whatever order they arrive in;
+    /// one decided makes way for the next, and other chats' never show.
+    func testTheCallScreenShowsTheOldestWaitingApproval() {
+        var worker = approval(5, "Book the table")
+        worker.chatId = "w1"
+        worker.parentChatId = "c1"
+        let all = [approval(9, "Other chat", chat: "c2"), approval(8, "Turn on full access", critical: true), worker, approval(7, "Send it")]
+        XCTAssertEqual(CallFollower.onScreen(all, chatId: "c1")?.id, 5)
+        let decided = all.map { a in var a = a; if a.id == 5 { a.status = .approved }; return a }
+        XCTAssertEqual(CallFollower.onScreen(decided, chatId: "c1")?.id, 7)
+        XCTAssertNil(CallFollower.onScreen([approval(9, "Other chat", chat: "c2")], chatId: "c1"))
+    }
+
+    // MARK: Cutting in by voice level
+
+    /// A voice louder than half the assistant's loudest recent playback, above room level, for 120 ms: never its
+    /// echo (always quieter), never a click, never the room.
+    func testAVoiceOverTheReplyCountsAfterAMomentAndItsEchoNever() {
+        var d = DoubleTalk()
+        for i in 0..<20 { XCTAssertFalse(d.heard(near: 0.2, far: 0.5, at: Double(i) * 0.02), "a loud echo") }
+        XCTAssertFalse(d.heard(near: 0.005, far: 0, at: 1), "the room between sentences")
+        XCTAssertFalse(d.heard(near: 0.3, far: 0.5, at: 2))
+        XCTAssertFalse(d.heard(near: 0.3, far: 0.5, at: 2.1), "not yet 120 ms")
+        XCTAssertTrue(d.heard(near: 0.3, far: 0.5, at: 2.12))
+        XCTAssertFalse(d.heard(near: 0.1, far: 0.5, at: 2.14), "it stopped")
+        XCTAssertFalse(d.heard(near: 0.3, far: 0.5, at: 2.2), "and starts counting again")
+        XCTAssertFalse(d.heard(near: 0.004, far: 0, at: 2.5), "the room")
+        XCTAssertFalse(d.heard(near: 0.9, far: 0, at: 3))
+        XCTAssertFalse(d.heard(near: 0.9, far: 0, at: 3.06), "a click")
+        XCTAssertFalse(d.heard(near: 0.004, far: 0, at: 3.2), "quiet again")
+    }
+
+    func testPlaybackLoudnessIsMeasuredEvery20ms() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+        let b = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+        b.frameLength = 960
+        for i in 0..<960 { b.floatChannelData![0][i] = i < 480 ? 0.5 : 0 }
+        XCTAssertEqual(CallAudio.frameRMS(b, every: 0.02), [0.5, 0])
+        XCTAssertEqual(Double(CallAudio.rms(b)), 0.125.squareRoot(), accuracy: 1e-6)
+    }
+
+    // MARK: Timings in the log
+
+    /// One line a turn, durations only: end of words to the final, send to the first sentence playing, the gaps, the
+    /// voice over the reply to its stop. A voice that only dipped the reply isn't a stop.
+    func testATurnsTimingsAreOneLineOfDurations() {
+        let t = Date(timeIntervalSince1970: 0)
+        var c = CallTimings()
+        XCTAssertNil(c.line())
+        c.partial(at: t)
+        c.turn(at: t + 0.32)
+        c.sent(at: t + 0.33)
+        c.playbackStarted(gap: nil, at: t + 1.33)
+        c.playbackStarted(gap: 0.04, at: t + 3)
+        c.voice(at: t + 3.5)
+        c.voiceIgnored()
+        c.playbackStarted(gap: 0.12, at: t + 5)
+        c.voice(at: t + 5.5)
+        c.voice(at: t + 5.6)
+        c.stopped(at: t + 5.9)
+        c.partial(at: t + 6) // the next words, already coming in
+        XCTAssertEqual(c.line(), "call turn: final=320ms reply=1000ms gaps=2 maxGap=120ms voiceToStop=400ms")
+        c.turn(at: t + 6.5)
+        c.loudest(0.4)
+        c.loudest(nil)
+        c.loudest(1.25)
+        XCTAssertEqual(c.line(), "call turn: final=500ms micOverPlayback=1.25")
+        XCTAssertNil(c.line())
     }
 
     func testInterruptingDropsTheRestOfTheReply() {

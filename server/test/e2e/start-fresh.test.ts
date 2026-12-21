@@ -44,7 +44,7 @@ describe("start fresh", () => {
     expect(fresh).not.toContain("This chat started before this session"); // no seed, no summary
     expect(t.app.services.chats.engineSession(main, "claude")).not.toBe(before);
     // Memory still loads and is unchanged.
-    expect(JSON.stringify(t.fake.mainRequests.at(-1)!.body.system)).toContain("Likes green tea");
+    expect(JSON.stringify(t.fake.mainRequests.at(-1)!.body.messages[0])).toContain("Likes green tea");
     expect((await t.host.call("memory.get", { page: "memory" })).text).toBe("# MEMORY.md\n\n- Likes green tea\n");
 
     // The divider is stored between the old messages and the new, which all stay listed and searchable.

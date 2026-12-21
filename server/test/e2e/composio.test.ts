@@ -15,6 +15,8 @@ let api: ReturnType<typeof Bun.serve>;
 let t: TestServer;
 
 const tool = (name: string, input: Record<string, unknown> = {}) => ({ name: `mcp__krewbot__${name}`, input });
+/** An app's tool, as a chat on the stable context calls it: through run_tool. */
+const appTool = (name: string, input: Record<string, unknown> = {}) => ({ name: "mcp__krewbot__run_tool", input: { name, input } });
 
 beforeAll(async () => {
   let n = 0;
@@ -219,7 +221,7 @@ describe("Composio", () => {
     ]);
 
     t.fake.enqueue(
-      { tools: [tool("trello__create_card", { name: "Buy grippers" }), tool("trello__delete_card", { id: "c1" })] },
+      { tools: [appTool("trello__create_card", { name: "Buy grippers" }), appTool("trello__delete_card", { id: "c1" })] },
       (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }),
     );
     const reply = textOf(await t.ask(t.mainChatId, "add a card, delete the old one"));
@@ -236,7 +238,7 @@ describe("Composio", () => {
   }, 60_000);
 
   test("a result too long for the reply: its start, and the whole of it kept in the workspace for the agent to search", async () => {
-    t.fake.enqueue({ tools: [tool("trello__get_boards", { long: true })] }, (req) => ({ text: req.toolResults[0]!.text }));
+    t.fake.enqueue({ tools: [appTool("trello__get_boards", { long: true })] }, (req) => ({ text: req.toolResults[0]!.text }));
     const reply = textOf(await t.ask(t.mainChatId, "read the long one"));
     expect(reply).not.toContain("https://example.test/confirm");
     const kept = reply.match(/The whole result is in (\S+\.tool-results\/\S+\.txt):/)?.[1];

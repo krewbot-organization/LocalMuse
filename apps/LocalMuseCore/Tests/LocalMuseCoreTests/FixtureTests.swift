@@ -191,6 +191,13 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(file.source, .workspace)
         XCTAssertTrue(item.urgent)
 
+        // A recurring schedule's skip dates (school breaks, holidays) reach the app; the Schedules row shows them.
+        let rawResults = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let paused = try JSONDecoder().decode(ScheduleResult.self, from: JSONSerialization.data(withJSONObject: rawResults["schedules.setPaused"]!)).schedule
+        XCTAssertEqual(paused.when, .cron("0 8 * * 1-5", skip: ["2026-12-24", "2026-12-28/2027-01-01"]))
+        let reencoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(paused.when)) as! [String: Any]
+        XCTAssertEqual(reencoded["skip"] as? [String], ["2026-12-24", "2026-12-28/2027-01-01"])
+
         let schedules = try JSONDecoder().decode([Schedule].self, from: load("schedules.json"))
         XCTAssertEqual(schedules.map(\.when), [.at("2026-11-08T09:30"), .cron("0 8 * * 1-5")])
         XCTAssertEqual(schedules[1].kind, .task)
@@ -224,6 +231,8 @@ final class FixtureTests: XCTestCase {
             ("chats.archive", ArchiveParams(chatId: C, archived: true)),
             ("chats.startFresh", EmptyParams()),
             ("messages.list", MessagesParams(chatId: C, before: M, limit: 50)),
+            ("session.ongoingWork", WorkParams(address: nil)),
+            ("messages.activity", ActivityParams(messageId: "m1", address: nil)),
             ("messages.send", SendParams(chatId: C, text: "Hi", attachmentIds: [], timeZone: "Europe/Rome")),
             ("approvals.decide", DecideParams(id: 4, decision: "approve", passcode: nil, fullAccess: nil, always: true)),
             ("approvals.withdraw", WithdrawParams(id: 4, answerId: "6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b")),
@@ -275,6 +284,7 @@ final class FixtureTests: XCTestCase {
             ("browser.importCookies", ImportCookies(messageId: M, browser: .chrome, site: "linkedin.com", cookies: [
                 Cookie(name: "li_at", value: "v", domain: ".linkedin.com", path: "/", expires: 1_800_000_000, httpOnly: true, secure: true, sameSite: .none),
             ])),
+            ("cua.control", DesktopControl(action: "status")),
             ("mac.register", MacRegister(tools: ["mac_contacts_search", "mac_messages_search", "mac_message_send"], messageId: M)),
             ("mac.result", MacResultParams(callId: "k3j2h1g0f9e8", text: "Lee Park <lee@example.com>", isError: nil, image: nil)),
             ("mac.access", ["messageId": M, "action": "remind"]),
@@ -349,6 +359,8 @@ final class FixtureTests: XCTestCase {
             "settings.setAlpha": decode(InfoResult.self),
             "messages.list": decode(MessagesResult.self),
             "messages.send": decode(MessageResult.self),
+            "session.ongoingWork": decode(OngoingWork.self),
+            "messages.activity": decode(ActivityResult.self),
             "turn.cancel": decode(CancelResult.self),
             "search.query": decode(HitsResult.self),
             "approvals.list": decode(ApprovalsResult.self),
@@ -468,6 +480,7 @@ final class FixtureTests: XCTestCase {
             "browser.answerSiteLogin": decode(MessageResult.self),
             "browser.access": decode(MessageResult.self),
             "browser.importCookies": decode(ImportCookiesResult.self),
+            "cua.control": decode(DesktopState.self),
             "mac.register": decode(OkResult.self),
             "mac.result": decode(OkResult.self),
             "mac.permissions": decode(MacPermissionsResult.self),

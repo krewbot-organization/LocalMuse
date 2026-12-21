@@ -16,6 +16,11 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(KrewBotAccount.keychainService, "KrewBot.account.tests")
     }
 
+    func testTheAppAUITestLaunchesNeverReadsTheRealAccountItem() {
+        XCTAssertEqual(KrewBotAccount.service(test: false, environment: [:]), "KrewBot.account")
+        XCTAssertEqual(KrewBotAccount.service(test: false, environment: ["KREWBOT_UI_TEST_SERVER": "{}"]), "KrewBot.account.tests")
+    }
+
     struct Vectors: Decodable {
         struct Result: Decodable {
             let privateJwk: [String: String]
@@ -497,6 +502,82 @@ extension AccountTests {
         ServerCredentials(serverId: "s-\(aid)", name: aid, token: "", addresses: [], fingerprint: "", deviceId: "d",
                           relay: RelayCredentials(relayURL: URL(string: "wss://relay.example")!, aid: aid,
                                                   assistantKey: PublicJWK(x: "x", y: "y"), pass: "p", deviceId: "d"))
+    }
+
+    @MainActor
+    func testSigningOutDuringAppleSheetDiscardsLateCredentials() async throws {
+        for joining in [true, false] {
+            let cloud = Cloud(), me = try DeviceIdentity.ephemeral()
+            @MainActor final class Hook { var action: (() async throws -> Void)? }
+            let hook = Hook()
+            let service = AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { try cloud.post($0, $1) })
+            let account = KrewBotAccount(service: service, keychainAccount: "test-\(UUID())", allowsCloud: { _ in true },
+                apple: { nonce in
+                    try await hook.action?()
+                    return AppleCredential(identityToken: "apple-" + nonce, authorizationCode: "code", user: "001234.apple")
+                }, identity: { me })
+            try await account.signIn()
+            hook.action = { [weak account] in try await account?.signOut() }
+            do {
+                if joining { _ = try await account.joinToken(aid: "H") } else { try await account.signIn() }
+                XCTFail("Stale Apple response accepted")
+            } catch AccountError.cancelled {}
+            XCTAssertFalse(account.signedIn)
+            XCTAssertNil(account.freshJoinToken(aid: "H"))
+        }
+    }
+
+    @MainActor
+    func testRefreshCannotSignInAgainAfterSignOut() async throws {
+        let cloud = Cloud()
+        let me = try DeviceIdentity.ephemeral()
+        @MainActor final class Hook {
+            var action: (() async throws -> Void)?
+        }
+        let hook = Hook()
+        let service = AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            let reply = try cloud.post(url, body)
+            if url.lastPathComponent == "status" { try await hook.action?() }
+            return reply
+        })
+        let account = KrewBotAccount(service: service, keychainAccount: "test-\(UUID())", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-" + nonce, authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        try await account.signIn()
+        hook.action = { [weak account] in try await account?.signOut() }
+        try await account.refresh()
+        XCTAssertFalse(account.signedIn)
+        XCTAssertNil(account.status)
+        if account.signedIn { try await account.signOut() }
+    }
+
+    @MainActor
+    func testAccountJoinCannotRestoreAccessAfterSignOut() async throws {
+        for late in [false, true] {
+            let cloud = Cloud()
+            let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+            try await account.signIn()
+            cloud.assistants = [("H", "Ada", 1)]
+            try await account.refresh()
+            let join = AccountJoin(account: account)
+            var joined: [ServerCredentials] = []
+            join.have = { joined }
+            join.onJoined = { joined.append($0) }
+            account.onLeft = { _ in join.reset() }
+            join.join = { a, _, _ in
+                if late { try await account.signOut() }
+                return Self.creds(aid: a.aid)
+            }
+            await join.joinAll()
+            if late {
+                XCTAssertTrue(joined.isEmpty)
+                XCTAssertTrue(join.states.isEmpty)
+            } else {
+                XCTAssertEqual(joined.count, 1)
+                XCTAssertEqual(joined.first?.joinedAccount, account.accountHash)
+                try await account.signOut()
+            }
+        }
     }
 
     /// One already here (paired by code) counts as joined: matched by the assistant's key, its aid.

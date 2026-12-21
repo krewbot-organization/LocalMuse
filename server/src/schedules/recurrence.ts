@@ -1,7 +1,18 @@
 // When a schedule fires (design §12). A schedule is either one time ("at", a local date-time) or
 // recurring (a 5-field cron expression), both read in the time zone of the device it was created from.
 
-export type When = { at: string } | { cron: string };
+export type When = { at: string } | { cron: string; skip?: string[] };
+
+/** A skip entry: one local date (2026-12-24) or an inclusive range (2026-12-21/2027-01-03). */
+const SKIP = /^(\d{4}-\d{2}-\d{2})(?:\/(\d{4}-\d{2}-\d{2}))?$/;
+
+/** Whether a local date (YYYY-MM-DD) falls on one of the schedule's skip dates or ranges. */
+function skipped(skip: string[] | undefined, day: string): boolean {
+  return !!skip?.some((s) => {
+    const m = SKIP.exec(s);
+    return !!m && day >= m[1]! && day <= (m[2] ?? m[1]!);
+  });
+}
 
 interface LocalTime {
   year: number;
@@ -174,7 +185,9 @@ export function validateWhen(when: When, tz: string): string | undefined {
   if (!isValidTimeZone(tz)) return `Unknown time zone "${tz}"`;
   try {
     if ("at" in when) localToInstant(when.at, tz);
-    else if (nextCron(when.cron, Date.now(), tz) === undefined) return `"${when.cron}" never happens`;
+    else if (when.skip?.some((d) => !SKIP.test(d) || (d.slice(11) && d.slice(11) < d.slice(0, 10))))
+      return `Skip dates are local dates like 2026-12-24 or ranges like 2026-12-21/2027-01-03 (YYYY-MM-DD)`;
+    else if (nextRun(when, tz, Date.now()) === undefined) return `"${when.cron}" never happens`;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
@@ -187,7 +200,13 @@ export function nextRun(when: When, tz: string, afterMs: number): number | undef
     const at = localToInstant(when.at, tz);
     return at > afterMs ? at : undefined;
   }
-  return nextCron(when.cron, afterMs, tz);
+  const c = parseCron(when.cron);
+  const limit = afterMs + 5 * 366 * 86_400_000;
+  for (let t = nextCron(c, afterMs, tz); t !== undefined && t < limit; t = nextCron(c, t, tz)) {
+    const d = localTime(t, tz);
+    if (!skipped(when.skip, `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`)) return t;
+  }
+  return undefined;
 }
 
 /** The next `count` times a schedule fires (clients schedule reminders from these). */

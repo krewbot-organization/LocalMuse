@@ -56,6 +56,8 @@
     "attachmentIds": [],
     "timeZone": "Europe/Rome"
   },
+  "session.ongoingWork": {},
+  "messages.activity": {"messageId":"m1"},
   "turn.cancel": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },
@@ -344,6 +346,7 @@
       }
     ]
   },
+  "cua.control": {"action":"status"},
   "mac.register": {
     "tools": ["mac_contacts_search", "mac_messages_search", "mac_message_send"],
     "messageId": "0mh8x2k1f0abcdefghijkl"

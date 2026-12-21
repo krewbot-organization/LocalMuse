@@ -6,13 +6,138 @@ import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
 import type { DeviceRegistry, PushAddress } from "../devices/device-registry.ts";
 import type { EventEnvelope } from "../protocol/events.ts";
-import type { Delivery, Notice, Notifier } from "./notifier.ts";
+import type { Message } from "../protocol/models.ts";
+import type { ActivityPhase, Delivery, Notice, Notifier } from "./notifier.ts";
 
 export type { Notice } from "./notifier.ts";
 
 const log = logger("push");
 
+type Progress = {
+  deviceId: string;
+  phase: "working" | "tools" | "writing";
+  address?: PushAddress;
+  lastSent?: number;
+  deferred?: ReturnType<typeof setTimeout>;
+};
 export class Push {
+  // Unlike an alert token, an activity address belongs to exactly one accepted message.
+  private progress = new Map<string, Progress>();
+  // One ActivityKit token per paired device for the assistant-wide view. Work itself lives in the runner.
+  private activities = new Map<string, Progress>();
+  private alerted = new WeakMap<Message, Set<string>>();
+
+  ongoingWork(deviceId: string, address?: PushAddress) {
+    const chatId = this.d.ongoingChat?.(deviceId);
+    const previous = this.activities.get(deviceId);
+    if (!chatId) {
+      if (previous) {
+        this.activities.delete(deviceId);
+        this.updateActivity(previous, "done");
+      }
+    } else if (address && previous?.address?.token !== address.token) {
+      if (previous) clearTimeout(previous.deferred);
+      const p: Progress = { deviceId, phase: "working", address };
+      this.activities.set(deviceId, p);
+      this.updateActivity(p, p.phase);
+    } else if (previous && address) previous.address = address;
+    return chatId;
+  }
+
+  private refreshQueued = false;
+  private refreshActivities() {
+    if (!this.activities.size || this.refreshQueued) return;
+    this.refreshQueued = true;
+    // Observe after synchronous transfers (worker to result, schedule to pending report).
+    queueMicrotask(() => {
+      this.refreshQueued = false;
+      for (const id of this.activities.keys()) this.ongoingWork(id);
+    });
+  }
+
+  activity(deviceId: string, id: string, address?: PushAddress) {
+    const p = this.progress.get(id);
+    if (!p || p.deviceId !== deviceId) return "inactive" as const;
+    if (address) {
+      const rotated = p.address?.token !== address.token;
+      p.address = address;
+      if (rotated) {
+        p.lastSent = undefined;
+        this.updateActivity(p, p.phase);
+      }
+    }
+    return p.phase;
+  }
+
+  private track(task: Promise<unknown>) {
+    const p = task.then(
+      () => {},
+      () => log.warn("push failed"),
+    );
+    this.sending.add(p);
+    void p.finally(() => this.sending.delete(p));
+  }
+
+  private updateActivity(p: Progress, activity: ActivityPhase) {
+    clearTimeout(p.deferred);
+    if (!p.address) return;
+    // Coalesce rapid transitions, keeping the latest stage. Never delay settlement.
+    const wait = (p.lastSent ?? 0) + 5000 - Date.now();
+    if (activity === p.phase && wait > 0) {
+      p.deferred = setTimeout(() => this.updateActivity(p, p.phase), wait);
+      return;
+    }
+    const owner = this.d.devices.pushTargets().find((t) => t.deviceId === p.deviceId);
+    if (!owner || owner.address.topic !== p.address.topic || owner.address.environment !== p.address.environment) return;
+    p.lastSent = Date.now();
+    this.track(this.d.notifier.deliver([p.address], { title: "", body: "", activity }));
+  }
+
+  watchReply(deviceId: string, message: Message) {
+    const p: Progress = { deviceId, phase: "working" };
+    this.progress.set(message.id, p);
+    let off: (() => void) | undefined;
+    return {
+      started: () => {
+        off = this.d.events.subscribe((e) => {
+          if (
+            e.type !== "message.upserted" ||
+            e.message.chatId !== message.chatId ||
+            e.message.author !== "agent" ||
+            e.message.status !== "streaming"
+          )
+            return;
+          const part = e.message.parts.at(-1);
+          const phase = part?.type === "tool" ? "tools" : part?.type === "text" ? "writing" : "working";
+          if (phase === p.phase) return;
+          p.phase = phase;
+          this.updateActivity(p, phase);
+        });
+      },
+      finish: (reply?: Message) => {
+        off?.();
+        if (!this.progress.delete(message.id)) return;
+        const phase = !reply ? "stopped" : reply.status === "error" ? "failed" : reply.error ? "stopped" : "done";
+        this.updateActivity(p, phase);
+        if (!reply || phase === "stopped") return;
+        const seen = this.alerted.get(reply) ?? new Set<string>();
+        if (seen.has(deviceId)) return;
+        seen.add(deviceId);
+        this.alerted.set(reply, seen);
+        const target = this.d.devices.pushTargets().find((t) => t.deviceId === deviceId && !t.connected);
+        if (target)
+          this.track(
+            this.send([target], {
+              title: this.d.assistantName?.() ?? "KrewBot",
+              body: phase === "failed" ? "I couldn’t finish your request. Open the chat to see why." : "Your reply is ready.",
+              chatId: message.chatId,
+              collapseId: reply.id,
+            }),
+          );
+      },
+    };
+  }
+
   /** Approvals already announced, so later updates of the same pending approval don't push again. */
   private announced = new Set<number>();
   /** Pushes on their way, for `settled`. */
@@ -24,6 +149,7 @@ export class Push {
       events: EventHub;
       /** How alerts are delivered. */
       notifier: Notifier;
+      ongoingChat?: (deviceId: string) => string | undefined;
       /** The assistant's name, the test notification's title. */
       assistantName?: () => string;
     },
@@ -31,11 +157,28 @@ export class Push {
 
   start(): () => void {
     return this.d.events.subscribe((e) => {
+      if (
+        e.type === "chat.upserted" ||
+        e.type === "chat.deleted" ||
+        e.type === "worker.upserted" ||
+        e.type === "worker.deleted" ||
+        e.type === "schedule.upserted" ||
+        e.type === "schedule.deleted"
+      )
+        this.refreshActivities();
+      if (e.type === "device.removed") {
+        clearTimeout(this.activities.get(e.deviceId)?.deferred);
+        this.activities.delete(e.deviceId);
+        for (const [id, p] of this.progress)
+          if (p.deviceId === e.deviceId) {
+            clearTimeout(p.deferred);
+            p.address = undefined;
+            this.progress.delete(id);
+          }
+      }
       const n = noticeOf(e, this.announced);
       if (!n) return;
-      const p = this.notify(n).catch((err) => log.warn("push failed", { error: String(err) }));
-      this.sending.add(p);
-      void p.finally(() => this.sending.delete(p));
+      this.track(this.notify(n));
     });
   }
 

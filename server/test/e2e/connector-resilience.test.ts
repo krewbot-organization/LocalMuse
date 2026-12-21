@@ -17,7 +17,8 @@ afterAll(async () => {
 }, 30_000);
 beforeEach(() => t.fake.reset());
 
-const tool = (name: string, input: Record<string, unknown> = {}) => ({ name: `mcp__krewbot__${name}`, input });
+/** An app's tool, as a chat on the stable context calls it: through run_tool. */
+const appTool = (name: string, input: Record<string, unknown> = {}) => ({ name: "mcp__krewbot__run_tool", input: { name, input } });
 
 describe("connector resilience", () => {
   test("a tool the user allowed asks again once it says something else", async () => {
@@ -42,9 +43,9 @@ describe("connector resilience", () => {
     const seen: string[] = [];
     const step = (req: { toolResults: Array<{ text: string }> }) => {
       seen.push(req.toolResults[0]!.text);
-      return { tools: [tool("tracker__list_issues")] };
+      return { tools: [appTool("tracker__list_issues")] };
     };
-    t.fake.enqueue({ tools: [tool("tracker__list_issues")] }, step, step, step, (req) => ({ text: req.toolResults[0]!.text }));
+    t.fake.enqueue({ tools: [appTool("tracker__list_issues")] }, step, step, step, (req) => ({ text: req.toolResults[0]!.text }));
     const last = textOf(await t.ask(t.mainChatId, "what's open?"));
     expect(seen).toHaveLength(3);
     expect(seen.every((p) => /Tracker failed/.test(p))).toBe(true);

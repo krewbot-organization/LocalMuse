@@ -42,7 +42,10 @@ export const ACCESS: Record<MacAccessKind, { title: string; what: string }> = {
     title: "Let KrewBot use Messages?",
     what: "permission to control Messages (to send the messages you approve)",
   },
-  "automation-finder": { title: "Let KrewBot use the Finder?", what: "permission to control the Finder (to read its selection)" },
+  "automation-finder": {
+    title: "Let KrewBot use the Finder?",
+    what: "permission to control the Finder (to read its selection and rename files)",
+  },
   "automation-chrome": { title: "Let KrewBot use Chrome?", what: "permission to control Google Chrome" },
   "screen-recording": { title: "Let KrewBot see a window?", what: "Screen Recording (to take a screenshot of a window)" },
   contacts: { title: "Let KrewBot use Contacts?", what: "access to Contacts (to look people up)" },

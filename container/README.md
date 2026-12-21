@@ -126,6 +126,25 @@ moved in on the first boot, one file at a time (resumable). Without the key, or 
 the move fails, the machine doesn't start. Plain files found after the move can only come from an older image
 started on the volume (a rollback): they go to a dated `.krewbot-plain-…` folder inside, never over the encrypted
 ones. Self-hosted containers are unchanged. `container/volume-test.sh` tests it in Docker with a real FUSE mount.
+The storage folder (`container/storage.sh`) keeps its index inside that encrypted volume. A machine cut mid-write
+can tear the index's last block, which gocryptfs then refuses, so every boot repairs it before mounting. A torn
+shm is set aside. A torn WAL is set aside and its blocks up to the torn one are written back. An index that can't be
+read is replaced by JuiceFS's newest hourly copy in the bucket (`container/storage-restore.ts` fetches it and puts
+the folder's key back). Every original is kept in a `salvage-…` folder beside the index. The result, or the step
+where the folder stayed off, goes to `/run/krewbot/storage.json`, and the server reports it to the cloud. Hosted,
+the entrypoint stays the server's parent: a stop stops the server, then unmounts the folder and syncs.
+`container/storage-test.sh` tests the repairs in Docker with real gocryptfs, JuiceFS and an S3 server.
+
+On a hosted machine the browser runs under a memory cap (`container/browser-cgroup.sh`): the entrypoint makes a v1
+memory cgroup limited to the machine's memory less 800 MB, and the server starts Chrome inside it, so a page-heavy
+session can't thrash the whole machine and stall the server. Over the cap the kernel reclaims and kills inside Chrome
+only, its renderers first; the agent is told the page crashed when it uses it next. If the machine still thrashes
+(memory pressure "full" at 20% or more for 30 s), the server closes its least recently used browser, never one the
+user has taken over, and the cloud is told on the next heartbeat. Where there's no writable v1 memory controller
+(Docker on a cgroup v2 host), Chrome runs uncapped.
+`container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
+page grows without end while a stand-in server's 100 ms timer is timed. With the cap the timer stays on time; with
+`--no-cap` it stalls for seconds.
 
 ## The browser machine (hosted)
 

@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePaths, storageFolders } from "../../src/core/paths.ts";
+import { resolvePaths, storageBoot, storageFolders } from "../../src/core/paths.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -38,4 +38,19 @@ test("made when missing; a dangling link or a file in its place is left out, not
   expect(storageFolders(hosted, true, warn)).toEqual([]);
   mkdirSync(hosted.storage);
   expect(storageFolders(hosted, true, warn)).toEqual([]);
+});
+
+test("the boot's storage report: what storage.sh wrote, with this boot's id; none written, none", () => {
+  const d = mkdtempSync(join(tmpdir(), "storage-boot-"));
+  made.push(d);
+  const boot = join(d, "boot_id");
+  writeFileSync(boot, "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11\n");
+  const report = (json: string) => (writeFileSync(join(d, "storage.json"), json), storageBoot(join(d, "storage.json"), boot));
+  expect(report('{"result":"off","step":"config"}\n')).toEqual({
+    bootId: "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11",
+    result: "off",
+    step: "config",
+  });
+  expect(report('{"result":"wal"}\n')).toEqual({ bootId: "6f1c7a0e-3b8e-4d7e-9a51-0b8d2f6c9e11", result: "wal" });
+  expect(storageBoot(join(d, "none.json"), boot)).toBeUndefined();
 });

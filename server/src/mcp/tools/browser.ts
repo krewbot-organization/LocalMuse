@@ -496,7 +496,7 @@ export function browserTools(
       untrusted: true,
       title: "Type into a field",
       description:
-        "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault (an ID number): type {{vault:name}} and KrewBot fills it in; you never see the value.",
+        "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault: type {{vault:name}} and KrewBot fills it in; you never see the value.",
       input: { browser, intent, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {

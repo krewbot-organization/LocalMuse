@@ -13,6 +13,7 @@ for ownership and consent terms. For changes, follow the [verification process](
   - [permissions.md](permissions.md) covers policy and the lifetime of a decision.
   - [browser.md](browser.md) covers sign-in, permission cards and returning control.
   - [feed-design.md](feed-design.md): the Feed in detail, with the review's changes appended.
+  - [cua.md](cua.md) covers Mac desktop control through Cua Driver (alpha).
   - [ideas.md](ideas.md): Ideas, what the assistant offers to build or do for you.
 - **Status (2026-11-10):** phases 1–4 (§20) are built, except voice calls (paused, §16). Push
   notifications are built for self-built and TestFlight apps (direct APNs); the push relay isn't. Sections marked "not yet" or "deferred" describe planned work.
@@ -101,6 +102,18 @@ assistant locally. Device revocation is a separate server action. A notification
 after unlock and a server match. Browser control always takes an explicit tap.
 A failed send requires checking history before retrying. See `verification/android_session.py`,
 the Android instrumentation tests and `server/test/e2e/android.test.ts`.
+
+On iPhone, use the sidebar + for one assistant or the switcher for several.
+Add an assistant → Connect your own opens the same PairingView as first setup.
+Scan or paste a link. Cancel retains the current pairing even after a late permission response.
+Settings uses the same active assistant. Devices lists clients and allows an authorized
+device to copy a short-lived invitation. This iPhone cannot remove itself there.
+Forgetting a self-hosted assistant in Settings retires its device record. An offline
+request stays in the device Keychain outside the active list until confirmed or reset.
+Account sign-out preserves independent Mac pairings. A cloud owner manages the plan
+through Account, including when a server is unavailable. Reset on this iPhone clears
+local data only. See verification/models/phone_{pairing,navigation,access}.py,
+PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
 
 **Connections:**
 
@@ -739,8 +752,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
 - **Sign in with Apple (built 2026-11-28; account redesign 2026-12-01).** KrewBot accounts are Sign in with Apple accounts: no email registration, mailed codes or
   invitations. The cloud keeps the design record and the wire spec (later decisions win). Only a **hosted**
   assistant is on an account: a self-hosted one (the Mac server, a container, the CLI) has no owner Apple ID
-  and takes no account joins; its devices pair by code or link, every one is equal (any paired device makes codes
-  and removes devices; the host always can), and Apple sign-in or sign-out never touches them. Account state such a
+  and takes no account joins; its devices pair by code or link, every one is equal (the server allows paired devices to request codes
+  and remove devices; the host always can), and Apple sign-in or sign-out never touches them. Account state such a
   server kept from before is never read. `server/src/account/` holds the account at a hosted assistant. Apple's
   identity tokens (RS256) are checked with Apple's keys, which the server fetches itself (`account.appleKeysUrl`). A
   token must be for the native apps' bundle IDs (`account.audiences`), fresh (`exp` + 60 s, `iat` within
@@ -958,6 +971,23 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Whenever an engine compacts, the server stores its summary as a hidden neutral checkpoint:
     - OpenCode: the `session.compaction.ended` event's text;
     - Claude: the `PostCompact` hook's `compact_summary`.
+  - **An answer that isn't a summary** (2026-12-18, 2026-12-19, 2026-12-21), on every OpenCode provider: one cut off at
+    the output limit, a tool call, or one without any of OpenCode's template headings (a reply to the person's last
+    message, say). It is asked for once more, thinking least, with at least 16K of room (more if the call had more)
+    and a line saying to reply with the summary only. If that one isn't a summary either, or fails, KrewBot's own
+    checkpoint takes its place (the template's headings, then the latest turns verbatim). Otherwise the compaction
+    fails and the chat's reply is empty, or the older turns are replaced by something that doesn't hold them. The
+    person sees none of this.
+    - On a model on this Mac or the person's model server, the model proxy checks it (their calls pass it) and sends
+      the retry.
+    - On every other provider (API keys, the ChatGPT plan, OpenCode's free models) the guard plugin hands KrewBot
+      each summary OpenCode receives (OpenCode's `http.response` hook, compaction calls only), whatever its API's
+      format: chat completions, Anthropic Messages, OpenAI Responses or Google's generateContent, streamed or whole.
+      KrewBot answers with what to use in its place, in the same format, or with the retry's body in the API's own
+      fields (its output limit and reasoning setting). The plugin sends the retry itself, to the same address with
+      the same headers, so it goes as the first call went: for an API key through the model proxy, which swaps in
+      the key; for the ChatGPT plan and the free models with OpenCode's own sign-in, which never reaches KrewBot.
+      It then hands KrewBot the retry's answer. Other calls pass untouched.
   - **Switching engines** builds the new session from the instructions, the wiki, the latest checkpoint and
     the messages since (trimmed). If there's no checkpoint and the history is too long, the server runs a
     one-time summary.
@@ -1198,7 +1228,17 @@ Full detail is in [permissions.md](permissions.md).
   passcode is set posts "Set a passcode? Without one, anyone holding your unlocked phone can approve
   things."
 - **Inline code never asks** (`python3 -c`); `source` and a download piped into a shell ask (shell-code);
-  `osascript` asks.
+  `osascript` asks. A heredoc's body (`<<EOF`, `<<-EOF`, `<<'EOF'`) and a here-string (`<<<`) given to
+  a command that only reads data (`cat`, `tee`, `grep`, `jq`…) are data, never commands: only the line that starts
+  them is checked, plus the `$(…)` and backticks an unquoted body runs. Given to anything else (`bash <<EOF`,
+  `xargs git <<< push`, a loop's `done <<EOF`), inside `$(…)` or a subshell, on a command line that could hand it on
+  (a pipe, `>(…)`, `exec`, a group, a file descriptor past 2, or a shell, `source`, `env`, `eval` or `xargs` anywhere
+  on it), with a delimiter that isn't a plain word, or never ended, the body is checked as commands. `source FILE` / `. FILE` with a literal name that has a slash, on the line itself, when it is
+  the line's only unreadable code, offers an Always for that one file (`source-file`, "Run the shell script
+  ~/proj/.venv/bin/activate"). A name with a variable or pattern, a device file (`/dev/stdin`), a `~/` name on a line
+  that mentions HOME, a relative name on a line that changes folder, a file the line also writes, a line that sets
+  variables or shell options (`printf -v`, `shopt`…), or a source inside `bash -c`, `env` or `find` stays Ask-only. Compound-command keywords (`then`, `do`, `else`…), `case` patterns and function definitions never hide the
+  command after them.
 - **Vault secrets** go freely to their own site; any other host asks, and is remembered (or set to Always).
   Only a plain `curl` can go freely (security review 2026-11-25, three adversarial passes;
   `vault/plain-send.ts`). Each pass found a leak in a wider rule, so the rule is a short list. The command is
@@ -1392,8 +1432,24 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
 > reconnect. IMAP/SMTP + CalDAV accounts stay as below. The check-in asks Composio Gmail and Google Calendar
 > for anything new before it wakes the model. What follows about Google and Microsoft is history.
 
-- **One tool set:** search, read, draft, send (with approval), and calendar read/create/move/cancel
-  (invites to others ask). Each tool takes an optional account and defaults to all accounts.
+- **One tool set:** search, read, draft, send (with approval), move mail to Archive, Trash, Junk, the inbox or a
+  folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
+  emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
+  ask). Each tool takes an optional account and defaults to all accounts.
+- **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
+  every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
+  that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.
+  The card ("Decline “Design review” (Fri 18 Dec, 10:00) as … (notifies …)") shows whatever the connection's
+  level, as it reaches the organizer; its Always (kind `calendar-reply`) covers one account and one answer.
+  `calendar_list` marks invites from others with their answer (`[invite: needs-action]`). Apple Calendar on the
+  Mac can't answer: EventKit can't set the user's own participation status, so invites there are answered
+  through the CalDAV account.
+  The account is recognised under all its addresses: an iCloud address's aliases at icloud.com, me.com and
+  mac.com, and whatever the server lists in the principal's `calendar-user-address-set` (fetched once per
+  server and login, kept for the process).
+- **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
+  message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
+  other way to learn them.
 - **Supported accounts:**
   - Google (Gmail and Calendar);
   - Microsoft 365 and Outlook.com (Graph);
@@ -1558,7 +1614,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 ## 12. Schedules and reminders
 
 - **Created by asking the agent.** It confirms in one line.
-- **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
+- **Reminders** never run the agent. Their notification is scheduled locally on the devices so it fires exactly, and
+  the server posts "Reminder: <title>" in the chat it was set in, so it isn't lost once the notification is gone. The agent
+  reads the post with the person's next message there, so they can answer it. A
+  worker's goes to the chat the worker belongs to, a deleted chat's to the main chat. It's an info `notice` card, which
+  every published app shows, and brings no alert of its own. One missed while the server was off or asleep is posted
+  once, at the next start, with when it was due (`postReminder` in `server/src/schedules/schedules.ts`; checked in
+  `server/test/e2e/schedules.test.ts`).
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
   An accepted report waits in the existing database until its batch enters the chat queue. Group by
   chat and person, and keep each report separate from the task that produced it. A restart during that
@@ -1570,12 +1632,31 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
   title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
   instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
-  instructions or timing changed is never quiet: the result always reaches the chat's agent.
+  instructions or timing changed is never quiet: the result always reaches the chat's agent. The exception is a
+  watch, a task the user asked to hear about only if or when something happens (`watch` on `create_schedule` and
+  `update_schedule`): its first run that finished and found nothing matching stays quiet like any later one, since
+  the user already saw the task when it was made. A failed first run is still told.
+- **Watches end after their report; how often agent tasks repeat:** a watch waits for one thing by default ("tell
+  me when they answer"): its runs are asked to end their report with `Found: yes` once they found it, and a run
+  that finished, was told (not quiet) and says so removes the watch, as a one-time task is removed once run. The
+  chat's agent is told the watch ended. `ongoing` (on `create_schedule` and `update_schedule`) keeps a watch for
+  repeating news ("tell me whenever …"); its runs can't see earlier runs, so each brief lists the watch's last 5
+  told reports (3 lines, 300 characters each, kept with the schedule and cleared when its instructions or timing
+  change) as already reported. Watches made before this are ongoing, so none stops on its own. A run whose
+  task changed meanwhile can't end it (its result isn't accepted). A repeating task the agent creates, or whose
+  timing it changes, may repeat at most every 15 minutes (`AGENT_MIN_REPEAT_MS`), on every host and engine; a faster
+  one is refused with that hint rather than changed to fit, since a cron can't always be stretched to the minimum
+  and the agent can ask the user. `exact` (the user gave that exact cadence) lifts this; the hosted minimum below
+  still holds. Schedules made before, by the user, or not retimed keep their timing.
 - Each run owns its worker chat. The alert links to the answer to that run's report, even when another
   message follows or the queue pauses during a handoff. Reports batched together share one answer.
 - Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing
   retains its history, but its result, tool list and notification cannot replace the new task's.
   Pause cancels queued work and lets an active worker report. Run Now remains available while paused.
+- **Skip dates (2026-12-18):** a recurring schedule can skip local dates or inclusive date ranges (a school
+  break, a holiday), kept with its timing (`when.skip`, e.g. `2026-12-21/2027-01-03`) and read in its time zone.
+  Its next runs and `upcoming` leave them out. Changing them is a timing change: shown, and the next run isn't quiet.
+  Its Schedules row lists them under the timing ("Skips Dec 21 – Jan 3").
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device
@@ -1634,7 +1715,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 **Mac tools** (exposed through our MCP endpoint, under the permission tiers):
 
 - Apple Calendar and Reminders (EventKit);
-- Contacts lookup;
+- Contacts lookup (with each contact's id and postal addresses), adding a contact and changing its main phone, email
+  or address (Apple Contacts' "Add and edit contacts", Ask by default; an edit names the contact and must still
+  match it);
 - Notes (read and create);
 - Spotlight search;
 - a window screenshot, on request;
@@ -1681,10 +1764,18 @@ Messages and container behaviour:
   isn't running answers -600, so a tool launches it hidden first, then asks again); Contacts, Calendars,
   Reminders and Notifications by their authorization status; Screen Recording with
   `CGPreflightScreenCaptureAccess` (on or off: it doesn't say whether it was asked); Paste from other apps
-  with `NSPasteboard`'s `accessBehavior`; Chrome's switch from its Local State
+  with `NSPasteboard`'s `accessBehavior`; the Desktop, Documents and Downloads folders by opening them, but only
+  once KrewBot has asked (macOS can't say without asking: until then "not asked"); Chrome's switch from its Local State
   (`devtools.remote_debugging.user-enabled`) or a live DevToolsActivePort; Start at login with
-  `SMAppService`. The Keychain items of Chrome, Arc, Brave and Edge (cookie import) and Local Network
-  (Connect mode) can't be read without asking: "Asks each time" and "Can't tell".
+  `SMAppService`. Local Network (Connect mode) can't be read without asking: "Can't tell". The browsers' cookie
+  keys (Chrome, Arc, Brave, Edge Safe Storage) are asked of macOS once, the first time a cookie read needs one
+  (2026-12-20): KrewBot keeps the answer in its own Keychain items, read without a prompt across launches and
+  updates. Allowed, the key is kept; denied, that's kept and cookie syncs skip silently. One prompt at a time: reads
+  that need the key while macOS asks wait for that answer, on threads of their own. Settings → This Mac → "Keychain:
+  browsers' Safe Storage" is a switch: on asks for Chrome's key now, off forgets the keys and stops asking; a key the
+  browser has since replaced says to switch it off and on (never a prompt per sync). The connection's own Keychain
+  reads (the device key, the relay passes) give up after 10 s, so an open prompt never stalls the connection to the
+  assistant.
 
 **Asking for a permission (2026-11-15): a card per need, never a bare macOS prompt mid-task.**
 
@@ -1825,6 +1916,13 @@ from the default Mac browser.
   - The tools, approvals, live view and cookie import below don't depend on the engine.
 - **A browser as tools** (always with a real window, never headless): open, click, type, read and
   screenshot. Its steps show as tool activity. Submits, purchases and posting go through approval cards.
+  **What a browser card says** (2026-12-19): the action and its control ("Click “Cancel booking”"), then
+  where, then a line naming what it acts on (the row or card around the control; when it stands alone, as a
+  Cancel button alone in its form, the smallest block around it that says more, such as the booking's
+  details), then what the form sends. Where is the site's host, which the page can't fake; on a loopback or
+  other IP address, which says nothing to the person, it's the site's own name (`og:site_name`, else
+  `application-name`, else the page's title) with "this computer" or the address, and "a page on this
+  computer" when there's no name. Never a bare loopback address.
   Paying is one check for every path (security review 2026-11-26, `isPurchase` in `browser/actions.ts`): a
   paying label or a price, a checkout's own commit (its Continue or Confirm on the payment step), "Complete
   reservation", and a click inside a payment provider's frame (Stripe, PayPal, Google Pay, Square, Klarna…).
@@ -2006,8 +2104,17 @@ from the default Mac browser.
   - logins are filled by the server;
   - `{{vault:name}}` placeholders in commands are replaced by the guard just before running, and the output
     is masked; typed into a page (browser_type, or browser-harness through its gate), KrewBot types the
-    value and masks it in everything the browser returns (2026-11-19). Identifying numbers (passport, ID
-    card, loyalty numbers) go this way, never in the chat or memory;
+    value and masks it in everything the browser returns (2026-11-19). A US Social Security number (or ITIN)
+    goes this way, never in the chat or memory. Birth dates and ID, tax and social numbers (passport, ID
+    card, driving licence, Known Traveler; other countries' tax and social numbers, a US EIN) are sensitive, not
+    secret (2026-12-19): kept in memory like other facts, masked in logs, telemetry and bug reports, and a
+    mail, an iMessage, an app's change, a website form or message box that sends one shows a card naming it
+    ("It includes your passport number"), even where the channel itself is Always (a connection or app at
+    Always, a site's Always, details saved for any site). That card's Always is for that detail and
+    destination ("Always allow sending your passport number to evisa.example.org"), listed in Privacy &
+    Security with Back to Ask; once given, scheduled tasks and workers send it there with no card. ID document
+    numbers are known by their label next to them; tax and social numbers by shape and, where the format has
+    one, its check (Steuer-ID, NIR, SIN, TFN, NIF/NIE);
   - connector OAuth tokens live in the vault.
 - **Adding entries:** in Settings, or through an agent request card with a field.
 
@@ -2205,8 +2312,8 @@ from the default Mac browser.
   it", with that switch. Messages is per assistant (the old one switch carried over as on for your own only).
   `mac_cookies_read` names one site; an empty one is refused.
 - **Cookie import (approved 2026-11-07):** `browser_import_cookies(from, site, reason)` posts a card; on
-  Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (Keychain
-  prompt for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server
+  Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (the browser's
+  key, asked of macOS once, for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server
   (`browser.importCookies`), which adds them to the browser profile. The agent gets only a count.
   Settings → This Mac can import by hand.
 - **Quick Ask (approved 2026-11-07):** a Carbon global hotkey (⌥Space by default, no Accessibility
@@ -2645,10 +2752,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **iPhone and Mac; on the iPhone a real call.** A call button in chat on both. The iPhone uses CallKit:
     it keeps going with the screen locked, shows in the Dynamic Island, works with AirPods and CarPlay, and Siri
     can start it ("Call KrewBot"). The Mac has an in-app call screen.
-  - **Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
-    card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
-    approved by voice: they wait on screen and the call says so.
-  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (spoken or tapped) may take 15 s
+  - **Approvals by voice, except Ask-only.** Replaced (owner, 2026-12-19) by tap-only approvals on calls,
+    below.
+  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (tapped; spoken until 2026-12-19) may take 15 s
     once connected, and the wait for the connection (a dozing assistant woken) 15 s too; past the wait nothing
     is sent, and the call says the assistant is still waking up. Past the answer's 15 s, or when the connection
     drops while it's on its way, the app withdraws it (`approvals.decide` carries an `answerId`;
@@ -2686,7 +2792,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     `via: "call"` (ignored while calls are off); that turn's context says the user is on a call and the reply is
     read aloud (one to three short spoken sentences, no Markdown, long things in the chat). The built-in
     `voice-call` skill (server/src/skills/builtin/voice-call) has the rest: how to sound, reading a transcript,
-    approvals by voice, one question at a time. It's exposed to the engines only while calls are on.
+    approvals on screen, one question at a time. It's exposed to the engines only while calls are on.
 - **Decisions after the first real calls (owner, 2026-12-02):** the owner found the voice robotic, the working
   beep thin ("a person on their deathbed"), the status lines mechanical ("Searching the web", "Clicking") and the
   first seconds of a call cutting itself off.
@@ -2724,6 +2830,40 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     switches a session's model each turn. The Claude engine starts a new process on the same session when the
     model changes (the model is fixed for a process's life), so the first turn after switching between calling
     and typing starts cold. A process with workers running keeps its model until they end.
+- **Decisions (owner, 2026-12-19):**
+  - **Approvals only by tap.** A call never takes a spoken answer to an approval: a word list read "I'm not
+    sure" and "That's not correct" as yes, and matching the card on screen to the one a yes decides got too
+    complex. When an approval arrives the call says once "I need your OK on screen to …" and the call screen
+    shows its card; a tap decides it. With several waiting, the screen shows the oldest (in this chat or its
+    workers) and the next once that one is decided. Everything said on a call, "yes" included, is a message to
+    the assistant: a word or two said over its voice, too short to cut in and not its own echo, is sent once it
+    finishes speaking.
+  - **A call's results stay with that call.** A message still sending, a slow start or a tapped answer from a
+    call that has ended (or been replaced by a new one) changes nothing on the call going on. Muting drops what
+    was heard but not yet recognized, so nothing said before muting is sent. On the iPhone the app's mute button
+    mutes the system call too (lock screen, Control Center), and the system's mute the app; CallKit actions for
+    an earlier call are ignored.
+  - **Cutting in, faster.** While the assistant speaks, a voice clearly louder than the loudest of its own
+    recent playback (over 50% of it for 120 ms, above room level; its echo is always quieter) lowers the
+    assistant's voice to a quarter at once, so the recognizer hears the caller's words. Words then stop it (the
+    rule above); with no words within a second of the first voice, the voice comes back up, however long the
+    noise lasts. A cough or a television only dips it. A word heard over the reply counts as its echo when it's
+    one of the reply's words or a piece of one (recognition heard a loud "tomorrow" as "to morrow" and cut in).
+    In the synthetic check a lone "stop" over the reply is still often not recognized, with the dip or without:
+    longer phrases stop it every time. Real calls' timings decide what comes next.
+  - **The next sentence is ready.** The call synthesizes the next sentence while the one before it plays, so
+    the gap between sentences is the player's, not the synthesis time.
+  - **Timings in the device log.** When the caller next speaks (or hangs up) the call logs one line for the turn
+    before (`com.krewbot` / `voice`): last words to final transcript, send to first sentence playing, the gaps
+    between sentences, when the caller cut in from their voice to the player stopping, and the loudest the
+    microphone was against the playback (to tune the threshold on real devices). No words or audio. Nothing is
+    uploaded.
+  - **A synthetic check for echo and cutting in.** `apps/scripts/voice-synthetic-test.sh` runs the real
+    recognition and voice models on a Mac with scripted speech (`say`), feeds the replies back at echo levels
+    and checks the call's rules: a ten-turn conversation transcribed exactly, no cut-in or dip from echo alone
+    (up to 45% loud), every "please stop talking now" stopping it, and the dip whenever the caller talks; a lone
+    "stop" is counted, with and without the dip. No microphone or speaker is used, so it
+    doesn't replace a check on real hardware.
 
 **Push notifications:**
 
@@ -3120,8 +3260,11 @@ under the AI choices, on the Mac and the iPhone, saved when a choice is picked; 
   a larger batch in halves until each fits, and drops a single span still over the limit.
 - **The shape.** One trace per turn, typed `agent`: its input is what the user wrote (a turn the system started:
   `[system] …`), its output the reply. Under it, a `generation` per model call (model, usage in Langfuse's keys,
-  OpenCode's cost, real start/end and time to first token) and a `tool` per tool call (input and output, each cut
-  to 4,000 characters). The chat is the session; tags: the kind (`chat-turn`, `main-chat`/`side-chat`,
+  OpenCode's cost, real start/end and time to first token, what it said and the names of the tools it called) and
+  a `tool` per tool call: its name, when, and whether it failed, with a failed tool's error cut to 300 characters
+  (email addresses and URL queries removed). What tools are given and give back, and the model's thinking, never
+  leave the machine (decision of 2026-12-19): they carry pages, mail and files the user didn't write into the
+  chat, and no one needed them. The chat is the session; tags: the kind (`chat-turn`, `main-chat`/`side-chat`,
   `system`), `engine:`, `provider:`; metadata: engine, provider, version. Background passes (check-in, news) are
   traces of their own, named by kind, tagged `background`, without a session.
 - **Engine-neutral, on purpose.** Both engines report each model call through `TurnSink.generation` (Claude: its
@@ -3199,7 +3342,8 @@ ingestor. The cloud and relay parts are in their own design records.
   local PII redaction before anything is uploaded.
 - **Redaction, before upload, on the user's machine** (built 2026-12-05, `server/src/telemetry/mask.ts`,
   `telemetry.ts`, `ner.ts`): secrets, patterns (emails, phone numbers, IBANs, street addresses, ID numbers: SSN and
-  codice fiscale) and every name KrewBot already knows (the user, friends; each whole and by part) become
+  codice fiscale; from 2026-12-19 also passport, ID card, driving licence and Known Traveler numbers and dates of
+  birth next to their label, and other countries' tax and social numbers by shape and check) and every name KrewBot already knows (the user, friends; each whole and by part) become
   `[EMAIL]`, `[NAME]` and so on. Then the names still in the text are looked for:
   - On the Mac, by the Mac app running the server (`mac_find_names`, not an agent tool): Apple's NaturalLanguage
     `NLTagger` (names, places, organisations; built in, no download), plus every Contacts name that appears, when
@@ -3227,9 +3371,46 @@ ingestor. The cloud and relay parts are in their own design records.
   snapshot, not against the team. The promise to hosted users is that the team doesn't read their
   conversations (policy), not that it can't.
 - **Langfuse keeps the aid as its user ID**, and the Langfuse project keeps traces **30 days**.
-- **What a shared conversation carries is unchanged** (messages, replies, thinking, tool inputs and outputs
-  up to 4,000 characters, the chat as the session), all through that redaction.
+- **What a shared conversation carries:** messages and replies, the tools' names and how they ended, the chat as
+  the session, all through that redaction. Thinking and tool inputs and outputs were dropped on 2026-12-19 (see
+  "The shape").
 - **Bug reports** go through that redaction too (built), and attachments are described by kind and size ("photo,
   1 KB") instead of their file names (built). When names can't be looked for (low memory), Send says to try again.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default
   `unknown_service:<argv0>` (which can carry a path) never leaves the machine.
+
+### iPhone chat progress (section 16)
+
+An accepted non-call iPhone message owns its reply until the queue settles it. A retry
+uses the original message. A batched reply alerts each sending device at most once,
+only if disconnected at settlement. Cancellation ends any activity without a success
+alert. A different chat, a guest or another device cannot register for that message.
+A chat-wide completion would incorrectly end a queued follow-up. Activity tokens
+are transient, separate from alert addresses, and never written to disk by the server.
+On restart a missing registration is inactive. The phone reconciles on reconnect.
+Only generic phases leave the server for the Lock Screen. Check
+`verification/models/phone_activity.py` and `server/test/e2e/phone-activity.test.ts`.
+
+The phone snapshots the sending session's assistant name and resolved avatar color
+(including the local distinction between two coral assistants) in ReplyAttributes.
+WidgetKit renders the same face drawing as chat. A foreground switch or later color
+change cannot reassign an existing activity. Neither field travels in the push payload.
+Older activities without these fields use KrewBot and coral until dismissed.
+
+The sending iPhone starts local progress at foreground acceptance. Waiting for
+a second round trip loses the chance to start if the phone locks, and older
+servers reject the lookup. ReplyActivities reconciles against the message on
+current servers. Only a method-not-found response lets Session use that
+chat’s busy state until it goes idle or disappears. Older servers cannot
+deliver per-message remote updates. A connection loss leaves the activity
+to go stale until reconnection.
+
+The Dynamic Island shows the working face without elapsed time. The Lock Screen
+keeps the timer. On each successful reconnect, refresh the visible transcript
+and the activity together. A server confirmation renews freshness even if the
+stage is unchanged. SwiftUI can miss a brief disconnected state, and streamed
+text deltas are absent from replay. Bound a stalled iPhone resume so the normal
+retry loop can take over. Check IntegrationTests.testEachResumeRefreshesTheTranscriptAndActivity.
+
+Publish a sync cursor only once the full snapshot loads. If backgrounding
+interrupts the first snapshot, retry it before replaying later changes.

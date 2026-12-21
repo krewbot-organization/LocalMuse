@@ -8,7 +8,9 @@ let t: TestServer;
 let remote: FakeConnector;
 let open: FakeConnector;
 beforeEach(async () => {
-  t = await startTestServer();
+  // The original layout: the model calls the apps' tools by name (on the stable context, through run_tool:
+  // stable-context.test.ts).
+  t = await startTestServer({ stableContext: false });
   remote = startFakeConnector();
   open = startFakeConnector({ auth: false });
 }, 30_000);
@@ -127,6 +129,22 @@ describe("connectors", () => {
     await t.host.call("connectors.setPermission", { id, permission: null });
     expect(t.app.services.settings.file.value.connectors?.permissions).toEqual({});
   }, 120_000);
+
+  test("a change carrying a passport number asks even where it runs freely, until its own Always for that app", async () => {
+    await connectTracker();
+    const file = (title: string) => {
+      t.fake.enqueue({ tools: [tool("tracker__create_issue", { title })] }, (req) => ({ text: req.toolResults[0]!.text }));
+      return t.ask(t.mainChatId, "file it").then(textOf);
+    };
+    expect(await file("Visa: book the photo")).toContain("Created");
+    const queued = await file("Visa: passport number YA0000153");
+    const id = Number(/queued as #(\d+)/.exec(queued)![1]);
+    const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
+    expect(card.action).toContain("It includes your passport number.");
+    expect(card.alwaysLabel).toBe("Always allow sending your passport number to Tracker");
+    await t.host.call("approvals.decide", { id, decision: "reject", always: false });
+    expect(remote.calls.map((c) => c.tool)).toEqual(["create_issue"]);
+  }, 60_000);
 
   test("an expired access token is refreshed; off means its tools aren't offered; Remove forgets it", async () => {
     const id = await connectTracker();

@@ -281,6 +281,40 @@ final class IntegrationTests: XCTestCase {
         session.stop()
     }
 
+    func testInterruptedFirstSyncStillLoadsMainChat() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        defer { session.stop() }
+        session.start()
+        let deadline = Date().addingTimeInterval(10)
+        while session.info == nil && Date() < deadline { await Task.yield() }
+        XCTAssertNotNil(session.info)
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 2_000_000)
+            session.pause()
+            session.resume()
+        }
+        try await eventually(15, "connected after interruptions") { session.isConnected }
+        XCTAssertTrue(session.chats.contains { $0.id == server.info.mainChatId })
+    }
+
+    func testEachResumeRefreshesTheTranscriptAndActivity() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        defer { session.stop() }
+        var refreshes = 0
+        session.reconcileActivities = { if $0 == nil { refreshes += 1 } }
+        session.start()
+        try await eventually(15, "connected") { session.isConnected }
+        for _ in 0..<3 {
+            let previous = session.transcriptRevision
+            let count = refreshes
+            session.pause()
+            session.resume()
+            try await eventually(15, "resumed") { session.isConnected }
+            XCTAssertGreaterThan(session.transcriptRevision, previous)
+            XCTAssertGreaterThan(refreshes, count)
+        }
+    }
+
     /// The app asks to reconnect on every foreground and network change, often while a connect is still under
     /// way: the superseded attempt must not clear the connection the newer one made.
     func testReconnectingWhileConnectingLeavesOneWorkingConnection() async throws {
@@ -369,6 +403,35 @@ final class IntegrationTests: XCTestCase {
         try await session.send("and now", in: main.id)
         try await eventually(60, "live reply") { session.messages[main.id]?.last?.text == "You said: and now" && session.messages[main.id]?.last?.status == .complete }
         session.stop()
+    }
+
+    func testPhoneInvitesAnotherDeviceAndRetiresOnlyItsOwnPairing() async throws {
+        let host = Session(credentials: server.hostCredentials)
+        host.start()
+        defer { host.stop() }
+        try await eventually(15, "host connected") { host.isConnected }
+
+        func pair(_ issuer: Session, _ name: String) async throws -> ServerCredentials {
+            let code = try await issuer.createPairingCode()
+            var payload = try PairingPayload(link: code.link)
+            payload.addresses = [server.info.lanUrl]
+            var credentials = try await Pairing.pair(payload, deviceName: name, platform: .iphone)
+            credentials.addresses = [server.info.lanUrl]
+            return credentials
+        }
+
+        let old = try await pair(host, "First phone")
+        let phone = Session(credentials: old)
+        phone.start()
+        defer { phone.stop() }
+        try await eventually(15, "phone authorized") { phone.canInviteHere }
+        let other = try await pair(phone, "Second phone")
+        let replacement = try await pair(host, "First phone")
+        phone.stop()
+        do { try await Session.retire(old) } catch ConnectionError.deviceRemoved {}
+        try await eventually(10, "old device removed") { !host.devices.contains { $0.id == old.deviceId } }
+        XCTAssertTrue(host.devices.contains { $0.id == other.deviceId })
+        XCTAssertTrue(host.devices.contains { $0.id == replacement.deviceId })
     }
 
     func testPhonePairsOverLanWithPinnedCertificateAndSeesLiveUpdates() async throws {

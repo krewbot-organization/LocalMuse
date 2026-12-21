@@ -58,8 +58,9 @@ describe("memory wiki", () => {
     await t.ask(chat.id, "hello");
     expect((await gitLog(memory)).length).toBe(2);
 
-    // Both pages are in every prompt: SOUL.md first, MEMORY.md last.
-    const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
+    // Both pages are in every prompt: SOUL.md in the instructions, MEMORY.md after them (here as the change since the chat began).
+    const { system: instructions, messages } = t.fake.mainRequests.at(-1)!.body;
+    const system = JSON.stringify([instructions, messages]);
     expect(system).toContain("Product lead in Milan");
     expect(system).toContain("You're not a chatbot.");
     expect(system.indexOf("You're not a chatbot.")).toBeLessThan(system.indexOf("Product lead in Milan"));

@@ -73,3 +73,35 @@ the outcome might still need to be checked before retrying.
 - [RPC replay](../../server/test/e2e/approval-model.test.ts) checks sibling decisions before dispatch.
 - [Worker scenarios](../../server/test/e2e/worker-question.test.ts) exercise questions, resume and stop.
   See [verification limits](../../verification/README.md#what-a-green-result-means) for the assumptions.
+
+### Returning a result to the conversation
+
+When a delegated or queued worker owes a report to an open conversation,
+save the hidden report for the worker's original asker and end the worker in
+one transaction. Publish completion after commit. Otherwise an observer can
+see no work while the conversation still owes an answer. The most recent
+speaker can be someone else. A failed write rolls back both changes and a
+late duplicate cannot add another report. Scheduled runs keep their own
+acceptance step so a replaced schedule can discard an obsolete result.
+
+See ChatStore.finishWithReport and TurnRunner.runWaiting in the server,
+the worker-report, worker-handoff and queued-worker-correction tests, and
+[the bounded lifetime model](../../verification/models/work_lifetime.py).
+The model describes the intended request lifetime. It does not verify
+phone registration or notification delivery.
+
+### Live Activity recovery
+
+An iPhone asks session.ongoingWork for a conversation with work belonging to
+the paired account. The assistant is implicit in the session. A successful
+empty result means idle. Disconnects and failed reads cannot settle work.
+A device may register its ActivityKit address for that assistant. The
+server rechecks the same view before ending it. The sending phone's
+messages.activity lookup remains available to older clients.
+
+The runner checks the original asker on workers, queued and running turns,
+pending returns and scheduled reports. The scheduler covers the interval
+from starting a run until accepting or discarding its result. A future
+schedule or an open page alone does not count. See ongoing-work and
+phone-activity in server/test/e2e. A new activity needs a foreground
+opportunity. A registered activity can end through push while disconnected.

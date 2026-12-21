@@ -3,7 +3,7 @@
 // tools, the check-in and the Feed use this.
 import type { Account } from "../protocol/models.ts";
 import type { MailAccounts } from "./mail-accounts.ts";
-import type { AccountProvider, CalendarEvent, MailMessage, MailSummary, NewEvent, OutgoingMail } from "./types.ts";
+import type { AccountProvider, CalendarEvent, InviteAnswer, MailMessage, MailSummary, NewEvent, OutgoingMail } from "./types.ts";
 
 export class AccountsApi {
   constructor(private readonly mail: MailAccounts) {}
@@ -36,6 +36,12 @@ export class AccountsApi {
   async send(accountId: string, mail: OutgoingMail): Promise<{ id: string; threadId: string }> {
     return (await this.of(accountId)).send(mail);
   }
+  async moveMail(accountId: string, id: string, to: string): Promise<{ id: string }> {
+    return (await this.of(accountId)).moveMail(id, to);
+  }
+  async flagMail(accountId: string, id: string, flagged: boolean): Promise<void> {
+    return (await this.of(accountId)).flagMail(id, flagged);
+  }
   async mailHistoryId(accountId: string): Promise<string> {
     return (await this.of(accountId)).mailCursor();
   }
@@ -62,6 +68,9 @@ export class AccountsApi {
   }
   async cancelEvent(accountId: string, eventId: string): Promise<void> {
     return (await this.of(accountId)).cancelEvent(eventId);
+  }
+  async respondEvent(accountId: string, eventId: string, answer: InviteAnswer): Promise<CalendarEvent> {
+    return (await this.of(accountId)).respondEvent(eventId, answer);
   }
 }
 

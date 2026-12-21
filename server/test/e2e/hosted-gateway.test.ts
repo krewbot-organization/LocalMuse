@@ -99,6 +99,7 @@ describe("a hosted machine and its gateway", () => {
     expect(idle!.nextDueAt as number).toBeLessThan(idle!.nextUserDueAt as number);
     // No message sent yet, so no use to count from; the answer's park date names when to tell the devices.
     expect(idle!.lastUseAt).toBeNull();
+    expect(idle!.compaction).toMatchObject({ result: "small", reclaimedBytes: 0 });
     // The gateway saw the hand-over first; its answer (the park date) is kept once it's back (a slow machine: later).
     const parking = t.app.services.parking as unknown as { num(key: string): number | undefined };
     await until("the hand-over's answer", () => parking.num("parking.parksAt") !== undefined);
@@ -251,6 +252,7 @@ describe("asked by the gateway", () => {
       await alert;
       const [idle] = await until("the hand-over", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 20_000);
       expect(idle).toMatchObject({ aid: gw.assistant.aid, generation: 1 });
+      expect(idle!.compaction).toBeUndefined();
       // Said goodnight: the devices are gone; the main chat holds the notice, once.
       const { messages } = t.app.services.chats.listMessages(t.mainChatId);
       expect(JSON.stringify(messages).split(text)).toHaveLength(2);
@@ -367,11 +369,12 @@ describe("Add device on a hosted assistant", () => {
       t.fake.enqueue({ text: "ok" });
       await phone.call("messages.send", { chatId: t.mainChatId, text: "I connected Google Calendar" });
       await t.app.services.turns.idle(t.mainChatId);
-      const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
-      expect(system).toContain("right now from their iPhone");
+      const { body, lastUser } = t.fake.mainRequests.at(-1)!;
+      const system = JSON.stringify(body.system);
+      expect(lastUser).toContain("Writing from their iPhone");
       expect(system).toContain("in the KrewBot cloud");
       expect(system).toContain("never at home or on their Mac");
-      expect(system).not.toContain("right now from their Mac");
+      expect(lastUser).not.toContain("from their Mac");
       // The guided setup's steps (krewbot_status lists them) leave out the iPhone they're on.
       expect(t.app.services.setupSteps()).toEqual(["mail and calendar", "web search"]);
     } finally {
@@ -380,3 +383,29 @@ describe("Add device on a hosted assistant", () => {
     }
   }, 30_000);
 });
+
+test("hosted idle handover compacts SQLite and sends the measured savings in the signed request", async () => {
+  const { gw, files } = await machineFiles(1);
+  const t = await startTestServer({ onMac: false, ...files, idleMs: 2000 });
+  try {
+    // The check-in is due at once on a new assistant: work due soon holds off the hand-over.
+    await t.host.call("settings.setCheckIn", { enabled: false });
+    const { db, clock } = t.app.services;
+    const release = clock.hold("fixture");
+    try {
+      db.run("CREATE TABLE scratch (x BLOB)");
+      for (let i = 0; i < 66; i++) db.run("INSERT INTO scratch VALUES(zeroblob(1048576))");
+      db.run("DROP TABLE scratch");
+    } finally {
+      release();
+    }
+    const [idle] = await until("signed maintenance result", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 30_000);
+    const report = idle!.compaction as { result: string; reclaimedBytes: number };
+    expect(report.result).toBe("compacted");
+    expect(report.reclaimedBytes).toBeGreaterThanOrEqual(64 * 1024 * 1024);
+    expect(t.app.services.chats.get(t.mainChatId).id).toBe(t.mainChatId);
+  } finally {
+    await t.stop();
+    gw.stop();
+  }
+}, 45_000);

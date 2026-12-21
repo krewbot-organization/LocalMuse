@@ -21,6 +21,9 @@ enum PermissionHelper {
     private static func automation(_ app: String) -> Guide {
         Guide(pane: "Automation", steps: ["Open KrewBot in the list.", "Turn \(app) on."])
     }
+    private static func folder(_ name: String) -> Guide {
+        Guide(pane: "Files & Folders", steps: ["Open KrewBot in the list.", "Turn \(name) Folder on."])
+    }
 
     static let guides: [String: Guide] = [
         "accessibility": Guide(pane: "Accessibility", steps: addAndSwitch, drag: true),
@@ -33,6 +36,9 @@ enum PermissionHelper {
         "automation-messages": automation("Messages"),
         "automation-finder": automation("Finder"),
         "automation-chrome": automation("Google Chrome"),
+        "folder-desktop": folder("Desktop"),
+        "folder-documents": folder("Documents"),
+        "folder-downloads": folder("Downloads"),
         "notifications": Guide(pane: "Notifications for KrewBot", steps: ["Turn Allow notifications on."]),
         "paste": Guide(pane: "Paste from Other Apps", steps: ["Find KrewBot in the list.", "Choose Allow."]),
         // Its link opens Privacy & Security itself (there's no deeper one): the list is a step further.

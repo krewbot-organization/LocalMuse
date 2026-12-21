@@ -15,6 +15,7 @@ struct PairingView: View {
     var onCancel: (() -> Void)? = nil
     let onPaired: (ServerCredentials) -> Void
     @State private var scanning = false
+    @State private var didStart = false
     @State private var pasted = ""
     /// Where pairing has got to; nil when it isn't running.
     @State private var progress: PairingProgress?
@@ -67,6 +68,9 @@ struct PairingView: View {
                     TextField("krewbot://pair?…", text: $pasted, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if let error {
+                        Text(error).foregroundStyle(MuseTheme.danger)
+                    }
                     Button("Connect") { pair(pasted) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .disabled(working || pasted.isEmpty)
@@ -88,9 +92,6 @@ struct PairingView: View {
                         .padding(.vertical, 8)
                     }
                 }
-                if let error {
-                    Section { Text(error).foregroundStyle(MuseTheme.danger) }
-                }
                 // Said only when the code carries the relay route: otherwise it would promise what it can't give.
                 if awayLink?.carriesRelayRoute == true {
                     Section("Away from home") {
@@ -102,6 +103,7 @@ struct PairingView: View {
             }
             .musePage(width: 560)
             .museAppearance()
+            .interactiveDismissDisabled(working)
             .navigationTitle(onCancel == nil ? "KrewBot" : "Add an assistant")
             .toolbar {
                 if let onCancel {
@@ -123,7 +125,11 @@ struct PairingView: View {
                     pair(code)
                 }
             }
-            .task { if let startWith, progress == nil { pair(startWith) } }
+            .task {
+                guard !didStart else { return }
+                didStart = true
+                if let startWith { pair(startWith) }
+            }
             .onOpenURL { url in
                 // A friend invite waits for the main screen (LocalMuseIOSApp), once paired.
                 if url.host == "friend" || url.host == "friend-ask" { return }
@@ -170,6 +176,7 @@ struct PairingView: View {
                 }
                 try Task.checkCancellation()
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                try Task.checkCancellation()
                 onPaired(creds)
             } catch is CancellationError {
             } catch RelayError.refused("sign_in_needed") {

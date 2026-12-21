@@ -10,16 +10,24 @@ import Foundation
 import LocalMuseCore
 import NaturalLanguage
 import PDFKit
+import ScreenCaptureKit
 import SQLite3
 
 @MainActor
 final class MacToolsHost: MacHost {
+    func desktop(owner: String, assistant: String, args: [String: JSONValue]) async -> MacToolResult {
+        await CuaDesktop.shared.run(owner: owner, assistant: assistant, args: args)
+    }
+
+    func revokeDesktop(_ owner: String) { CuaDesktop.shared.revoke(owner) }
+    func lockDesktop(_ locked: Bool) { CuaDesktop.shared.lock(locked) }
+
     private let events = EKEventStore()
     private let contacts = CNContactStore()
 
     static let baseTools = [
         "mac_calendar_events", "mac_calendar_create", "mac_reminders_list", "mac_reminder_create", "mac_reminder_complete",
-        "mac_contacts_search", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_spotlight",
+        "mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_spotlight",
         "mac_window_screenshot", "mac_clipboard_read", "mac_clipboard_write",
         // Not an agent tool: a server elsewhere brings a site's logins over from this Mac's Chrome.
         "mac_cookies_read",
@@ -49,7 +57,7 @@ final class MacToolsHost: MacHost {
     static let needs: [String: String] = [
         "mac_calendar_events": "calendars", "mac_calendar_create": "calendars",
         "mac_reminders_list": "reminders", "mac_reminder_create": "reminders", "mac_reminder_complete": "reminders",
-        "mac_contacts_search": "contacts",
+        "mac_contacts_search": "contacts", "mac_contact_create": "contacts", "mac_contact_update": "contacts",
         "mac_notes_search": "automation-notes", "mac_note_read": "automation-notes", "mac_note_create": "automation-notes",
         "mac_window_screenshot": "screen-recording",
         "mac_message_send": "automation-messages",
@@ -104,19 +112,45 @@ final class MacToolsHost: MacHost {
 
     func permissions() async -> [MacPermission] { await MacPermissions.read() }
 
+    func desktopPermissions() async -> [MacPermission] {
+        await MacPermissions.read(ids: Set(MacPermission.desktop))
+    }
+
     func openPermission(_ id: String) async {
         await MacPermissions.open(id) { await self.requestAppleAccess($0) }
     }
 
-    func setPermission(_ id: String, on: Bool) async { MacPermissions.set(id, on: on) }
+    func primeScreenCapture() async {
+        guard CGPreflightScreenCaptureAccess(),
+              let display = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true).displays.first
+        else { return }
+        let config = SCStreamConfiguration()
+        config.width = 2
+        config.height = 2
+        _ = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: config)
+    }
+
+    private static let keychainQueue = DispatchQueue(label: "krewbot.browser-keys", qos: .userInitiated, attributes: .concurrent)
+
+    /// Blocking Keychain work on GCD's threads.
+    private static func onKeychainQueue<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { c in keychainQueue.async { c.resume(with: Result { try body() }) } }
+    }
+
+    func setPermission(_ id: String, on: Bool) async {
+        // Turning it on asks macOS for Chrome's key, which blocks while its prompt is up: off the main actor.
+        if id == "keychain-browsers" { _ = try? await Self.onKeychainQueue { BrowserKeys.shared.set(on: on) }; return }
+        MacPermissions.set(id, on: on)
+    }
 
     func readCookies(from browser: CookieBrowser, site: String?) async throws -> [Cookie] {
         try await readCookies(from: browser, site: site, profile: nil)
     }
 
     func readCookies(from browser: CookieBrowser, site: String?, profile: String?) async throws -> [Cookie] {
-        // The Keychain prompt blocks the calling thread: read off the main actor.
-        try await Task.detached { try CookieReader.read(browser, site: site, profile: profile) }.value
+        // The Keychain prompt blocks the calling thread, and reads that need the key wait for it: on threads of their own,
+        // never Swift's shared pool, where enough waiting reads would stall every task, the connection's too.
+        try await Self.onKeychainQueue { try CookieReader.read(browser, site: site, profile: profile) }
     }
 
     func run(tool: String, args: [String: JSONValue]) async -> MacToolResult {
@@ -147,6 +181,8 @@ final class MacToolsHost: MacHost {
         case "mac_reminder_create": return MacToolResult(text: try await reminderCreate(a))
         case "mac_reminder_complete": return MacToolResult(text: try await reminderComplete(a))
         case "mac_contacts_search": return MacToolResult(text: try await contactsSearch(try a.string("query")))
+        case "mac_contact_create": return MacToolResult(text: try await contactCreate(a))
+        case "mac_contact_update": return MacToolResult(text: try await contactUpdate(a))
         case "mac_notes_search": return MacToolResult(text: try await Notes.search(try a.string("query")))
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
@@ -350,6 +386,7 @@ final class MacToolsHost: MacHost {
 
     private static let contactKeys: [CNKeyDescriptor] = [
         CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey, CNContactEmailAddressesKey, CNContactPhoneNumbersKey,
+        CNContactPostalAddressesKey, CNContactTypeKey,
     ].map { $0 as CNKeyDescriptor }
 
     private func contactsAccess() async throws {
@@ -387,8 +424,94 @@ final class MacToolsHost: MacHost {
             if !name.isEmpty, !c.organizationName.isEmpty { parts.append("(\(c.organizationName))") }
             parts += c.emailAddresses.map { "\($0.value)" }
             parts += c.phoneNumbers.map { $0.value.stringValue }
+            parts += c.postalAddresses.map { Self.oneLine($0.value) }
+            parts.append("id: \(c.identifier)")
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
+    }
+
+    /// A postal address on one line, as the person's region writes it.
+    static func oneLine(_ p: CNPostalAddress) -> String {
+        CNPostalAddressFormatter.string(from: p, style: .mailingAddress)
+            .split(whereSeparator: \.isNewline).joined(separator: ", ")
+    }
+
+    /// A postal address from the tool's `address` object (the parts it has).
+    private static func postal(_ value: JSONValue?) -> CNPostalAddress? {
+        guard case .object(let o)? = value else { return nil }
+        let p = CNMutablePostalAddress()
+        p.street = o["street"]?.string ?? ""
+        p.city = o["city"]?.string ?? ""
+        p.state = o["state"]?.string ?? ""
+        p.postalCode = o["postalCode"]?.string ?? ""
+        p.country = o["country"]?.string ?? ""
+        return p
+    }
+
+    private static func strings(_ value: JSONValue?) -> [String] {
+        guard case .array(let a)? = value else { return [] }
+        return a.compactMap(\.string)
+    }
+
+    private static func displayName(_ c: CNContact) -> String {
+        let name = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        return name.isEmpty ? c.organizationName : name
+    }
+
+    /// Adds a person (or, with `company`, a business or place) to the default container, then reads it back.
+    private func contactCreate(_ a: Args) async throws -> String {
+        try await contactsAccess()
+        let name = try a.string("name")
+        let c = CNMutableContact()
+        let company = a.bool("company") == true
+        if company {
+            c.contactType = .organization
+            c.organizationName = name
+        } else {
+            let parts = PersonNameComponentsFormatter().personNameComponents(from: name)
+            c.givenName = parts?.givenName ?? name
+            c.familyName = parts?.familyName ?? ""
+            c.organizationName = a.optional("organization") ?? ""
+        }
+        let label = company ? CNLabelWork : CNLabelHome
+        c.phoneNumbers = Self.strings(a.values["phones"]).map { CNLabeledValue(label: CNLabelPhoneNumberMain, value: CNPhoneNumber(stringValue: $0)) }
+        c.emailAddresses = Self.strings(a.values["emails"]).map { CNLabeledValue(label: label, value: $0 as NSString) }
+        if let p = Self.postal(a.values["address"]) { c.postalAddresses = [CNLabeledValue(label: label, value: p)] }
+        let save = CNSaveRequest()
+        save.add(c, toContainerWithIdentifier: nil)
+        try contacts.execute(save)
+        guard let saved = try? contacts.unifiedContact(withIdentifier: c.identifier, keysToFetch: Self.contactKeys) else {
+            throw ToolError("The contact could not be verified. Search Contacts before trying again.")
+        }
+        return "Added contact “\(Self.displayName(saved))” (id: \(saved.identifier))."
+    }
+
+    /// Replaces a contact's main (first) phone, email or address, keeping the others. The name must still match,
+    /// so an edit approved for one person never lands on another.
+    private func contactUpdate(_ a: Args) async throws -> String {
+        try await contactsAccess()
+        let id = try a.string("id"), name = try a.string("name")
+        guard let found = try? contacts.unifiedContact(withIdentifier: id, keysToFetch: Self.contactKeys),
+              Self.displayName(found) == name, let c = found.mutableCopy() as? CNMutableContact else {
+            throw ToolError("Contact missing or renamed. Search Contacts again.")
+        }
+        let label = c.contactType == .organization ? CNLabelWork : CNLabelHome
+        func replaceFirst<T>(_ list: [CNLabeledValue<T>], _ value: T, _ fallback: String) -> [CNLabeledValue<T>] {
+            guard let first = list.first else { return [CNLabeledValue(label: fallback, value: value)] }
+            return [first.settingValue(value)] + list.dropFirst()
+        }
+        if let phone = a.optional("phone") { c.phoneNumbers = replaceFirst(c.phoneNumbers, CNPhoneNumber(stringValue: phone), CNLabelPhoneNumberMain) }
+        if let email = a.optional("email") { c.emailAddresses = replaceFirst(c.emailAddresses, email as NSString, label) }
+        if let p = Self.postal(a.values["address"]) { c.postalAddresses = replaceFirst(c.postalAddresses, p, label) }
+        let save = CNSaveRequest()
+        save.update(c)
+        try contacts.execute(save)
+        guard let saved = try? contacts.unifiedContact(withIdentifier: id, keysToFetch: Self.contactKeys) else {
+            throw ToolError("The change could not be verified. Search Contacts before trying again.")
+        }
+        let shown = [saved.phoneNumbers.first?.value.stringValue, saved.emailAddresses.first.map { "\($0.value)" },
+                     saved.postalAddresses.first.map { Self.oneLine($0.value) }].compactMap { $0 }
+        return "Updated “\(name)” (id: \(id)): " + shown.joined(separator: " · ")
     }
 
     private var contactNamesCache: (at: Date, names: [String])?
@@ -810,11 +933,18 @@ enum Messages {
 
 enum Screenshot {
     /// The front window of the named app, or of whatever is in front (other than KrewBot).
-    static func frontWindow(app: String?) async throws -> (Data, String) {
+    static func frontWindow(app: String?, pid: pid_t? = nil, windowID: Int? = nil) async throws -> (Data, String) {
         let me = ProcessInfo.processInfo.processIdentifier
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let window = list.first { w in
-            (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowOwnerPID as String] as? pid_t) != me
+            guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, owner != me else { return false }
+            if let pid {
+                guard owner == pid else { return false }
+                // A named window may be a floating panel. Never substitute a sibling or another app.
+                if let windowID { return w[kCGWindowNumber as String] as? Int == windowID }
+                return w[kCGWindowLayer as String] as? Int == 0
+            }
+            return (w[kCGWindowLayer as String] as? Int) == 0
                 && (app.map { ((w[kCGWindowOwnerName as String] as? String) ?? "").localizedCaseInsensitiveContains($0) } ?? true)
         }
         guard let window, let id = window[kCGWindowNumber as String] as? Int else { throw ToolError(app.map { "No open window of \($0)." } ?? "No window to capture.") }

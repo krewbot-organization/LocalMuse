@@ -54,6 +54,8 @@ beforeAll(async () => {
     localModel: {
       hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      // Not this machine's disk: below 20 GB free, no cache is saved.
+      disk: () => ({ free: 100e9, total: 1000e9 }),
     },
   });
 }, 30_000);
@@ -138,7 +140,8 @@ describe("Run on this Mac", () => {
     await t.ask(chat.id, "hi from another chat");
     await t.ask(t.mainChatId, "back here");
     const slots = llamaLog().filter((e) => e.action);
-    const saved = slots.filter((s) => s.action === "save").map((s) => s.filename);
+    // The chats' own caches, not the start every chat shares.
+    const saved = slots.filter((s) => s.action === "save" && s.filename.startsWith("ses_")).map((s) => s.filename);
     const restored = slots.filter((s) => s.action === "restore").map((s) => s.filename);
     expect(saved.length).toBeGreaterThanOrEqual(2);
     expect(restored).toContain(saved[0]);
@@ -243,6 +246,61 @@ describe("Run on this Mac", () => {
     expect(t.app.services.localModel.info().summarizing).toBeUndefined();
     expect(t.app.services.localModel.info().contextError).toBeUndefined();
   }, 120_000);
+
+  // Seen with a model whose every summary reasoned until the output limit: the compaction failed, again and again.
+  test("a summary that reaches the output limit: asked again thinking least, then KrewBot's checkpoint, and the chat goes on", async () => {
+    await t.host.call("localModel.setContext", { tokens: 131_072 });
+    await t.ask(t.mainChatId, "a long chat again");
+    t.app.services.usage.generation(
+      "opencode",
+      { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
+      t.mainChatId,
+    );
+    await Bun.write(join(modelsDir(), "summary-overflow"), "");
+    const calls = llamaLog().length;
+    await t.host.call("localModel.setContext", { tokens: 65_536 });
+    await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(t.app.services.localModel.info().contextError).toBeUndefined();
+    const summaries = llamaLog()
+      .slice(calls)
+      .filter((e) => e.body && JSON.stringify(e.body.messages.at(-1)).includes("structured summary"))
+      .map((e) => e.body);
+    expect(summaries.map((b) => [b.stream, b.max_tokens, b.chat_template_kwargs?.enable_thinking])).toEqual([
+      [true, undefined, undefined],
+      [true, 16_384, false],
+    ]);
+    rmSync(join(modelsDir(), "summary-overflow"));
+    // The next reply reads KrewBot's checkpoint in place of a summary.
+    expect(textOf(await t.ask(t.mainChatId, "after the checkpoint"))).toBe("Hello from the Mac.");
+    expect(JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages)).toContain("too long to summarize");
+  }, 180_000);
+
+  // Seen in long chats: the model answered the conversation instead of summarizing it, and that answer took the older
+  // turns' place.
+  test("an answer to the conversation in a summary's place: asked again, then the latest turns kept", async () => {
+    await t.host.call("localModel.setContext", { tokens: 131_072 });
+    await t.ask(t.mainChatId, "a long chat once more");
+    t.app.services.usage.generation(
+      "opencode",
+      { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
+      t.mainChatId,
+    );
+    await Bun.write(join(modelsDir(), "plain-summary"), "");
+    const calls = llamaLog().length;
+    await t.host.call("localModel.setContext", { tokens: 65_536 });
+    await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(t.app.services.localModel.info().contextError).toBeUndefined();
+    rmSync(join(modelsDir(), "plain-summary"));
+    // Asked twice, no more: OpenCode took KrewBot's checkpoint.
+    const summaries = llamaLog()
+      .slice(calls)
+      .filter((e) => e.body && JSON.stringify(e.body.messages.at(-1)).includes("structured summary"));
+    expect(summaries).toHaveLength(2);
+    expect(textOf(await t.ask(t.mainChatId, "after the plain summary"))).toBe("Hello from the Mac.");
+    const next = JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages);
+    expect(next).toContain("too long to summarize");
+    expect(next).not.toContain("the code is CITRUS-7279");
+  }, 180_000);
 
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
     const auth: Array<string | null> = [];

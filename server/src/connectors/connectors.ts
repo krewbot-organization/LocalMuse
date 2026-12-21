@@ -27,6 +27,7 @@ import { COMPOSIO_CALLBACK, ComposioError, needsSignIn, type ComposioClient, typ
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
 import { VERSION } from "../core/version.ts";
+import { sensitiveKinds } from "../telemetry/mask.ts";
 import { COMPOSIO_CONNECT_URL, ComposioConnect, type AccountChoice } from "../apps/composio-connect.ts";
 
 /** Apps through the user's own Composio project (design §15). */
@@ -632,20 +633,21 @@ export class Connectors {
     const exposes = isCodeHost(connector.toolkit) && exposesCode(tool.name, args);
     // A change running by default asks after input from outside this turn: what was read may be acting for them.
     const leads = !isRead && this.approvals.afterUntrusted(ctx.chatId);
-    if (tool.permission === "allow" && !exposes && (userAllowed || (!involvesOthers(args) && !leads))) return run();
+    const allowed = tool.permission === "allow" && !exposes && (userAllowed || (!involvesOthers(args) && !leads));
+    // A sensitive detail sent through an app asks until it has its own Always for that app and channel.
+    const what = isRead ? [] : sensitiveKinds(JSON.stringify(args));
+    if (allowed && !what.length) return run();
     // The card's Always covers this one tool (decision 2); one that reaches people warns (decision 3).
     const app = label ? `${connector.name} (${label})` : connector.name;
-    return withApproval(
-      this.approvals,
-      ctx,
-      name,
-      approved,
-      `${app}: ${describeCall(tool.title ?? tool.name, args)}`,
-      run,
-      exposes
+    const channel = ["channel", "channel_id", "conversation_id", "to", "recipient", "recipient_email"]
+      .map((k) => args[k])
+      .find((v) => typeof v === "string" && v);
+    return withApproval(this.approvals, ctx, name, approved, `${app}: ${describeCall(tool.title ?? tool.name, args)}`, run, {
+      ...(exposes
         ? { kind: "app-expose" }
-        : { kind: reachesPeople(tool.name, args) ? "app-message" : "app-action", scope: `${connector.slug}/${tool.name}` },
-    );
+        : { kind: reachesPeople(tool.name, args) ? "app-message" : "app-action", scope: `${connector.slug}/${tool.name}` }),
+      ...(what.length ? { sensitive: { what, to: channel ? `${app} ${channel}` : app, allowed } } : {}),
+    });
   }
 
   /**

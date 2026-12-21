@@ -69,6 +69,7 @@ const PERSIST_EVERY_MS = 750;
 
 /** Everything a turn needs from the environment, resolved fresh for each turn. */
 export interface TurnEnvironment {
+  desktopEnd?(chatId: string, signal: AbortSignal): void;
   runtime(): ModelRuntime | undefined;
   /** The chat's instructions (a chat on the stable context gets its own kind). */
   systemPrompt(chatId?: string): string;
@@ -241,7 +242,9 @@ export interface HiddenTurnResult {
   code?: TurnFailureCode;
 }
 
+type ReplyWatch = { started(): void; finish(reply?: Message): void };
 type UserMessageOptions = {
+  watch?: (message: Message) => ReplyWatch;
   attachmentIds?: string[];
   timeZone?: string;
   clientMsgId?: string;
@@ -257,7 +260,7 @@ type SystemOptions = { hidden?: boolean; note?: string; asker?: string };
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem = (
-  | { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
+  | { kind: "user"; watch?: ReplyWatch; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
   | {
       kind: "system";
       message: Message;
@@ -309,6 +312,8 @@ const RUN_ENDING =
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
+/** A watch that ends once it reports what it waits for: the run says whether it found it. */
+const WATCH_ENDS = " Last, `Found: yes` only if you found what it waits for: the watch then ends.";
 /** How an engine says the session to resume is gone. */
 const SPLIT_MESSAGE = "This message is too long for the available context. Split it into smaller parts and send them one at a time.";
 const SESSION_MISSING = /no conversation found|session.*not found/i;
@@ -324,7 +329,7 @@ export class TurnRunner {
   private resultNotes = new Map<string, MessageItem>();
   /** Results to answer apart that came before their note (OpenCode may queue a worker's result before its end). */
   private apartEarly = new Set<string>();
-  private running = new Map<string, AbortController>();
+  private running = new Map<string, AbortController & { asker?: string }>();
   private idleWaiters = new Map<string, Array<() => void>>();
   /** Set during a migration's handoff (design §17): why new turns can't start right now. */
   private frozen: string | undefined;
@@ -337,7 +342,7 @@ export class TurnRunner {
   /** Keyed by engine and chat: after a switch, the old engine's process closing mustn't revoke the new one's token. */
   private open = new Map<string, { token: string; release: () => void }>();
   private hiddenStops = new Set<AbortController>();
-  /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
+  private desktopWorkers = new Map<string, AbortController>();
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
@@ -390,7 +395,7 @@ export class TurnRunner {
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
     this.idleCompactions.get(chatId)?.abort();
-    this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
+    this.enqueue(chatId, { kind: "user", watch: options.watch?.(message), message, timeZone, asker, via, notes });
     return message;
   }
 
@@ -430,7 +435,9 @@ export class TurnRunner {
   }
 
   private discardQueue(chatId: string) {
-    for (const i of this.queues.get(chatId) ?? []) if (i.kind === "system") i.onReply?.();
+    for (const i of this.queues.get(chatId) ?? [])
+      if (i.kind === "system") i.onReply?.();
+      else if (i.kind === "user") i.watch?.finish();
     this.queues.delete(chatId);
     this.notifyIdle(chatId);
   }
@@ -468,6 +475,7 @@ export class TurnRunner {
       ctl.abort();
     }
     for (const ctl of this.hiddenStops) ctl.abort();
+    for (const ctl of this.desktopWorkers.values()) ctl.abort();
     return chats;
   }
 
@@ -526,6 +534,17 @@ export class TurnRunner {
     return this.running.size;
   }
 
+  /** A conversation for this person's ongoing work. A worker's own turn belongs to its parent. */
+  ongoingChat(asker: string): string | undefined {
+    const worker = this.chats.activeWorkerChat(asker);
+    if (worker) return worker;
+    const visible = (id: string) => this.chats.exists(id) && !this.chats.parentOf(id);
+    for (const [id, turn] of this.running) if (turn.asker === asker && visible(id)) return id;
+    for (const [id, q] of this.queues) if (q.some((item) => personOf(item) === asker) && visible(id)) return id;
+    for (const note of this.resultNotes.values()) if (personOf(note) === asker && visible(note.message.chatId)) return note.message.chatId;
+    return this.chats.pendingReports().find((r) => r.asker === asker)?.chatId;
+  }
+
   isBusy(chatId: string): boolean {
     return this.running.has(chatId);
   }
@@ -533,6 +552,10 @@ export class TurnRunner {
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
     return this.ownerTurns.get(chatId) === "";
+  }
+
+  desktopSignal(chatId: string): AbortSignal | undefined {
+    return this.running.get(chatId)?.signal ?? this.desktopWorkers.get(chatId)?.signal;
   }
 
   /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
@@ -699,6 +722,7 @@ export class TurnRunner {
     const stable = !!(t.asChat && t.stable);
     const mcpToken = this.mcp.issueToken({
       chatId: t.chatId,
+      desktopSignal: ctl.signal,
       timeZone: t.timeZone,
       ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
@@ -776,6 +800,7 @@ export class TurnRunner {
     } finally {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000, t.source);
       this.unwatch(watched);
+      this.env.desktopEnd?.(t.chatId, ctl.signal);
       this.hiddenStops.delete(ctl);
       t.signal?.removeEventListener("abort", onAbort);
       this.mcp.revokeToken(mcpToken);
@@ -1001,6 +1026,7 @@ export class TurnRunner {
         for (const i of batch) {
           if (i.kind !== "wake") this.chats.rejectQueued(i.message);
           if (i.kind === "system") i.onReply?.();
+          else if (i.kind === "user") i.watch?.finish();
         }
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
@@ -1012,10 +1038,11 @@ export class TurnRunner {
         else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
       }
       const ctl = new AbortController();
-      this.running.set(chatId, ctl);
+      this.running.set(chatId, Object.assign(ctl, { asker: gone ? undefined : asker }));
       this.chats.setBusy(chatId, true);
       let reply: Message | undefined;
       try {
+        for (const i of items) if (i.kind === "user") i.watch?.started();
         if (items.length) reply = await this.runTurn(chatId, items, ctl.signal);
         else
           await this.runWake(
@@ -1028,7 +1055,10 @@ export class TurnRunner {
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
-        for (const i of items) if (i.kind === "system") i.onReply?.(reply);
+        for (const i of items)
+          if (i.kind === "system") i.onReply?.(reply);
+          else i.watch?.finish(ctl.signal.aborted && reply?.status !== "error" ? undefined : reply);
+        this.env.desktopEnd?.(chatId, ctl.signal);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -1117,6 +1147,14 @@ export class TurnRunner {
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
     // Its brief may carry what its chat read from outside; its report carries what it read (end).
     this.approvals.inheritTurn(chatId, worker.id);
+    // Native engine workers share the parent's MCP token, but finish independently of its turn.
+    const desktop = new AbortController();
+    this.desktopWorkers.set(worker.id, desktop);
+    const finishDesktop = (cancel: boolean) => {
+      this.desktopWorkers.delete(worker.id);
+      if (cancel) desktop.abort();
+      this.env.desktopEnd?.(worker.id, desktop.signal);
+    };
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
     const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, this.mcp);
@@ -1141,10 +1179,12 @@ export class TurnRunner {
       }),
       guard: (g) => this.guard(g, stream),
       cutOff: () => {
+        finishDesktop(true);
         this.unwatch(watched);
         if (!this.slept.has(worker.id)) this.rerun([worker.id], "its process ended");
       },
       end: (status, summary) => {
+        finishDesktop(status !== "completed");
         this.unwatch(watched);
         if (this.chats.isClosing(chatId) || !this.chats.exists(worker.id)) return; // its chat is being deleted
         const note = this.stoppedNote(watched);
@@ -1162,30 +1202,10 @@ export class TurnRunner {
         this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
         if (status === "completed" && this.pauseForInput(worker.id)) return;
-        const ended = this.chats.endWorker(worker.id);
-        this.env.finishWorkerPages?.(worker.id);
-        const asker = this.chats.askerOf(worker.id);
-        // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
-        // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
-        // hidden note too, so a restart before the agent answered it resumes it (resumeQueued): a reply after it
-        // answers it (a running turn's started before it, so doesn't).
         const last = this.chats.workerRun(worker.id);
         const report = last ? textOf(last) || last.error || "" : "";
-        const kept = this.chats.addHiddenMessage(
-          chatId,
-          "system",
-          [
-            {
-              type: "text",
-              text:
-                ended.state === "done"
-                  ? `The worker "${ended.title}" finished. Its report:\n${report}`
-                  : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-            },
-          ],
-          asker,
-        );
-        this.keepResult(chatId, w.taskId, kept, asker);
+        const saved = this.finishWithReport(worker.id, report);
+        if (saved) this.keepResult(chatId, w.taskId, saved.message, saved.asker);
         this.fillSlots();
       },
     };
@@ -1414,14 +1434,20 @@ export class TurnRunner {
   }
 
   /** Scheduled and waiting workers own a session. Finish it even if the parent no longer needs the report. */
-  private async finishWorkerSession(id: string, reply: Message | undefined, interactive = false) {
+  private finishWithReport(id: string, report: string) {
+    const saved = this.chats.finishWithReport(id, (ended) =>
+      ended.state === "done"
+        ? `The worker "${ended.title}" finished. Its report:\n${report}`
+        : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+    );
+    this.env.finishWorkerPages?.(id);
+    return saved;
+  }
+
+  private async closeWorkerSession(id: string) {
     await this.idle(id);
     this.env.runtime()?.closeChat?.(id);
-    if (!this.chats.exists(id)) return;
-    if (interactive && reply?.status === "complete" && !reply.error && this.pauseForInput(id)) return;
-    const ended = this.chats.endWorker(id);
-    if (interactive) this.env.finishWorkerPages?.(id);
-    return { ended, text: reply ? textOf(reply) || reply.error || "" : "" };
+    return this.chats.exists(id);
   }
 
   private async runWaiting(id: string): Promise<void> {
@@ -1438,18 +1464,22 @@ export class TurnRunner {
     this.continuations.delete(id);
     const reply =
       brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
-    const run = await this.finishWorkerSession(id, reply, true);
-    this.fillSlots();
-    if (!run || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
-    const { ended, text: report } = run;
-    if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
-    this.sendSystem(
-      w.chatId,
-      ended.state === "done"
-        ? `The worker "${w.title}" finished. Its report:\n${report}`
-        : `The worker "${w.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-      { hidden: true, asker: this.chats.askerOf(id) },
-    );
+    try {
+      if (!(await this.closeWorkerSession(id))) return;
+      if (reply?.status === "complete" && !reply.error && this.pauseForInput(id)) {
+        return;
+      }
+      if (!this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) {
+        this.chats.endWorker(id);
+        this.env.finishWorkerPages?.(id);
+        return;
+      }
+      if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
+      const saved = this.finishWithReport(id, reply ? textOf(reply) || reply.error || "" : "");
+      if (saved) this.enqueue(w.chatId, { kind: "system", message: saved.message, asker: saved.asker });
+    } finally {
+      this.fillSlots();
+    }
   }
 
   /** Stop on a worker's row: that worker only. */
@@ -1495,26 +1525,33 @@ export class TurnRunner {
   }
 
   /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean) {
+  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false, ends = false) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
-    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker }).finally(() =>
+    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${ends ? WATCH_ENDS : ""}`, { asker }).finally(() =>
       this.mcp.scheduleRunEnded(worker.id),
     );
-    const run = await this.finishWorkerSession(worker.id, reply);
-    if (!run || this.chats.isClosing(chatId)) return { result: "deleted" };
-    const { ended, text } = run;
-    const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
+    if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
+    const ended = this.chats.endWorker(worker.id);
+    if (this.chats.isClosing(chatId)) return { result: "deleted" };
+    const text = reply ? textOf(reply) || reply.error || "" : "";
+    const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
-    // The first run after setup or an edit always reports, even for a quiet success (#21).
-    const quiet = !first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
+    // asked to hear only when something matches, and saw the task when it was made. A failure always reports.
+    const quiet = (!first || watch) && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    // It ends only once its finding is told, never on a quiet run or a failure.
+    const found = ends && !quiet && ended.state === "done" && /^\s*found:\s*yes\b/im.test(text);
     const note =
       ended.state === "done"
-        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
+        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}. Its result:\n${report}`
         : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     return {
       result,
+      found,
+      // A watch's report that reaches the chat: its next runs are shown it as already reported.
+      ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;
@@ -1648,13 +1685,14 @@ export class TurnRunner {
   }
 
   // Messages already queued are in the transcript, but this turn has not seen them.
-  private markSeen(chatId: string, engine: string) {
+  // `told`: the last message when it was told of the chat's notices (none for a wake).
+  private markSeen(chatId: string, engine: string, told?: string) {
     const queued = this.queues
       .get(chatId)
       ?.flatMap((item) => (item.kind === "wake" ? [] : [item.message.id]))
       .sort()[0];
     const through = this.chats.lastMessageId(chatId, queued);
-    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through);
+    if (through) this.chats.setEngineSeenUpTo(chatId, engine, through, told);
   }
 
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
@@ -1757,7 +1795,7 @@ export class TurnRunner {
         outputs?.finish(t);
       },
       checkpoint: (summary) => {
-        this.chats.addCheckpoint(chatId, runtime.engine, summary, items.at(-1)!.message.id);
+        this.chats.addCheckpoint(chatId, runtime.engine, summary, items.at(-1)!.message.id, told);
         this.mcp.compacted(chatId);
         this.env.usage?.compacted(chatId, runtime.engine);
         this.env.compacted?.(chatId);
@@ -1780,6 +1818,8 @@ export class TurnRunner {
     const started = Date.now();
     let counted = false;
     let checkingInput = false;
+    /** The chat's last message when this turn was told what it missed. */
+    let told: string | undefined;
 
     try {
       const base = {
@@ -1815,7 +1855,7 @@ export class TurnRunner {
         signal.throwIfAborted();
         if (plan === "split") throw new Error(SPLIT_MESSAGE);
         if (plan === "compact" && prior) {
-          const through = this.chats.engineSeenUpTo(chatId, runtime.engine);
+          const through = this.chats.engineSeen(chatId, runtime.engine)?.upTo;
           if (
             this.env.runtime() !== runtime ||
             this.chats.engineSession(chatId, runtime.engine) !== prior ||
@@ -1835,7 +1875,11 @@ export class TurnRunner {
         }
       }
       const sessionId = this.chats.engineSession(chatId, runtime.engine);
-      const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
+      const seedNow = () => {
+        told = this.chats.lastMessageId(chatId);
+        return buildSeed(this.chats, chatId, runtime.engine, firstId);
+      };
+      const seed = seedNow();
       // When rotating sessions the checkpoint itself now takes room. Check the actual
       // seed too, before OpenCode can persist either the history or this new input.
       if (checkingInput && seed && this.env.promptFit) {
@@ -1875,7 +1919,7 @@ export class TurnRunner {
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);
-            o = await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+            o = await attempt(undefined, seedNow());
           }
           // Stopped for silence: the model call is tried again, the reply saying so (owner, 2026-12-04). A session
           // the engine already has continues where it was (its tool results kept); none yet, the turn starts over.
@@ -1887,9 +1931,7 @@ export class TurnRunner {
             attemptCtl = new AbortController();
             stream.retrying(retryLine(n, retries));
             const now = this.chats.engineSession(chatId, runtime.engine);
-            o = now
-              ? await attempt(now, undefined, SILENT_CONTINUE, [])
-              : await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+            o = now ? await attempt(now, undefined, SILENT_CONTINUE, []) : await attempt(undefined, seedNow());
           }
           stream.retrying(undefined);
           return o;
@@ -1930,8 +1972,8 @@ export class TurnRunner {
       }
       outcome = this.limited(outcome);
       for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
-      // Everything up to now was part of this turn (including messages its tools posted).
-      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
+      // Everything up to now was part of this turn (including messages its tools posted), but the notices since its seed.
+      if (this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine, told);
       if (watched?.silent) {
         // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
         // started has no message to send again: a stuck card offers Retry.

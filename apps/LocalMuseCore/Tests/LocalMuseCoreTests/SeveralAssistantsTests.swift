@@ -40,6 +40,47 @@ final class SeveralAssistantsTests: XCTestCase {
         }
     }
 
+    func testSignOutBeforeStatusRefreshKeepsDirectPairings() throws {
+        let l = list()
+        l.pause()
+        var cloud = creds("cloud", aid: "C")
+        cloud.joinedAccount = "owner"
+        let restored = try JSONDecoder().decode(ServerCredentials.self, from: JSONEncoder().encode(cloud))
+        l.add(creds("mac", aid: "M"))
+        l.add(restored)
+        l.forgetAccountSessions([])
+        XCTAssertEqual(l.sessions.map(\.credentials.serverId), ["mac"])
+        XCTAssertEqual(l.activeId, "mac")
+    }
+
+    func testRemovalQueueIsSeparateFromNewPairing() throws {
+        let id = UUID().uuidString
+        var old = creds(id)
+        old.deviceId = "old"
+        var fresh = old
+        fresh.deviceId = "new"
+        defer {
+            CredentialStore.finishRemoval(old)
+            CredentialStore.delete(serverId: id)
+        }
+        try CredentialStore.queueRemoval(old)
+        try CredentialStore.save(fresh)
+        XCTAssertEqual(CredentialStore.pendingRemovals().filter { $0.serverId == id }, [old])
+        CredentialStore.finishRemoval(old)
+        XCTAssertEqual(CredentialStore.load(serverId: id), fresh)
+        XCTAssertFalse(CredentialStore.pendingRemovals().contains(old))
+    }
+
+    func testColdNotificationWaitsUntilAllAssistantsAreRestored() {
+        let l = list()
+        l.pause()
+        AppActions.shared.pending = .openChat("chat")
+        AppActions.shared.pendingAssistant = "B"
+        l.restore([creds("A"), creds("B")])
+        XCTAssertEqual(l.activeId, "B")
+        XCTAssertEqual(AppActions.shared.pending, .openChat("chat"))
+    }
+
     func testAddingSwitchingMovingAndForgetting() {
         let l = list()
         l.add(creds("a"))
@@ -125,6 +166,7 @@ final class SeveralAssistantsTests: XCTestCase {
 
     func testANotificationNamesItsAssistantOnlyOnceThereAreSeveral() {
         let l = list()
+        l.pause()
         let a = l.add(creds("a", aid: "aid-a"))
         XCTAssertEqual(l.source(for: a), NotificationSource(id: "aid-a", name: nil), "one assistant: nothing to tell apart")
         let b = l.add(creds("b"))
@@ -161,6 +203,7 @@ final class SeveralAssistantsTests: XCTestCase {
 
     func testATapOnAnotherAssistantsNotificationSwitchesToItFirst() async {
         let l = list()
+        l.pause()
         l.add(creds("a", aid: "aid-a"))
         l.add(creds("b", aid: "aid-b"))
         XCTAssertEqual(l.active?.credentials.serverId, "b")
@@ -174,12 +217,12 @@ final class SeveralAssistantsTests: XCTestCase {
         XCTAssertEqual(AppActions.shared.pending, .openChat("c1"), "left for that assistant's RootView")
         XCTAssertEqual(AppActions.shared.pendingAssistant, "aid-a")
 
-        // An assistant forgotten since: whichever is in front takes it.
+        // An action for a forgotten assistant must never reach the active one.
         AppActions.shared.finish()
         await NotificationRouter.shared.tapped(["chatId": "c2", NotificationKeys.assistant: "gone"])
         for _ in 0..<20 where AppActions.shared.pendingAssistant != nil { await Task.yield() }
         XCTAssertNil(AppActions.shared.pendingAssistant)
-        XCTAssertEqual(AppActions.shared.pending, .openChat("c2"))
+        XCTAssertNil(AppActions.shared.pending)
         XCTAssertEqual(l.active?.credentials.serverId, "a")
         l.stopAll()
     }

@@ -1,5 +1,157 @@
 # Changelog
 
+## [1.7.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.18...v1.7.19) (2026-12-21)
+
+
+### Bug Fixes
+
+* only a real summary replaces a chat's older turns ([#280](https://github.com/krewbot-organization/LocalMuse/issues/280)) ([98b290e](https://github.com/krewbot-organization/LocalMuse/commit/98b290e7e3da5d4c389fb8eea7a671aef68fba07))
+* stable context by default on every provider; reminders post in their chat ([#279](https://github.com/krewbot-organization/LocalMuse/issues/279)) ([8ea189e](https://github.com/krewbot-organization/LocalMuse/commit/8ea189e07cf52219f70461ac7c55913c8a132d16))
+
+## [1.7.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.17...v1.7.18) (2026-12-20)
+
+
+### Bug Fixes
+
+* **mac:** ask for a browser's cookie key once and remember the answer ([#277](https://github.com/krewbot-organization/LocalMuse/issues/277)) ([d8e3faa](https://github.com/krewbot-organization/LocalMuse/commit/d8e3faa61db6feb4cc6f2075242f873d5d2bd009))
+
+## [1.7.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.16...v1.7.17) (2026-12-20)
+
+
+### Bug Fixes
+
+* **permissions:** heredoc bodies are data; Always for one sourced file ([#275](https://github.com/krewbot-organization/LocalMuse/issues/275)) ([22d0593](https://github.com/krewbot-organization/LocalMuse/commit/22d0593fea6e30041d4e94bcc9ac4a6176ab7d5c))
+
+## [1.7.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.15...v1.7.16) (2026-12-20)
+
+
+### Bug Fixes
+
+* **hosted:** Chrome runs under a memory cap; a memory watchdog closes the oldest browser ([#273](https://github.com/krewbot-organization/LocalMuse/issues/273)) ([2605c21](https://github.com/krewbot-organization/LocalMuse/commit/2605c21356f205b1a1393296c6e995b259adc4bd))
+
+## [1.7.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.14...v1.7.15) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** refused input doesn't block, Finder control at setup, no title-bar corner clicks ([#269](https://github.com/krewbot-organization/LocalMuse/issues/269)) ([c799ce3](https://github.com/krewbot-organization/LocalMuse/commit/c799ce355cc90d5e51c7e23e55472d23aaf347d9))
+
+## [1.7.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.13...v1.7.14) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** errors that sent nothing don't block the next action; type into named fields, close with Cmd+W ([#267](https://github.com/krewbot-organization/LocalMuse/issues/267)) ([9038672](https://github.com/krewbot-organization/LocalMuse/commit/90386722f502009905eb383d95d56204140dae3e))
+
+## [1.7.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.12...v1.7.13) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cua:** clearer unconfirmed-action refusals, reads past the gate, picker prompt at setup ([#263](https://github.com/krewbot-organization/LocalMuse/issues/263)) ([a4351a6](https://github.com/krewbot-organization/LocalMuse/commit/a4351a6b5f813bb54c80dc2e537dec19cd5a84ef))
+
+## [1.7.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.11...v1.7.12) (2026-12-20)
+
+
+### Bug Fixes
+
+* hosted storage folder: repair a torn index at boot, unmount on stop, report to the cloud ([#264](https://github.com/krewbot-organization/LocalMuse/issues/264)) ([05b9be8](https://github.com/krewbot-organization/LocalMuse/commit/05b9be8a5bac97145c1f7121950cd2bfcde64ca9))
+
+## [1.7.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.10...v1.7.11) (2026-12-19)
+
+
+### Features
+
+* answer calendar invites (accept, decline, maybe) ([#258](https://github.com/krewbot-organization/LocalMuse/issues/258)) ([e5c737a](https://github.com/krewbot-organization/LocalMuse/commit/e5c737a245cc6b080367e043f829b4a814df4a1f))
+* watches end after their report; minimum watch interval ([#257](https://github.com/krewbot-organization/LocalMuse/issues/257)) ([8550810](https://github.com/krewbot-organization/LocalMuse/commit/8550810c821627038c1b2c5cabee39bae7b0a0a1))
+
+
+### Bug Fixes
+
+* an ongoing watch knows what it already reported ([#261](https://github.com/krewbot-organization/LocalMuse/issues/261)) ([88e07f7](https://github.com/krewbot-organization/LocalMuse/commit/88e07f73c89ee9a8d5c326089e6e4c354b957a7c))
+* **calendar:** recognise the account's other addresses on invites ([#260](https://github.com/krewbot-organization/LocalMuse/issues/260)) ([fb6e87e](https://github.com/krewbot-organization/LocalMuse/commit/fb6e87ede9ef331d5f911a6edfa3c3aac206c339))
+
+## [1.7.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.9...v1.7.10) (2026-12-19)
+
+
+### Features
+
+* sensitive details: kept in memory, masked, and a card with an Always per destination ([#253](https://github.com/krewbot-organization/LocalMuse/issues/253)) ([9f308b8](https://github.com/krewbot-organization/LocalMuse/commit/9f308b8f7ef5605aba8ce65c15a078aae565d324))
+
+
+### Bug Fixes
+
+* mail_read can read past 20,000 characters ([#256](https://github.com/krewbot-organization/LocalMuse/issues/256)) ([13a4877](https://github.com/krewbot-organization/LocalMuse/commit/13a4877584b91aa2c5325c2687df4beb83284013))
+* **telemetry:** shared conversations keep tool names, not what tools read ([#254](https://github.com/krewbot-organization/LocalMuse/issues/254)) ([afa6819](https://github.com/krewbot-organization/LocalMuse/commit/afa68197916bc741fc7b4e65ccebd74e48067233))
+
+## [1.7.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.8...v1.7.9) (2026-12-19)
+
+
+### Bug Fixes
+
+* check summaries on your model server as on this Mac ([#249](https://github.com/krewbot-organization/LocalMuse/issues/249)) ([cd18c44](https://github.com/krewbot-organization/LocalMuse/commit/cd18c44c1b68c87a5e431b570e9cf53a47a616cb))
+* repair compaction summaries for every provider ([#251](https://github.com/krewbot-organization/LocalMuse/issues/251)) ([3bb5a14](https://github.com/krewbot-organization/LocalMuse/commit/3bb5a14db546ba51ddd24fa17f841bce0dff63d5))
+* retry cut-off compaction summaries on every provider ([#252](https://github.com/krewbot-organization/LocalMuse/issues/252)) ([10be765](https://github.com/krewbot-organization/LocalMuse/commit/10be76573c738c3eec3747418584df8c899398a9))
+
+## [1.7.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.7...v1.7.8) (2026-12-19)
+
+
+### Bug Fixes
+
+* message ids in mail results, click cards that name what they act on, summaries without headings ([#247](https://github.com/krewbot-organization/LocalMuse/issues/247)) ([595ab3e](https://github.com/krewbot-organization/LocalMuse/commit/595ab3e0f2495ef5bc43386000ddcb4d25a4e058))
+
+## [1.7.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.6...v1.7.7) (2026-12-19)
+
+
+### Features
+
+* mail move and flag, contact create and edit, schedule skip dates, quiet watches ([#243](https://github.com/krewbot-organization/LocalMuse/issues/243)) ([ad22a0e](https://github.com/krewbot-organization/LocalMuse/commit/ad22a0e01b09382b4c8cfaaefe73830efdc01b7e))
+
+
+### Bug Fixes
+
+* **local:** apply the list's chat template with or without the stable context ([#238](https://github.com/krewbot-organization/LocalMuse/issues/238)) ([ce912e0](https://github.com/krewbot-organization/LocalMuse/commit/ce912e02de4b1e6f32638492e1ad43f9f20e37a3))
+* **local:** retry a summary that reaches the output limit, then trim it ([#240](https://github.com/krewbot-organization/LocalMuse/issues/240)) ([21b407a](https://github.com/krewbot-organization/LocalMuse/commit/21b407ad4c9f2a4de1c4942856d4d9a74b2ad239))
+* **local:** the model list's maxContext caps the context on every engine ([#245](https://github.com/krewbot-organization/LocalMuse/issues/245)) ([33aaa30](https://github.com/krewbot-organization/LocalMuse/commit/33aaa30af4d0cb214409abd086bc917621336d14))
+* **voice:** tap-only approvals on calls, stale-call guards, voice dip and a synthetic echo check ([#244](https://github.com/krewbot-organization/LocalMuse/issues/244)) ([29c04ea](https://github.com/krewbot-organization/LocalMuse/commit/29c04ea1f7d0d9ea47d54761460c648dad6a7ab7))
+
+## [1.7.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.5...v1.7.6) (2026-12-18)
+
+
+### Features
+
+* computer use on the Mac through Cua Driver (alpha) ([#239](https://github.com/krewbot-organization/LocalMuse/issues/239)) ([9586f13](https://github.com/krewbot-organization/LocalMuse/commit/9586f134d899727313e8ea53ab8f4a284f05fed2))
+* **hosted:** clear disposable browser caches and safely compact idle SQLite databases ([#234](https://github.com/krewbot-organization/LocalMuse/issues/234)) ([2a30ace](https://github.com/krewbot-organization/LocalMuse/commit/2a30acedc19392fdc3df96af7ec026066babd057))
+
+## [1.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.4...v1.7.5) (2026-12-18)
+
+
+### Features
+
+* **ios:** keep the working assistant visible across background and reconnect cycles ([#233](https://github.com/krewbot-organization/LocalMuse/issues/233)) ([46790cf](https://github.com/krewbot-organization/LocalMuse/commit/46790cfaf468929e5e68f120f96a3b05f55c3ec7))
+
+
+### Bug Fixes
+
+* **ios:** separate assistant switching, pairing and device management ([#232](https://github.com/krewbot-organization/LocalMuse/issues/232)) ([ed3378c](https://github.com/krewbot-organization/LocalMuse/commit/ed3378c094c92676d1ac37742feac6b69ba01bd4))
+* **local:** queue overlapping oMLX calls under memory pressure on 32–47 GB Macs ([#225](https://github.com/krewbot-organization/LocalMuse/issues/225)) ([60ca7c8](https://github.com/krewbot-organization/LocalMuse/commit/60ca7c8d4302bc63206a16f571085d89e3f7b824))
+* **local:** tighten 32 GB oMLX guard and keep local summaries concise ([#228](https://github.com/krewbot-organization/LocalMuse/issues/228)) ([2fe8d41](https://github.com/krewbot-organization/LocalMuse/commit/2fe8d41083ba79a38e99ee62c2759005b936e132))
+
+## [1.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.3...v1.7.4) (2026-12-17)
+
+
+### Features
+
+* **local:** resolve oMLX slots by selected context ([#229](https://github.com/krewbot-organization/LocalMuse/issues/229)) ([9e8091e](https://github.com/krewbot-organization/LocalMuse/commit/9e8091e9e8f25ee5a976b6c1f49e9154591ce924))
+* make Ideas available to every assistant ([#227](https://github.com/krewbot-organization/LocalMuse/issues/227)) ([0becb12](https://github.com/krewbot-organization/LocalMuse/commit/0becb1211dfabaf16b13f71b322b1ee053ccaf49))
+
+
+### Bug Fixes
+
+* ask at purchase instead of priced cart navigation ([#220](https://github.com/krewbot-organization/LocalMuse/issues/220)) ([2aef97c](https://github.com/krewbot-organization/LocalMuse/commit/2aef97c87eed23fba43d2d6b47d32c13e7a1db90))
+* **ios:** open the pairing scanner from Devices on iPhone ([#230](https://github.com/krewbot-organization/LocalMuse/issues/230)) ([e09bd2f](https://github.com/krewbot-organization/LocalMuse/commit/e09bd2f0a3aa0b4f1fad1e9227d45be56023652a))
+* **voice:** reduce echo carryover and let callers interrupt streamed replies ([#221](https://github.com/krewbot-organization/LocalMuse/issues/221)) ([631a605](https://github.com/krewbot-organization/LocalMuse/commit/631a60557fa09ccb3a9a1af6793d29d52d13830d))
+
 ## [1.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.2...v1.7.3) (2026-12-16)
 
 

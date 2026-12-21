@@ -258,8 +258,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   }
   if (o.treeSha256 !== undefined && (!omlx || typeof o.treeSha256 !== "string" || !SHA256.test(o.treeSha256)))
     return { problem: "treeSha256: oMLX SHA-256 only" };
-  if (o.maxContext !== undefined && (!omlx || !CONTEXTS.includes(o.maxContext)))
-    return { problem: "maxContext: a supported oMLX context length" };
+  if (o.maxContext !== undefined && !CONTEXTS.includes(o.maxContext)) return { problem: "maxContext: one of the context choices" };
   const archive = o.engine === "lamq" || omlx;
   if (typeof o.file !== "string" || !(archive ? TAR : FILE).test(o.file))
     return { problem: archive ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
@@ -267,6 +266,22 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
   if (!int(o.slots, 1, 8)) return { problem: "slots: 1 to 8" };
+  const slotsByContext: LocalModelSpec["slotsByContext"] = [];
+  if (o.slotsByContext !== undefined) {
+    if (!omlx || !Array.isArray(o.slotsByContext) || !o.slotsByContext.length || o.slotsByContext.length > CONTEXTS.length)
+      return { problem: "slotsByContext: expected supported oMLX windows" };
+    for (const entry of o.slotsByContext as Array<Record<string, unknown>>) {
+      if (
+        !entry ||
+        !CONTEXTS.includes(entry.context) ||
+        (entry.context as number) > ((o.maxContext as number | undefined) ?? 65536) ||
+        !int(entry.slots, 1, 8)
+      )
+        return { problem: "slotsByContext: expected a supported context and 1 to 8 slots" };
+      if (slotsByContext.some((c) => c.context === entry.context)) return { problem: "slotsByContext: duplicate window" };
+      slotsByContext.push({ context: entry.context as number, slots: entry.slots as number });
+    }
+  }
   const slotsByMemory: LocalModelSpec["slotsByMemory"] = [];
   if (o.slotsByMemory !== undefined) {
     if (!omlx || !Array.isArray(o.slotsByMemory) || !o.slotsByMemory.length || o.slotsByMemory.length > 8)
@@ -319,6 +334,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       sizeBytes: o.sizeBytes as number,
       minMemoryGB: o.minMemoryGB as number,
       slots: o.slots as number,
+      ...(slotsByContext.length ? { slotsByContext } : {}),
       ...(slotsByMemory.length ? { slotsByMemory } : {}),
       ...(o.bytesPerToken !== undefined ? { bytesPerToken: o.bytesPerToken as number } : {}),
       ...(o.note ? { note: o.note } : {}),
@@ -328,7 +344,8 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
       ...(o.engine === "ds4" || archive ? { engine: o.engine as "ds4" | "lamq" | "omlx" } : {}),
       ...(o.trustRemoteCode === true ? { trustRemoteCode: true } : {}),
-      ...(omlx ? { maxContext: (o.maxContext as number | undefined) ?? 65536 } : {}),
+      // oMLX's is 64K unless the list says; another engine's, the list's or none (memory alone bounds it).
+      ...(omlx || o.maxContext !== undefined ? { maxContext: (o.maxContext as number | undefined) ?? 65536 } : {}),
       ...(o.pleOffload === true ? { pleOffload: true } : {}),
       ...(typeof o.treeSha256 === "string" ? { treeSha256: o.treeSha256 } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),

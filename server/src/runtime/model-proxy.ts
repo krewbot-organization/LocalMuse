@@ -4,6 +4,7 @@ import type { Settings } from "../settings/settings.ts";
 import type { ModelAccess, ModelEndpoint } from "./model-access.ts";
 import { CREDENTIAL_HEADERS, isLocal, PROVIDERS } from "./providers.ts";
 import { stableRequest } from "./stable-request.ts";
+import { summarize } from "./local/summary.ts";
 
 /** What the stable context adds to a model call: the chat's memory snapshot, and whether the call is its summary. */
 export type StableFor = { memory: string; summary?: boolean };
@@ -37,6 +38,11 @@ export class ModelProxy implements ModelAccess {
     private readonly activity?: (session: string | undefined, waiting: boolean) => void,
     /** The stable context: the memory snapshot of the chat a model call is for, when that chat is on it; `summary`, the call is its compaction. */
     private readonly memoryFor?: (req: Request) => StableFor | undefined | Promise<StableFor | undefined>,
+    /**
+     * A conversation summary (OpenCode's compaction) on your model server: the model's context in tokens, else
+     * undefined. Such a call goes through the summary check that Run on this Mac's calls get (local/summary.ts).
+     */
+    private readonly summaryContext?: (req: Request) => number | undefined,
   ) {}
 
   endpoint(): ModelEndpoint {
@@ -60,6 +66,15 @@ export class ModelProxy implements ModelAccess {
     }
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
+    // Its summary is checked as Run on this Mac's is: an answer that isn't a summary (cut off, a tool call, none
+    // of the template's headings) is asked again, then replaced by the latest turns.
+    const context = server && req.method === "POST" && path === "/v1/chat/completions" ? this.summaryContext?.(req) : undefined;
+    if (context) return summarize(req, path, (r) => this.forward(r, url, path, provider!, server), context);
+    return this.forward(req, url, path, provider, server);
+  }
+
+  /** A call sent on to the provider or your model server, with the real credential. */
+  private async forward(req: Request, url: URL, path: string, provider: Settings["model"]["provider"], server: boolean): Promise<Response> {
     const token = server ? await this.settings.modelServerKey() : await this.settings.modelToken();
     if (!provider || (!token && !server))
       return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");

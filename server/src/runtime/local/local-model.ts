@@ -10,6 +10,7 @@ import { systemBin } from "../../core/system-bin.ts";
 import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, fileIdentity, LowDiskError, sha256File, WordsError } from "./download.ts";
+import { omlxOverlap } from "./pressure.ts";
 import { LocalGate, type GateTarget, type GateDeps } from "./gate.ts";
 import { installRuntime, lamqFolder, omlxFolder, runtimeFile, unpackModel, verifiedRuntime, type LamqRuntime } from "./lamq.ts";
 import { installOmlx, staged, stagedBytes, CACHE_RESERVE } from "./omlx-install.ts";
@@ -209,6 +210,8 @@ export class LocalModel {
     this.noteSettings(!this.catalog.lost);
 
     this.gate = new LocalGate({
+      omlxOverlap: omlxOverlap(this.hw.memoryGB),
+      omlxSerialBytes: this.hw.memoryGB === 32 ? 32 * 1024 : undefined,
       ready: () => this.ready(),
       current: () => this.loaded?.target,
       crashed: (t) => this.crashed(t),
@@ -811,7 +814,7 @@ export class LocalModel {
     if (
       this.loaded &&
       this.loaded.spec.id === m?.id &&
-      this.loaded.target.slots === slotsFor(m, this.hw) &&
+      this.loaded.target.slots === slotsFor(m, this.hw, this.d.context()) &&
       !this.revoked(this.loaded.spec) &&
       this.loaded.context === this.d.context() &&
       this.loaded.stable === stable &&
@@ -819,7 +822,7 @@ export class LocalModel {
     )
       return Promise.resolve(this.loaded.target);
     // Another model or context than the one being got ready: that one's download or load stops first.
-    const key = `${m?.id}@${m && slotsFor(m, this.hw)}@${this.d.context()}@${stable}`;
+    const key = `${m?.id}@${m && slotsFor(m, this.hw, this.d.context())}@${this.d.context()}@${stable}`;
     if (this.pending?.key !== key || this.pending.abort.signal.aborted) {
       const before = this.pending;
       before?.abort.abort();
@@ -888,7 +891,7 @@ export class LocalModel {
     if (
       old &&
       (old.spec.id !== m.id ||
-        old.target.slots !== slotsFor(m, this.hw) ||
+        old.target.slots !== slotsFor(m, this.hw, context) ||
         this.revoked(old.spec) ||
         old.context !== context ||
         old.stable !== (this.d.stableStart?.() ?? false))
@@ -959,11 +962,12 @@ export class LocalModel {
       }
       const stable = this.d.stableStart?.() ?? false;
       const shared = stable && this.d.readStart && m.engine !== "ds4" && !lamq;
-      const template = shared && m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
+      // The list allows a template on llama-server models only (manifest.ts).
+      const template = m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
       const file = tree.value ?? (omlx || lamq ? await unpackModel(this.dir, m, signal) : this.file(m));
       signal.throwIfAborted();
       if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
-      const slots = slotsFor(m, this.hw);
+      const slots = slotsFor(m, this.hw, context);
       const launch = slots === m.slots ? m : { ...m, slots };
       const llama = await startLlama({
         signal,

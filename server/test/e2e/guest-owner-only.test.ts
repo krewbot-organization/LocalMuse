@@ -41,6 +41,8 @@ test("a guest can't change the model provider, keys, the owner's vault, sharing 
     ["friends.createInvite", { label: "Sam" }],
     ["friends.setSharing", { friendId: "f1", sharing: {} }],
     ["friends.remove", { friendId: "f1" }],
+    ["settings.setAlpha", { id: "cua", enabled: true }],
+    ["cua.control", { action: "status" }],
     ["settings.setFullAccess", { enabled: true }],
     // The assistant's own setup: Composio's key and sign-in, the push key.
     ["apps.setComposioKey", { key: "guests-composio-key" }],
@@ -138,6 +140,7 @@ test("settings_update in a guest's chat refuses what only the owner changes, and
   const chatId = await guestChat();
   for (const change of [
     { assistantName: "Pwned" },
+    { alpha: { cua: true } },
     { telemetry: { shareConversations: true } },
     { model: { provider: "openrouter" } },
     { appLock: { afterMinutes: 1000 } },

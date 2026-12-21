@@ -57,13 +57,18 @@ export function raiseToWork(pids: number[], platform: NodeJS.Platform = process.
  * Every process the server starts goes through this, unless it's part of the server itself (its network link, a
  * step it blocks on): low-priority.test.ts lists those.
  */
-export function lowPriority(argv: string[], platform: NodeJS.Platform = process.platform, serverOom?: number): string[] {
+/**
+ * `cgroup`: a memory cgroup's `cgroup.procs` the command joins first, with everything it starts (the browser's memory
+ * cap, browser-cgroup.sh). Where it can't be written, the command still runs, uncapped.
+ */
+export function lowPriority(argv: string[], platform: NodeJS.Platform = process.platform, serverOom?: number, cgroup?: string): string[] {
   if (platform !== "linux") return argv;
+  const join = cgroup ? `{ echo $$ > '${cgroup.replaceAll("'", "")}'; } 2>/dev/null; ` : "";
   return [
     "/bin/sh",
     "-c",
     // Raising one's own oom_score_adj needs no privilege; where /proc can't be written, the command still runs.
-    `{ echo ${workOomScoreAdj(serverOom)} > /proc/self/oom_score_adj; } 2>/dev/null; exec nice -n ${WORK_NICE} "$@"`,
+    `${join}{ echo ${workOomScoreAdj(serverOom)} > /proc/self/oom_score_adj; } 2>/dev/null; exec nice -n ${WORK_NICE} "$@"`,
     "sh",
     ...argv,
   ];

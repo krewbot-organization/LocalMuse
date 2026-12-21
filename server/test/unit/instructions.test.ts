@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
 import {
+  buildStableInstructions,
   buildSystemInstructions,
   FIRST_RUN_NOTE,
   jobSystemPrompt,
@@ -73,13 +74,15 @@ test("the instructions say where the assistant runs: the Mac, a hosted machine o
   expect(build(wiki, dir, { runsOn: "server" })).toContain("You run on the user's own server");
 });
 
-test("numbers that identify the user go through the vault, never the chat, on both browser paths (2026-11-19)", async () => {
+test("secrets go to the vault; birth dates and ID, tax and social numbers are sensitive, kept in memory, on both browser paths", async () => {
   const { dir, wiki } = await memory();
   for (const harness of [false, true]) {
     const text = build(wiki, dir, { harness });
-    expect(text).toContain("numbers that identify the user (passport, ID, loyalty) in the chat");
+    expect(text).toContain("Never ask for passwords, keys, tokens or US social security numbers in the chat");
     // How to use them ({{vault:name}}) is in vault_list's description.
     expect(text).toContain("They live in the vault: vault_list, vault_request.");
+    expect(text).not.toContain("numbers that identify the user (passport, ID, loyalty)");
+    expect(text).toContain("Birth dates and ID, tax and social numbers are sensitive, not secret: keep them in memory");
   }
 });
 
@@ -192,6 +195,26 @@ test("hosted with storage mounted: large files go to the storage folder; without
   expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
 });
 
+// The storage folder stayed off at boot (a torn index found on production, 2026-12-20): the agent says so when a task
+// needs it, instead of finding no folder and saying nothing.
+test("hosted with the storage folder off: the agent knows it's unavailable, in both instructions", async () => {
+  const { dir, wiki } = await memory();
+  const off = "cloud storage folder is unavailable right now and being fixed";
+  expect(build(wiki, dir, { runsOn: "hosted", storageOff: true }).replace(/\s+/g, " ")).toContain(off);
+  const stable = {
+    assistantName: "Muse",
+    wiki,
+    memoryDir: dir,
+    workspaceDir: dir,
+    skillsDir: dir,
+    sandboxed: true,
+    runsOn: "hosted" as const,
+  };
+  expect(buildStableInstructions({ ...stable, storageOff: true }).replace(/\s+/g, " ")).toContain(off);
+  expect(buildStableInstructions(stable)).not.toContain(off);
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain(off);
+});
+
 test("on a Mac or the person's own server the storage folder gets the same instruction, without the plan's limit", async () => {
   const { dir, wiki } = await memory();
   for (const runsOn of ["mac", "server"] as const) {
@@ -255,4 +278,36 @@ test("a small context (core tools only): no workers, and the browser through its
   expect(small).not.toContain("goes to a worker");
   expect(small).not.toContain("browser-harness <<'PY'");
   expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
+});
+
+test("Computer use tells the assistant to take one desktop action per call", async () => {
+  // Hosted E2E 2026-12-20: a batch of Calculator presses was refused after the first unconfirmed one.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" });
+  expect(text).toContain("Take one desktop action per call, never several at once or in parallel");
+});
+
+test("Computer use answers unplanned dialogs to keep going, but asks before problematic choices", async () => {
+  // Hosted E2E 2026-12-20: Safari's "reopen windows?" dialog. Keep the flow going, and say what was answered;
+  // ask only when the choice is problematic.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" }).replace(/\s+/g, " ");
+  expect(text).toContain("answer it with the choice that lets the task continue, and say in your reply what you answered");
+  for (const problem of [
+    "deletes or overwrites data",
+    "sends or shares anything",
+    "spends money",
+    "changes security or privacy permissions",
+    "can't be undone",
+  ])
+    expect(text).toContain(problem);
+});
+
+test("Computer use types into a named field and closes windows with Cmd+W, not title-bar buttons", async () => {
+  // Hosted E2E 2026-12-20: a Finder rename field refused focus and untargeted keys landed in the file list; an unnamed
+  // title-bar button minimized Safari's window instead of closing it.
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { cua: "ready" }).replace(/\s+/g, " ");
+  expect(text).toContain("set its text with cua_set_value or click the field first; never send keys without a target");
+  expect(text).toContain("Close a window with Cmd+W or its app's menu, never an unnamed title-bar button");
 });

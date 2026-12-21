@@ -119,6 +119,23 @@ async function fakeRelay(assistant: Identity) {
 }
 
 describe("RelayPushNotifier", () => {
+  test("Live Activity delivery sends only the phase with the device grant and pass", async () => {
+    const r = await fakeRelay(await generateIdentity());
+    const address = await r.address("live");
+    const calls: unknown[] = [];
+    const notifier = new RelayPushNotifier({
+      ...r.deps,
+      push: async (m) => {
+        calls.push(m);
+        return {};
+      },
+    });
+    expect(await notifier.deliver([address], { title: "private", body: "private", chatId: "private", activity: "tools" })).toEqual([
+      { ok: true },
+    ]);
+    expect(calls).toEqual([{ grant: address.relay!.grant, pass: "pass-for-" + address.relay!.did, activity: "tools" }]);
+  });
+
   test("seals each alert to the device's push key and sends it with the grant and a fresh pass", async () => {
     const r = await fakeRelay(await generateIdentity());
     const a = await r.address("live");

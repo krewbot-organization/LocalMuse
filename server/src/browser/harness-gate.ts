@@ -15,7 +15,15 @@ import { randomBytes } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import type { Browsers } from "./browsers.ts";
 import type { Tab } from "./tab.ts";
-import { checkUrl, isPurchase, keyNeedsApproval, describeElementSource, PAYMENT_FRAMES, type ElementInfo } from "./actions.ts";
+import {
+  checkUrl,
+  isPurchase,
+  keyNeedsApproval,
+  describeElementSource,
+  PAYMENT_FRAMES,
+  sendsSensitive,
+  type ElementInfo,
+} from "./actions.ts";
 import { maskDeep } from "../vault/vault.ts";
 import { logger } from "../core/log.ts";
 
@@ -415,7 +423,7 @@ export class HarnessGate {
   }
 
   private async decide(c: Client, id: string, page: Tab, verb: string, info: ElementInfo, sendsBox: boolean): Promise<string | undefined> {
-    if (harnessAsks(info, sendsBox)) return this.hooks?.approve(c.chatId, id, page, verb, info);
+    if (harnessAsks(info, sendsBox) || sendsSensitive(info)) return this.hooks?.approve(c.chatId, id, page, verb, info);
     return undefined;
   }
 

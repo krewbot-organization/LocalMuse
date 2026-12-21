@@ -100,7 +100,7 @@ export const SettingsSchema = Type.Object(
           stableContext: Type.Optional(
             Type.Boolean({
               description:
-                "Stable model context (on by default for oMLX only): new chats keep the same start for every chat and day, so prompt caches keep hitting (a model the person runs answers sooner, cloud costs less). With Keep Loaded, oMLX reads the shared start and current memory ahead when idle. Each chat keeps its own memory snapshot (changes come as notes), a fixed tool list with find_tools/run_tool for the rest, and is compacted in the background when idle. Chats started before keep the old layout",
+                "Stable model context (on by default; false keeps the original layout): new chats keep the same start for every chat and day, so prompt caches keep hitting (a model the person runs answers sooner, cloud costs less). With Keep Loaded, oMLX reads the shared start and current memory ahead when idle. Each chat keeps its own memory snapshot (changes come as notes), a fixed tool list with find_tools/run_tool for the rest, and is compacted in the background when idle. Chats started before keep the old layout",
             }),
           ),
           contextTools: Type.Optional(
@@ -182,7 +182,7 @@ export const SettingsSchema = Type.Object(
           mask: Type.Optional(
             Type.Boolean({
               description:
-                "The server's printed log (stdout/stderr, which a hosted assistant's provider keeps) has secrets and personal data masked: card numbers, email addresses, phone numbers, IBANs, street addresses, ID numbers and the names the assistant knows (default true). false prints them as they are, for debugging your own server; only the user turns it off",
+                "The server's printed log (stdout/stderr, which a hosted assistant's provider keeps) has secrets and personal data masked: card numbers, email addresses, phone numbers, IBANs, street addresses, ID numbers, dates of birth and the names the assistant knows (default true). false prints them as they are, for debugging your own server; only the user turns it off",
             }),
           ),
         },

@@ -23,6 +23,7 @@ export const NAMES_TOOL = "mac_find_names";
 export const OWNER = "";
 
 interface Provider {
+  deviceId: string;
   connectionId: string;
   /** Whose Mac (OWNER, or a guest's account). */
   account: string;
@@ -35,6 +36,7 @@ interface Provider {
 }
 
 interface Pending {
+  pinned: boolean;
   connectionId: string;
   resolve: (r: ToolResult) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -53,7 +55,8 @@ export class MacBridge {
   /** Every connected Mac, the latest to register last. */
   private macs: Provider[] = [];
   private pending = new Map<string, Pending>();
-  private registeredListeners = new Set<() => void>();
+  private interrupted = new Set<(deviceId: string) => void>();
+  private registeredListeners = new Set<(deviceId: string) => void>();
   /** Connections whose Mac said its screen is locked: kept apart, as the lock can come before the register. */
   private lockedConnections = new Set<string>();
   private lockListeners = new Set<(locked: boolean) => void>();
@@ -71,20 +74,21 @@ export class MacBridge {
     isHost = false,
     account = OWNER,
     name = "your Mac",
+    deviceId = connectionId,
   ): void {
     const current = this.provider(account);
     if (current && current.connectionId !== connectionId && (tools.length || !current.tools.size))
-      this.failPending(current.connectionId, "Your Mac reconnected; try again.");
+      this.failPending(current.connectionId, "Your Mac reconnected; try again.", true);
     const before = this.locked;
     this.macs = this.macs.filter((p) => p.connectionId !== connectionId);
-    this.macs.push({ connectionId, account, tools: new Set(tools), send, isHost, name });
+    this.macs.push({ deviceId, connectionId, account, tools: new Set(tools), send, isHost, name });
     log.info("mac tools registered", { tools: tools.length });
     if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
-    for (const l of this.registeredListeners) l();
+    for (const l of this.registeredListeners) l(deviceId);
   }
 
   /** A Mac registered its tools (MacArrival waits for this before a scheduled run). */
-  onRegistered(listener: () => void): () => void {
+  onRegistered(listener: (deviceId: string) => void): () => void {
     this.registeredListeners.add(listener);
     return () => this.registeredListeners.delete(listener);
   }
@@ -95,9 +99,19 @@ export class MacBridge {
    */
   setLocked(connectionId: string, locked: boolean): void {
     const before = this.locked;
-    if (locked) this.lockedConnections.add(connectionId);
-    else this.lockedConnections.delete(connectionId);
+    if (locked) {
+      this.lockedConnections.add(connectionId);
+      this.interruptDesktop(connectionId);
+    } else this.lockedConnections.delete(connectionId);
     if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
+  }
+
+  onDesktopInterrupted(listener: (deviceId: string) => void) {
+    this.interrupted.add(listener);
+  }
+  private interruptDesktop(connectionId: string) {
+    const p = this.macs.find((m) => m.connectionId === connectionId);
+    if (p?.account === OWNER && p.tools.has("mac_cua")) for (const listener of this.interrupted) listener(p.deviceId);
   }
 
   /** The owner's Mac that runs the tools has its screen locked: someone has to unlock it for what only it can do. */
@@ -115,6 +129,7 @@ export class MacBridge {
     const before = this.locked;
     this.lockedConnections.delete(connectionId);
     if (!this.macs.some((p) => p.connectionId === connectionId)) return;
+    this.interruptDesktop(connectionId);
     // The account's other Mac, if one is connected, takes over.
     this.macs = this.macs.filter((p) => p.connectionId !== connectionId);
     this.failPending(connectionId, "Your Mac disconnected before answering.");
@@ -125,6 +140,12 @@ export class MacBridge {
   private provider(account = OWNER): Provider | undefined {
     const mine = this.macs.filter((p) => p.account === account);
     return mine.findLast((p) => p.tools.size) ?? mine.at(-1);
+  }
+
+  desktops() {
+    return this.macs
+      .filter((p) => p.account === OWNER)
+      .map((p) => ({ id: p.deviceId, name: p.name, allowed: p.tools.has("mac_cua"), locked: this.lockedConnections.has(p.connectionId) }));
   }
 
   /** Some Mac is connected (anyone's). */
@@ -167,8 +188,9 @@ export class MacBridge {
     changes = false,
     timeoutMs = this.timeoutMs,
     account = OWNER,
+    deviceId?: string,
   ): Promise<ToolResult> {
-    const p = this.provider(account);
+    const p = deviceId === undefined ? this.provider(account) : this.macs.findLast((m) => m.deviceId === deviceId && m.account === account);
     if (!p) return { text: "Your Mac isn't connected: Mac tools work only while KrewBot is open on your own Mac.", isError: true };
     if (!p.tools.has(tool)) return { text: `Your Mac can't run ${tool} right now.`, isError: true };
     const callId = randomToken(12);
@@ -183,7 +205,7 @@ export class MacBridge {
           isError: true,
         });
       }, timeoutMs);
-      this.pending.set(callId, { connectionId: p.connectionId, resolve, timer });
+      this.pending.set(callId, { pinned: deviceId !== undefined, connectionId: p.connectionId, resolve, timer });
       p.send({ type: "mac.call", callId, tool, args });
     });
   }
@@ -198,9 +220,9 @@ export class MacBridge {
     return true;
   }
 
-  private failPending(connectionId: string, text: string) {
+  private failPending(connectionId: string, text: string, preservePinned = false) {
     for (const [id, p] of this.pending) {
-      if (p.connectionId !== connectionId) continue;
+      if (p.connectionId !== connectionId || (preservePinned && p.pinned)) continue;
       clearTimeout(p.timer);
       this.pending.delete(id);
       p.resolve({ text, isError: true });

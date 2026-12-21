@@ -12,7 +12,7 @@ import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { COMPILED, NO_CHROMIUM_MAC } from "../browser/browsers.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
-import { ErrorCodes } from "../protocol/methods.ts";
+import { ErrorCodes, type ParamsOf } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
@@ -169,12 +169,40 @@ export function buildRouter(s: Services): RpcRouter {
       clientMsgId,
       platform: device.platform,
       via: call,
+      watch: device.platform === "iphone" && !call ? (m) => s.push.watchReply(device.id, m) : undefined,
       asker: s.account.macAccount(device),
     });
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
   });
+  async function activityAddress(deviceId: string, address: ParamsOf<"messages.activity">["address"]) {
+    if (!address) return;
+    const { token, topic, environment, grant } = address;
+    const did = s.devices.didOf(deviceId);
+    const relay = grant
+      ? {
+          grant,
+          did: did!,
+          ...(await checkGrant(grant, {
+            aid: s.relayGate.aid,
+            did,
+            token,
+            environment,
+            activity: true,
+            nowSeconds: Math.floor(Date.now() / 1000),
+          })),
+        }
+      : undefined;
+    return { token, topic, environment, relay };
+  }
+  r.on("session.ongoingWork", async ({ address }, { device }) => {
+    const chatId = s.push.ongoingWork(device.id, await activityAddress(device.id, address));
+    return chatId ? { chatId } : {};
+  });
+  r.on("messages.activity", async ({ messageId, address }, { device }) => ({
+    phase: s.push.activity(device.id, messageId, await activityAddress(device.id, address)),
+  }));
   r.on("turn.cancel", ({ chatId }) => ({ cancelled: s.turns.cancel(chatId) }));
 
   r.on("search.query", ({ q }) => ({
@@ -681,6 +709,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("settings.setAlpha", ({ id, enabled }, { device }) => {
     const feature = ALPHA_FEATURES.find((f) => f.id === id);
     if (!feature) throw RpcError.notFound("Alpha feature");
+    if (id === "cua" && enabled && s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
     if (enabled && !alphaOn(s.settings.file.value, feature.id)) s.critical.announce(device, `Turning on ${feature.title} (alpha)`);
     s.settings.file.update((d) => {
       if (enabled) (d.alpha ??= {})[feature.id] = true;
@@ -1052,12 +1081,17 @@ export function buildRouter(s: Services): RpcRouter {
     if (device.platform !== "mac") throw RpcError.forbidden("Cookies are imported by the Mac app");
     return importCookies({ ...s, tellAgent }, { messageId, browser, site, cookies });
   });
+  r.on("cua.control", async (params, { device }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
+    if (!alphaOn(s.settings.file.value, "cua")) throw RpcError.conflict("Turn on Computer use in Settings → Alpha features.");
+    return s.cua.control(params);
+  });
   r.on("mac.register", ({ tools, messageId }, ctx) => {
     checkRequest(messageId, s.account.macAccount(ctx.device));
     if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app runs Mac tools");
     if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Registering needs a live connection");
     const connectionId = ctx.connectionId;
-    s.mac.register(connectionId, tools, ctx.notify, ctx.device.isHost, s.account.macAccount(ctx.device), ctx.device.name);
+    s.mac.register(connectionId, tools, ctx.notify, ctx.device.isHost, s.account.macAccount(ctx.device), ctx.device.name, ctx.device.id);
     // The host Mac back after a sleep whose didWake didn't arrive (the app quit meanwhile): carry on now.
     if (ctx.device.isHost) s.macSleep.didWake();
     ctx.onClose?.(() => s.mac.unregister(connectionId));
@@ -1084,8 +1118,8 @@ export function buildRouter(s: Services): RpcRouter {
     checkRequest(messageId, s.account.macAccount(device));
     return { message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId) };
   });
-  r.on("mac.result", ({ callId, text, isError, image, needs }, ctx) => {
-    if (!ctx.connectionId || !s.mac.result(ctx.connectionId, callId, { text, isError, image, needs }))
+  r.on("mac.result", ({ callId, text, isError, image, images, needs }, ctx) => {
+    if (!ctx.connectionId || !s.mac.result(ctx.connectionId, callId, { text, isError, image, images, needs }))
       throw RpcError.notFound("Mac tool call");
     return { ok: true as const };
   });

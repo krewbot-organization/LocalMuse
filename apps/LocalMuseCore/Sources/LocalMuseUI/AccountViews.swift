@@ -38,7 +38,7 @@ struct AccountSection: View {
     var body: some View {
         Group {
             if account.signedIn { signedIn } else { signedOut }
-            // The one place to add an assistant while there's only one (the rail and switcher show from two).
+            #if os(macOS)
             if let add = assistants?.onAdd {
                 Section {
                     Button("Add an assistant…", systemImage: "plus.circle") { add() }
@@ -47,6 +47,7 @@ struct AccountSection: View {
                     Text("Another Mac, a server or KrewBot Cloud. With two or more, they show along the side to switch between.")
                 }
             }
+            #endif
         }
         .task(id: session.state == .connected) {
             guard session.state == .connected else { return }
@@ -136,16 +137,13 @@ struct AccountSection: View {
                 Section("Assistants") {
                     ForEach(s.hostedAssistants, id: \.aid) { a in assistantRow(a) }
                     AccountJoinRows(join: join)
-                    // One hosted server per account for now: it says so, and buys nothing.
                     if s.hasHostedAssistant {
-                        Button("Get another private server", systemImage: "plus.circle") {
-                            #if os(iOS)
-                            cloud.getAnother()
-                            #else
-                            cloud.notice = CloudSetupFlow.onlyOne // the Mac can't buy
-                            #endif
-                        }
-                        .accessibilityIdentifier("account.anotherServer")
+                        #if os(iOS)
+                        NavigationLink("Manage cloud plan") { PhoneCloudPlan(account: account) }
+                        #else
+                        Button("Get another private server", systemImage: "plus.circle") { cloud.notice = CloudSetupFlow.onlyOne }
+                            .accessibilityIdentifier("account.anotherServer")
+                        #endif
                     }
                 }
                 .alert("Private server", isPresented: Binding(get: { cloud.notice != nil }, set: { if !$0 { cloud.notice = nil } })) {
@@ -604,3 +602,40 @@ struct AccountSubscriptionSection: View {
         }
     }
 }
+
+#if os(iOS)
+/// The same account billing surface, even without an active server session.
+struct PhoneCloudPlan: View {
+    var account: KrewBotAccount = .shared
+
+    var body: some View {
+        Form {
+            CloudSubscriptionSection(subscription: .shared)
+            AccountSubscriptionSection(account: account)
+            if CloudSubscription.shared.summary == nil && account.status?.subscription?.stripe != true {
+                Link("Manage App Store subscriptions", destination: AccountSubscriptionSection.appleSubscriptions)
+                if account.status == nil {
+                    Text("Connect to KrewBot to check plans billed directly.")
+                    Button("Check again") { Task { try? await account.refresh() } }
+                }
+            }
+        }
+        .navigationTitle("Cloud plan")
+        .task { await CloudSubscription.shared.start(); try? await account.refresh() }
+    }
+}
+
+struct PhoneBillingButton: View {
+    @State private var billing = false
+
+    var body: some View {
+        Button("Manage subscription") { billing = true }
+            .sheet(isPresented: $billing) {
+                NavigationStack {
+                    PhoneCloudPlan()
+                        .toolbar { Button("Done") { billing = false } }
+                }
+            }
+    }
+}
+#endif

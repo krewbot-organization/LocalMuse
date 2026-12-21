@@ -67,6 +67,7 @@ export interface ClaudeEngineOptions {
   skillText?: (name: string) => string | undefined;
   /** CLAUDE_CONFIG_DIR for the engine: its sessions and state live here, not in ~/.claude. */
   configDir: string;
+  desktopImages?: { output(chat: string, text: string): string };
   /** Folder for generated sandbox wrappers. */
   runDir: string;
   /** The Claude Code binary; found next to the SDK when omitted. */
@@ -89,6 +90,10 @@ export interface ClaudeEngineOptions {
 /** The Claude engine: the Claude Agent SDK driving the Claude Code binary (design §6). */
 export class ClaudeEngine implements ModelRuntime {
   readonly engine = "claude" as const;
+
+  desktopOutput(chat: string, text: string) {
+    return this.opts.desktopImages?.output(chat, text) ?? text;
+  }
   private readonly executable: string;
 
   constructor(private readonly opts: ClaudeEngineOptions) {
@@ -383,6 +388,7 @@ class Turn {
    * is reported from its message, once (Claude Code repeats a message per content block).
    */
   reported: Set<string> | undefined;
+  readonly desktopCalls = new Set<string>();
   /** The last elapsed time each running tool reported (tool_progress). */
   readonly toolElapsed = new Map<string, number>();
   /** Whose turn it is: background work it starts is theirs. A wake's, until a runner turn takes it: its results' person. */
@@ -865,6 +871,8 @@ class Live {
             // Normally already streamed; emit in full only if no partial events arrived.
             if (!t.streamedMessages.has(m.message.id) && block.text) sink.textDelta(`${m.message.id}:full:${index}`, block.text);
           } else if (block.type === "tool_use") {
+            if (block.name === "mcp__krewbot__run_tool" && typeof block.input?.name === "string" && block.input.name.startsWith("cua_"))
+              t.desktopCalls.add(block.id);
             sink.toolStarted({ toolCallId: block.id, rawName: block.name, input: block.input });
           }
         });
@@ -878,7 +886,9 @@ class Live {
             // Stopped, timed out or failed to run: a send still running stops with it.
             if (block.is_error) this.endRun(block.tool_use_id);
             else this.runs.delete(block.tool_use_id);
-            sink.toolFinished({ toolCallId: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) });
+            const text = resultText(block.content);
+            const output = t.desktopCalls.delete(block.tool_use_id) ? this.engine.desktopOutput(t.req.chatId, text) : text;
+            sink.toolFinished({ toolCallId: block.tool_use_id, ok: !block.is_error, output });
           }
         }
         break;

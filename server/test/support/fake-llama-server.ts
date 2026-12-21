@@ -91,6 +91,10 @@ Bun.serve({
         writeFileSync(join(dirname(model), "crashed-once"), "");
         process.exit(1);
       }
+      // A "bad-summary" file next to the model: summaries fail (KrewBot replaces an answer that isn't a
+      // summary, so a failing one is an error).
+      if ((last.includes("structured summary") || last.includes("summary template")) && existsSync(join(dirname(model), "bad-summary")))
+        return Response.json({ error: { code: 400, message: "The summary failed.", type: "invalid_request_error" } }, { status: 400 });
       // "gpu-fail": its GPU failed (out of memory), as llama-server says it: inside a 200 stream.
       if (last.includes("gpu-fail"))
         return new Response('data: {"error":{"code":500,"message":"Compute error.","type":"server_error"}}\n\n', {
@@ -113,20 +117,29 @@ Bun.serve({
       ]
         .map((h) => `${h}\n- (none)`)
         .join("\n\n");
-      // A "bad-summary" file next to the model: summaries that don't follow the template (the compaction fails).
+      // A "plain-summary" file next to the model: an answer to the conversation, not a summary (no headings).
       const text =
-        (last.includes("structured summary") || last.includes("summary template")) && !existsSync(join(dirname(model), "bad-summary"))
-          ? summary
+        last.includes("structured summary") || last.includes("summary template")
+          ? existsSync(join(dirname(model), "plain-summary"))
+            ? "Elena asked about the cover letter; the code is CITRUS-7279."
+            : summary
           : last.includes("says-compute-error")
             ? 'The server said "message":"Compute error." there.'
             : last.includes("paste-skill")
               ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
               : "Hello from the Mac.";
+      // A "summary-overflow" file next to the model: a summary reasons until the output limit and never writes one.
+      const asksSummary = last.includes("structured summary") || last.includes("summary template");
+      const overflow = asksSummary && existsSync(join(dirname(model), "summary-overflow"));
       if (!body.stream)
         return Response.json({
           ...base,
           object: "chat.completion",
-          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text } }],
+          choices: [
+            overflow
+              ? { index: 0, finish_reason: "length", message: { role: "assistant", content: "", reasoning_content: "I need to think" } }
+              : { index: 0, finish_reason: "stop", message: { role: "assistant", content: text } },
+          ],
         });
       return new Response(
         new ReadableStream({
@@ -139,8 +152,15 @@ Bun.serve({
               }),
             );
             await Bun.sleep(last.includes("slow-reply") ? 1500 : 20);
-            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: null, delta: { content: text } }] }));
-            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: "stop", delta: {} }] }));
+            c.enqueue(
+              chunk({
+                ...base,
+                choices: [
+                  { index: 0, finish_reason: null, delta: overflow ? { reasoning_content: "I need to think" } : { content: text } },
+                ],
+              }),
+            );
+            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: overflow ? "length" : "stop", delta: {} }] }));
             c.enqueue(chunk({ ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } }));
             c.enqueue(enc.encode("data: [DONE]\n\n"));
             c.close();

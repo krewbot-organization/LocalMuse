@@ -12,7 +12,7 @@ import { shellWords } from "../vault/plain-send.ts";
 import { commandHosts } from "../vault/vault.ts";
 import { FULL_ACCESS_KEEP } from "./sandbox.ts";
 
-export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name";
+export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name" | "file";
 
 export interface Kind {
   /** For the user, on the card and in Settings: "Push code". */
@@ -48,6 +48,9 @@ export const KINDS = {
   "edit-git-config": { name: "Change your git settings", scope: "none" },
   // Ask-only: an Always with no scope would let any command through a pipe into sh.
   "shell-code": { name: "Run code KrewBot can't read", askOnly: true, scope: "none" },
+  // The one unreadable code with an Always: `source FILE` / `. FILE` with a literal name, remembered for that one file
+  // (a virtualenv's activate). Anything else unreadable on the line keeps it "shell-code".
+  "source-file": { name: "Run the shell script", scope: "file" },
   // Sandbox crossings: Allow, or turn full access on; never Always (decisions of 2026-11-15).
   "use-files": { name: "Use a file from outside the sandbox", noAlways: true, scope: "none" },
   "run-outside": { name: "Run a command outside the sandbox", noAlways: true, scope: "none" },
@@ -59,6 +62,9 @@ export const KINDS = {
   connection: { name: "Use a connection", scope: "connection" },
   "send-imessage": { name: "Send an iMessage", scope: "recipient", warning: MESSAGES },
   invite: { name: "Invite people", scope: "account" },
+  // Answering an invite tells its organizer: asked every time, with an Always per account and answer, scope
+  // "<account>/<accept|decline|maybe>".
+  "calendar-reply": { name: "Answer calendar invites", scope: "account" },
   // An app's action (connectors, Composio): Always sets that one tool to Allow on the app's page
   // (connectors.ts), scope "<app>/<tool>" (decisions 1-3 of 2026-11-15). One that reaches people warns.
   "app-action": { name: "Use an app", scope: "tool" },
@@ -81,6 +87,9 @@ export const KINDS = {
   // A plain curl sending a vault secret over http:// or with -k (security audit 2026-12-03). Scope: the
   // exact site, "http://host:port".
   "vault-unencrypted": { name: "Send a vault secret without encryption", scope: "name" },
+  // A sensitive detail (a date of birth, an ID or tax number) going out in a mail, a message, an app or a form: asks
+  // even where the channel's own Always holds. Scope "<what> → <where>": an Always for one detail and destination.
+  "sensitive-send": { name: "Send a sensitive detail", scope: "name" },
   "install-skill": { name: "Install a skill", scope: "none" },
   // Mac tools that can show what's on the screen, the clipboard or in any file (security review 2026-12-06): asked
   // once, with Always, like other Mac tools.
@@ -129,6 +138,8 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
     const cap = connectionScope(scope).capability;
     return !!cap && (cap.choices ?? ["allow"]).includes("allow");
   }
+  // One file, named in full.
+  if (k.scope === "file") return /^(~|)\/./.test(scope);
   // One app's one tool, never a whole app.
   if (k.scope === "tool") return /^[^/]+\/[^/]+$/.test(scope);
   // An app that runs whatever it's told (a shell, a script, a file it opens) always asks.
@@ -302,8 +313,17 @@ export function describeKind(kind: string, scope: string): string {
     return hosts === "any command" ? `Use ${quoted} in any command` : `Use ${quoted} in commands that mention ${hosts}`;
   }
   if (kind === "vault-unencrypted") return `${k.name} to ${scope}`;
+  if (kind === "sensitive-send") {
+    const [what, where] = scope.split(" → ");
+    return `Send your ${what} to ${where}`;
+  }
   if (kind === "open-apps") return `Open ${scope}`;
   if (kind === "browser-details") return `Send “${scope}” in forms on any site`;
+  if (kind === "calendar-reply") {
+    const at = scope.lastIndexOf("/");
+    const verb = { accept: "Accept", decline: "Decline", maybe: "Answer Maybe to" }[scope.slice(at + 1)];
+    return verb && at > 0 ? `${verb} invites in ${scope.slice(0, at)}` : k.name;
+  }
   const preposition: Record<Scope, string> = {
     none: "",
     folder: "in",
@@ -315,6 +335,7 @@ export function describeKind(kind: string, scope: string): string {
     connection: "",
     tool: "",
     name: "",
+    file: "",
   };
   return preposition[k.scope] ? `${k.name} ${preposition[k.scope]} ${scope}` : `${k.name} ${scope}`;
 }

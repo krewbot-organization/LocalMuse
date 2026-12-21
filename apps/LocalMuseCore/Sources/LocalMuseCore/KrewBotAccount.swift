@@ -405,6 +405,8 @@ public final class KrewBotAccount {
     }
 
     private(set) var saved: Saved?
+    /// A callback must belong to this login, even after signing back in as the same user.
+    public private(set) var loginGeneration = 0
     public private(set) var status: AccountStatus?
     /// The account was deleted (on this device or another): "Deleted with your account".
     public private(set) var deleted = false
@@ -487,8 +489,16 @@ public final class KrewBotAccount {
         service = AccountService(base: cloud, post: service.post, patience: service.patience)
     }
 
-    /// A test process gets its own, as RelayKeychain.service: tests never write the app's account items.
-    static let keychainService = "KrewBot.account" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
+    /// A test process gets its own, as RelayKeychain.service: tests never write the app's account items. So does the app
+    /// a UI test launches: reading the real item from a local build stops the launch at a Keychain password prompt.
+    static let keychainService = service(test: NSClassFromString("XCTestCase") != nil, environment: ProcessInfo.processInfo.environment)
+    nonisolated static func service(test: Bool, environment: [String: String]) -> String {
+        var uiTest = false
+        #if DEBUG
+        uiTest = environment["KREWBOT_UI_TEST_SERVER"] != nil
+        #endif
+        return "KrewBot.account" + (test || uiTest ? ".tests" : "")
+    }
     public var signedIn: Bool { saved != nil }
     /// Approved on the account: it may approve others, and joins with its chain.
     public var approved: Bool { saved?.chain != nil }
@@ -529,7 +539,10 @@ public final class KrewBotAccount {
     /// need an approval first.
     public func signIn() async throws {
         let me = try identity()
-        try await complete(apple(AccountKeys.joinNonce(me.signer.publicJWK)), identity: me)
+        let generation = loginGeneration
+        let credential = try await apple(AccountKeys.joinNonce(me.signer.publicJWK))
+        guard generation == loginGeneration else { throw AccountError.cancelled }
+        try await complete(credential, identity: me)
     }
 
     /// The nonce for Apple's own Sign in with Apple button (its request), as `signIn` asks with.
@@ -539,18 +552,22 @@ public final class KrewBotAccount {
     public func complete(_ credential: AppleCredential) async throws { try await complete(credential, identity: identity()) }
 
     private func complete(_ c: AppleCredential, identity me: DeviceIdentity) async throws {
+        let generation = loginGeneration
         let jwk = me.signer.publicJWK
         let device: JSONValue = .object(["jwk": .object(["kty": .string(jwk.kty), "crv": .string(jwk.crv), "x": .string(jwk.x), "y": .string(jwk.y)]),
                                          "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)])
         let proof = try AccountKeys.deviceProof("sign-in", identityToken: c.identityToken, signer: me.signer)
         let plain = try await service.secret("v1/account/apple", ["identityToken": .string(c.identityToken), "deviceProof": .string(proof),
                                                                   "authorizationCode": .string(c.authorizationCode), "device": device], key: OneTimeKey())
+        guard generation == loginGeneration else { throw AccountError.cancelled }
         let r = try JSONDecoder().decode(SignInResult.self, from: plain)
         let isRoot = r.root == me.did
         // The root needs no link; an approved device keeps the chain it was approved with.
+        if let prior = saved, prior.user != c.user { leave(stoppedUsing: false) }
         let chain: [String]? = isRoot ? [] : (r.device.approved ? saved?.chain : nil)
         try save(Saved(token: r.token, cloud: service.base.absoluteString, user: c.user, oh: AccountKeys.accountHash(sub: c.user), code: r.code,
                        email: r.email, emailPrivate: r.emailPrivate, root: r.root, chain: chain, autoJoin: r.autoJoin))
+        loginGeneration &+= 1
         deleted = false
         stoppedUsing = false
         signedOutElsewhere = false
@@ -574,7 +591,9 @@ public final class KrewBotAccount {
     public func joinToken(aid: String, now: Date = Date()) async throws -> String {
         if let t = freshJoinToken(aid: aid, now: now) { return t }
         let me = try identity()
+        let generation = loginGeneration
         let c = try await apple(AccountKeys.assistantNonce(me.signer.publicJWK, aid: aid))
+        guard generation == loginGeneration else { throw AccountError.cancelled }
         joinTokens[aid] = (c.identityToken, now)
         return c.identityToken
     }
@@ -656,6 +675,7 @@ public final class KrewBotAccount {
     }
 
     private func ask(_ s: Saved, _ me: DeviceIdentity) async throws {
+        let generation = loginGeneration
         let asked = try await service.call("v1/account/approvals/ask", [
             "token": .string(s.token),
             "device": .object(["did": .string(me.did), "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)]),
@@ -669,7 +689,7 @@ public final class KrewBotAccount {
         if answer["denied"] == .bool(true) { throw AccountError.refused("denied") }
         guard let approval = answer["approval"]?.stringValue, case .array(let links)? = answer["chain"] else { throw AccountError.refused("bad_answer") }
         // Signed out (or into another account) meanwhile: this answer isn't for the sign-in there is now.
-        guard var updated = saved, updated.oh == s.oh else { return }
+        guard generation == loginGeneration, var updated = saved, updated.oh == s.oh else { return }
         // The approver's chain, then the link naming this device.
         updated.chain = links.compactMap(\.stringValue) + [approval]
         try save(updated)
@@ -740,12 +760,13 @@ public final class KrewBotAccount {
     /// Sign out: this device's session ends and it leaves every assistant it joined through the account.
     /// `stoppedUsing`: Apple's credential state said revoked: the first run says why.
     public func signOut(stoppedUsing: Bool = false) async throws {
+        let generation = loginGeneration
         guard let s = saved else { return }
         if let e = try? entry("remove", ["did": .string(try identity().did)]) {
             do { _ = try await service.call("v1/account/sign-out", ["token": .string(s.token), "entry": .string(e)]) } catch let e as AccountError
                 where stoppedUsing || e.code == "signed_out" || e.code == "deleted" {}
         }
-        leave(stoppedUsing: stoppedUsing)
+        if generation == loginGeneration { leave(stoppedUsing: stoppedUsing) }
     }
 
     /// Reset on this iPhone (TestFlight): the cloud forgets this device's session when it can be reached;
@@ -812,13 +833,14 @@ public final class KrewBotAccount {
 
     /// Reads the account's status. Removed, signed out or deleted elsewhere: this device leaves the account.
     public func refresh() async throws {
+        let generation = loginGeneration
         guard let s = saved else { return }
         do {
             let plain = try await service.secret("v1/account/status", ["token": .string(s.token)], key: OneTimeKey())
+            guard generation == loginGeneration, var updated = saved, updated.token == s.token else { return }
             let st = try JSONDecoder().decode(AccountStatus.self, from: plain)
             status = st
             lastRead = Date()
-            var updated = saved ?? s
             // In its last 30 days the token comes back renewed; it replaces the kept one, quietly.
             if let renewed = (try? JSONDecoder().decode(Renewal.self, from: plain))?.token { updated.token = renewed }
             // Hidden while this device waits for approval: what was kept stays.
@@ -833,7 +855,12 @@ public final class KrewBotAccount {
             // (one the account removed before waits for an Allow).
             if updated.chain == nil, st.autoJoin, autoAsk == nil, !denied { startAsk() }
         } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {
-            if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
+            guard generation == loginGeneration, saved?.token == s.token else { return }
+            if e.code == "deleted" {
+                let aids = Set(status?.assistants.map(\.aid) ?? [])
+                forget(deleted: true)
+                onLeft?(aids)
+            } else { leave(stoppedUsing: false, elsewhere: true) }
         }
     }
 
@@ -995,6 +1022,7 @@ public final class KrewBotAccount {
     }
 
     private func forget(deleted: Bool) {
+        loginGeneration &+= 1
         RelayKeychain.delete(account: keychainAccount, service: Self.keychainService)
         saved = nil
         status = nil

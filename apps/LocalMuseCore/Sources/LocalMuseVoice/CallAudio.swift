@@ -30,8 +30,11 @@ public enum CallAudioEvent: Sendable, Equatable {
     case turn(String)
     /// The microphone's level, 0…1, for the waveform.
     case level(Float)
-    /// First audio buffer for a sentence. Queued or failed sentences cannot echo.
-    case playbackStarted(String)
+    /// First audio buffer for a sentence. Queued or failed sentences cannot echo. `gap`: the silence since the
+    /// sentence before it finished, when one did in the same reply.
+    case playbackStarted(String, gap: TimeInterval?)
+    /// A voice louder than the assistant's own echo while it speaks (DoubleTalk): maybe the caller cutting in.
+    case voiceOver
     /// Everything queued has been said.
     case doneSpeaking
     case failed(String)
@@ -73,6 +76,31 @@ public enum EchoTail {
     public static func hears(at: Date, doneSpeakingAt: Date?) -> Bool {
         guard let doneSpeakingAt else { return true }
         return at.timeIntervalSince(doneSpeakingAt) >= ignore
+    }
+}
+
+/// Whether the microphone hears someone besides the assistant while it speaks, from loudness alone (words come later
+/// and slower): sound well above the loudest of the assistant's recent playback, which is all its echo can be after
+/// echo cancellation, for a moment. Hearing it lowers the assistant's voice (CallAudio.duck), it stops only on words.
+public struct DoubleTalk: Sendable {
+    /// Louder than this share of the loudest playback in `window` (echo cancelled or not, the echo is quieter).
+    public static let ratio: Float = 0.5
+    /// RMS under this (about -40 dBFS) is the room, not a voice.
+    public static let floor: Float = 0.01
+    /// The playback the echo can come from: its delay through the speaker, the room and the microphone.
+    public static let window: TimeInterval = 0.3
+    /// How long the voice lasts before it counts (a click or a cough doesn't).
+    public static let hold: TimeInterval = 0.12
+    private var since: TimeInterval?
+
+    public init() {}
+
+    /// `near`: the microphone's RMS now; `far`: the loudest playback RMS in the last `window`.
+    public mutating func heard(near: Float, far: Float, at t: TimeInterval) -> Bool {
+        guard near >= Self.floor, near > far * Self.ratio else { since = nil; return false }
+        let start = since ?? t
+        since = start
+        return t - start >= Self.hold
     }
 }
 
@@ -129,6 +157,13 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor private var speakingTask: Task<Void, Never>?
     private var toneTask: Task<Void, Never>?
     private var _muted = false
+    /// The assistant's playback loudness as it goes out, 20 ms at a time (DoubleTalk's far end).
+    private var _far: [(at: TimeInterval, rms: Float)] = []
+    private var doubleTalk = DoubleTalk()
+    private var lastVoiceOver: TimeInterval = 0
+    private var _peakRatio: Float?
+    /// The next sentence, synthesized while the one before it plays.
+    @MainActor private var next: (sentence: String, audio: Task<[AVAudioPCMBuffer], Error>)?
     /// When the assistant last finished saying everything: what's heard just after is its own voice's tail (EchoTail).
     private var _doneSpeakingAt: Date?
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
@@ -177,6 +212,7 @@ public final class CallAudio: @unchecked Sendable {
             guard !self.muted, EchoTail.hears(at: Date(), doneSpeakingAt: self.lock.withLock({ self._doneSpeakingAt })) else { return }
             self.listener.feed(heard)
             self.continuation.yield(.level(level))
+            if self.voiceOver(near: Self.rms(heard)) { self.continuation.yield(.voiceOver) }
         }
         engine.prepare()
         try engine.start()
@@ -230,17 +266,51 @@ public final class CallAudio: @unchecked Sendable {
     public func say(_ sentence: String) {
         queue.append(sentence)
         setWorking(false)
-        if speakingTask == nil { pump() }
+        if speakingTask == nil { pump() } else { prefetch() }
+    }
+
+    /// Start synthesizing the next queued sentence, so it's ready when the one playing ends.
+    @MainActor
+    private func prefetch() {
+        guard next == nil, !queue.isEmpty else { return }
+        let sentence = queue.removeFirst()
+        let speaker = speaker
+        next = (sentence, Task { try await speaker.audio(for: sentence) })
     }
 
     /// Stop talking now and drop what's queued (the user cut in).
     @MainActor
     public func stopSpeaking() {
         queue.removeAll()
+        next?.audio.cancel()
+        next = nil
         speakingTask?.cancel()
         speakingTask = nil
         player.stop()
+        player.volume = 1
+        lock.withLock { _far = [] }
         player.play()
+    }
+
+    /// The loudest microphone-to-playback ratio since the last call, then a fresh count.
+    public func takePeakRatio() -> Float? { lock.withLock { defer { _peakRatio = nil }; return _peakRatio } }
+
+    /// Lower the assistant's voice while the caller may be cutting in, or bring it back.
+    @MainActor
+    public func duck(_ on: Bool) { player.volume = on ? 0.25 : 1 }
+
+    /// The tap's check: a voice over the playback, said at most every quarter second while it lasts.
+    private func voiceOver(near: Float) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lock.withLock {
+            _far.removeAll { $0.at < now - 2 }
+            let far = _far.lazy.filter { $0.at >= now - DoubleTalk.window && $0.at <= now }.map { $0.rms }.max()
+            guard let far else { doubleTalk = DoubleTalk(); return false } // nothing playing
+            if near >= DoubleTalk.floor, far > 0 { _peakRatio = max(_peakRatio ?? 0, near / far) }
+            guard doubleTalk.heard(near: near, far: far, at: now), now - lastVoiceOver >= 0.25 else { return false }
+            lastVoiceOver = now
+            return true
+        }
     }
 
     /// Forget what's been heard so far.
@@ -264,28 +334,36 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     private func pump() {
         speakingTask = Task { [weak self] in
+            var lastEnded: Date?
             while let self, !Task.isCancelled {
-                guard !self.queue.isEmpty else {
+                self.prefetch()
+                guard let item = self.next else {
                     self.lock.withLock { self._doneSpeakingAt = Date() }
                     self.speakingTask = nil
                     self.continuation.yield(.doneSpeaking)
                     return
                 }
-                let next = self.queue.removeFirst()
+                let sentence = item.sentence, audio = item.audio
                 do {
-                    let buffers = try await self.speaker.audio(for: next)
+                    let buffers = try await audio.value
+                    guard !Task.isCancelled else { return }
+                    self.next = nil
+                    self.prefetch()
                     var started = false
                     for buffer in buffers where buffer.frameLength > 0 {
                         // stopSpeaking can run during synthesis or while a buffer plays.
                         guard !Task.isCancelled else { return }
                         if !started {
-                            self.continuation.yield(.playbackStarted(next))
+                            self.continuation.yield(.playbackStarted(sentence, gap: lastEnded.map { Date().timeIntervalSince($0) }))
                             started = true
                         }
                         await self.play(buffer)
                     }
+                    if started { lastEnded = Date() }
                 } catch {
-                    if !Task.isCancelled { self.continuation.yield(.failed("Couldn't speak: \(error.localizedDescription)")) }
+                    guard !Task.isCancelled else { return }
+                    self.next = nil
+                    self.continuation.yield(.failed("Couldn't speak: \(error.localizedDescription)"))
                 }
             }
         }
@@ -294,9 +372,28 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     private func play(_ buffer: AVAudioPCMBuffer) async {
         let b = buffer.format == playFormat ? buffer : (Self.convert(buffer, to: playFormat) ?? buffer)
+        let start = ProcessInfo.processInfo.systemUptime
+        let frames = Self.frameRMS(b, every: 0.02)
+        lock.withLock { _far += frames.enumerated().map { (start + Double($0.offset) * 0.02, $0.element) } }
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             player.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in c.resume() }
         }
+    }
+
+    /// RMS of each `every` seconds of the buffer.
+    static func frameRMS(_ buffer: AVAudioPCMBuffer, every: TimeInterval) -> [Float] {
+        guard let data = buffer.floatChannelData?[0] else { return [] }
+        let n = max(1, Int(buffer.format.sampleRate * every))
+        return stride(from: 0, to: Int(buffer.frameLength), by: n).map { i in
+            let end = min(Int(buffer.frameLength), i + n)
+            var sum: Float = 0
+            for j in i..<end { sum += data[j] * data[j] }
+            return (sum / Float(end - i)).squareRoot()
+        }
+    }
+
+    static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
+        frameRMS(buffer, every: Double(buffer.frameLength) / buffer.format.sampleRate).first ?? 0
     }
 
     private func tone() -> AVAudioPCMBuffer {
@@ -479,6 +576,8 @@ public final class AppleListener: CallListener, @unchecked Sendable {
     private var task: SFSpeechRecognitionTask?
     private var latest = ""
     private var timer: DispatchWorkItem?
+    /// Bumped by reset: a result of the request before it (it can still arrive) is never heard.
+    private var generation = 0
     private let pause: TimeInterval
 
     public init?(pause: TimeInterval = 1.0) {
@@ -495,8 +594,10 @@ public final class AppleListener: CallListener, @unchecked Sendable {
             r.shouldReportPartialResults = true
             r.addsPunctuation = true
             request = r
+            let mine = generation
             task = recognizer.recognitionTask(with: r) { [weak self] result, _ in
-                guard let self, let text = result?.bestTranscription.formattedString, !text.isEmpty else { return }
+                guard let self, self.lock.withLock({ self.generation == mine }),
+                      let text = result?.bestTranscription.formattedString, !text.isEmpty else { return }
                 self.heard(text)
             }
             return r
@@ -523,6 +624,7 @@ public final class AppleListener: CallListener, @unchecked Sendable {
 
     public func reset() {
         lock.withLock {
+            generation += 1
             timer?.cancel()
             timer = nil
             latest = ""

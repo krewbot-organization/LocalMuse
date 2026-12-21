@@ -151,6 +151,7 @@ extension Session {
                 setInFlight(item.id, chatId, true)
                 do {
                     let m = try await c.send(chatId, text: item.text, attachmentIds: item.attachments.map(\.id), clientMsgId: item.id)
+                    onChatSent?(m)
                     usageSent(m)
                     discard(item.id, in: chatId) // delivered, even if it failed at its deadline meanwhile
                     upsert(m)

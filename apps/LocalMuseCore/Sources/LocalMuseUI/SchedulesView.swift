@@ -82,6 +82,22 @@ struct SchedulesView: View {
         return "\(date.formatted(.dateTime.month(.abbreviated).day())), \(time)"
     }
 
+    /// A recurring schedule's skip dates for its row: "Skips Dec 24, Dec 28 – Jan 1"; nil when it has none.
+    static func skips(_ dates: [String], locale: Locale = .current) -> String? {
+        guard !dates.isEmpty else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).day()
+        let day = { (s: String) -> String in
+            let p = s.split(separator: "-").compactMap { Int($0) }
+            guard p.count == 3, let d = calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return s }
+            return d.formatted(style)
+        }
+        let parts = dates.map { s in s.split(separator: "/").map { day(String($0)) }.joined(separator: " – ") }
+        return "Skips " + parts.joined(separator: ", ")
+    }
+
     /// When a run was: its time today ("9:00"), otherwise its day too ("Mon 9:00"), never a bare old time.
     static func when(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
@@ -120,6 +136,9 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { status; repeats }
                         VStack(alignment: .leading, spacing: 4) { status; repeats }
+                    }
+                    if case .cron(_, let skip) = schedule.when, let skips = SchedulesView.skips(skip) {
+                        Text(skips).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     // Each run's result, quiet ones too: "9:00, no change"; "Running" while it runs.
                     // It opens the run's transcript while Workers keeps it.

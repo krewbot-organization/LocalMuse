@@ -28,6 +28,7 @@ cache = Path(arg("--paged-ssd-cache-dir"))
 cache.mkdir(exist_ok=True)
 (cache / "window").write_text(str(settings["max_context_window"]))
 (cache / "concurrency").write_text(arg("--max-concurrent-requests"))
+(cache / "guard").write_text(arg("--memory-guard") if "--memory-guard" in sys.argv else "default")
 
 
 class Service(BaseHTTPRequestHandler):
@@ -61,7 +62,7 @@ class Service(BaseHTTPRequestHandler):
                 return self.reply({"count": 67000 if "stream" in data else 5000})
             if "large-but-fits" in str(data["messages"]) and "stream" not in data:
                 return self.reply({"count": 62000 if len(data["messages"]) == 1 else 63500})
-            return self.reply({"count": 65530})
+            return self.reply({"count": settings["max_context_window"] - 6})
         assert self.path == "/v1/chat/completions"
         if not data["stream"]:
             if (cache / "exit-warming").exists():

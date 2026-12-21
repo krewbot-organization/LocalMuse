@@ -86,10 +86,11 @@ describe("the after-chat pass", () => {
     ]);
     await until("the cursor past the message", () => kvGet(t.app.services.db, PASS_CURSOR)! >= id);
 
-    // The next prompt carries USER.md and the index's top lines, after SOUL.md.
+    // The next prompt carries USER.md and the index's top lines, after SOUL.md. The chat has run: they come as notes.
     t.fake.enqueue({ text: "Hi." });
     await t.ask(chat.id, "hello");
-    const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
+    const { system: instructions, messages } = t.fake.mainRequests.at(-1)!.body;
+    const system = JSON.stringify([instructions, messages]);
     expect(system).toContain("- Vegetarian");
     expect(system).toContain("[[anna]] Anna: the user's sister");
     expect(system.indexOf("You're not a chatbot.")).toBeLessThan(system.indexOf("- Vegetarian"));

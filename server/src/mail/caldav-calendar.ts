@@ -4,7 +4,7 @@ import ICAL from "ical.js";
 import { localToInstant } from "../schedules/recurrence.ts";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import { randomUUID } from "node:crypto";
-import { AccountApiError, type CalendarEvent, type NewEvent } from "./types.ts";
+import { AccountApiError, type CalendarEvent, type InviteAnswer, type NewEvent } from "./types.ts";
 
 export interface CalDavLogin {
   serverUrl: string;
@@ -12,6 +12,30 @@ export interface CalDavLogin {
   password: string;
   email: string;
 }
+
+/** Apple's mail domains: one Apple Account's address at any of them is the same person. */
+const APPLE_DOMAINS = ["icloud.com", "me.com", "mac.com"];
+
+/** The addresses that mean `email` itself: Apple's aliases of an iCloud address too. */
+export function ownAddresses(email: string, extra: Iterable<string> = []): Set<string> {
+  const e = email.trim().toLowerCase();
+  const [local, domain] = e.split("@");
+  const out = new Set(APPLE_DOMAINS.includes(domain ?? "") ? APPLE_DOMAINS.map((d) => `${local}@${d}`) : [e]);
+  for (const x of extra)
+    out.add(
+      x
+        .trim()
+        .toLowerCase()
+        .replace(/^mailto:/, ""),
+    );
+  return out;
+}
+
+/**
+ * The principal's calendar-user-address-set (RFC 6638), fetched once per server and login and kept for the
+ * process: a failure isn't kept, so the next call asks again.
+ */
+const ADDRESS_SETS = new Map<string, Promise<string[]>>();
 
 const WINDOW_BACK_MS = 86_400_000;
 const WINDOW_AHEAD_MS = 90 * 86_400_000;
@@ -37,6 +61,24 @@ export class CalDavCalendar {
     return all.filter((cal) => !cal.components || cal.components.includes("VEVENT"));
   }
 
+  /** Every address the server knows this account by, with Apple's aliases. */
+  private async selves(c: DAVClient): Promise<Set<string>> {
+    const key = `${this.login.serverUrl}\n${this.login.username}`;
+    let set = ADDRESS_SETS.get(key);
+    if (!set) {
+      set = c.account ? c.fetchCalendarUserAddresses({ account: c.account }) : Promise.resolve([]);
+      ADDRESS_SETS.set(key, set);
+    }
+    const listed = await set.catch(() => {
+      ADDRESS_SETS.delete(key);
+      return [] as string[];
+    });
+    return ownAddresses(
+      this.login.email,
+      listed.filter((x) => /^mailto:/i.test(x)),
+    );
+  }
+
   async verify(): Promise<void> {
     const c = await this.client();
     if (!(await this.calendars(c)).length) throw new Error("No calendars found on the CalDAV server");
@@ -54,8 +96,9 @@ export class CalDavCalendar {
     const c = await this.client();
     const from = new Date(opts.from).getTime();
     const to = new Date(opts.to).getTime();
+    const selves = await this.selves(c);
     const events = (await this.objects(c, new Date(from).toISOString(), new Date(to).toISOString()))
-      .flatMap((o) => toEvents(o, this.login.email, { from, to }))
+      .flatMap((o) => toEvents(o, selves, { from, to }))
       .filter(
         (e) => !opts.query || `${e.summary} ${e.location ?? ""} ${e.description ?? ""}`.toLowerCase().includes(opts.query.toLowerCase()),
       )
@@ -75,7 +118,7 @@ export class CalDavCalendar {
   async getEvent(eventId: string): Promise<CalendarEvent> {
     const c = await this.client();
     const { object } = await this.object(c, eventId);
-    const e = toEvents(object, this.login.email)[0];
+    const e = toEvents(object, await this.selves(c))[0];
     if (!e) throw new AccountApiError(404, "No such event");
     return e;
   }
@@ -108,6 +151,34 @@ export class CalDavCalendar {
     return toEvents({ ...object, data }, this.login.email)[0]!;
   }
 
+  /**
+   * Answers an invite: sets this account's PARTSTAT on the event (every occurrence) and saves it only if
+   * unchanged meanwhile (ETag). A server that does scheduling (RFC 6638, iCloud among them) then sends the
+   * organizer the reply; one that doesn't is refused, so an answer never stays unsent.
+   */
+  async respondEvent(eventId: string, answer: InviteAnswer): Promise<CalendarEvent> {
+    const c = await this.client();
+    const { object } = await this.object(c, eventId);
+    if (!object.etag) throw new AccountApiError(409, "The calendar gave no version of this event to update safely");
+    if (!(await this.autoSchedules(object.url)))
+      throw new AccountApiError(501, "This calendar server doesn't send answers to organizers: answer in the calendar app");
+    const selves = await this.selves(c);
+    const data = invitationReply(object.data, selves, answer);
+    const res = await c.updateCalendarObject({ calendarObject: { ...object, data } });
+    if (res.status === 412) throw new AccountApiError(412, "The event changed meanwhile: look it up again");
+    if (!res.ok) throw new AccountApiError(res.status, `The calendar refused the answer (${res.status})`);
+    return toEvents({ ...object, data }, selves)[0]!;
+  }
+
+  /** Whether the server sends iTIP replies itself when an attendee's PARTSTAT changes (DAV: calendar-auto-schedule). */
+  private async autoSchedules(url: string): Promise<boolean> {
+    const target = new URL(url, this.login.serverUrl);
+    if (target.protocol !== "https:") return false;
+    const auth = Buffer.from(`${this.login.username}:${this.login.password}`).toString("base64");
+    const res = await fetch(target, { method: "OPTIONS", headers: { authorization: `Basic ${auth}` }, redirect: "manual" });
+    return (res.headers.get("dav") ?? "").split(",").some((x) => x.trim().toLowerCase() === "calendar-auto-schedule");
+  }
+
   async cancelEvent(eventId: string): Promise<void> {
     const c = await this.client();
     const { object } = await this.object(c, eventId);
@@ -128,16 +199,57 @@ export class CalDavCalendar {
     const c = await this.client();
     const now = Date.now();
     const objects = await this.objects(c, new Date(now - WINDOW_BACK_MS).toISOString(), new Date(now + WINDOW_AHEAD_MS).toISOString());
+    const selves = await this.selves(c);
     const etags = Object.fromEntries(objects.map((o) => [o.url, o.etag ?? hash(o.data)]));
     const events: CalendarEvent[] = [];
     if (before) {
-      for (const o of objects) if (before[o.url] !== etags[o.url]) events.push(...toEvents(o, this.login.email).slice(0, 1));
+      for (const o of objects) if (before[o.url] !== etags[o.url]) events.push(...toEvents(o, selves).slice(0, 1));
       for (const url of Object.keys(before)) {
         if (!(url in etags)) events.push({ id: url, summary: "", start: "", end: "", allDay: false, attendees: [], status: "cancelled" });
       }
     }
     return { events, syncToken: JSON.stringify({ v: 1, etags }) };
   }
+}
+
+const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "DECLINED", maybe: "TENTATIVE" };
+
+/**
+ * The event with `email`'s answer, as an attendee sends it (RFC 6638 §3.2.2): only its own PARTSTAT changes, in
+ * every occurrence it's invited to; the organizer's SEQUENCE stays. Throws when there's nothing it may answer.
+ */
+export function invitationReply(data: string, self: string | ReadonlySet<string>, answer: InviteAnswer): string {
+  const selves = typeof self === "string" ? ownAddresses(self) : self;
+  const email = typeof self === "string" ? self : "This account";
+  const calendar = new ICAL.Component(ICAL.parse(data));
+  const events = calendar.getAllSubcomponents("vevent");
+  const organizer = address(events[0]?.getFirstPropertyValue("organizer"));
+  if (!organizer || selves.has(organizer)) throw new AccountApiError(400, "Not an invite from someone else");
+  let found = 0;
+  for (const e of events) {
+    if (String(e.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED" && !e.hasProperty("recurrence-id"))
+      throw new AccountApiError(400, "The event is cancelled");
+    const mine = e.getAllProperties("attendee").filter((a) => selves.has(address(a.getFirstValue())));
+    if (mine.length > 1) throw new AccountApiError(400, `${email} is listed twice on the event`);
+    const a = mine[0];
+    if (!a) continue;
+    // The organizer's server expects the calendar app itself to send this one's answers.
+    if (String(a.getParameter("schedule-agent") ?? "").toUpperCase() === "CLIENT")
+      throw new AccountApiError(501, "This invite needs its answer sent by the calendar app");
+    a.setParameter("partstat", PARTSTAT[answer]);
+    a.removeParameter("rsvp");
+    found++;
+  }
+  if (!found) throw new AccountApiError(400, `${email} isn't invited to this event`);
+  return calendar.toString();
+}
+
+/** A calendar user address as an email, lowercased ("mailto:Me@X.com" → "me@x.com"). */
+function address(v: unknown): string {
+  return String(v ?? "")
+    .trim()
+    .replace(/^mailto:/i, "")
+    .toLowerCase();
 }
 
 function hash(data: string): string {
@@ -157,10 +269,11 @@ function iso(t: ICAL.Time): string {
 /** The object's event(s); a recurring one becomes its occurrences inside `range` (or the first one). */
 export function toEvents(
   o: { url: string; data?: string; etag?: string },
-  selfEmail: string,
+  self: string | ReadonlySet<string>,
   range?: { from: number; to: number },
 ): CalendarEvent[] {
   if (!o.data) return [];
+  const selves = typeof self === "string" ? ownAddresses(self) : self;
   const comp = new ICAL.Component(ICAL.parse(o.data));
   const master =
     comp
@@ -172,7 +285,7 @@ export function toEvents(
     const email = String(a.getFirstValue()).replace(/^mailto:/i, "");
     return {
       email,
-      ...(email.toLowerCase() === selfEmail.toLowerCase() ? { self: true } : {}),
+      ...(selves.has(email.toLowerCase()) ? { self: true } : {}),
       ...(a.getParameter("partstat") ? { responseStatus: String(a.getParameter("partstat")).toLowerCase() } : {}),
     };
   });
@@ -183,7 +296,9 @@ export function toEvents(
     ...(master.description ? { description: master.description } : {}),
     attendees,
     ...(master.organizer ? { organizer: String(master.organizer).replace(/^mailto:/i, "") } : {}),
+    ...(master.organizer && selves.has(address(master.organizer)) ? { organizerIsSelf: true } : {}),
     status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
+    ...(master.isRecurring() ? { recurring: true } : {}),
   };
   if (!master.isRecurring() || !range) return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate) }];
   const out: CalendarEvent[] = [];

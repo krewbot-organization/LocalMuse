@@ -8,7 +8,7 @@ import { heldSink } from "../../src/runtime/held-sink.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { BackgroundResult, TurnRequest, TurnSink } from "../../src/runtime/types.ts";
 import { TurnRunner } from "../../src/turns/turn-runner.ts";
-import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { settle, startTestServer, textOf, wordsOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -218,9 +218,9 @@ describe("workers", () => {
     t.fake.fallback = (req) =>
       req.toolResults.length
         ? { text: req.toolResults.at(-1)!.text }
-        : req.lastUser.endsWith("push in the background")
+        : wordsOf(req).endsWith("push in the background")
           ? startWorker("Push the code, then wait.", "Push")
-          : req.lastUser.endsWith("don't push after all") && worker
+          : wordsOf(req).endsWith("don't push after all") && worker
             ? { tools: [{ name: "mcp__krewbot__worker_stop", input: { worker: worker.id } }] }
             : { text: "Noted." };
     t.fake.enqueueWorker(
@@ -251,7 +251,13 @@ describe("workers", () => {
     const other = await LocalMuseClient.connect(t.baseUrl, readFileSync(t.app.hostTokenPath, "utf8"), { checkContract: true });
     try {
       const { chat } = await t.host.call("chats.create", { title: "Watched" });
-      t.fake.enqueue(startWorker("Count.", "Count"), { text: "Started." });
+      // Replies by what each request says: a late request from an earlier test's chat can't take them (CI).
+      t.fake.fallback = (req) =>
+        req.toolResults.length
+          ? { text: "Started." }
+          : wordsOf(req).endsWith("count in the background")
+            ? startWorker("Count.", "Count")
+            : { text: "Done." };
       t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10", chunkDelayMs: 400 });
       await t.ask(chat.id, "count in the background");
       const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
@@ -293,11 +299,18 @@ describe("workers", () => {
 
   test("the user can talk while a worker runs: the reply comes from the same process", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Talk" });
-    t.fake.enqueue(startWorker("Read every page slowly.", "Slow read"), { text: "Started." });
+    // Replies by what each request says, as above.
+    t.fake.fallback = (req) =>
+      req.toolResults.length
+        ? { text: "Started." }
+        : wordsOf(req).endsWith("read in the background")
+          ? startWorker("Read every page slowly.", "Slow read")
+          : wordsOf(req).endsWith("what's the weather?")
+            ? { text: "It's sunny." }
+            : { text: "Done." };
     t.fake.enqueueWorker({ text: "a b c d e f g h", chunkDelayMs: 1_000 });
     await t.ask(chat.id, "read in the background");
     const live = lives().get(chat.id);
-    t.fake.enqueue({ text: "It's sunny." });
     expect(textOf(await t.ask(chat.id, "what's the weather?"))).toContain("It's sunny.");
     expect(lives().get(chat.id)).toBe(live);
     expect((await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)?.state).toBe("running");

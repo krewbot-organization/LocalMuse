@@ -1,7 +1,8 @@
 import { revision } from "../core/revision.ts";
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
+import { logger } from "../core/log.ts";
 import { readInside, resolveWithin } from "../core/no-links.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
@@ -24,6 +25,8 @@ export const ALPHA_BUILTIN_SKILLS: Record<string, { alpha: string; text: string 
 };
 
 type CardPart = Extract<Message["parts"][number], { type: "card" }>;
+
+const log = logger("skills");
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
@@ -71,8 +74,9 @@ export class Skills {
 
   /** A skill's SKILL.md as the engines get it: a built-in's, or the user's own copy. */
   text(name: string): string | undefined {
-    const alpha = ALPHA_BUILTIN_SKILLS[name];
-    return BUILTIN_SKILLS[name] ?? (alpha && alphaOn(this.settings.value, alpha.alpha) ? alpha.text : this.userText(name));
+    const own = <T>(of: Record<string, T>) => (Object.hasOwn(of, name) ? of[name] : undefined);
+    const alpha = own(ALPHA_BUILTIN_SKILLS);
+    return own(BUILTIN_SKILLS) ?? (alpha && alphaOn(this.settings.value, alpha.alpha) ? alpha.text : this.userText(name));
   }
 
   /**
@@ -195,26 +199,48 @@ export class Skills {
     return message;
   }
 
-  /** Rebuilds the exposed folder from the enabled skills. Run before every turn (the agent may have added one). */
+  /**
+   * Brings the exposed folder in line with the enabled skills. Run before every turn (the agent may have added one).
+   * Only what differs is written: OpenCode may be reading the folder, and would tell the model that a skill missing for
+   * a moment went away and came back. A folder that can't be read or written as it is gets made again.
+   */
   sync(): void {
-    const skills = this.exposedSkillsDir;
-    rmSync(this.exposedDir, { recursive: true, force: true });
-    mkdirSync(join(this.exposedDir, ".claude-plugin"), { recursive: true });
-    mkdirSync(skills, { recursive: true });
-    writeFileSync(
-      join(this.exposedDir, ".claude-plugin/plugin.json"),
-      JSON.stringify({ name: "krewbot", description: "The user's KrewBot skills", version: "1.0.0" }),
-    );
-    for (const s of this.list()) {
-      if (s.enabled && !(s.name in BUILTIN_SKILLS) && !(s.name in ALPHA_BUILTIN_SKILLS))
-        symlinkSync(join(this.dir, s.name), join(skills, s.name), "dir");
+    try {
+      this.expose();
+    } catch (err) {
+      log.warn("the enabled skills' folder couldn't be updated: made again", { error: String(err) });
+      remove(this.exposedDir);
+      this.expose();
     }
+  }
+
+  private expose(): void {
+    const skills = this.exposedSkillsDir;
+    const plugin = JSON.stringify({ name: "krewbot", description: "The user's KrewBot skills", version: "1.0.0" });
+    // Nothing else stays there, nor a link in a folder's place: Claude loads the whole folder as a plugin (its hooks too).
+    for (const dir of [this.exposedDir, skills]) {
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) remove(dir);
+      mkdirSync(dir, { recursive: true });
+    }
+    for (const name of readdirSync(this.exposedDir))
+      if (name !== ".claude-plugin" && name !== "skills") remove(join(this.exposedDir, name));
+    put(join(this.exposedDir, ".claude-plugin"), "plugin.json", plugin);
     const builtins = { ...BUILTIN_SKILLS };
     for (const [name, s] of Object.entries(ALPHA_BUILTIN_SKILLS)) if (alphaOn(this.settings.value, s.alpha)) builtins[name] = s.text;
-    for (const [name, text] of Object.entries(builtins)) {
-      mkdirSync(join(skills, name));
-      writeFileSync(join(skills, name, "SKILL.md"), text);
+    const links = new Set(
+      this.list()
+        .filter((s) => s.enabled && !Object.hasOwn(BUILTIN_SKILLS, s.name) && !Object.hasOwn(ALPHA_BUILTIN_SKILLS, s.name))
+        .map((s) => s.name),
+    );
+    for (const name of readdirSync(skills)) if (!links.has(name) && !Object.hasOwn(builtins, name)) remove(join(skills, name));
+    for (const name of links) {
+      const link = join(skills, name);
+      const target = join(this.dir, name);
+      if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target) continue;
+      remove(link);
+      symlinkSync(target, link, "dir");
     }
+    for (const [name, text] of Object.entries(builtins)) put(join(skills, name), "SKILL.md", text);
   }
 
   private find(name: string): void {
@@ -225,6 +251,18 @@ export class Skills {
   private disabled(): Set<string> {
     return new Set(this.settings.value.skills?.disabled ?? []);
   }
+}
+
+const remove = (path: string) => rmSync(path, { recursive: true, force: true });
+
+/** `dir` holding just `file` with `text`: made again only when it isn't so already. */
+function put(dir: string, file: string, text: string) {
+  const path = join(dir, file);
+  const is = (p: string) => lstatSync(p, { throwIfNoEntry: false });
+  if (is(dir)?.isDirectory() && is(path)?.isFile() && readdirSync(dir).length === 1 && readFileSync(path, "utf8") === text) return;
+  remove(dir);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path, text);
 }
 
 /** The `name:` and `description:` lines of a SKILL.md's YAML frontmatter. */

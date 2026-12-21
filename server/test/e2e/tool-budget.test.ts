@@ -8,7 +8,8 @@ import { startTestServer, type TestServer } from "../support/harness.ts";
 let t: TestServer;
 const apps: FakeConnector[] = [];
 beforeAll(async () => {
-  t = await startTestServer();
+  // The original layout: apps' tools are listed (on the stable context all of them are behind find_tools).
+  t = await startTestServer({ stableContext: false });
   for (const [name, bulk] of [
     ["Alpha", 20],
     ["Beta", 24],

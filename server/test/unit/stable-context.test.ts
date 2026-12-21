@@ -10,7 +10,7 @@ import { ChatSnapshots } from "../../src/memory/snapshot.ts";
 import { MEMORY, NOW, USER, Wiki } from "../../src/memory/wiki.ts";
 import { GUARD_PLUGIN_SOURCE } from "../../src/runtime/opencode/guard-plugin.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
-import { memoryText, stableBody, SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
+import { memoryText, stableBody, SUMMARY_NOTE, LOCAL_SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
 import { startAfterSummary } from "../../src/runtime/local/gate.ts";
 import { WORKERS_HOW_TO, workerBrief } from "../../src/memory/instructions.ts";
 import { IDLE_AFTER_MS, IdleCompaction, type IdleCompactionDeps } from "../../src/turns/idle-compaction.ts";
@@ -562,9 +562,11 @@ test("parity: every path sends the same memory message and summary note, and bot
       plugin: summaryPlugin,
     }))
       expect({ path, ...got }).toEqual({ path, ...summaryWant });
-    // A local model's request (its content as plain text): the same words.
+    // Local compaction keeps the same prefix and asks for a concise handoff.
     expect(local(false).first.join("")).toBe(memoryText(mem));
-    expect(local(true).last.join("\n\n")).toBe(`hi\n\n${SUMMARY_NOTE}`);
+    expect(local(true).last.join("\n\n")).toBe(`hi\n\n${LOCAL_SUMMARY_NOTE}`);
+    expect(local(false).last).toEqual(["hi"]);
+    expect(local(true).first).toEqual(local(false).first);
   } finally {
     globalThis.fetch = saved.fetch;
     if (saved.bridge === undefined) delete process.env.KREWBOT_BRIDGE;

@@ -16,8 +16,9 @@ import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, retireWorkerCards, skipOpenCards } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
-import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
+import { resolvePaths, storageBoot, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData, erasingMarker } from "./core/erase.ts";
+import { maintainDatabase } from "./db/compaction.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
 import { RpcError } from "./core/errors.ts";
@@ -50,6 +51,7 @@ import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { IdleCompaction, macPowerOk } from "./turns/idle-compaction.ts";
+import { summarize } from "./runtime/local/summary.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
 import { flushAll } from "./core/flush.ts";
@@ -86,12 +88,14 @@ import {
   sandboxedProfile,
   type SandboxPaths,
 } from "./permissions/sandbox.ts";
+import { CuaDriver } from "./mac/cua.ts";
 import { HarnessGate } from "./browser/harness-gate.ts";
 import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
 import { callVoice } from "./protocol/models.ts";
 import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
+import { DesktopImages } from "./runtime/claude/desktop-images.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
@@ -167,6 +171,7 @@ import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
+import { MemoryWatchdog } from "./core/memory-watchdog.ts";
 import { chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
 import { ChromeSetup, openAccessibilitySettings } from "./browser/chrome-access.ts";
 import { chromeAccess, ProfilePicker } from "./browser/profile-pick.ts";
@@ -232,6 +237,8 @@ export interface Interfaces {
     activity?: (session: string | undefined, waiting: boolean) => void;
     /** The stable context: the memory snapshot of the chat a model call is for. */
     memoryFor?: (req: Request) => StableFor | undefined | Promise<StableFor | undefined>;
+    /** A conversation summary on your model server: the model's context in tokens (its summary is checked), else undefined. */
+    summaryContext?: (req: Request) => number | undefined;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -250,6 +257,7 @@ export interface Interfaces {
     resumed: () => void;
     /** Before the machine sleeps (after goodnight): the browser machine's logins back, and its suspend. */
     beforeSleep?: () => Promise<void>;
+    maintenance?: () => ReturnType<typeof maintainDatabase>;
     /** Claims every heartbeat carries (the browser machine's session). */
     heartbeatClaims?: () => Record<string, unknown>;
     /** Parking: the last use for each idle hand-over, and the gateway's answer to it. */
@@ -263,14 +271,14 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor),
+  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
     return new RoutedNotifier(new ApnsNotifier(new ApnsSender(apnsHosts), key), new RelayPushNotifier(relay), key);
   },
-  wakeClock: ({ settings, gateway, link, goodnight, resumed, beforeSleep, heartbeatClaims, parking, idleMs, heartbeatMs }) => {
+  wakeClock: ({ settings, gateway, link, goodnight, resumed, beforeSleep, maintenance, heartbeatClaims, parking, idleMs, heartbeatMs }) => {
     if (!settings.value.gateway?.url) return new InProcessClock();
     return new GatewayClock({
       gateway,
@@ -278,6 +286,7 @@ export const DEFAULT_INTERFACES: Interfaces = {
       goodnight,
       resumed,
       beforeSleep,
+      maintenance,
       heartbeatClaims,
       lastUseAt: parking && (() => parking.lastUseAt()),
       idleAnswered: parking && ((a) => parking.idleAnswered(a)),
@@ -522,6 +531,7 @@ export interface Services {
   siteLogins: SiteLogins;
   chromeSetup: ChromeSetup;
   mac: MacBridge;
+  cua: CuaDriver;
   /** macOS permissions a Mac tool needs, asked with a card (design §13). */
   macAccess: MacAccess;
   webSearch: WebSearch;
@@ -916,6 +926,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
+  // Hosted, what the boot's storage step did (none written elsewhere): a repair or the folder off reaches the cloud
+  // with the up report, and the agent is told when the folder is off.
+  const storageBooted = storageBoot();
+  const storageOff = storageBooted?.result === "off";
   // The gateway mirrors the device list to decide wakes; sent on start and resume, it's the up report too.
   const gatewayMirror = new GatewayMirror({
     gateway,
@@ -927,6 +941,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     friendsPaused: () => !friendsOn(),
     account: () => account.mirror(),
     assistantName: () => settings.assistantName,
+    ...(storageBooted ? { storage: storageBooted } : {}),
   });
   // A rename (from any device, the assistant, or the file) reaches the cloud's copy at once.
   settingsFile.onChange((next, prev) => {
@@ -962,13 +977,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   relayLate.link = relayLink;
   const use: Interfaces = { ...DEFAULT_INTERFACES, ...opts.interfaces };
   const auth = use.authenticator({ devices });
+  // The memory watchdog (Linux): a machine thrashing for memory closes its least recently used browser.
+  const memoryWatchdog = new MemoryWatchdog({ relieve: async () => !!(await browsers.closeForMemory()) });
   const clock = use.wakeClock({
     settings: settingsFile,
     gateway,
     link: relayLink,
     goodnight: async () => void (await late.http?.sleeping()),
     beforeSleep: () => browserMachines.beforeSleep(),
-    heartbeatClaims: () => browserMachines.heartbeatClaims(),
+    maintenance: opts.standby ? undefined : () => maintainDatabase(db, paths.db),
+    heartbeatClaims: () => ({ ...browserMachines.heartbeatClaims(), ...memoryWatchdog.heartbeatClaims() }),
     resumed: () => {
       gatewayMirror.push();
       // The account log, before any device joins after the sleep.
@@ -1208,12 +1226,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
   // On a small context (a Mac with little memory) only the core tools are listed: the rest wait behind find_tools.
-  // The stable context has its own core (STABLE_CORE): this applies only while it's off.
-  // Omitted means automatic for oMLX. An explicit false keeps the original layout.
-  const stableContext = (): boolean =>
-    settingsFile.value.model?.stableContext ?? (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx");
-  const coreOnly = () =>
-    !stableContext() && isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
+  // Chats on the stable context have their own core (STABLE_CORE): this is for those started before it.
+  const stableContext = (): boolean => settings.stableContext;
+  const coreOnly = () => isLocal(settings.model.provider) && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
   mcp.useCoreOnly(coreOnly);
   // A mail or calendar account added or removed: KrewBot's mail and calendar tools come or go there.
   events.subscribe((e) => {
@@ -1275,7 +1290,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     settings,
     internalBase: internalBaseUrl,
     upstream: scriptedModel?.url ?? opts.modelUpstream,
-    local: (req, path) => localModel.gate.handle(req, path),
+    local: (req, path) => {
+      const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
+      // An answer to a summary (OpenCode's compaction) that isn't one is asked again, then replaced by the latest turns:
+      // the chat goes on. Your model server's summaries too (summaryContext).
+      return session && opencode.isCompacting(session) && path === "/v1/chat/completions"
+        ? summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context)
+        : localModel.gate.handle(req, path);
+    },
+    summaryContext: (req) => {
+      const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
+      return session && opencode.isCompacting(session) ? localModel.info().context : undefined;
+    },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
@@ -1326,6 +1352,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const protectedPaths = [
     paths.db,
+    `${paths.db}.maintenance`,
     `${paths.db}-wal`,
     `${paths.db}-shm`,
     join(paths.dataDir, "secrets.json"),
@@ -1422,7 +1449,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     plainRunDir(paths),
     engineUser ? { user: engineUser.name, curl: engineUser.curl ?? "/opt/krewbot/bin/vault-curl" } : undefined,
   );
+  const desktopImages = new DesktopImages(join(paths.engineState, "claude"));
   const claude = new ClaudeEngine({
+    desktopImages,
     plainRuns,
     skillsPlugin: skills.exposedDir,
     skillText: (name) => skills.text(name),
@@ -1500,6 +1529,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const push = new Push({
     devices,
     events,
+    ongoingChat: (deviceId) => {
+      const asker = account.macAccount(devices.get(deviceId));
+      return services.turns.ongoingChat(asker) ?? services.schedules.activeChat(asker);
+    },
     assistantName: () => settings.assistantName,
     notifier: use.notifier({ settings, apnsHosts: opts.apnsHosts, relay: relayPush }),
   });
@@ -1515,7 +1548,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
         "retracted",
       ),
     );
+  const cua = new CuaDriver(mac, db, {
+    images: desktopImages,
+    owner: (id) => chats.exists(id) && chats.askerOf(id) === "",
+    known: (id) => devices.list().some((d) => d.id === id),
+    label: (id) => chats.get(id).title.slice(0, 100) || "Desktop task",
+    untrusted: (id) => approvals.readUntrusted(id),
+    signal: (id) => services.turns.desktopSignal(id),
+    resume: (id, text, done) => {
+      services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);
+    },
+    hold: (reason) => clock.hold(reason),
+  });
   const services: Services = {
+    cua,
     transcripts,
     onMac,
     standby: !!opts.standby,
@@ -1658,8 +1704,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   // A person doing something on a device (not an app reconnecting and syncing) keeps a hosted machine on its
   // usual idle window after a scheduled run (Cost 3).
-  const router = buildRouter(services).observe((method) => {
-    if (isUserAction(method)) clock.userAction();
+  const router = buildRouter(services).observe((method, params) => {
+    if (isUserAction(method, params)) clock.userAction();
     // What parking counts as use: a message the person sent, and an app coming to the front.
     if (method === "messages.send" || method === "devices.opened") parking.used();
   });
@@ -1798,7 +1844,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   /**
    * A chat on the stable context (its snapshot taken again when its cache is gone); one starting while it's on joins
-   * it (one that has run before keeps its layout). A worker is on it when its chat is.
+   * it (one that has run before keeps its layout). A worker is on it when its chat is; one starting before its chat ever
+   * ran (a scheduled task's, after Start fresh) puts the chat on it, or its layout would change once the chat runs.
    */
   const stableChat = (chatId: string): boolean => {
     if (onStable(chatId)) {
@@ -1813,14 +1860,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }
       return true;
     }
+    const owner = snapOf(chatId);
     if (
       !stableContext() ||
-      chats.parentOf(chatId) ||
-      !chats.exists(chatId) ||
-      (["claude", "opencode"] as const).some((e) => chats.engineSession(chatId, e))
+      !chats.exists(owner) ||
+      (["claude", "opencode"] as const).some((e) => chats.engineSession(owner, e) || chats.engineSession(chatId, e))
     )
       return false;
-    chatSnapshots.take(chatId);
+    chatSnapshots.take(owner);
     return true;
   };
   /** The platform the person writing now last wrote from (each person's own: a guest's never changes the owner's). */
@@ -1845,6 +1892,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     )
       mcp.relist();
   });
+  const cuaOn = () => alphaOn(settingsFile.value, "cua");
+  const cuaStatus = (): "ready" | "unavailable" | undefined => {
+    if (!cuaOn()) return undefined;
+    return cua.list().length ? "ready" : "unavailable";
+  };
   /** The stable context's instructions: the same for every chat. */
   const stableInstructions = () =>
     buildStableInstructions({
@@ -1853,11 +1905,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
       memoryDir: paths.memory,
       workspaceDir: paths.workspace,
       ...(storage.length ? { storageDir: storage[0] } : {}),
+      storageOff,
       skillsDir: paths.skills,
       sandboxed: !fullAccess(),
       runsOn: runsOn(),
       paired: devices.list().map((d) => d.platform),
       harness: harnessGate.available,
+      cua: cuaStatus(),
       friends: !friendsOn()
         ? undefined
         : late.friends
@@ -1869,6 +1923,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     runtime,
     usage,
+    desktopEnd: (chat, signal) => cua.end(chat, signal),
     systemPrompt: (chatId) =>
       chatId && onStable(chatId)
         ? stableInstructions()
@@ -1878,6 +1933,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             memoryDir: paths.memory,
             workspaceDir: paths.workspace,
             ...(storage.length ? { storageDir: storage[0] } : {}),
+            storageOff,
             skillsDir: paths.skills,
             sandboxed: !fullAccess(),
             runsOn: runsOn(),
@@ -1885,6 +1941,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             // A model the person runs hears it at the end of each message instead (notesLast).
             writingFrom: local() ? undefined : lastPlatform(),
             harness: harnessGate.available,
+            cua: cuaStatus(),
             firstRun: !settings.setupDone && !local(),
             friends: !friendsOn()
               ? undefined
@@ -1906,7 +1963,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notesLast: local,
     startedFresh: (chatId) => {
       // The new session has seen neither the old memory notes nor the connected apps.
+      const was = onStable(chatId);
       chatSnapshots.drop(chatId);
+      // A scheduled run goes on meanwhile, and reads its chat's snapshot.
+      if (was && chats.unendedWorkers().some((w) => w.chatId === chatId)) chatSnapshots.take(chatId);
       if (local() && !stableContext()) memorySnapshot.refresh();
     },
     compacted: (chatId) => {
@@ -1970,6 +2030,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (friendsOn()) friendNotes.delete(chatId);
       if (fromFriends.length) approvals.readUntrusted(chatId); // other people's assistants: from outside
       return [
+        // Local models see the tool catalog before the conversation. Remind them where the hidden Mac tools live.
+        ...(local() && !asker && chats.askerOf(chatId) === "" && cuaStatus() === "ready"
+          ? [
+              {
+                heading: "Computer use on this Mac",
+                notes: [
+                  "Desktop tools are available via find_tools and run_tool. All previous capture IDs expired. For a window click, FIRST get a fresh image via cua_get_window_state with pid and window_id. Use cua_click once with its matching pixel center and capture_id. Inspect again and report success only if the requested change is visible.",
+                ],
+              },
+            ]
+          : []),
         { heading: "To-do updates", notes: services.tracking.takeAgentNotes(chatId) },
         { heading: "Browsers", notes: messages.flatMap((m) => m.handBacks), untrusted: true },
         { heading: "Cards", notes: messages.flatMap((m) => m.skipped) },
@@ -2286,6 +2357,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (friendsOn() === friendsWereOn) return;
     friendsWereOn = friendsOn();
     friends.setEnabled(friendsWereOn, mayLink());
+    mcp.relist();
     gatewayMirror.friendsChanged();
     events.publish({ type: "server.updated", info: services.info() });
   });
@@ -2341,7 +2413,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }),
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),
-    ...quotaTools(quotas),
+    ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
     ...scheduleTools(services.schedules),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(
@@ -2443,6 +2515,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Moving away is from a Mac only for now (decisions of 2026-11-08).
   if (onMac) mcp.register(...transferTools(services.migration, approvals));
   mcp.addSource(connectors.toolSource);
+  mcp.addSource(cua);
+  settingsFile.onChange((next, prev) => {
+    if (alphaOn(next, "cua") !== alphaOn(prev, "cua")) {
+      if (cuaOn()) cua.start();
+      else void cua.stop(true);
+    }
+  });
+  if (cuaOn()) cua.start();
   // Lines a reply wrote to memory (the user asked it to remember, or corrected it: design §7) become facts from the
   // user's latest message, with no model call; lines it took out are superseded.
   const recordReplyFacts = async (commit: string, chatId: string) => {
@@ -2520,16 +2600,21 @@ export async function startApp(opts: AppOptions): Promise<App> {
   services.checkIn.onRun(() => publishInfo());
   services.macSleep = new MacSleep({
     pause: (note) => {
+      cua.sleep();
       services.turns.sleepWorkers();
       return services.turns.pause(note);
     },
     checkInStopped: () => services.checkIn.stopping(),
     tellDevices: async () => (await late.http?.sleeping(undefined, true)) ?? 0,
     awake: () => {
+      cua.wake();
       late.http?.awake();
       services.turns.awake();
     },
-    resume: (chatId) => void services.turns.sendSystem(chatId, RESUME_PROMPT, { hidden: true }),
+    resume: (chatId) => {
+      // A pinned desktop task resumes only once its own Mac is ready.
+      if (!cua.pending(chatId)) services.turns.sendSystem(chatId, RESUME_PROMPT, { hidden: true });
+    },
     keepAwake: () => !!settingsFile.value.power?.keepAwake,
     mainChatId: () => chats.mainChatId(),
     chatTitle: (chatId) => chats.get(chatId).title,
@@ -2824,6 +2909,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers.start();
     // Only a hosted Linux machine can be throttled by its host (CPU steal).
     if (settingsFile.value.gateway?.url && process.platform === "linux") throttle.start();
+    if (process.platform === "linux") memoryWatchdog.start();
   }
 
   log.info("KrewBot server started", { ports, dataDir: paths.dataDir, sandbox: useSandbox });
@@ -2861,8 +2947,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
       throttle.stop();
+      memoryWatchdog.stop();
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
+      await step("Cua Driver", () => cua.stop());
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
       await step("telemetry", () => telemetry.shutdown());

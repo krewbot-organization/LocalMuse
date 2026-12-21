@@ -62,7 +62,7 @@ of personal information is complete.
 | Tool group | Allow | Ask |
 | --- | --- | --- |
 | Email | search, read, draft | send, reply, forward |
-| Calendar | read; create events with no guests | invites, or changes to events that have attendees |
+| Calendar | read; create events with no guests | invites, answers to invites, or changes to events that have attendees |
 | Messages | read | send |
 | Notes, files, reminders | create and edit | — |
 | Contacts | read | changes |

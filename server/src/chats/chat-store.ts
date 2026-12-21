@@ -190,10 +190,31 @@ export class ChatStore {
   }
 
   endWorker(id: string): Worker {
-    this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.markEnded(id);
+    return this.publishEnd(id);
+  }
+
+  private markEnded(id: string) {
+    return this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id).changes;
+  }
+
+  private publishEnd(id: string) {
     this.waitingForBrowser.delete(id);
     this.questions.delete(id);
     return this.publishWorker(id);
+  }
+
+  /** Observers of the worker ending can already find its answer. */
+  finishWithReport(id: string, describe: (worker: Worker) => string) {
+    const saved = this.db.transaction(() => {
+      if (!this.markEnded(id)) return;
+      const worker = this.worker(id);
+      const asker = this.askerOf(id);
+      const message = this.addHiddenMessage(worker.chatId, "system", [{ type: "text", text: describe(worker) }], asker);
+      return { message, asker };
+    })();
+    if (saved) this.publishEnd(id);
+    return saved;
   }
 
   worker(id: string): Worker {
@@ -251,7 +272,7 @@ export class ChatStore {
     this.db.query("UPDATE chats SET asker = ? WHERE id = ?").run(asker, chatId);
   }
 
-  private creatorOf(scheduleId: string): string {
+  creatorOf(scheduleId: string): string {
     return (
       (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
     );
@@ -270,6 +291,16 @@ export class ChatStore {
 
   parentOf(chatId: string): string | undefined {
     return this.row(chatId).parent_chat_id ?? undefined;
+  }
+
+  /** Filter before choosing a conversation. A worker retains its own asker across parent turns. */
+  activeWorkerChat(asker: string): string | undefined {
+    const row = this.db
+      .query(
+        "SELECT parent_chat_id FROM chats WHERE parent_chat_id IS NOT NULL AND ended_at IS NULL AND asker = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(asker) as { parent_chat_id: string } | null;
+    return row?.parent_chat_id;
   }
 
   /** Running workers, then those that ended in the last day; newest first. */
@@ -667,16 +698,21 @@ export class ChatStore {
     this.db.query("DELETE FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").run(chatId, engine);
   }
 
-  /** The last message this engine's session for the chat has seen, if recorded. */
-  engineSeenUpTo(chatId: string, engine: string): string | undefined {
-    const r = this.db.query("SELECT seen_up_to FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").get(chatId, engine) as {
-      seen_up_to: string | null;
-    } | null;
-    return r?.seen_up_to ?? undefined;
+  /** The last message this engine's session for the chat has seen, and the last notice it was told of, if recorded. */
+  engineSeen(chatId: string, engine: string): { upTo: string; notices: string } | undefined {
+    const r = this.db
+      .query("SELECT seen_up_to, notices_up_to FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?")
+      .get(chatId, engine) as { seen_up_to: string | null; notices_up_to: string | null } | null;
+    return r?.seen_up_to ? { upTo: r.seen_up_to, notices: r.notices_up_to ?? r.seen_up_to } : undefined;
   }
 
-  setEngineSeenUpTo(chatId: string, engine: string, messageId: string): void {
-    this.db.query("UPDATE chat_engine_sessions SET seen_up_to = ? WHERE chat_id = ? AND engine = ?").run(messageId, chatId, engine);
+  /** `notices`: the last one its turn was told of; none, as before (a turn told of none). */
+  setEngineSeenUpTo(chatId: string, engine: string, messageId: string, notices?: string): void {
+    this.db
+      .query(
+        "UPDATE chat_engine_sessions SET seen_up_to = ?, notices_up_to = COALESCE(?, notices_up_to, seen_up_to) WHERE chat_id = ? AND engine = ?",
+      )
+      .run(messageId, notices ?? null, chatId, engine);
   }
 
   userWroteSince(chatId: string, since: number): boolean {
@@ -694,19 +730,28 @@ export class ChatStore {
   }
 
   /** Messages strictly between two ids (either end open), oldest first. */
-  messagesBetween(chatId: string, afterId: string | undefined, beforeId: string): Message[] {
+  messagesBetween(chatId: string, afterId: string | undefined, beforeId?: string): Message[] {
     const rows = this.db
-      .query("SELECT * FROM messages WHERE chat_id = ? AND id > ? AND id < ? ORDER BY id")
-      .all(chatId, afterId ?? "", beforeId) as MessageRow[];
+      .query("SELECT * FROM messages WHERE chat_id = ?1 AND id > ?2 AND (?3 IS NULL OR id < ?3) ORDER BY id")
+      .all(chatId, afterId ?? "", beforeId ?? null) as MessageRow[];
     return rows.map(toMessage);
   }
 
   // A queued message can arrive while a summary is being generated. Only advance
   // through the input of that turn, never to the latest row at completion time.
-  addCheckpoint(chatId: string, engine: string, summary: string, through: string | null = this.lastMessageId(chatId) ?? null): void {
+  // `notices`: the last one the summarized session was told of, when its turn is still under way (else as recorded).
+  addCheckpoint(
+    chatId: string,
+    engine: string,
+    summary: string,
+    through: string | null = this.lastMessageId(chatId) ?? null,
+    notices?: string,
+  ): void {
     this.db
-      .query("INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(newId(), chatId, engine, summary, through, Date.now());
+      .query(
+        "INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, notices_up_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(newId(), chatId, engine, summary, through, notices ?? this.engineSeen(chatId, engine)?.notices ?? null, Date.now());
   }
 
   /**
@@ -720,11 +765,13 @@ export class ChatStore {
     return divider;
   }
 
-  latestCheckpoint(chatId: string): { summary: string; upToMessageId: string | null; engine: string } | undefined {
+  latestCheckpoint(
+    chatId: string,
+  ): { summary: string; upToMessageId: string | null; noticesUpTo: string | null; engine: string } | undefined {
     const r = this.db
-      .query("SELECT summary, up_to_message_id, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
-      .get(chatId) as { summary: string; up_to_message_id: string | null; engine: string } | null;
-    return r ? { summary: r.summary, upToMessageId: r.up_to_message_id, engine: r.engine } : undefined;
+      .query("SELECT summary, up_to_message_id, notices_up_to, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+      .get(chatId) as { summary: string; up_to_message_id: string | null; notices_up_to: string | null; engine: string } | null;
+    return r ? { summary: r.summary, upToMessageId: r.up_to_message_id, noticesUpTo: r.notices_up_to, engine: r.engine } : undefined;
   }
 
   // ---- search ----

@@ -1,7 +1,7 @@
 // Voice calls (design §16; alpha `voiceCalls`): a turn-based call with the assistant in one chat. You speak,
 // what you said goes in as a message, the reply is spoken sentence by sentence; the assistant says what it's doing and the
 // call checks in on long tasks;
-// approvals are read out and a spoken yes or no answers them (Ask-only ones need a tap). On the iPhone the call is a
+// an approval is announced and waits on the call screen for a tap (never a spoken yes). On the iPhone the call is a
 // CallKit call (lock screen, Dynamic Island, AirPods, CarPlay); on the Mac it's a window over the app.
 // What's decided here without audio is in LocalMuseCore/VoiceCall.swift; the audio in LocalMuseVoice.
 import AVFoundation
@@ -77,13 +77,23 @@ public final class VoiceCallController {
     public private(set) var levels: [Float] = Array(repeating: 0, count: 32)
     public private(set) var chatId: String?
     public private(set) var assistantName = "KrewBot"
-    /// An approval the call read out, shown on the call screen until it's decided.
+    /// The oldest approval waiting in this chat or its workers, on the call screen until a tap decides it.
     public private(set) var approvalOnScreen: Approval?
     /// The approval whose answer is on its way: its card's buttons wait.
     public private(set) var answering: Int?
     /// The card's buttons work: the call's audio is up and no answer is on its way.
     public var canAnswer: Bool { audio != nil && answering == nil }
-    public var muted = false { didSet { audio?.muted = muted } }
+    public var muted = false {
+        didSet {
+            audio?.muted = muted
+            guard muted != oldValue else { return }
+            // What was heard before muting and is still being recognized is never sent.
+            if muted { audio?.resetListening(); heard = "" }
+            #if os(iOS)
+            callKit.setMuted(muted)
+            #endif
+        }
+    }
 
     public var inCall: Bool { phase != .idle }
     /// A call is going on (not over, not just ended): the connection has to stay while the app is in the background.
@@ -97,9 +107,14 @@ public final class VoiceCallController {
     private weak var session: Session?
     private var audio: CallAudio?
     private var follower: CallFollower?
-    /// The approval a spoken yes or no answers now.
-    private var voiceApproval: Int?
     private var waitingForReply = false
+    /// This call, among all calls this run: a result of an earlier one (a late send, a slow start) changes nothing.
+    private var callNumber = 0
+    /// The assistant's voice is lowered for the caller's (DoubleTalk) until then, unless words stop it first.
+    private var duckedUntil: Date?
+    /// Said while the assistant spoke, too short to cut in ("yes"): sent once it's done.
+    private var saidOver: String?
+    private var timings = CallTimings()
     /// Only sentences that reached the player can come back through the microphone.
     private var saying: [String] = []
     private var tasks: [Task<Void, Never>] = []
@@ -116,37 +131,42 @@ public final class VoiceCallController {
         heard = ""
         approvalOnScreen = nil
         answering = nil
-        voiceApproval = nil
         waitingForReply = false
+        duckedUntil = nil
+        saidOver = nil
+        timings = CallTimings()
         muted = false
+        callNumber += 1
+        let call = callNumber
         follower = CallFollower(chatId: chatId, after: session.messages[chatId]?.last?.id)
         phase = .starting
         #if os(iOS) && !targetEnvironment(simulator)
         callKit.start(name: assistantName,
-                      onActivate: { [weak self] in Task { await self?.beginAudio() } },
+                      onActivate: { [weak self] in Task { await self?.beginAudio(call) } },
                       onEnd: { [weak self] in self?.finish(nil) },
                       onMute: { [weak self] m in self?.muted = m },
                       onFail: { [weak self] error in
                           // CallKit refused (B: "The call couldn't start.", 2026-12-01): the call goes on in the app,
                           // without the lock screen, rather than not at all (recovery is invisible).
                           Logger(subsystem: "com.krewbot", category: "voice").error("CallKit refused the call: \(String(describing: error), privacy: .public)")
-                          self?.startInApp()
+                          self?.startInApp(call)
                       })
         #elseif os(iOS)
         // The Simulator has no CallKit (it ends every call at once): the in-app call, as when CallKit refuses.
-        startInApp()
+        startInApp(call)
         #else
-        Task { await beginAudio() }
+        Task { await beginAudio(call) }
         #endif
     }
 
     #if os(iOS)
     /// A call without CallKit: the app sets up the audio session itself.
-    private func startInApp() {
+    private func startInApp(_ call: Int) {
+        guard call == callNumber, phase == .starting else { return }
         do {
             try CallKitBridge.configureSession()
             try AVAudioSession.sharedInstance().setActive(true)
-            Task { await beginAudio() }
+            Task { await beginAudio(call) }
         } catch {
             finish("The call couldn't start: \(error.localizedDescription)")
         }
@@ -163,31 +183,21 @@ public final class VoiceCallController {
     /// Close the "call ended" message.
     public func dismiss() { if case .ended = phase { phase = .idle } }
 
-    /// Tapping the approval on the call screen (the only way for an Ask-only one).
+    /// Tapping the approval on the call screen: the only way a call decides one. Its card waits for the answer and
+    /// goes once it's decided (the next one shows); one that failed says it couldn't and can be tapped again.
     public func decide(_ approve: Bool) {
-        guard let a = approvalOnScreen else { return }
-        answer(a.id, approve: approve, spoken: false)
-    }
-
-    /// Answers an approval (spoken or tapped), one at a time: its card waits for the answer and goes only once it's
-    /// decided. A spoken one says "Okay."; a failed one says it couldn't, and stays to answer again.
-    private func answer(_ id: Int, approve: Bool, spoken: Bool) {
-        guard let session, let call = audio, answering == nil else { return }
+        guard let session, let call = audio, let id = approvalOnScreen?.id, answering == nil else { return }
         answering = id
-        let byVoice = voiceApproval == id
-        if byVoice { voiceApproval = nil }
         Task {
             let (line, decided, asAsked) = await Self.answered(approve: approve, stored: {
                 session.approvals.first(where: { $0.id == id })?.status
             }) { try await session.decide(id, approve: approve, within: Self.answerTimeout) }
-            answering = nil
             guard audio === call else { return } // the call ended meanwhile
+            answering = nil
             if decided {
                 if approvalOnScreen?.id == id { approvalOnScreen = nil }
                 // A tap that did what it said needs no words; one already decided otherwise says so.
-                guard spoken || !asAsked else { return }
-            } else if byVoice, voiceApproval == nil, approvalOnScreen?.id == id {
-                voiceApproval = id // not over a newer one
+                guard !asAsked else { return }
             }
             say(line)
             phase = .speaking
@@ -200,11 +210,8 @@ public final class VoiceCallController {
     /// is bounded the same, separately: past it nothing is sent. At most about 45 s in all.
     static let answerTimeout: TimeInterval = 15
 
-    /// A short yes or no heard while an approval's answer is on its way: it waits ("One moment.").
-    static func waitsForAnswer(answering: Int?, _ text: String) -> Bool { answering != nil && VoiceAnswer.parse(text) != nil }
-
-    /// What the call says once it answered an approval: "Okay." only once it's decided as asked (or already was,
-    /// elsewhere); already decided otherwise or expired, that; else that it couldn't. `decided`: it's no longer
+    /// What the call says once a tapped approval is answered: nothing more is needed once it's decided as asked
+    /// (the caller sees it); already decided otherwise or expired, that; else that it couldn't. `decided`: it's no longer
     /// waiting; `asAsked`: it ended as the answer said.
     static func answered(approve: Bool, stored: () -> Approval.Status? = { nil },
                          _ decide: () async throws -> Void) async -> (line: String, decided: Bool, asAsked: Bool) {
@@ -231,6 +238,7 @@ public final class VoiceCallController {
 
     private func finish(_ message: String?) {
         guard phase != .idle else { return }
+        logTimings()
         tasks.forEach { $0.cancel() }
         tasks = []
         audio?.stop()
@@ -238,27 +246,35 @@ public final class VoiceCallController {
         follower = nil
         heard = ""
         saying = []
+        saidOver = nil
+        duckedUntil = nil
         levels = Array(repeating: 0, count: levels.count)
         phase = message.map { .ended($0) } ?? .idle
     }
 
-    private func beginAudio() async {
-        guard phase == .starting else { return }
-        guard await Self.microphoneAllowed() else { return finishCall("Allow the microphone for KrewBot in Settings to call.") }
+    /// Whether `call` is still the call going on and starting (not ended, not replaced by a redial).
+    private func starting(_ call: Int) -> Bool { call == callNumber && phase == .starting }
+
+    private func beginAudio(_ call: Int) async {
+        guard starting(call) else { return }
+        guard await Self.microphoneAllowed() else { return starting(call) ? finishCall("Allow the microphone for KrewBot in Settings to call.") : () }
+        guard starting(call) else { return }
         let voice = session?.info?.voice?.voice ?? VoiceModelSet.defaultVoice
         let listener: CallListener
         let speaker: CallSpeaker
-        if let models = await VoiceModelStore.shared.models() {
+        let models = await VoiceModelStore.shared.models()
+        guard starting(call) else { return } // the recognizer is shared: an abandoned call never takes it over
+        if let models {
             listener = await ParakeetListener(asr: models.asr)
             speaker = PocketSpeaker(tts: models.tts, voice: voice)
         } else {
             guard await Self.speechAllowed(), let l = AppleListener() else {
-                return finishCall("Allow Speech Recognition for KrewBot in Settings to call.")
+                return starting(call) ? finishCall("Allow Speech Recognition for KrewBot in Settings to call.") : ()
             }
             listener = l
             speaker = AppleSpeaker()
         }
-        guard phase == .starting else { return } // ended while loading
+        guard starting(call) else { return } // ended (or called again) while loading
         let audio = CallAudio(listener: listener, speaker: speaker)
         do { try audio.start() } catch { return finishCall("The microphone couldn't start: \(error.localizedDescription)") }
         audio.muted = muted
@@ -293,6 +309,7 @@ public final class VoiceCallController {
             case .retry:
                 Logger(subsystem: "com.krewbot", category: "voice").error("mic silent (\(audio.health.buffers, privacy: .public) buffers); restarting it")
                 retried = true
+                duckedUntil = nil
                 do { try audio.restart() } catch {
                     return finishCall("The microphone couldn't start: \(error.localizedDescription)")
                 }
@@ -315,29 +332,52 @@ public final class VoiceCallController {
         case .level(let l):
             levels.removeFirst()
             levels.append(l)
-        case .playbackStarted(let sentence):
+        case .playbackStarted(let sentence, let gap):
             guard phase == .speaking else { return }
             saying = Array((saying + [sentence]).suffix(3))
+            timings.playbackStarted(gap: gap, at: Date())
+        case .voiceOver:
+            // Maybe the caller cutting in: the assistant gets quieter at once, so its words are heard, and stops only
+            // on them (a cough or the TV just dips it for a second).
+            guard phase == .speaking, !muted, duckedUntil == nil else { return }
+            audio?.duck(true)
+            duckedUntil = Date().addingTimeInterval(1) // not pushed back by more voice: a TV mustn't keep it low
+            timings.voice(at: Date())
         case .partial(let text):
+            guard !muted else { return }
             heard = text
+            if phase != .speaking { timings.partial(at: Date()) } // over the reply it may be the echo
             // Talking over the assistant stops it; its own voice coming back doesn't.
             if phase == .speaking, BargeIn.isUser(text, saying: saying) { bargeIn() }
         case .turn(let text):
+            guard !muted else { return }
             heard = ""
-            // A final can arrive without a usable partial. Never take that shortcut
-            // for a spoken approval while its prompt may still be playing.
+            // A final can arrive without a usable partial.
             if phase == .speaking {
-                guard voiceApproval == nil, BargeIn.isUser(text, saying: saying) else { return }
+                guard BargeIn.isUser(text, saying: saying) else {
+                    // Too short to cut in ("yes"), and not its own echo: said once it's done speaking.
+                    if !BargeIn.isEcho(text, saying: saying) { saidOver = text }
+                    return
+                }
                 bargeIn()
             }
+            saidOver = nil
+            logTimings() // the turn before: its reply and how it ended
+            timings.turn(at: Date())
             userSaid(text)
         case .doneSpeaking:
             // A new sentence may already have started while this completion was queued.
             guard phase == .speaking, audio?.speaking == false else { return }
             saying = []
+            undock()
             audio?.resetListening()
             phase = waitingForReply ? .thinking : .listening
             if waitingForReply { audio?.setWorking(true) }
+            if let text = saidOver {
+                saidOver = nil
+                logTimings()
+                userSaid(text)
+            }
         case .failed:
             break
         }
@@ -349,32 +389,41 @@ public final class VoiceCallController {
 
     private func bargeIn() {
         audio?.stopSpeaking()
+        timings.stopped(at: Date())
+        duckedUntil = nil
+        saidOver = nil
         saying = []
         if let session, let chatId { follower?.interrupted(session.messages[chatId] ?? []) }
         phase = .listening
     }
 
+    /// The assistant's voice back to normal: the voice over it wasn't words.
+    private func undock() {
+        guard duckedUntil != nil else { return }
+        duckedUntil = nil
+        audio?.duck(false)
+        timings.voiceIgnored()
+    }
+
+    private func logTimings() {
+        timings.loudest(audio?.takePeakRatio())
+        if let line = timings.line() { Logger(subsystem: "com.krewbot", category: "voice").notice("\(line, privacy: .public)") }
+    }
+
+    /// Everything said is a message to the assistant, a yes too: approvals are only tapped.
     private func userSaid(_ text: String) {
         guard let session, let chatId, let audio else { return }
-        // A yes or no while an answer is on its way (a tap clears the spoken one): not a message to the assistant.
-        if Self.waitsForAnswer(answering: answering, text) {
-            say("One moment.")
-            phase = .speaking
-            return
-        }
-        if let id = voiceApproval, let reply = VoiceAnswer.parse(text) {
-            phase = .thinking
-            answer(id, approve: reply == .yes, spoken: true)
-            return
-        }
         waitingForReply = true
         phase = .thinking
         audio.setWorking(true)
+        timings.sent(at: Date())
         Task {
             do {
                 let sent = try await session.send(text, in: chatId, onCall: true)
+                guard self.audio === audio else { return } // hung up (or called again) meanwhile
                 follower?.userSent(sent.id)
             } catch {
+                guard self.audio === audio else { return }
                 waitingForReply = false
                 say("I couldn't send that. \(error.localizedDescription)")
                 phase = .speaking
@@ -386,10 +435,9 @@ public final class VoiceCallController {
         guard let session, let chatId, var follower, let audio else { return }
         let cues = follower.update(messages: session.messages[chatId] ?? [], approvals: session.approvals, now: Date(), speaking: audio.speaking)
         self.follower = follower
-        if let a = approvalOnScreen, session.approvals.first(where: { $0.id == a.id })?.status != .pending {
-            approvalOnScreen = nil
-            if voiceApproval == a.id { voiceApproval = nil }
-        }
+        if let until = duckedUntil, Date() > until { undock() }
+        let next = CallFollower.onScreen(session.approvals, chatId: chatId)
+        if next != approvalOnScreen, answering == nil || next?.id == approvalOnScreen?.id { approvalOnScreen = next }
         for cue in cues {
             switch cue {
             case .say(let s):
@@ -399,11 +447,9 @@ public final class VoiceCallController {
                 say(s)
                 audio.setWorking(true)
                 phase = .speaking
-            case .approval(let id, let prompt, let byVoice):
+            case .approval(_, let prompt):
                 say(prompt)
                 phase = .speaking
-                approvalOnScreen = session.approvals.first { $0.id == id }
-                if byVoice { voiceApproval = id }
             case .turnDone:
                 waitingForReply = false
                 audio.setWorking(false)
@@ -432,6 +478,9 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
     private let provider: CXProvider
     private let controller = CXCallController()
     private var uuid: UUID?
+    private var isMuted = false
+    /// Mute actions the app asked for: already applied, never fed back (two quick taps mustn't flip it twice).
+    private var ownMuteActions: Set<UUID> = []
     private var onActivate: (() -> Void)?
     private var onEnd: (() -> Void)?
     private var onMute: ((Bool) -> Void)?
@@ -456,10 +505,27 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         self.onFail = onFail
         let id = UUID()
         uuid = id
+        isMuted = false
         let action = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: name))
         controller.request(CXTransaction(action: action)) { [weak self] error in
             guard let error else { return }
-            DispatchQueue.main.async { self?.uuid = nil; self?.onFail?(error) }
+            DispatchQueue.main.async {
+                guard let self, self.uuid == id else { return } // a call since then
+                self.uuid = nil
+                self.onFail?(error)
+            }
+        }
+    }
+
+    /// The app's mute button, on the system's call too (lock screen, Control Center, CarPlay).
+    func setMuted(_ muted: Bool) {
+        guard let id = uuid, muted != isMuted else { return }
+        isMuted = muted
+        let action = CXSetMutedCallAction(call: id, muted: muted)
+        ownMuteActions.insert(action.uuid)
+        controller.request(CXTransaction(action: action)) { [weak self] error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { self?.ownMuteActions.remove(action.uuid) }
         }
     }
 
@@ -492,14 +558,18 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        uuid = nil
         action.fulfill()
+        // Ending an earlier call (the app's own hang-up, done already) never ends the one going on now.
+        guard action.callUUID == uuid else { return }
+        uuid = nil
         onEnd?()
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-        onMute?(action.isMuted)
         action.fulfill()
+        guard action.callUUID == uuid, ownMuteActions.remove(action.uuid) == nil else { return }
+        isMuted = action.isMuted
+        onMute?(action.isMuted)
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) { onActivate?() }
@@ -535,9 +605,6 @@ struct VoiceCallScreen: View {
             if let a = call.approvalOnScreen {
                 VStack(spacing: 10) {
                     Text(a.action).font(.callout).multilineTextAlignment(.center)
-                    if a.critical == true {
-                        Text("This one needs a tap.").font(.caption).foregroundStyle(.secondary)
-                    }
                     HStack(spacing: 12) {
                         Button("Not now") { call.decide(false) }.buttonStyle(.bordered).disabled(!call.canAnswer)
                         Button("Approve") { call.decide(true) }.buttonStyle(.borderedProminent).disabled(!call.canAnswer)

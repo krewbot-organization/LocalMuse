@@ -24,6 +24,12 @@ export const ALPHA_FEATURES = [
     title: "Voice calls",
     description: "Talk with your assistant hands-free. Speech is recognised and spoken on your device.",
   },
+  {
+    id: "cua",
+    title: "Computer use",
+    description:
+      "Allow desktop control for chats and unattended tasks. Screen content goes to your model. Actions can run without further approval and batches may miss confirmations.",
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];

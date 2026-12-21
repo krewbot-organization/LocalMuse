@@ -9,6 +9,7 @@ import { RpcError } from "../core/errors.ts";
 import { recentProblems } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { BugReportContents, Message } from "../protocol/models.ts";
+import { scrub } from "./mask.ts";
 import type { BugReportUpload, Telemetry } from "./telemetry.ts";
 
 const ASKED = "bugReports.asked";
@@ -49,9 +50,6 @@ interface Asked {
 }
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}… (${s.length - n} more characters)` : s);
-/** Log lines aren't shown on the card: email addresses and URL queries (codes, signatures) are taken out. */
-const scrub = (line: string) =>
-  line.replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, "[EMAIL]").replace(/(https?:\/\/[^\s?"]+)\?[^\s"]*/g, "$1?[…]");
 
 const attachmentKind = (mime: string) =>
   mime === "application/pdf"

@@ -85,3 +85,13 @@ test("calendar overflow is not a daylight-saving gap", () => {
   expect(validateWhen({ at: "2028-02-29T09:00" }, "UTC")).toBeUndefined();
   expect(validateWhen({ at: "2027-02-28T24:00" }, "UTC")).toBeDefined();
 });
+
+test("a recurring schedule skips its skip dates and date ranges, in its own time zone", () => {
+  const at = localToInstant("2026-12-10T12:00", NY); // a Thursday
+  const when = { cron: "0 7 * * 1", skip: ["2026-12-21/2026-12-31", "2027-01-11"] };
+  const local = (ms: number) => new Date(ms).toLocaleString("sv-SE", { timeZone: NY }).slice(0, 16).replace(" ", "T");
+  expect(upcoming(when, NY, at, 4).map(local)).toEqual(["2026-12-14T07:00", "2027-01-04T07:00", "2027-01-18T07:00", "2027-01-25T07:00"]);
+  expect(validateWhen({ cron: "0 7 * * 1", skip: ["21 Dec"] }, NY)).toContain("YYYY-MM-DD");
+  expect(validateWhen({ cron: "0 7 * * 1", skip: ["2026-12-31/2026-12-21"] }, NY)).toContain("YYYY-MM-DD");
+  expect(validateWhen({ cron: "0 7 * * 1", skip: ["2026-12-21/2026-12-31"] }, NY)).toBeUndefined();
+});

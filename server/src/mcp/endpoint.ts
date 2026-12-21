@@ -17,6 +17,7 @@ export const MCP_PATH = "/mcp";
 
 /** Who is calling: the chat whose turn opened this MCP connection. */
 export interface McpCallContext {
+  desktopSignal?: AbortSignal;
   chatId: string;
   /** The time zone of the device the user wrote from (or the server's), for anything time-based. */
   timeZone: string;
@@ -43,6 +44,8 @@ export interface ToolResult {
   isError?: boolean;
   /** A picture for the agent (e.g. a browser screenshot). */
   image?: { data: string; mimeType: string };
+  /** Native MCP batches can return more than one screenshot. */
+  images?: Array<{ data: string; mimeType: string }>;
   /** A Mac tool that didn't run because macOS hasn't granted this yet (a MacAccessKind; design §13). */
   needs?: MacAccessKind;
 }
@@ -124,6 +127,14 @@ const SESSIONS_PER_TOKEN = 4;
 const STOP_WORDS = new Set("a an the to of for in on at by and or my me i it this that with from please can you".split(" "));
 /** How many tools one find_tools search reveals at most. */
 const FOUND_MAX = 8;
+
+// A named Cua tool can have a large schema. Avoid crowding the model's context
+// with unrelated browser and desktop tools when it already knows the name.
+function exactCuaMatch<T extends { name: string }>(tools: T[], query: string): T[] {
+  const name = bareTool(query.trim().toLowerCase());
+  const exact = name.startsWith("cua_") && tools.find((t) => t.name === name);
+  return exact ? [exact] : tools;
+}
 
 /** Words that mean the same to find_tools on the stable context (a query's word finds a tool by any of them). */
 const SYNONYMS = [
@@ -346,10 +357,10 @@ export class McpEndpoint {
     return this.stable?.core();
   }
 
-  /** Our tools a chat on the stable context lists: the core (or all), never a pass's own. */
+  /** Our tools a chat on the stable context lists: the core (or all), never a pass's own, nor an alpha's while it's off. */
   private stableTools(): McpTool<any>[] {
     const core = this.stable?.core();
-    return this.tools.filter((t) => !t.passOnly && (!core || core.has(t.name)));
+    return this.tools.filter((t) => !t.passOnly && (t.alpha?.() ?? true) && (!core || core.has(t.name)));
   }
 
   /** A tool's description, with its how-to on the stable context. */
@@ -368,9 +379,9 @@ export class McpEndpoint {
     this.coreOnly = on;
   }
 
-  /** Only the core is listed now (a small context, off the stable context, which has its own core). */
+  /** Only the core is listed now, in chats off the stable context (which has its own core): a small context. */
   private coreOnlyNow(): boolean {
-    return !!this.reveals && (this.coreOnly?.() ?? false) && !this.stable?.on();
+    return !!this.reveals && (this.coreOnly?.() ?? false);
   }
 
   /** Our tools behind find_tools right now: all but the core while only the core is listed. */
@@ -506,7 +517,7 @@ export class McpEndpoint {
     const stableExtra = this.stable?.on()
       ? [
           ...this.tools.filter((t) => !(t.available?.() ?? true)).map((t) => t.name),
-          ...(this.offeredExternal(chatId).anyHidden ? [] : ["find_tools", "run_tool"]),
+          ...(this.offeredExternal(chatId).anyHidden || this.coreOnlyNow() ? [] : ["find_tools", "run_tool"]),
         ]
       : [];
     if (!this.reveals) return [...passOnly, ...stableExtra];
@@ -610,7 +621,7 @@ export class McpEndpoint {
       const catalogStable = !ctx.chatId && !!this.stable?.on();
       const tools = this.tools.filter(
         (t) =>
-          (catalogStable || (t.available?.() ?? true)) &&
+          ((catalogStable && (t.alpha?.() ?? true)) || (t.available?.() ?? true)) &&
           (!only || only.includes(t.name)) &&
           (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)) &&
           // The catalog connection (chatId "") lists a pass's tools too: every other turn switches them off (hiddenFor).
@@ -656,6 +667,7 @@ export class McpEndpoint {
       const result = (r: ToolResult) => ({
         content: [
           { type: "text" as const, text: r.text },
+          ...(r.images ?? []).map((image) => ({ type: "image" as const, ...image })),
           ...(r.image ? [{ type: "image" as const, data: r.image.data, mimeType: r.image.mimeType }] : []),
         ],
         isError: r.isError ?? false,
@@ -689,14 +701,15 @@ export class McpEndpoint {
             return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
           }
           // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
-          if (this.reveals && this.onDemandOwn().includes(tool)) {
+          if (this.reveals && !ctx.stable && this.onDemandOwn().includes(tool)) {
             if (this.reveals.revealed(callCtx.chatId).has(tool.name)) this.reveals.used(callCtx.chatId, tool.name);
             else this.reveals.reveal(callCtx.chatId, [tool.name]);
           }
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
-          return result({ ...r, text: fitResult(r.text, name, this.resultsDir) });
+          // An app's through run_tool already did: cut again, its note would name a copy of the cut one.
+          return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir) });
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {
@@ -726,6 +739,9 @@ export class McpEndpoint {
    * (`stable`: their descriptions there), where they reach our hidden tools too and nothing is added to the list.
    */
   private revealTools(stable?: boolean): McpTool<any>[] {
+    const desktop = this.external().some((t) => t.name === "cua_get_window_state")
+      ? " For Computer use on the Mac, search cua_get_window_state and cua_click."
+      : "";
     return [
       defineTool({
         name: "find_tools",
@@ -734,7 +750,13 @@ export class McpEndpoint {
         description: stable
           ? `Finds the tools that aren't listed: more of KrewBot's own and every connected app's. Search by what you want to do (e.g. "set a reminder on the Mac", "gmail fetch emails", "create a GitHub issue"); run what it finds with run_tool. If no listed tool fits exactly, call this first.`
           : `${this.onDemandOwn().length ? "Only your core tools are listed; the rest (schedules, tracking, spaces, settings, messages, workers' results, files, the manual and more) are found here, as are connected apps' tools" : "Some connected apps have too many tools to list"}${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
-        input: { query: z.string().min(2).max(200).describe("What you want to do, in a few words, with the app's name if you know it") },
+        input: {
+          query: z
+            .string()
+            .min(2)
+            .max(200)
+            .describe("What you want to do, in a few words, with the app's name if you know it." + desktop),
+        },
         readOnly: true,
         handler: async (ctx, { query }) => {
           // Sources that search elsewhere (Composio) add what they find first.
@@ -750,10 +772,16 @@ export class McpEndpoint {
           ? "Runs a tool that find_tools found, by its exact name, with its input. The same approvals apply as calling it directly."
           : "Runs a tool that find_tools found, by its exact name, with its input. Use it when the tool isn't in your list yet. The same approvals apply as calling it directly.",
         input: {
-          name: z.string().min(1).max(64),
+          name: z
+            .string()
+            .min(1)
+            .max(64)
+            .describe("Exact tool name." + desktop),
           input: z.record(z.string(), z.unknown()).default({}).describe("The tool's input, as its schema from find_tools says"),
         },
         handler: (ctx, { name, input }) => {
+          const bare = bareTool(name);
+          if (bare.startsWith("cua_") && !this.external().some((t) => t.name === name)) name = bare;
           const ext = this.external().find((t) => t.name === name);
           if (!ext) return { text: `There's no tool named ${name}. Use find_tools to search.`, isError: true };
           return this.callExternal(ctx, name, input);
@@ -808,7 +836,7 @@ export class McpEndpoint {
     const namedApp = apps.some((t) => t.app && words.some((w) => t.app!.includes(w) || (t.group ?? "").toLowerCase().includes(w)));
     const stem = (w: string) => (w.length > 4 ? w.replace(/(es|s|ing|ed)$/, "") : w);
     const alike = (w: string) => [stem(w), ...(SYNONYMS.find((g) => g.includes(w) || g.includes(stem(w))) ?? [])];
-    const scored = [...ours, ...apps]
+    const scored = exactCuaMatch([...ours, ...apps], query)
       .map((t) => {
         const name = `${t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ")} ${(t.title ?? "").toLowerCase()}`;
         const text = t.description.toLowerCase();
@@ -855,7 +883,7 @@ export class McpEndpoint {
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
-    const scored = hidden
+    const scored = exactCuaMatch(hidden, query)
       .map((t) => {
         const name = t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ");
         const text = `${(t.title ?? "").toLowerCase()} ${t.description.toLowerCase()}`;

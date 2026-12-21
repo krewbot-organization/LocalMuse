@@ -161,7 +161,6 @@ public struct RootView: View {
     @State private var phoneSheet: PhoneSheetItem?
     /// iPhone: a browser's live view, full screen (Muse's, owner 2026-12-03), not a sheet over the tabs.
     @State private var phoneBrowser: PhoneSheetItem?
-    @State private var addingAssistant = false
     /// The chat on the Chat tab (the main chat until another is opened).
     @State private var phoneChat: String?
     /// What's pushed on the open tab: a Space opens in the Library, as a page (Muse's).
@@ -823,7 +822,6 @@ public struct RootView: View {
                                 if (session.drafts[main.id] ?? "").isEmpty { session.drafts[main.id] = "Make me a space for " }
                                 openChat(main.id)
                             },
-                            addAssistant: { drawerOpen = false; addingAssistant = true },
                             close: { drawerOpen = false },
                             menu: { chat in chatMenu(chat) })
                     .frame(maxWidth: 330)
@@ -857,7 +855,12 @@ public struct RootView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneBrowser = nil } } }
             }
         }
-        .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
+        .onAppear {
+            if let assistants, assistants.reopenSettings {
+                assistants.reopenSettings = false
+                go(.settings)
+            }
+        }
         .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
                               startingFresh: $startingFresh))
         // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, Ideas, To-do and Library are tabs;
@@ -1050,8 +1053,7 @@ public struct RootView: View {
         .scrollContentBackground(.hidden)
         .background(MuseTheme.sidebar)
         .toolbar {
-            // Which assistant: its face; tapping it lists them all, to switch or add one.
-            if let assistants, assistants.showsSwitcher {
+            if let assistants {
                 ToolbarItem(placement: .topBarLeading) { AssistantSwitcherButton(list: assistants) }
                     .withoutGlass()
             }
@@ -1362,7 +1364,7 @@ struct ConnectionBanner: View {
                     if error == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle()).accessibilityIdentifier("deleted.forget")
                     // Nor for an assistant that isn't starting: pairing again can't help it.
-                    } else if onUnpair != nil, session.offersPairAgain(error), !error.isNotStarting {
+                    } else if onUnpair != nil, !session.onHostedAssistant, !session.credentials.requiresAccount, session.offersPairAgain(error), !error.isNotStarting {
                         Button("Pair again") { confirmUnpair = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
                 }
@@ -1428,6 +1430,7 @@ public struct SessionLoadingView: View {
     /// The Mac, when it doesn't run its own KrewBot: its "Run KrewBot on this Mac" (Settings' mode switch).
     let onHostInstead: (() -> Void)?
     @State private var confirmPairAgain = false
+    @Environment(\.museAssistants) private var assistants
 
     public init(session: Session, onUnpair: (() -> Void)? = nil, onHostInstead: (() -> Void)? = nil) {
         self.session = session
@@ -1446,10 +1449,14 @@ public struct SessionLoadingView: View {
                     if !e.needsPairing { Button("Retry") { session.reconnect() }.buttonStyle(MusePrimaryButtonStyle()) }
                     if e == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle())
-                    } else if onUnpair != nil, session.offersPairAgain(e), !e.isNotStarting {
+                    } else if onUnpair != nil, !session.onHostedAssistant, !session.credentials.requiresAccount, session.offersPairAgain(e), !e.isNotStarting {
                         Button("Pair again") { confirmPairAgain = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
                 }
+                #if os(iOS)
+                if let assistants { AssistantSwitcherButton(list: assistants) }
+                if KrewBotAccount.shared.signedIn { PhoneBillingButton() }
+                #endif
                 // Pair again can't help an assistant that isn't starting: the Mac can run its own instead (owner, 2026-12-08).
                 if e.isNotStarting, let onHostInstead {
                     Button("Use KrewBot on this Mac instead", action: onHostInstead).buttonStyle(MuseQuietButtonStyle())

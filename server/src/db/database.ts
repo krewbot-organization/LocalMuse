@@ -617,6 +617,26 @@ export const MIGRATIONS: string[] = [
     untrusted INTEGER NOT NULL
   );
   `,
+  // 2026-12-18: a watch ("tell me only if …") may stay quiet on its first run when nothing matches.
+  `
+  ALTER TABLE schedules ADD COLUMN watch INTEGER NOT NULL DEFAULT 0;
+  `,
+  // A watch that ends once it reports what it waits for ("tell me when they answer"). Watches made before stay ongoing.
+  `
+  ALTER TABLE schedules ADD COLUMN watch_ends INTEGER NOT NULL DEFAULT 0;
+  `,
+  // An ongoing watch's last reports (JSON list), shown to its next runs so they don't report the same thing again.
+  `
+  ALTER TABLE schedules ADD COLUMN reported TEXT;
+  `,
+  // The last notice (a reminder that fired) this engine's session was told of; null: those up to seen_up_to.
+  `
+  ALTER TABLE chat_engine_sessions ADD COLUMN notices_up_to TEXT;
+  `,
+  // The last notice the summarized session was told of: a later one isn't in the summary. Null: as up_to_message_id.
+  `
+  ALTER TABLE checkpoints ADD COLUMN notices_up_to TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

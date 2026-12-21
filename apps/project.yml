@@ -65,6 +65,10 @@ targets:
         NSRemindersFullAccessUsageDescription: Your assistant reads and adds reminders when you ask it to.
         NSContactsUsageDescription: Your assistant looks people up in Contacts when you ask it to.
         NSAppleEventsUsageDescription: Your assistant reads and creates notes, sends messages you approve, and reads the Finder selection for Quick Ask.
+        # Cua, which KrewBot runs, lists a file's folder after renaming it.
+        NSDesktopFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
+        NSDocumentsFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
+        NSDownloadsFolderUsageDescription: Your assistant checks files it renames there in a desktop task.
     entitlements:
       path: Mac/LocalMuse.entitlements
       properties:
@@ -116,17 +120,20 @@ targets:
   LocalMuseiOS:
     type: application
     platform: iOS
-    sources: [iOS/Sources, Shared/Assets.xcassets]
+    sources: [iOS/Sources, iOS/ActivityShared, Shared/Assets.xcassets]
     dependencies:
       - package: LocalMuseCore
         product: LocalMuseCore
       - package: LocalMuseCore
         product: LocalMuseUI
+      - target: ReplyWidget
+        embed: true
       - target: LocalMuseNotificationService
         embed: true
     info:
       path: iOS/Info.plist
       properties:
+        NSSupportsLiveActivities: true
         CFBundleDisplayName: KrewBot
         ClientUsageURL: $(KREWBOT_CLIENT_USAGE_URL)
         # As the Mac's: without them XcodeGen writes 1.0 (1), what every TestFlight build said (QA 2026-11-28).
@@ -173,6 +180,31 @@ targets:
           # TestFlight builds come from Xcode Cloud (apps/ci_scripts), which archives Release as-is:
           # the App Store Connect app's bundle ID and team live here, not on a command line.
           PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios
+          DEVELOPMENT_TEAM: 6AQ67LPTC4
+  ReplyWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - iOS/ReplyWidget
+      - iOS/ActivityShared
+      - LocalMuseCore/Sources/LocalMuseUI/MuseFaceDrawing.swift
+    info:
+      path: iOS/ReplyWidget/Info.plist
+      properties:
+        CFBundleDisplayName: KrewBot Progress
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.localmuse.ios.ReplyWidget
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+      configs:
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios.ReplyWidget
           DEVELOPMENT_TEAM: 6AQ67LPTC4
   # Opens the relay's sealed alerts for the published app (design §16); see iOS/NotificationService.
   LocalMuseNotificationService:

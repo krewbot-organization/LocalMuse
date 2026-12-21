@@ -12,6 +12,7 @@ public struct AppleSignInButton: View {
     var label: SignInWithAppleButton.Label = .signIn
     /// After the accounts service took the sign-in.
     let onDone: () async -> Void
+    @State private var requestLogin: Int?
     @State private var busy = false
     @State private var error: String?
     @Environment(\.colorScheme) private var scheme
@@ -48,6 +49,7 @@ public struct AppleSignInButton: View {
             .accessibilityIdentifier("account.signInWithApple")
             #else
             SignInWithAppleButton(label) { request in
+                requestLogin = account.loginGeneration
                 request.requestedScopes = [.email]
                 request.nonce = try? account.joinNonce()
             } onCompletion: { result in
@@ -58,6 +60,7 @@ public struct AppleSignInButton: View {
                     Task {
                         defer { busy = false }
                         do {
+                            guard requestLogin == account.loginGeneration else { return }
                             try await account.complete(AppleIDSheet.credential(authorization))
                             await onDone()
                         } catch { self.error = error.localizedDescription }
@@ -81,7 +84,18 @@ public struct AppleSignInButton: View {
 /// The first run of a published app. On the iPhone, two choices first (2026-11-29): "Use it with your Mac"
 /// (then "Sign in with Apple", with "Pair with a code instead" below) or "Get a private, secure server" (KrewBot Cloud);
 /// on the Mac, the sign-in at once. Signed in, what the account is doing: connecting, waiting for approval, or nothing on it yet.
+struct PendingRemovals: View {
+    let list: AssistantList
+    var body: some View {
+        ForEach(list.pendingRemovalNames.indices, id: \.self) { i in
+            Label("Unpairing from \(list.pendingRemovalNames[i]) when reachable", systemImage: "clock")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 public struct AccountWelcome: View {
+    @Environment(\.museAssistants) private var assistants
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
     /// Today's pairing screen.
@@ -98,6 +112,7 @@ public struct AccountWelcome: View {
 
     public var body: some View {
         VStack(spacing: 16) {
+            if let assistants { PendingRemovals(list: assistants) }
             MuseAvatar(size: 72, mood: join.connecting ? .thinking : .happy)
             if !account.signedIn {
                 Text("Say hi to your assistant").font(.system(.title, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
@@ -166,6 +181,11 @@ public struct AccountWelcome: View {
             } else {
                 NoAssistantYet(onPair: onPair)
             }
+            #if os(iOS)
+            if account.signedIn {
+                PhoneBillingButton()
+            }
+            #endif
         }
         .padding(24)
         .frame(maxWidth: 460)
@@ -272,19 +292,12 @@ extension EnvironmentValues {
     @Entry public var museResetThisDevice: (() async -> Void)?
 }
 
-/// "Reset KrewBot" (2026-12-01, self-serve 2026-12-02): testers start each run as a brand-new customer. It deletes
-/// the KrewBot account (KrewBotAccount.deleteForReset: one Apple sheet, signing in first if needed), then wipes this
-/// iPhone (`museResetThisDevice`). The cloud refused (`subscription_active`): nothing is wiped. Not reached: this
-/// iPhone alone may be wiped. The sheet closed: nothing happens. In Settings → Advanced → Developer options, under "No assistant yet" and on the
-/// first screen, which have no Settings.
+/// Local reset is independent of deleting an account or canceling a plan.
 struct ResetThisDeviceButton: View {
-    var account: KrewBotAccount = .shared
     @Environment(\.museResetThisDevice) private var wipe
     @State private var confirm = false
     @State private var word = ""
-    @State private var offline = false
     @State private var resetting = false
-    @State private var error: String?
 
     var body: some View {
         if let wipe {
@@ -294,39 +307,18 @@ struct ResetThisDeviceButton: View {
                     .disabled(resetting)
                     .accessibilityIdentifier("reset.thisDevice")
                 if resetting { ProgressView().controlSize(.small) }
-                if let error { ErrorLine(error) }
             }
             // A typed confirmation, as Erase everything (beta testers see it, 2026-12-02).
             .alert("Reset KrewBot?", isPresented: $confirm) {
                 TextField("Type RESET", text: $word)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("reset.thisDevice.word")
-                Button("Reset KrewBot", role: .destructive) { reset(wipe) }
+                Button("Reset KrewBot", role: .destructive) { run(wipe) }
                     .disabled(word.trimmingCharacters(in: .whitespaces).uppercased() != "RESET")
                 Button("Cancel", role: .cancel) { word = "" }
             } message: {
-                Text("Deletes your KrewBot account and your private server, with its chats and memory, and resets this iPhone as a new install. Your TestFlight subscription is kept: it comes back after you sign in again.")
+                Text("Removes all connections and local data from this iPhone, including any pending unpair requests. Your account, servers and subscription stay intact.")
             }
-            .alert("Couldn't reach KrewBot", isPresented: $offline) {
-                Button("Wipe this iPhone only", role: .destructive) { run(wipe) }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Your KrewBot account wasn't deleted. You can still reset this iPhone alone.")
-            }
-        }
-    }
-
-    private func reset(_ wipe: @escaping () async -> Void) {
-        word = ""
-        error = nil
-        resetting = true
-        Task {
-            defer { resetting = false }
-            do {
-                // UI tests have no Apple sheet: the wipe alone (the account stands in, UITestServer).
-                if !UITestServer.isOnboarding { try await account.deleteForReset() }
-                await wipe()
-            } catch AccountError.cancelled {} catch AccountError.unreachable { offline = true } catch { self.error = error.localizedDescription }
         }
     }
 

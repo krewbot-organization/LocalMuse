@@ -303,6 +303,19 @@ time it connects at home. Over Tailscale (optional) it pairs over the tailnet.
 
 Offer these, one at a time. Skip any the person doesn't want.
 
+- **Mac computer use (alpha).** Explain that this grants broad desktop access, including unattended tasks.
+  Screenshots reach the model and can pass through the hosted assistant. The model may miss a required
+  confirmation inside a batch. With the owner's agreement, turn on **Settings → Alpha features → Computer use**
+  or merge `{"alpha":{"cua":true}}` into `settings.json` and run `krewbot settings check`. On each paired Mac,
+  open that assistant's Alpha features and enable **Allow this assistant to control this Mac**. The Mac running
+  its own assistant already has that grant. KrewBot downloads and verifies its private driver automatically.
+  Use the Accessibility and Screen Recording buttons to grant KrewBot both permissions. Reopen KrewBot if
+  macOS asks. macOS then asks to let KrewBot bypass its private window picker (again about once a month) and to
+  let KrewBot control the Finder (Cua renames files through it; **Finder control** shows where to change it later),
+  and to let it use your Desktop, Documents and Downloads folders (Cua checks a renamed file's folder): click
+  **Allow** so none comes up during a task. Try reading a TextEdit window's title. With multiple Macs choose one in the chat card.
+  **Stop** interrupts the active desktop task and pauses the Mac's queue. **Resume queue** continues waiting
+  tasks. Turn off Computer use to revoke access for that assistant.
 - **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says
   it too). To keep it, do nothing. To rename it: `krewbot name <name>`; for another suggestion:
   `krewbot name --another`. It's `"assistantName"` in `settings.json`; a rename shows everywhere (the apps,
@@ -356,6 +369,10 @@ list` shows the id). _Ask_ the person what to share; don't guess.
      should say `Sent to 1 device.` and the phone shows "Push notifications work."
   4. Tell them to keep the .p8 somewhere safe (or delete it; a new key can be made any time).
      `krewbot push off` turns push off and deletes the stored key.
+     For Live Activities, sign the embedded ReplyWidget extension with the same team and the
+     app's bundle ID followed by `.ReplyWidget`. Allow Live Activities on the iPhone. Progress
+     uses a separate activity token with the same APNs key. The server sends only a generic stage.
+     Published builds need a relay that supports activity grants for remote progress updates.
 
 ## 6. Verify
 
@@ -429,11 +446,11 @@ full JSON Schema with each key's description.
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`). Provider `mac-local`: empty is Recommended (KrewBot's pick, kept up to date), an id is Advanced |
 | `model.voiceModel` | the chats' model | Voice calls (alpha `voiceCalls`): the model that answers on a call, same provider |
 | `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |
-| `model.stableContext` | On for oMLX, off otherwise | New chats share a stable start for prompt reuse. With Keep Loaded, oMLX reads the instructions, tools and current memory ahead. Explicit `false` disables the new layout. Each chat keeps its own memory snapshot (changes come as notes), lists a fixed set of tools (find_tools and run_tool reach the rest) and is compacted in the background after 30 idle minutes. Chats started before keep the old layout |
+| `model.stableContext` | `true` | Every provider: new chats share a stable start for prompt reuse. With Keep Loaded, oMLX reads the instructions, tools and current memory ahead. Explicit `false` disables the new layout. Each chat keeps its own memory snapshot (changes come as notes), lists a fixed set of tools (find_tools and run_tool reach the rest) and is compacted in the background after 30 idle minutes. Chats started before keep the old layout |
 | `model.contextTools.local` / `model.contextTools.cloud` | `core` / `all` | With `model.stableContext`: which of KrewBot's own tools a chat lists, for models the person runs and for cloud models: `core` (the most used; find_tools for the rest) or `all`. Apps' tools are always found with find_tools |
 | `localModel.url` | none | Provider `model-server`: the person's own OpenAI-compatible model server (`http://…` only on this machine or a private network; else `https://`). Its key, if any: `krewbot secret set model-server-key`. The agent can't change it |
 | `localModel.keepLoaded` | `true` | Provider `mac-local` keeps the model loaded and preloads installed oMLX models when power permits. `false` unloads after 10 idle minutes |
-| `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `32768`, `49152`, `65536` or `131072`. At `32768` (a Mac with little memory) chats list only KrewBot's core tools (chats, memory, the web and browser, mail, calendar, notes, reminders, contacts) and find the rest with `find_tools`, with no coding or shell tools and no workers. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s). In Recommended (`mac-local` with `model.model` empty) KrewBot sets it: name a model to choose it |
+| `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `32768`, `49152`, `65536` or `131072`. At `32768` (a Mac with little memory) the start of a chat takes about a third of it. Chats started before `model.stableContext` was on, or with it `false`, list only KrewBot's core tools there and find the rest with `find_tools`, with no coding or shell tools and no workers. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s). In Recommended (`mac-local` with `model.model` empty) KrewBot sets it: name a model to choose it |
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
 | `power.keepAwake` / `power.keepDiskAwake` | `false` / `false` | The Mac running KrewBot (plugged in) doesn't sleep when idle / its disks don't spin down, so the phone reaches it and schedules run on time |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
@@ -445,12 +462,12 @@ full JSON Schema with each key's description.
 | `connectors.permissions` | `{}` | Allow / Ask / Deny per connector slug and tool (`"*"`: all its tools), e.g. `{"linear": {"delete_issue": "deny"}}`. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask |
 | `connectors.feed` | on for mail and calendar apps and the tested apps | Per connector slug: whether check-ins may read it for the To-do list and the Feed (read tools only) |
 | `connections.off` | `[]` | Apple apps turned off (`apple_calendar`, `apple_reminders`, `apple_contacts`): their tools disappear |
-| `connections.permissions` | reading, drafts and new events allowed; sending asks | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
+| `connections.permissions` | reading, drafts and new events allowed; sending, moving and flagging mail (`organize`) and editing contacts (`change_contacts`) ask | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
 | `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: no conversation traces are sent |
 | `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
-| `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
+| `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, dates of birth, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
 | `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
 | `telemetry.metrics.url` | off | Push usage metrics over OTLP/HTTP every minute (e.g. Prometheus's OTLP receiver); its token: `krewbot secret set metrics-token` |
 | `appLock.afterMinutes` | `5` | Lock the apps after this long in the background; `0`: every time |
@@ -470,6 +487,7 @@ full JSON Schema with each key's description.
 | `cloud.url` | KrewBot's accounts service | The KrewBot cloud (`https://…`; `http://` only to localhost): the apps sign in with Apple there, and the assistant reads its account log from it before a device joins through the account. Staging sets its own |
 | `account.appleKeysUrl` / `audiences` / `tokenMaxAgeSeconds` / `pendingJoinMinutes` / `logMaxAgeSeconds` | Apple's keys / the published apps / 600 / 60 / 60 | How a device joining through the KrewBot account (Sign in with Apple) is checked; for staging and tests. Only a hosted assistant is on an account; its policy sets `account.ownerHash`, `root` and `adminKey` (`krewbot account status`) |
 | `tailscale.enabled` | `false` | The built-in Tailscale node, for the person's own tailnet (optional). Signing in turns it on; an install already signed in keeps it on. `TS_AUTHKEY` turns it on too |
+| `alpha.cua` | `false` | Computer use on an authorized Mac for local and hosted assistants, including unattended tasks |
 | `alpha` | `{}` | Enabled alpha features by ID (e.g. `{"friends": true}`). Disabled features keep their data. Ideas is stable and ignores `alpha.ideas`. |
 | `voice.voice` / `voice.cellularDownload` | `michael` / `false` | Voice calls (alpha `voiceCalls`): the voice (`michael`, `alba`, `george`, `mary`, `vera`), and whether the speech models (about 620 MB) may download over mobile data |
 | `friends.sharing` | nothing shared | Per friend (the id in `krewbot friends list`): what their assistant may learn |
@@ -506,6 +524,9 @@ What is **not** in `settings.json`:
   | `KrewBot.updateChannel` | decided before the first update check, by version | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
 
 ## Command reference
+
+For Computer use, use `krewbot settings path` and `krewbot settings check` for the assistant switch.
+The paired Mac's local consent and macOS permissions are granted on that Mac. No Cua CLI setup is needed.
 
 | Command                                                                                | What                                                                                                                        |
 | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
