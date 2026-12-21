@@ -92,7 +92,7 @@ fun MemoryCards(connection: Connection) {
         containerColor = scheme.background) {
         Column(Modifier.fillMaxHeight(.95f).padding(horizontal = 20.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (key == "soul") "♥" else "▤", fontSize = 21.sp, modifier = Modifier.padding(end = 8.dp))
+                Text(if (key == "soul") "♥︎" else "▤", fontSize = 21.sp, modifier = Modifier.padding(end = 8.dp))
                 Text(title(key), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (editing) {
                     TextButton(enabled = !saving, onClick = { editing = false; problem = "" }) { Text("Cancel") }

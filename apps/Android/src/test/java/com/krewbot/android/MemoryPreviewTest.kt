@@ -13,6 +13,12 @@ class MemoryPreviewTest {
             preview.text.substring(it.start, it.end) == "Be helpful." })
     }
 
+    @Test fun preservesArithmetic() {
+        for (line in listOf("Orders use 3 * 5 * 10 for total units.", "Recipe calls for 5 * 6 cups and 2 * 7 spoons.")) {
+            assertEquals(line, memoryPreview(line).text)
+        }
+    }
+
     @Test fun keepsCodeAndUnclosedMarkers() {
         val source = "```\n# literal\n**text**\n```\n*unfinished\n"
         assertEquals(source, memoryPreview(source).text)

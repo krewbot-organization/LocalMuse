@@ -34,7 +34,9 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
             var start = 0
             for (token in emphasis.findAll(body)) {
                 append(body.substring(start, token.range.first))
+                val label = token.groups[1]?.value ?: token.groups[3]?.value
                 when {
+                    label != null && (label.first().isWhitespace() || label.last().isWhitespace()) -> append(token.value)
                     token.groups[1] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(token.groupValues[1]) }
                     token.groups[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(token.groupValues[2]) }
                     else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(token.groupValues[3]) }

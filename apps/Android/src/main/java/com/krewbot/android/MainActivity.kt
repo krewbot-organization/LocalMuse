@@ -2768,29 +2768,34 @@ class MainActivity : ComponentActivity() {
                     cancel={ adding=null },changed={ refresh() },close={ popup=null })
             } else ConnectionPage("All connections") {
                 var query by remember { mutableStateOf("") }
-                val matches=remember(query,apps) {
-                    apps.filter { it.getString("name").contains(query.trim(), true) }.sortedBy { it.getString("name") }
+                val sections=remember(query,apps) {
+                    val term=query.trim()
+                    val matches=apps.filter { app ->
+                        app.getString("name").contains(term,true) || app.getString("description").contains(term,true)
+                    }
+                    val (connected,available)=matches.partition { it.optBoolean("added") }
+                    val (popular,others)=available.partition { term.isEmpty() && it.optBoolean("popular") }
+                    listOf("Your apps" to connected, "Most popular" to popular, "All apps" to others)
                 }
                 OutlinedTextField(query, { query=it }, Modifier.fillMaxWidth(), singleLine=true,
                     shape=RoundedCornerShape(28.dp), label={ Text("Search apps") })
                 val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
                 LaunchedEffect(query) { scroll.scrollToItem(0) }
                 LazyColumn(Modifier.testTag("app-directory"),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if (query.isBlank()) {
-                        item { GroupTitle("Most popular") }
-                        item { FormGroup { for (app in apps.take(8)) Text(app.getString("name"),Modifier.padding(vertical=8.dp)) } }
-                    }
-                    item { GroupTitle("All apps") }
-                    items(matches) { app ->
-                        FormGroup {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(app.getString("name"))
-                                    Text(app.getString("description"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
-                                }
-                                when {
-                                    app.optBoolean("added") -> Text("Added",color=scheme.onSurfaceVariant)
-                                    app.optString("kind")=="mcp" -> TextButton(onClick={ adding=app }) { Text("Connect") }
+                    for ((heading,entries) in sections) {
+                        if (entries.isEmpty()) continue
+                        item { GroupTitle(heading) }
+                        items(entries) { app ->
+                            FormGroup {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(app.getString("name"))
+                                        Text(app.getString("description"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                                    }
+                                    when {
+                                        app.optBoolean("added") -> Text("Added",color=scheme.onSurfaceVariant)
+                                        app.optString("kind")=="mcp" -> TextButton(onClick={ adding=app }) { Text("Connect") }
+                                    }
                                 }
                             }
                         }

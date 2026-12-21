@@ -16,7 +16,7 @@ internal fun validConnectorAddress(value: String): Boolean {
     val uri = runCatching { URI(value) }.getOrNull() ?: return false
     val host = uri.host ?: return false
     if (uri.rawUserInfo != null || uri.rawFragment != null || uri.port == 0 || uri.port > 65535) return false
-    return uri.scheme == "https" || (uri.scheme == "http" && host in setOf("127.0.0.1", "localhost", "[::1]"))
+    return uri.scheme.equals("https", ignoreCase = true) || (uri.scheme.equals("http", ignoreCase = true) && host.lowercase() in setOf("127.0.0.1", "localhost", "[::1]"))
 }
 
 @Composable
