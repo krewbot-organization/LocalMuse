@@ -2,6 +2,7 @@ import { revision } from "../core/revision.ts";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
+import { logger } from "../core/log.ts";
 import { readInside, resolveWithin } from "../core/no-links.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
@@ -24,6 +25,8 @@ export const ALPHA_BUILTIN_SKILLS: Record<string, { alpha: string; text: string 
 };
 
 type CardPart = Extract<Message["parts"][number], { type: "card" }>;
+
+const log = logger("skills");
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
@@ -71,8 +74,9 @@ export class Skills {
 
   /** A skill's SKILL.md as the engines get it: a built-in's, or the user's own copy. */
   text(name: string): string | undefined {
-    const alpha = ALPHA_BUILTIN_SKILLS[name];
-    return BUILTIN_SKILLS[name] ?? (alpha && alphaOn(this.settings.value, alpha.alpha) ? alpha.text : this.userText(name));
+    const own = <T>(of: Record<string, T>) => (Object.hasOwn(of, name) ? of[name] : undefined);
+    const alpha = own(ALPHA_BUILTIN_SKILLS);
+    return own(BUILTIN_SKILLS) ?? (alpha && alphaOn(this.settings.value, alpha.alpha) ? alpha.text : this.userText(name));
   }
 
   /**
@@ -203,7 +207,8 @@ export class Skills {
   sync(): void {
     try {
       this.expose();
-    } catch {
+    } catch (err) {
+      log.warn("the enabled skills' folder couldn't be updated: made again", { error: String(err) });
       remove(this.exposedDir);
       this.expose();
     }
