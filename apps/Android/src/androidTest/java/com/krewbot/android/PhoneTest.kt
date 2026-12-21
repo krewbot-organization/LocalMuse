@@ -1151,7 +1151,7 @@ class PhoneTest {
         find("No more apps match.")
         find("Search apps").performTextReplacement("databases")
         find("Pages, databases and comments").assertIsDisplayed()
-        ui.onNode(hasText("Connect") and hasAnyAncestor(hasTestTag("app-directory"))).performClick()
+        ui.onNode(hasText("Connect") and hasAnySibling(hasText("Notion"))).performClick()
         find("Server URL").assertTextContains("https://mcp.notion.com/mcp")
         find("Cancel").performClick()
         find("Search apps").assertTextContains("databases")
