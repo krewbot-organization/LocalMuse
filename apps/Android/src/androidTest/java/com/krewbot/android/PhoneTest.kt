@@ -573,7 +573,9 @@ class PhoneTest {
         find("Connect your own").performClick()
         find("Scan QR code")
         find("Pairing link").performTextInput("broken")
-        find("That isn't a KrewBot code.").performScrollTo().assertIsDisplayed()
+        val invalidCode=find("That isn't a KrewBot code.")
+        ui.waitUntil(5000) { invalidCode.performScrollTo().isDisplayed() }
+        invalidCode.assertIsDisplayed()
         find("Connect").assertIsNotEnabled()
         find("Cancel").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Add an assistant").performClick()

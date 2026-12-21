@@ -917,7 +917,7 @@ class MainActivity : ComponentActivity() {
                                             navigate(Page.Library)
                                             connection?.call("spaces.get",obj("name" to entry.getString("name"))) { if(page==Page.Library) space=it }
                                         }
-                                        DrawerRow("Create a space","Attach") {
+                                        DrawerRow("Create a space","Create space") {
                                             main?.let {
                                                 menu=false
                                                 openChat(it.getString("id"))
@@ -929,7 +929,7 @@ class MainActivity : ComponentActivity() {
                                     DrawerHeading("Side chats")
                                     for(room in chats.filter { it.optString("kind")!="main" && (it.optString("title").contains(query,true) || it.optString("preview").contains(query,true)) }) {
                                         val id=room.getString("id")
-                                        DrawerRow(room.optString("title").ifBlank { "Untitled chat" },"Chat",active=chat==id && page==Page.Thread,detail=room.optString("preview"),unread=room.optInt("unreadCount")>0) {
+                                        DrawerChat(room,active=chat==id && page==Page.Thread) {
                                             menu=false;openChat(id)
                                         }
                                     }
@@ -943,14 +943,20 @@ class MainActivity : ComponentActivity() {
                                         DrawerRow("Forget device") { menu=false;confirmForget=true }
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth().padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                    IconAction("Settings",round=true) { navigate(Page.Settings) }
-                                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f).raised(capsule).padding(horizontal=14.dp,vertical=12.dp),
-                                        singleLine=true,textStyle=MaterialTheme.typography.bodyMedium.copy(color=scheme.onSurface),
+                                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    DrawerButton("Settings") { navigate(Page.Settings) }
+                                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f).heightIn(min=44.dp)
+                                        .background(scheme.surface,capsule).border(1.dp,scheme.outlineVariant,capsule).padding(horizontal=14.dp),
+                                        singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=scheme.onSurface),
                                         keyboardOptions=KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
                                         keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={search=query;navigate(Page.Search)}),
-                                        decorationBox={field -> Box { if(query.isEmpty()) Text("Search",color=scheme.onSurfaceVariant);field() } })
-                                    IconAction("New chat",round=true) {
+                                        decorationBox={field ->
+                                            Row(Modifier.heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                                Glyph("Search",scheme.onSurfaceVariant,18)
+                                                Box(Modifier.weight(1f)) { if(query.isEmpty()) Text("Search",color=scheme.onSurfaceVariant);field() }
+                                            }
+                                        })
+                                    DrawerButton("New chat") {
                                         menu=false
                                         prompt("New chat","") { title -> act("chats.create",obj("title" to title)) {openChat(it.getJSONObject("chat").getString("id"))} }
                                     }

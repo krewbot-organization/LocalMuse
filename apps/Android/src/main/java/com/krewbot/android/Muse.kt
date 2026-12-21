@@ -150,6 +150,7 @@ val capsule = RoundedCornerShape(50)
                     line(15,10,21,21);line(3,21,21,21);line(7,15,17,15)}
                 "Muted" -> {line(2,2,22,22);line(4,17,16,17);line(4,17,6,9);line(10,21,14,21)
                     drawArc(color,240f,120f,false,Offset(6f,3f),Size(12f,12f),style=stroke);line(18,9,19,14)}
+                "Create space" -> {rect(3,3,18,18,3f);line(7,12,17,12);line(12,7,12,17)}
                 "Sidebar" -> {rect(2,4,20,16,3f);line(9,4,9,20)}
                 "Switch" -> repeat(2) { rotate(it*180f,Offset(12f,12f)) {
                     drawArc(color,195f,145f,false,Offset(3f,3f),Size(18f,18f),style=stroke)
@@ -393,22 +394,81 @@ fun librarySection(item:org.json.JSONObject):String {
         confirmButton={ TextButton(onClick={forgot=false}) { Text("OK") } })
 }
 
-@Composable fun DrawerHeading(label:String) {
-    Text(label.uppercase(),Modifier.padding(start=12.dp,top=14.dp,bottom=5.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+@Composable
+fun DrawerButton(icon: String, action: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).background(scheme.surface)
+        .border(1.dp,scheme.outlineVariant,CircleShape).clickable(onClick=action)
+        .semantics { contentDescription=icon },contentAlignment=Alignment.Center) {
+        Glyph(icon,dp=18)
+    }
 }
 
-@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",unread:Boolean=false,detailLines:Int=1,action:()->Unit) {
+// PhoneDrawerColors sums Unicode scalars, including supplementary characters.
+@Composable
+private fun drawerColor(title: String): Color {
+    val dark=scheme.background.luminance()<.5f
+    return when(title.codePoints().asLongStream().sum()%6L) {
+        0L -> scheme.tertiary
+        1L -> if(dark) Color(0xff8cc7a6) else Color(0xff4f8a6b)
+        2L -> if(dark) Color(0xfff6c27e) else Color(0xfff5b562)
+        3L -> scheme.primary
+        4L -> Color(0xff5c8ccc)
+        else -> Color(0xff8c73bf)
+    }
+}
+
+@Composable
+fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
+    val unread=room.optInt("unreadCount")
+    val busy=room.optBoolean("busy")
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val timestamp=room.optLong("lastActivityAt")
+    val date=java.util.Date(timestamp)
+    val label=when {
+        timestamp<=0 -> ""
+        android.text.format.DateUtils.isToday(timestamp) -> android.text.format.DateFormat.getTimeFormat(context).format(date)
+        else -> {
+            val pattern=if(System.currentTimeMillis()-timestamp < 7L*86400000) "EEE" else "MMMd"
+            val locale=context.resources.configuration.locales[0]
+            java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale,pattern),locale).format(date)
+        }
+    }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(if(active) scheme.primaryContainer else Color.Transparent)
+        .clickable(onClick=action).padding(12.dp,8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(20.dp).padding(top=2.dp),contentAlignment=Alignment.Center) {
+            if(busy) MuseFace(sizeDp=18,thinking=true) else Glyph("Chat",scheme.primary,18)
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(room.optString("title").ifBlank { "Untitled chat" },Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge,
+                    fontWeight=if(unread>0) FontWeight.SemiBold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(label,color=scheme.onSurfaceVariant,fontSize=11.sp,maxLines=1)
+            }
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(if(busy) "Thinking…" else room.optString("preview").ifBlank { " " },Modifier.weight(1f),
+                    style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if(unread>0) Box(Modifier.size(8.dp).background(scheme.tertiary,CircleShape).semantics { contentDescription="$unread unread" })
+            }
+        }
+    }
+}
+
+@Composable fun DrawerHeading(label:String) {
+    Text(label.uppercase(),Modifier.padding(start=12.dp,top=4.dp,bottom=4.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+}
+
+@Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",detailLines:Int=1,action:()->Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if(active) scheme.primaryContainer else Color.Transparent)
         .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(icon!=null) Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,21)
-        else Box(Modifier.size(24.dp).background(if(label.codePoints().sum()%2==0) Color(0xfff5b562) else Color(0xff5c8ccc),RoundedCornerShape(6.dp)),contentAlignment=Alignment.Center) {
-            Text(label.take(1).uppercase(),color=Color.White,style=MaterialTheme.typography.labelMedium)
+        if(icon!=null) Box(Modifier.width(24.dp),contentAlignment=Alignment.Center) { Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,18) }
+        else Box(Modifier.size(24.dp).background(drawerColor(label),RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center) {
+            Text(label.codePoints().findFirst().orElse(32).let { String(Character.toChars(it)) }.uppercase(),color=Color.White,style=MaterialTheme.typography.labelMedium)
         }
         Column(Modifier.weight(1f)) {
             Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(detail.isNotBlank()) Text(detail,color=scheme.onSurfaceVariant,maxLines=detailLines,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
         }
-        if(unread) Box(Modifier.size(8.dp).background(scheme.tertiary,capsule))
     }
 }
 
