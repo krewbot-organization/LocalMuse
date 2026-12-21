@@ -131,6 +131,7 @@ import {
   guardPluginDir,
   opencodeConfigDir,
   plainRunDir,
+  shareMade,
   shareWithEngine,
 } from "./core/engine-user.ts";
 import { PlainRuns } from "./vault/plain-run.ts";
@@ -1516,6 +1517,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   tmpIn(friendStateDir);
   // After the engines made their folders (and the guard plugin), so those are shared too.
   if (engineUser) shareWithEngine(paths, engineUser.gid);
+  const shareFiles = engineUser && shareMade(paths, engineUser.name, engineUser.gid);
+  void shareFiles?.();
   const runtime = (): ModelRuntime | undefined => {
     const provider = settings.model.provider;
     if (!provider) return undefined;
@@ -2099,6 +2102,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {
+      await shareFiles?.();
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
       if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
       services.memoryPass?.schedule();
