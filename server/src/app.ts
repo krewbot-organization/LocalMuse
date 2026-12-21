@@ -2357,6 +2357,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (friendsOn() === friendsWereOn) return;
     friendsWereOn = friendsOn();
     friends.setEnabled(friendsWereOn, mayLink());
+    mcp.relist();
     gatewayMirror.friendsChanged();
     events.publish({ type: "server.updated", info: services.info() });
   });
