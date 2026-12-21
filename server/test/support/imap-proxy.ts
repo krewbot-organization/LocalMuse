@@ -11,6 +11,8 @@ export class ImapProxy {
   readonly flags = new Map<string, string>();
   readonly failing = new Set<string>();
   readonly hanging = new Set<string>();
+  /** What happens to a connection made while another is open. */
+  second?: "refuse" | "hang";
   /** Milliseconds each thing the client sends takes to arrive. */
   delay = 0;
   open = 0;
@@ -18,6 +20,8 @@ export class ImapProxy {
   total = 0;
   /** The folders opened, in order. */
   readonly opened: string[] = [];
+  /** The LIST commands sent. */
+  lists = 0;
   port = 0;
   private readonly sockets = new Set<TLSSocket>();
   private readonly server;
@@ -27,6 +31,14 @@ export class ImapProxy {
     this.server = createServer({ cert: pem("cert.pem"), key: pem("key.pem") }, (client) => {
       this.total++;
       this.peak = Math.max(this.peak, ++this.open);
+      const extra = this.open > 1 ? this.second : undefined;
+      if (extra) {
+        this.sockets.add(client);
+        client.on("error", () => {});
+        client.on("close", () => (this.open--, this.sockets.delete(client)));
+        if (extra === "refuse") client.end("* BYE Too many connections\r\n");
+        return;
+      }
       const server = connect({ host: "127.0.0.1", port: target, ca: pem("ca.pem") });
       for (const s of [client, server]) {
         this.sockets.add(s);
@@ -39,6 +51,7 @@ export class ImapProxy {
       lines(client, (line) => {
         const [, tag, box] = line.match(/^(\S+) (?:SELECT|EXAMINE) "?(.+?)"?\r\n$/i) ?? [];
         if (box) this.opened.push(box);
+        if (/^\S+ LIST /i.test(line)) this.lists++;
         hung ||= !!box && this.hanging.has(box);
         if (hung) return;
         setTimeout(() => {
@@ -66,7 +79,8 @@ export class ImapProxy {
   reset(): void {
     this.failing.clear();
     this.hanging.clear();
-    this.delay = this.peak = this.total = this.opened.length = 0;
+    this.second = undefined;
+    this.delay = this.peak = this.total = this.lists = this.opened.length = 0;
   }
 
   stop(): void {

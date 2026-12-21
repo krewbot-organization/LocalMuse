@@ -1,6 +1,6 @@
-// A mail search or thread read goes through every folder of the account, one after the other on one connection: a
-// connection per folder would hit the server's limit. It has a time limit, and so has each folder: one that fails or
-// hangs is left out and named, and what the others hold still comes back.
+// A mail search or thread read goes through every folder of the account, on two connections (one where the server
+// doesn't allow a second): one per folder would hit its limit. It has a time limit, and so has each folder: one that
+// fails or hangs is left out and named, and what the others hold still comes back.
 import type { ImapFlow, ListResponse } from "imapflow";
 import { specialUse } from "imapflow/lib/special-use.js";
 import { AccountApiError } from "./types.ts";
@@ -9,8 +9,9 @@ import { AccountApiError } from "./types.ts";
 export const LIMITS = { folders: 20_000, folder: 5_000, texts: 10_000, thread: 30_000 };
 export type Limits = typeof LIMITS;
 
-/** Connections one walk may open, one at a time: a hung or dropped one is closed before the next. */
-const MAX_CONNECTIONS = 4;
+/** Connections a walk uses side by side, and how many each may open in turn: a hung or dropped one is closed before the next. */
+const LANES = 2;
+const MAX_CONNECTIONS = 3;
 
 class TimeUp extends Error {}
 
@@ -27,7 +28,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
 
 const turns = new Map<string, Promise<unknown>>();
 
-/** One walk at a time per account (`key`), in the order asked: searches made together share the account's one connection slot. */
+/** One walk at a time per account (`key`), in the order asked: searches made together share the account's connections. */
 export async function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
   const before = turns.get(key);
   const mine = (async () => {
@@ -42,15 +43,52 @@ export async function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-export class FolderWalk {
+/** One of a walk's connections: opened when first used, again after it was dropped. */
+class Lane {
   private c?: ImapFlow;
   private opened = 0;
-  private end: number;
 
   constructor(
     private readonly open: () => ImapFlow,
+    private readonly ready: (c: ImapFlow) => void,
+  ) {}
+
+  async client(ms: number): Promise<ImapFlow> {
+    if (this.c?.usable) return this.c;
+    this.drop();
+    if (this.opened >= MAX_CONNECTIONS) throw new Error("The mail server keeps dropping the connection");
+    this.opened++;
+    this.c = this.open();
+    await within(this.c.connect(), ms);
+    this.ready(this.c);
+    return this.c;
+  }
+
+  drop(): void {
+    this.c?.close();
+    this.c = undefined;
+  }
+
+  async close(): Promise<void> {
+    if (this.c?.usable) await within(this.c.logout(), 2_000).catch(() => {});
+    this.drop();
+  }
+}
+
+export class FolderWalk {
+  private readonly lanes: Lane[];
+  /** What the server listed: a connection without it asks again for each folder before opening it. */
+  private listed?: Map<string, unknown>;
+  private end: number;
+
+  constructor(
+    open: () => ImapFlow,
     private readonly limits: Limits,
   ) {
+    this.lanes = Array.from(
+      { length: LANES },
+      () => new Lane(open, (c) => this.listed && Object.assign(c, { folders: new Map(this.listed) })),
+    );
     this.end = Date.now() + limits.folders;
   }
 
@@ -63,26 +101,16 @@ export class FolderWalk {
     this.end = Date.now() + ms;
   }
 
-  private async client(): Promise<ImapFlow> {
-    if (this.c?.usable) return this.c;
-    this.drop();
-    if (this.opened >= MAX_CONNECTIONS) throw new Error("The mail server keeps dropping the connection");
-    this.opened++;
-    this.c = this.open();
-    await within(this.c.connect(), this.left());
-    return this.c;
-  }
-
-  private drop(): void {
-    this.c?.close();
-    this.c = undefined;
-  }
-
   /** The folders to look in (mailFolders). A server that can't be reached is an error, not a folder left out. */
   async folders(): Promise<MailFolders> {
     try {
-      const c = await this.client();
-      return mailFolders(await within(c.list(), this.left()));
+      const c = await this.lanes[0]!.client(this.left());
+      // How many mails each has, only where the server says so in the same answer.
+      const status = c.capabilities.has("LIST-STATUS") ? { statusQuery: { messages: true } } : {};
+      const list = await within(c.list(status), this.left());
+      // A copy each: a connection empties its own when it closes.
+      this.listed = new Map((c as unknown as { folders: Map<string, unknown> }).folders);
+      return mailFolders(list);
     } catch (err) {
       if (err instanceof TimeUp) throw new AccountApiError(504, "The mail server took too long to answer");
       throw err;
@@ -90,44 +118,54 @@ export class FolderWalk {
   }
 
   /**
-   * Runs `visit` in each folder, opened read-only; the folders it couldn't finish. One folder gets at most `share` of the
-   * time left, so a hung one leaves time for the others: the Inbox, the largest for most, more than the rest.
+   * Runs `visit` in each folder, opened read-only, two at a time; the folders it couldn't finish, in the order given. One
+   * folder gets at most `share` of the time left, so a hung one leaves time for the others: the Inbox, the largest for
+   * most, more than the rest.
    */
   async each(
     paths: string[],
     visit: (c: ImapFlow, path: string) => Promise<void>,
     share = (path: string) => (path === "INBOX" ? 3 / 4 : 1 / 3),
   ): Promise<string[]> {
-    const missed: string[] = [];
-    for (const [i, path] of paths.entries()) {
-      let c: ImapFlow;
-      try {
-        if (this.left() <= 0) throw new TimeUp();
-        c = await this.client();
-      } catch {
-        return [...missed, ...paths.slice(i)];
-      }
-      const run = async () => {
-        const lock = await c.getMailboxLock(path, { readOnly: true });
+    const todo = [...paths];
+    const done = new Set<string>();
+    let tried = 0;
+    let finish = () => {};
+    // Nothing waits for a second connection that hangs once the first has been through every folder.
+    const finished = new Promise<void>((r) => (finish = r));
+    const work = async (lane: Lane) => {
+      while (todo.length && this.left() > 0) {
+        let c: ImapFlow;
         try {
-          if (c.mailbox && c.mailbox.exists) await visit(c, path);
-        } finally {
-          lock.release();
+          c = await lane.client(this.left());
+        } catch {
+          return; // The other connection, if there is one, does the rest.
         }
-      };
-      try {
-        await within(run(), Math.min(this.left(), Math.max(this.left() * share(path), this.limits.folder)));
-      } catch (err) {
-        missed.push(path);
-        if (err instanceof TimeUp) this.drop();
+        const path = todo.shift();
+        if (path === undefined) return;
+        const run = async () => {
+          const lock = await c.getMailboxLock(path, { readOnly: true });
+          try {
+            if (c.mailbox && c.mailbox.exists) await visit(c, path);
+          } finally {
+            lock.release();
+          }
+        };
+        try {
+          await within(run(), Math.min(this.left(), Math.max(this.left() * share(path), this.limits.folder)));
+          done.add(path);
+        } catch (err) {
+          if (err instanceof TimeUp) lane.drop();
+        }
+        if (++tried === paths.length) finish();
       }
-    }
-    return missed;
+    };
+    await Promise.race([Promise.all(this.lanes.slice(0, paths.length).map(work)), finished]);
+    return paths.filter((p) => !done.has(p));
   }
 
   async close(): Promise<void> {
-    if (this.c?.usable) await within(this.c.logout(), 2_000).catch(() => {});
-    this.drop();
+    await Promise.all(this.lanes.map((l) => l.close()));
   }
 }
 
@@ -149,7 +187,8 @@ const byName = (b: ListResponse) => {
 /**
  * Every folder that holds the person's mail: not Trash, Junk or Drafts nor what's inside them, and not one that only
  * holds other folders. By the server's flags, and by name for a folder with none: an account used from several mail apps
- * can have a "Trash" and a "Deleted Messages", with one of them flagged. The person's own "Novel/Drafts" is searched.
+ * can have a "Trash" and a "Deleted Messages", with one of them flagged. The person's own "Novel/Drafts" is searched. One the
+ * server says is empty isn't opened.
  */
 export function mailFolders(list: ListResponse[]): MailFolders {
   const has = (b: ListResponse, uses: string[]) =>
@@ -161,5 +200,10 @@ export function mailFolders(list: ListResponse[]): MailFolders {
   const use = (flag: string) => open.find((b) => b.specialUse === flag)?.path;
   const [sent, all] = [use("\\Sent"), use("\\All")];
   const first = ["INBOX", sent, use("\\Archive"), all].filter((p): p is string => !!p);
-  return { paths: [...new Set([...first, ...open.map((b) => b.path)])], ...(sent ? { sent } : {}), ...(all ? { all } : {}) };
+  const empty = new Set(open.filter((b) => b.status?.messages === 0).map((b) => b.path));
+  return {
+    paths: [...new Set([...first, ...open.map((b) => b.path)])].filter((p) => !empty.has(p)),
+    ...(sent ? { sent } : {}),
+    ...(all ? { all } : {}),
+  };
 }

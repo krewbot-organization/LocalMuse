@@ -37,3 +37,8 @@ test("no flags at all: by name; a folder that can't be opened is left out", () =
   const list = [box("INBOX"), box("Papierkorb"), box("Work", undefined, ["\\NoSelect"]), box("Work/2026")];
   expect(mailFolders(list)).toEqual({ paths: ["INBOX", "Work/2026"] });
 });
+
+test("a folder the server lists as empty isn't opened; one it gives no count for is", () => {
+  const counted = (path: string, messages: number) => ({ ...box(path), status: { path, messages } }) as unknown as ListResponse;
+  expect(mailFolders([counted("INBOX", 3), counted("Old", 0), box("Work")]).paths).toEqual(["INBOX", "Work"]);
+});
