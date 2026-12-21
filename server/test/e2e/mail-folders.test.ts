@@ -112,6 +112,27 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     await servers.imap(me, (c) => c.mailboxDelete("Everything"));
   }, 30_000);
 
+  test("a mail with a file is found with its first words, beside others whose text is elsewhere", async () => {
+    // This server refuses a fetch that asks for a part one of the mails doesn't have.
+    const mime = (id: string, body: string[]) =>
+      [`From: Anselm <anselm@example.com>`, `Subject: Kumquat ${id}`, `Message-ID: <${id}@example.com>`, "MIME-Version: 1.0", ...body].join(
+        "\r\n",
+      );
+    const text = (part: string) => [`--${part}`, "Content-Type: text/plain", "", `Words in ${part}.`];
+    const end = (part: string) => [`--${part}--`, ""];
+    const csv = ["--mixed", 'Content-Type: text/csv; name="a.csv"', 'Content-Disposition: attachment; filename="a.csv"', "", "a,b"];
+    const mixed = "Content-Type: multipart/mixed; boundary=mixed";
+    const html = ["--alt", "Content-Type: text/html", "", "<p>Words</p>"];
+    const alt = ["--mixed", "Content-Type: multipart/alternative; boundary=alt", "", ...text("alt"), ...html, ...end("alt")];
+    await servers.imap(me, async (c) => {
+      await c.append("Orchard 07", mime("file", [mixed, "", ...text("mixed"), ...csv, ...end("mixed")]), ["\\Seen"]);
+      await c.append("Orchard 07", mime("nested", [mixed, "", ...alt, ...csv, ...end("mixed")]), ["\\Seen"]);
+    });
+    const found = await mail().searchMail("kumquat", 10);
+    expect(found.unsearched).toEqual([]);
+    expect(found.messages.map((m) => m.snippet).sort()).toEqual(["Words in alt.", "Words in mixed."]);
+  });
+
   test("two connections per account, also for searches made together; the time with a slow server", async () => {
     const m = mail();
     let start = performance.now();

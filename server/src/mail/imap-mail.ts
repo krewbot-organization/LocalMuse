@@ -136,9 +136,12 @@ export class ImapMail {
         flags: true,
         internalDate: true,
         headers: ["references", "in-reply-to"],
-        ...(words && uids.length <= FEW ? { bodyStructure: true, bodyParts: firstOf(USUAL) } : {}),
       };
-      for (const m of await c.fetchAll(uids.join(","), fields, { uid: true })) {
+      const get = (more: object) => c.fetchAll(uids.join(","), { ...fields, ...more }, { uid: true });
+      const few = words && uids.length <= FEW;
+      // A server may refuse it all for one mail that has no such part: then the words are asked for after (firstWords).
+      const mails = few ? await get({ bodyStructure: true, bodyParts: firstOf(USUAL) }).catch(() => get({})) : await get({});
+      for (const m of mails) {
         const mail = summary(box, m);
         const messageId = m.envelope?.messageId ?? "";
         const key = messageId || (mail.date ? `${mail.date} ${mail.from} ${mail.subject}` : mail.id);
@@ -158,7 +161,7 @@ export class ImapMail {
     return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed };
   }
 
-  /** The first words of these mails, those that didn't come with them, by id: two commands a folder. */
+  /** The first words of these mails, those that didn't come with them, by id: a command a folder, and one for each place it has them in. */
   private async firstWords(w: FolderWalk, hits: Hit[]): Promise<Map<string, string>> {
     const texts = new Map(hits.flatMap((h) => (h.first === undefined ? [] : [[h.mail.id, h.first] as const])));
     const rest = hits.filter((h) => h.first === undefined);
@@ -166,9 +169,11 @@ export class ImapMail {
       const uids = rest.filter((h) => h.box === box).map((h) => h.uid);
       const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
       const structure = new Map(mails.map((m) => [m.uid, m.bodyStructure]));
-      const parts = new Set(mails.flatMap((m) => (m.bodyStructure && textPart(m.bodyStructure)?.part) ?? "1"));
-      for (const m of await c.fetchAll(uids.join(","), { uid: true, bodyParts: firstOf([...parts]) }, { uid: true }))
-        texts.set(`${box}:${m.uid}`, firstText({ ...m, bodyStructure: structure.get(m.uid) }) ?? "");
+      // Each part only of the mails that have it.
+      const byPart = Map.groupBy(mails, (m) => (m.bodyStructure && textPart(m.bodyStructure)?.part) ?? "1");
+      for (const [part, some] of byPart)
+        for (const m of await c.fetchAll(some.map((s) => s.uid).join(","), { uid: true, bodyParts: firstOf([part]) }, { uid: true }))
+          texts.set(`${box}:${m.uid}`, firstText({ ...m, bodyStructure: structure.get(m.uid) }) ?? "");
     };
     if (rest.length) await w.each([...new Set(rest.map((h) => h.box))], visit, () => 1);
     return texts;
