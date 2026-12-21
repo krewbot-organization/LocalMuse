@@ -203,6 +203,22 @@ describe("MCP servers on a person's Mac", () => {
       delete d.connectors!.disabled;
     });
 
+    // The owner's settings card stays theirs to allow after a guest wrote in the chat, also with a server of the guest's
+    // that has our tool's name.
+    const { connector } = await guestMac.call("connectors.setMac", { name: "settings update", tools: [SEARCH] });
+    const kept = { notes: before, linear: { "*": "allow" } };
+    t.fake.enqueue({ tools: [tool("settings_update", { change: { connectors: { permissions: kept } } })] }, { text: "ok" });
+    await askFrom(ownerMac, "allow Linear");
+    t.fake.enqueue({ text: "hi" });
+    await askFrom(guestPhone, "hello");
+    const settingsCard = approvals.list(true).find((a) => a.tool === "settings_update")!;
+    await ownerMac.call("approvals.decide", { id: settingsCard.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    await guestMac.call("connectors.remove", { id: connector.id });
+    settings.file.update((d) => void delete d.connectors!.permissions!.linear);
+    const mcp = (await guestMac.call("connectors.setMac", { name: "mcp", tools: [SEARCH] })).connector;
+    expect(t.app.services.db.query("SELECT slug FROM connectors WHERE id = ?").get(mcp.id)).toEqual({ slug: "mcp2" });
+
     // A card only about a sensitive detail (the tool itself is on Allow) is its person's too.
     const only = approvals.queue(t.mainChatId, "notes__search_notes", "k", "Search", {
       asks: [{ kind: "sensitive-send", scope: "card → notes" }],

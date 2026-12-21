@@ -1812,7 +1812,8 @@ export class Connectors {
         .replace(/^_+|_+$/g, "") || "connector";
     for (let i = 1; ; i++) {
       const slug = i === 1 ? base : `${base}${i}`;
-      if (!this.db.query("SELECT 1 FROM connectors WHERE slug = ?").get(slug)) return slug;
+      // "mcp" would read as the engine's own prefix (mcp__…).
+      if (slug !== "mcp" && !this.db.query("SELECT 1 FROM connectors WHERE slug = ?").get(slug)) return slug;
     }
   }
 
