@@ -89,7 +89,7 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
             }.onFailure { dir.deleteRecursively();error="No app could open this file." }
         }
     }
-    val changed=file?.optBoolean("editable")==true && file?.optString("text")!=text
+    val changed=(file==null && draft?.path==path) || (file?.optBoolean("editable")==true && file?.optString("text")!=text)
     val name=path.substringAfterLast('/')
     fun navigate(next:String, directory:Boolean) {
         update(null)
