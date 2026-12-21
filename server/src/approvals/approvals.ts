@@ -546,6 +546,12 @@ export class Approvals {
     );
   }
 
+  /** Whether a pending approval in the chat matches (`applies` looks at its tool and input key, as in expire). */
+  pendingWhere(chatId: string, applies: (tool: string, inputKey: string) => boolean): boolean {
+    const rows = this.db.query("SELECT tool, input_key FROM approvals WHERE chat_id = ? AND status = 'pending'").all(chatId) as Row[];
+    return rows.some((r) => applies(r.tool, r.input_key));
+  }
+
   /** Retire pending requests and unused grants without prompting the parent to try again. */
   retireWorker(chatId: string, reason = "The worker stopped when KrewBot restarted"): string[] {
     const rows = this.db

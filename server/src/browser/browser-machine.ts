@@ -7,6 +7,7 @@
 // wrong while starting: the session runs here, silently. The logins stay on the assistant: copied over into the
 // browser machine's memory at the start, back before every suspend and at the end (logins-pack.ts). While the
 // assistant is throttled right now, a start that fails for a while is asked again instead (Chrome here would crawl).
+import { THROTTLE_EVERY_MS } from "../core/throttle.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { JWK } from "jose";
@@ -25,6 +26,17 @@ const log = logger("browser");
 
 /** A session goes to the browser machine only within this long after the assistant was last throttled. */
 export const THROTTLE_WINDOW_MS = 60 * 60_000;
+/**
+ * After a cold start (an update), the machine's CPU credit is back at its starting level (about 100 CPU seconds on a
+ * 2 GB assistant, measured 2026-12-21) and only grows while it's awake: new sessions go to the browser machine until
+ * the server has been awake this long (owner, 2026-12-21), counted by the throttle meter's looks, so time suspended
+ * doesn't count. A server starts with its machine, so the count starts at a cold start.
+ */
+export const COLD_START_AWAKE_MS = 60 * 60_000;
+/** Throttled this long without a break, a session running here moves to the browser machine (owner, 2026-12-21). */
+export const MOVE_AFTER_MS = 2 * 60_000;
+/** A move that couldn't start (no credit, a failed start) is tried again after this. */
+export const MOVE_RETRY_MS = 10 * 60_000;
 /** After a start that failed, sessions run here for this long (not while throttled now). */
 export const BACKOFF_MS = 10 * 60_000;
 /** Throttled now: a throttled window ended within this (the meter looks every 10 s). */
@@ -135,6 +147,14 @@ export interface BrowserMachineOptions {
   retryEveryMs?: number;
 }
 
+/** A browser machine started and answering, with no session yet: the move's first half (Browsers.move). */
+export interface ReadyMachine {
+  /** The session: the logins (as they are now) go over, then its Chromium is the engine. */
+  open(): Promise<Engine>;
+  /** Not used after all: it may be suspended again. */
+  cancel(): void;
+}
+
 /** Signed requests to one browser machine. */
 export class MachineClient {
   constructor(
@@ -203,6 +223,14 @@ export const MACHINE_LOST =
 export class BrowserMachines {
   private state: MachineState;
   private current?: RemoteEngine;
+  /** Time awake since this server started (the throttle meter's count; hosted Linux only). */
+  private awakeMs = 0;
+  /** The throttle meter runs (a hosted Linux machine): only then is a start a cold start that counts. */
+  private metered = false;
+  /** When this run of throttled windows began (none more than THROTTLED_NOW_MS apart). */
+  private throttledSince?: number;
+  /** No move before this (one couldn't start). */
+  private moveAfter = 0;
   /** Starts that failed (the server's metrics). */
   failures = 0;
   private readonly now: () => number;
@@ -226,7 +254,22 @@ export class BrowserMachines {
   }
 
   /** The throttle meter saw a throttled window end now. */
+  /** The throttle meter started: from now on its count says how long the server has been awake. */
+  meterStarted(): void {
+    this.metered = true;
+  }
+
+  /** The throttle meter's count of time awake. */
+  awake(ms: number): void {
+    this.awakeMs += ms;
+  }
+
   throttled(at: number): void {
+    const last = this.state.lastThrottledAt;
+    // Its window began a look earlier.
+    // A server started while throttled has no start of its own run yet: this window begins it.
+    if (this.throttledSince === undefined || last === undefined || at - last >= THROTTLED_NOW_MS)
+      this.throttledSince = at - THROTTLE_EVERY_MS;
     this.save({ lastThrottledAt: at });
   }
 
@@ -252,12 +295,78 @@ export class BrowserMachines {
     if (!this.o.hosted()) return "not hosted";
     const now = this.now();
     const t = this.state.lastThrottledAt;
-    if (t === undefined || now - t >= (this.o.windowMs ?? THROTTLE_WINDOW_MS)) return "not throttled lately";
+    const coldStart = this.metered && this.awakeMs < COLD_START_AWAKE_MS;
+    if (!coldStart && (t === undefined || now - t >= (this.o.windowMs ?? THROTTLE_WINDOW_MS))) return "not throttled lately";
     const c = this.state.credit;
     if ((c && c.usedSeconds >= c.creditSeconds) || this.state.creditOut) return "no browser credit left";
     if (this.state.failedAt !== undefined && now - this.state.failedAt < (this.o.backoffMs ?? BACKOFF_MS) && !this.throttledNow())
       return "a start failed lately";
     return undefined;
+  }
+
+  /**
+   * A session running here should move to the browser machine: throttled for MOVE_AFTER_MS without a break (owner,
+   * 2026-12-21: an assistant must not stay stuck with Chrome on its throttled machine), with credit left, and no move
+   * that couldn't start in the last MOVE_RETRY_MS.
+   */
+  wantsMove(): boolean {
+    const c = this.state.credit;
+    return (
+      this.o.hosted() &&
+      this.throttledNow() &&
+      this.throttledSince !== undefined &&
+      this.now() - this.throttledSince >= MOVE_AFTER_MS &&
+      this.now() >= this.moveAfter &&
+      !this.state.creditOut &&
+      !(c && c.usedSeconds >= c.creditSeconds)
+    );
+  }
+
+  /**
+   * The browser machine started and answering, for a move: undefined when it can't (no credit, a failed start), and
+   * then no other try for MOVE_RETRY_MS. Nothing here changes until its `open`.
+   */
+  async ready(): Promise<ReadyMachine | undefined> {
+    const sessionId = crypto.randomUUID();
+    let grant: BrowserGrant | undefined;
+    try {
+      grant = await this.grant("new", sessionId);
+      await this.o.allowAddress?.(grant.address);
+      const client = MachineClient.of(this.o.aid, grant, this.o.fetch);
+      const chromium = await this.waitForAgent(client);
+      let used = false;
+      return {
+        open: async () => {
+          used = true;
+          // Not opened: the machine may sleep again (as after a failed start).
+          await this.openSession(client, sessionId).catch((err) => {
+            void this.idle(sessionId, true, this.now());
+            throw err;
+          });
+          const engine = new RemoteEngine(this, client, sessionId);
+          this.current = engine;
+          log.info("browser session: moved to the browser machine", { sessionId, chromium });
+          return engine;
+        },
+        cancel: () => {
+          if (!used) void this.idle(sessionId, true, this.now());
+        },
+      };
+    } catch (err) {
+      this.moveAfter = this.now() + MOVE_RETRY_MS;
+      if (!(err instanceof CreditOutError)) this.failures++;
+      log.warn("browser machine: couldn't start for a move; trying again later", {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      if (grant) void this.idle(sessionId, true, this.now());
+      return undefined;
+    }
+  }
+
+  /** A move failed half-way (the session couldn't open): no other try for MOVE_RETRY_MS. */
+  moveFailed(): void {
+    this.moveAfter = this.now() + MOVE_RETRY_MS;
+    this.failures++;
   }
 
   /**
@@ -451,10 +560,11 @@ export class BrowserMachines {
       setCookies: (c) => engine.setCookies(c),
       close: async () => {
         // Its cookies as Chromium has them (its session cookies would end with it, and the last persistent ones may not
-        // be on disk yet): kept for the next launch, here or on the browser machine.
+        // be on disk yet): kept for the next launch, here or on the browser machine. A throttled machine's Chrome is slow
+        // to answer (it's why a session moves), so it gets 20 s; a frozen one still doesn't hold the close up for long.
         const r = await Promise.race([
           engine.cdp.send<{ cookies: PackCookie[] }>("Storage.getCookies").catch(() => undefined),
-          Bun.sleep(5000).then(() => undefined),
+          Bun.sleep(20_000).then(() => undefined),
         ]);
         if (r?.cookies.length) keepCookies(this.o.profileDir, r.cookies);
         await engine.close();

@@ -169,7 +169,7 @@ import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
-import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
+import { Browsers, HOLD_MS, VIEWPORT, type BrowsersOptions } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
@@ -328,6 +328,8 @@ export interface AppOptions {
   composioUrl?: string;
   /** Starts the browser instead of the real one (tests on a Mac refuse: no Chrome window ever opens). */
   browserLaunch?: (profileDir: string) => Promise<Engine>;
+  /** Tests: where browser sessions run instead of the browser machine's client (a move to a stand-in). */
+  browserMachine?: BrowsersOptions["machine"];
   /** Composio's MCP server for people signed in to their own account (tests point it at a fake). */
   composioConnectUrl?: string;
   /** The MCP Registry's origin (tests point it at a fake). */
@@ -922,6 +924,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const throttle = new ThrottleMeter({
     statFile: () => test?.procStatFile ?? "/proc/stat",
     onThrottled: (at) => browserMachines.throttled(at),
+    onAwake: (ms) => browserMachines.awake(ms),
   });
   const parking = new Parking({
     db,
@@ -1085,7 +1088,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
     hosted: () => !!settingsFile.value.gateway?.url,
     screenVideo,
-    machine: browserMachines,
+    machine: opts.browserMachine ?? browserMachines,
+    // An approval or a login card waiting on the user for a page: it doesn't move to the browser machine meanwhile.
+    waitingOnUser: (id, chatId) =>
+      approvals.pendingWhere(chatId, (tool, key) => browserApprovalOf(tool, key) === id) ||
+      (chats.exists(chatId) &&
+        chats
+          .listMessages(chatId, { limit: 200 })
+          .messages.some((m) =>
+            m.parts.some((p) => p.type === "card" && p.card === "browser_login" && !p.done && p.login?.browserId === id),
+          )),
     blockedPorts: () => {
       const p = late.http?.ports;
       // Chrome's DevTools ports and your-chrome's switch too (closedPorts).
@@ -2934,7 +2946,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     quotas.start();
     browsers.start();
     // Only a hosted Linux machine can be throttled by its host (CPU steal).
-    if (settingsFile.value.gateway?.url && process.platform === "linux") throttle.start();
+    if (settingsFile.value.gateway?.url && process.platform === "linux") {
+      throttle.start();
+      browserMachines.meterStarted();
+    }
     if (process.platform === "linux") memoryWatchdog.start();
   }
 
