@@ -573,8 +573,8 @@ function when(start: string, timeZone: string): string {
 /** The times on a card, whatever form they were given in: "Thu 18 Dec, 10:00 – 11:00". */
 function span(start: string, end: string, timeZone: string): string {
   const [a, b] = [when(start, timeZone), when(end, timeZone)];
-  const day = a.slice(0, a.lastIndexOf(", ") + 2);
-  return a === b ? a : `${a} – ${day && b.startsWith(day) ? b.slice(day.length) : b}`;
+  const [day, time] = b.split(", ");
+  return a === b ? a : `${a} – ${time && a.startsWith(`${day}, `) ? time : b}`;
 }
 
 /** An event's start and end in the user's time zone, with the offset. */

@@ -92,6 +92,11 @@ test("calendar tools: the user's times, past midnight and over a clock change; a
   }
   await run("calendar_create", { summary: "fair", start: "2027-01-14", end: "2027-01-15" });
   expect(cards.at(-1)).toBe("Add “fair” (Thu 14 Jan – Fri 15 Jan) to me@example.org");
+  // Days that start with the same letter.
+  await run("calendar_create", { summary: "fair", start: "2027-01-16", end: "2027-01-17" });
+  expect(cards.at(-1)).toBe("Add “fair” (Sat 16 Jan – Sun 17 Jan) to me@example.org");
+  await run("calendar_create", { summary: "late", start: "2027-01-14T23:00", end: "2027-01-15T01:00" });
+  expect(cards.at(-1)).toBe("Add “late” (Thu 14 Jan, 23:00 – Fri 15 Jan, 01:00) to me@example.org");
 });
 
 test("both hours of a clock going back are told apart, and offsets that aren't whole hours are right", () => {
