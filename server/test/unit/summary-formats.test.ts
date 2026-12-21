@@ -1,12 +1,13 @@
-// A summary's check in each provider API's format, streamed and whole: one without the template's headings is put under
-// one, an empty one becomes KrewBot's checkpoint of the latest turns, one cut off at the output limit is asked again in
-// the API's own form (then used, put right, or replaced by the checkpoint), and any other is kept as it came. The end to end
-// path (OpenCode, its plugin, a stand-in provider) is test/e2e/provider-summary.test.ts.
+// A summary's check in each provider API's format, streamed and whole: an answer that isn't one (cut off at the output
+// limit, a tool call, no text, or none of the template's headings) is asked again in the API's own form, then used or
+// replaced by KrewBot's checkpoint of the latest turns; any other is kept as it came. The end to end path (OpenCode, its plugin, a stand-in provider) is test/e2e/provider-summary.test.ts.
 import { describe, expect, test } from "bun:test";
-import { checkedSummary, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE } from "../../src/runtime/local/summary.ts";
+import { checkedSummary, SUMMARY_RETRY_NOTE, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE } from "../../src/runtime/local/summary.ts";
+import { withNote } from "../../src/runtime/stable-request.ts";
 import { ANTHROPIC_MESSAGES, CHAT_COMPLETIONS, formatOf, GOOGLE_GENERATE, OPENAI_RESPONSES } from "../../src/runtime/summary-formats.ts";
 
-const NO_HEADINGS = "Elena wants the cover letter in English; the agreed fee is 680.";
+// Seen with a local model: it answered the conversation instead of summarizing it.
+const NO_HEADINGS = "The reference is Q2038. I haven't changed the file.";
 const WITH_HEADING = "## Objective\n- Help Elena.\n\n## Important Context\n- The fee is 680.";
 
 /** Each format: its path, a request with a few turns (the last one asks for the summary), and an answer's maker. */
@@ -15,6 +16,11 @@ const formats = [
     name: "chat completions",
     path: "/v1/chat/completions",
     format: CHAT_COMPLETIONS,
+    called: [
+      { choices: [{ index: 0, delta: { content: "I'm reading it now." }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "mail_read", arguments: "{}" } }] } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    ],
     cut: JSON.stringify({ choices: [{ index: 0, finish_reason: "length", message: { content: "I need" } }] }),
     retried: { max_tokens: SUMMARY_RETRY_TOKENS, reasoning_effort: "low" },
     request: {
@@ -34,6 +40,10 @@ const formats = [
     name: "Anthropic messages",
     path: "/v1/messages",
     format: ANTHROPIC_MESSAGES,
+    called: [
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t2", name: "mail_read", input: {} } },
+      { type: "message_delta", delta: { stop_reason: "tool_use" } },
+    ],
     cut: JSON.stringify({ content: [{ type: "text", text: "I need" }], stop_reason: "max_tokens" }),
     retried: { max_tokens: 32_000, thinking: { type: "enabled", budget_tokens: 1024 } },
     request: {
@@ -59,6 +69,10 @@ const formats = [
     name: "OpenAI responses",
     path: "/v1/responses",
     format: OPENAI_RESPONSES,
+    called: [
+      { type: "response.output_item.done", item: { type: "function_call", name: "mail_read", arguments: "{}" } },
+      { type: "response.completed", response: { status: "completed", output: [] } },
+    ],
     cut: JSON.stringify({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }),
     retried: { max_output_tokens: SUMMARY_RETRY_TOKENS, reasoning: { effort: "low", summary: "auto" } },
     request: {
@@ -80,6 +94,7 @@ const formats = [
     name: "Google generateContent",
     path: "/v1beta/models/gemini-x:streamGenerateContent",
     format: GOOGLE_GENERATE,
+    called: [{ candidates: [{ content: { parts: [{ functionCall: { name: "mail_read", args: {} } }] }, finishReason: "STOP" }] }],
     cut: JSON.stringify({ candidates: [{ content: { parts: [{ text: "I need" }] }, finishReason: "MAX_TOKENS" }] }),
     retried: { generationConfig: { maxOutputTokens: SUMMARY_RETRY_TOKENS, thinkingConfig: { thinkingBudget: 1024 } } },
     request: {
@@ -95,7 +110,7 @@ const formats = [
   },
 ];
 
-describe.each(formats)("$name", ({ path, format, request: asked, cut, retried }) => {
+describe.each(formats)("$name", ({ path, format, request: asked, cut, retried, called }) => {
   test("is found by its path", () => {
     expect(formatOf(path)).toBe(format);
     expect(formatOf(`${path}?alt=sse`)).toBe(format);
@@ -111,29 +126,34 @@ describe.each(formats)("$name", ({ path, format, request: asked, cut, retried })
       if (!("use" in check)) throw new Error("expected an answer to use");
       return { raw: await check.use.text(), type: check.use.headers.get("content-type") };
     };
-    const checked = async (text: string) => use(checkedSummary(at, JSON.stringify(request), await answer(text), 200_000));
 
-    test(`${stream ? "streamed" : "whole"}: one cut off at the output limit is asked again, thinking least with more room`, async () => {
-      const check = checkedSummary(at, JSON.stringify(request), cut, 200_000);
-      expect(check && "retry" in check).toBe(true);
-      expect(JSON.parse((check as { retry: string }).retry)).toEqual({ ...request, ...retried });
+    const toolCall = called.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+
+    test(`${stream ? "streamed" : "whole"}: one that isn't a summary is asked again, thinking least with more room`, async () => {
+      for (const raw of [cut, toolCall, await answer(NO_HEADINGS), await answer("")]) {
+        const check = checkedSummary(at, JSON.stringify(request), raw, 200_000);
+        expect(check && "retry" in check).toBe(true);
+        expect(JSON.parse((check as { retry: string }).retry)).toEqual(withNote({ ...request, ...retried }, SUMMARY_RETRY_NOTE));
+      }
     });
 
-    test(`${stream ? "streamed" : "whole"}: the retry's answer is used, put under a heading when it has none`, async () => {
-      const again = (text: string) => answer(text).then((raw) => use(checkedSummary(at, JSON.stringify(request), raw, 200_000, {})));
-      const kept = (await again(WITH_HEADING))!;
+    test(`${stream ? "streamed" : "whole"}: the retry's answer is used as it came`, async () => {
+      const kept = (await use(checkedSummary(at, JSON.stringify(request), await answer(WITH_HEADING), 200_000, {})))!;
       expect(format.text(kept.raw)).toBe(WITH_HEADING);
       expect(kept.type).toBe(stream ? "text/event-stream" : "application/json");
-      expect(format.text((await again(NO_HEADINGS))!.raw)).toBe(`## Important Context\n\n${NO_HEADINGS}`);
     });
 
-    test(`${stream ? "streamed" : "whole"}: a retry cut off again, or failed, becomes the checkpoint, in the form asked`, async () => {
+    test(`${stream ? "streamed" : "whole"}: a retry that is no summary either, or failed, becomes the checkpoint, in the form asked`, async () => {
       for (const [raw, failed] of [
         [cut, false],
+        [toolCall, false],
+        [await answer(NO_HEADINGS), false],
         ["", true],
       ] as const) {
         const fixed = (await use(checkedSummary(at, JSON.stringify(request), raw, 200_000, { failed })))!;
         expect(format.text(fixed.raw)).toContain(TRIMMED_NOTE);
+        expect(format.text(fixed.raw)).not.toContain("Q2038");
+        expect(format.end(fixed.raw)).toBe("stop");
         expect(fixed.type).toStartWith(stream ? "text/event-stream" : "application/json");
       }
     });
@@ -144,15 +164,8 @@ describe.each(formats)("$name", ({ path, format, request: asked, cut, retried })
       expect(format.end(raw)).toBe("stop");
     });
 
-    test(`${stream ? "streamed" : "whole"}: one without the template's headings is put under one, in the same form`, async () => {
-      const fixed = (await checked(NO_HEADINGS))!;
-      expect(format.text(fixed.raw)).toBe(`## Important Context\n\n${NO_HEADINGS}`);
-      expect(format.end(fixed.raw)).toBe("stop");
-      expect(fixed.type).toBe(stream ? "text/event-stream" : "application/json;charset=utf-8");
-    });
-
-    test(`${stream ? "streamed" : "whole"}: an empty one becomes the checkpoint of the latest turns`, async () => {
-      const text = format.text((await checked(""))!.raw);
+    test(`${stream ? "streamed" : "whole"}: the checkpoint is the latest turns`, async () => {
+      const text = format.text((await use(checkedSummary(at, JSON.stringify(request), "", 200_000, { failed: true })))!.raw);
       expect(text).toStartWith("## Objective\n");
       expect(text.slice(text.indexOf(TRIMMED_NOTE))).toBe(
         [
@@ -167,7 +180,7 @@ describe.each(formats)("$name", ({ path, format, request: asked, cut, retried })
     });
 
     test(`${stream ? "streamed" : "whole"}: one with a heading is kept as it came`, async () => {
-      expect(await checked(WITH_HEADING)).toBeUndefined();
+      expect(checkedSummary(at, JSON.stringify(request), await answer(WITH_HEADING), 200_000)).toBeUndefined();
     });
   }
 });
@@ -181,6 +194,16 @@ test("an error, or a call of another kind, is kept as it came", () => {
   expect(OPENAI_RESPONSES.end(incomplete)).toBe("length");
   expect(GOOGLE_GENERATE.end(JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS" }] }))).toBe("length");
   expect(ANTHROPIC_MESSAGES.end(JSON.stringify({ stop_reason: "max_tokens" }))).toBe("length");
+});
+
+test("a tool call in a whole answer is no summary, whatever text comes with it", () => {
+  const text = WITH_HEADING;
+  const chat = { finish_reason: "stop", message: { content: text, tool_calls: [{ function: { name: "mail_read", arguments: "{}" } }] } };
+  expect(CHAT_COMPLETIONS.end(JSON.stringify({ choices: [chat] }))).toBe("tool");
+  expect(ANTHROPIC_MESSAGES.end(JSON.stringify({ content: [{ type: "text", text }], stop_reason: "tool_use" }))).toBe("tool");
+  expect(OPENAI_RESPONSES.end(JSON.stringify({ status: "completed", output: [{ type: "function_call", name: "mail_read" }] }))).toBe(
+    "tool",
+  );
 });
 
 test("reasoning is left out of the text, as OpenCode reads it", () => {

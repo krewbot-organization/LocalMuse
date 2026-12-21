@@ -1,23 +1,24 @@
-// A conversation summary without OpenCode's template headings, on each API-key provider: the real OpenCode, KrewBot's
-// guard plugin and model proxy, and a stand-in provider that speaks each API's own format. Seen with cloud models: such
-// a summary failed the compaction ("Compaction summary did not match the required template") and the chat's reply was
-// empty; one cut off at the output limit failed it too. Each provider's summary is put under a heading, or asked again,
-// and the chat goes on with it.
+// A conversation summary that isn't one, on each API-key provider: the real OpenCode, KrewBot's guard plugin and model
+// proxy, and a stand-in provider that speaks each API's own format. Seen: one cut off at the output limit, or without
+// OpenCode's template headings, failed the compaction and the chat's reply was empty; a reply to the conversation took the
+// older turns' place. Each is asked again, then replaced by the latest turns, and the chat goes on.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { recentProblems } from "../../src/core/log.ts";
-import { SUMMARY_RETRY_TOKENS } from "../../src/runtime/local/summary.ts";
+import { SUMMARY_RETRY_TOKENS, TRIMMED_NOTE } from "../../src/runtime/local/summary.ts";
 import type { ProviderId } from "../../src/runtime/providers.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 type Body = Record<string, any>;
-const SUMMARY = "Elena wants the cover letter in English; the agreed fee is 680.";
+const SUMMARY = "## Important Context\n\n- Elena wants the cover letter in English; the agreed fee is 680.";
+/** Not a summary: the model answered the conversation. */
+const ANSWERED = "The reference is Q2038.";
 const REPLY = "Read it all.";
 const KEY = "sk-provider-summary-test-key-0123456789";
 
 /** The calls the stand-in saw: each one's path, whether it asked for the summary, its output limit and its key. */
 let calls: Array<{ path: string; summary: boolean; limit?: number; key?: string }> = [];
-/** The first summary of each chat ends at the output limit. */
-let cutFirst = false;
+/** The first summary of each chat ends at the output limit (`cut`), or each is an answer to the conversation (`answered`). */
+let bad: "cut" | "answered" = "cut";
 /** The last call that wasn't the summary: everything it sent. */
 let lastBody = "";
 
@@ -137,9 +138,8 @@ const upstream = Bun.serve({
     calls.push({ path, summary, limit, key });
     if (!summary) lastBody = JSON.stringify(b);
     // Cut off: the model ran out of room mid-summary (seen with reasoning models that think at length first).
-    if (summary && cutFirst && calls.filter((c) => c.summary).length === 1) return answer(path, b, "I need to", true);
-    // A summary in the model's own words, without OpenCode's template headings (seen with cloud models).
-    return answer(path, b, summary ? SUMMARY : REPLY);
+    if (summary && bad === "cut" && calls.filter((c) => c.summary).length === 1) return answer(path, b, "I need to", true);
+    return answer(path, b, !summary ? REPLY : bad === "answered" ? ANSWERED : SUMMARY);
   },
 });
 
@@ -161,10 +161,10 @@ afterAll(async () => {
 }, 30_000);
 
 /** A chat on the provider, summarized, then asked again: the summary call's path and the next call's body. */
-async function summarized(provider: ProviderId, model: string, cut = false) {
+async function summarized(provider: ProviderId, model: string, how: typeof bad) {
   await t.host.call("settings.setModel", { provider, model, token: KEY });
   calls = [];
-  cutFirst = cut;
+  bad = how;
   const { chat } = await t.host.call("chats.create", { title: `Summary on ${provider}` });
   expect(textOf(await t.ask(chat.id, "remember the fee"))).toBe(REPLY);
   await t.app.services.turns.compact(chat.id);
@@ -175,12 +175,13 @@ async function summarized(provider: ProviderId, model: string, cut = false) {
 }
 
 for (const [provider, model, path] of PROVIDERS) {
-  test(`${provider} (${path.split(/[/:]/).at(-1)}): a summary without the template's headings is put under one, and the chat goes on with it`, async () => {
-    const { summaries, next } = await summarized(provider, model);
-    // Asked once: the first answer passed OpenCode's check.
-    expect(summaries.map((c) => c.path)).toEqual([path]);
-    expect(next).toContain("## Important Context");
-    expect(next).toContain("the agreed fee is 680");
+  test(`${provider} (${path.split(/[/:]/).at(-1)}): an answer to the conversation in a summary's place is asked again, then the latest turns are kept`, async () => {
+    const { summaries, next } = await summarized(provider, model, "answered");
+    // Asked twice, no more: the checkpoint passed OpenCode's check.
+    expect(summaries.map((c) => c.path)).toEqual([path, path]);
+    expect(next).toContain(TRIMMED_NOTE);
+    expect(next).toContain("remember the fee");
+    expect(next).not.toContain("Q2038");
     // The key goes to the provider only, never into the log.
     expect(recentProblems(200).join("\n")).not.toContain(KEY);
   }, 120_000);
@@ -188,12 +189,12 @@ for (const [provider, model, path] of PROVIDERS) {
 
 for (const [provider, model, path] of PROVIDERS) {
   test(`${provider} (${path.split(/[/:]/).at(-1)}): a summary cut off at the output limit is asked again with more room, and the chat goes on`, async () => {
-    const { summaries, next } = await summarized(provider, model, true);
+    const { summaries, next } = await summarized(provider, model, "cut");
     // Asked again, in the provider's own format and with its own key (the proxy's), with at least 16K of room.
     expect(summaries.map((c) => c.path)).toEqual([path, path]);
     expect(summaries[1]!.limit).toBeGreaterThanOrEqual(SUMMARY_RETRY_TOKENS);
     expect(summaries[1]!.key).toContain(KEY);
-    // The retry's answer, put under a heading; nothing of the cut-off one.
+    // The retry's answer; nothing of the cut-off one.
     expect(next).toContain("## Important Context");
     expect(next).toContain("the agreed fee is 680");
     expect(next).not.toContain("I need to");

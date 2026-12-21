@@ -66,8 +66,8 @@ export class ModelProxy implements ModelAccess {
     }
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
-    // Its summary is checked as Run on this Mac's is: one at the output limit asked again, one without the template's
-    // headings put under one (it would fail the compaction and leave the chat's reply empty).
+    // Its summary is checked as Run on this Mac's is: an answer that isn't a summary (cut off, a tool call, none
+    // of the template's headings) is asked again, then replaced by the latest turns.
     const context = server && req.method === "POST" && path === "/v1/chat/completions" ? this.summaryContext?.(req) : undefined;
     if (context) return summarize(req, path, (r) => this.forward(r, url, path, provider!, server), context);
     return this.forward(req, url, path, provider, server);

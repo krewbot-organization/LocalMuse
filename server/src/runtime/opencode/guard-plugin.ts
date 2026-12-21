@@ -201,10 +201,9 @@ export default {
     };
     await ctx.session.hook("context", (e) => shape(e, false));
     await ctx.session.hook("compaction", (e) => shape(e, true));
-    // A summary (OpenCode's compaction) without the template's headings fails the compaction, and the chat's reply
-    // comes back empty; one cut off at the output limit fails it too. KrewBot checks each one, whatever the provider and
-    // its API's format, and hands back what to use in its place (put under a heading, or its own checkpoint), or a
-    // retry's body: sent from here, to the same address with the same headers, so it goes with OpenCode's own
+    // A summary (OpenCode's compaction) cut off at the output limit or without the template's headings fails the
+    // compaction, and the chat's reply comes back empty; a tool call isn't one either. KrewBot checks each one, whatever
+    // the provider and its API's format, and hands back what to use in its place (its own checkpoint), or a retry's body: sent from here, to the same address with the same headers, so it goes with OpenCode's own
     // credentials (none of which KrewBot sees). Only summaries: every other call passes untouched. A model on this Mac
     // or your model server is checked in KrewBot's model proxy.
     if (PROVIDER && !LOCAL.includes(PROVIDER)) {
