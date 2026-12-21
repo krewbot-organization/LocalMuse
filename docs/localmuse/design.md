@@ -1455,7 +1455,9 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
     it couldn't read, so it never reads as "there's nothing".
   - *Untrusted files:* each is read in a process of its own (`server/src/files/`), one at a time, which has no network,
     can't start or signal other programs, and can't write files or open the person's (seccomp on Linux, `sandbox-exec`
-    on a Mac). The server kills it at the time limit or above 512 MB, and takes only text of a limited size from it. Unpacking stops at 60 MB. Where the process can't be locked down, nothing is read.
+    on a Mac). The server kills it at the time limit or above 512 MB, and takes only text of a limited size from it.
+    On Linux it gets only memory that's free, leaving 100 MB; with under 250 MB free it isn't started, and after one
+    more try the answer says to ask again later. After 60 seconds of computing it ends even without the server. Unpacking stops at 60 MB. Where the process can't be locked down, nothing is read.
   - *Kept:* nothing on disk. The text stays in memory for up to an hour, 20 million characters in all, and goes when
     the account is removed.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the

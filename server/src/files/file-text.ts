@@ -36,7 +36,7 @@ export function free(): number {
 }
 
 export type FileKind = "pdf" | "word" | "excel" | "text" | "html";
-const PROBLEMS = ["scan", "password", "old", "broken", "big", "slow", "memory", "failed"] as const;
+const PROBLEMS = ["scan", "password", "old", "broken", "big", "slow", "memory", "hungry", "failed"] as const;
 export interface FileText {
   text?: string;
   /** Only the first part: the file has more text than is kept. */
@@ -44,7 +44,7 @@ export interface FileText {
   /** Of a PDF's pages, how many have no text that can be read (pictures). */
   blank?: number;
   pages?: number;
-  /** Why there's no text. */
+  /** Why there's no text. "memory": too little was free to start; "hungry": this file needed more than there was. */
   problem?: (typeof PROBLEMS)[number];
 }
 
@@ -96,7 +96,9 @@ export function command(kind: FileKind): string[] {
     ? [process.execPath, "read-file", kind]
     : [process.execPath, "--smol", join(import.meta.dir, "read-file.ts"), kind];
   const own = COMPILED ? dirname(process.execPath) : join(import.meta.dir, "../..");
-  return process.platform === "darwin" ? disclaimed(["/usr/bin/sandbox-exec", "-p", macProfile(own), ...reader]) : reader;
+  const argv = process.platform === "darwin" ? disclaimed(["/usr/bin/sandbox-exec", "-p", macProfile(own), ...reader]) : reader;
+  // The server's own time limit ends with the server: a reader that never ends would go on without it.
+  return ["/bin/sh", "-c", 'ulimit -t 60; exec "$@"', "sh", ...argv];
 }
 
 let last: Promise<unknown> = Promise.resolve();
@@ -108,11 +110,12 @@ let last: Promise<unknown> = Promise.resolve();
 export async function fileText(data: Uint8Array, kind: FileKind, ms: number, end = Date.now() + ms): Promise<FileText> {
   let started = false;
   const run = last.then(async (): Promise<FileText> => {
-    const left = () => Math.min(ms, end - Date.now());
+    const until = Math.min(Date.now() + ms, end);
+    const left = () => until - Date.now();
     if (left() <= 0) return { problem: "failed" };
     started = true;
     const got = await readIn(command(kind), data, left());
-    if (got.problem !== "memory" || left() < 2 * AGAIN) return got;
+    if ((got.problem !== "memory" && got.problem !== "hungry") || left() < 2 * AGAIN) return got;
     // Something else may only have needed it for a moment.
     await Bun.sleep(AGAIN);
     return readIn(command(kind), data, left());
@@ -153,13 +156,13 @@ export async function readIn(argv: string[], data: Uint8Array, ms: number, memor
   const timer = setTimeout(() => stop("slow"), ms);
   // For want of memory here, not because of the file.
   const watch = setInterval(
-    () => void overMemory(proc.pid, allowed).then((above) => above && stop(allowed < memory ? "memory" : "big")),
+    () => void overMemory(proc.pid, allowed).then((above) => above && stop(allowed < memory ? "hungry" : "big")),
     process.platform === "linux" ? 25 : 100,
   );
   // Once it has ended there's nothing more to wait for, even if something holds its output open.
   let grace: ReturnType<typeof setTimeout> | undefined;
   let over = false;
-  void proc.exited.then(() => !over && (grace = setTimeout(() => stop("failed"), 500)));
+  void proc.exited.then(() => !over && (grace = setTimeout(() => stop("failed"), 2_000)));
   try {
     proc.stdin.write(data);
     void Promise.resolve(proc.stdin.end()).catch(() => undefined);

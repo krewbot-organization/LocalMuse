@@ -40,6 +40,7 @@ export function filesOf(root: MessageStructureObject, text?: MessageStructureObj
   // `inside`: the forwarded mail it's all there is of. Its parts are then numbered below that one's.
   const walk = (n: MessageStructureObject, inside?: string) => {
     const name = nameOf(n);
+    const part = inside && (!n.part || inside.startsWith(n.part)) ? `${inside}.1` : (n.part ?? "1");
     const type = typeOf(n);
     const shown = type.startsWith("image/") && !!n.id && n.disposition !== "attachment";
     const whole = type === "message/rfc822";
@@ -56,11 +57,11 @@ export function filesOf(root: MessageStructureObject, text?: MessageStructureObj
         type,
         // As the server counts it, in its transfer encoding.
         size: n.encoding?.toLowerCase() === "base64" ? Math.floor((size * 3) / 4 / 1.027) : size,
-        part: inside && (!n.part || n.part === inside) ? `${inside}.1` : (n.part ?? "1"),
+        part,
         kind: whole ? undefined : fileKind(name ?? "", type),
       });
     }
-    for (const c of n.childNodes ?? []) walk(c, whole ? n.part : undefined);
+    for (const c of n.childNodes ?? []) walk(c, whole ? part : undefined);
   };
   walk(root);
   return files;

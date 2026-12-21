@@ -35,6 +35,12 @@ test("a mail's files: a forwarded mail and what's in it, a mail that is only a P
   // All there is of the forwarded mail: its part is below that one's, not the forwarded mail itself.
   const single = { type: "message/rfc822", part: "2", childNodes: [{ type: "application/pdf", part: "2", parameters: { name: "b.pdf" } }] };
   expect(names({ type: "multipart/mixed", childNodes: [{ type: "text/plain", part: "1" }, single] })[1]).toBe("2 2.1 b.pdf");
+  const twice = { type: "message/rfc822", part: "2", childNodes: [{ ...single, part: "2" }] };
+  expect(names({ type: "multipart/mixed", childNodes: [twice] })).toEqual([
+    "1 2 forwarded email",
+    "2 2.1 forwarded email",
+    "3 2.1.1 b.pdf",
+  ]);
 });
 
 test("a match shows the text around it; every word must be in the file or its mail", async () => {

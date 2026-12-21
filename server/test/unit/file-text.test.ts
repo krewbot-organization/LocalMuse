@@ -39,6 +39,8 @@ describe("what is read", () => {
     expect(got.slice(1, 4)).toEqual(["Item\tRefund\tCost", "Boiler\t\t980", "2026-12-21\t30:00\t[not calculated]"]);
     expect(got[4]!.trim()).toBe("far");
     expect(got[4]!.length).toBeLessThan(300);
+    const bare = `<row><c t="inlineStr"><is><t>Boiler</t></is></c><c/><c><v>980</v></c><c t="str"><f>IF(A2="","",A2)</f><v></v></c></row>`;
+    expect((await fileText(sheet(bare), "excel", MS)).text).toBe("Sheet: Costs\nBoiler\t\t980");
     const shared = `<row><c r="A1" t="s"><v>0</v></c></row>`;
     expect(await fileText(sheet(shared), "excel", MS)).toEqual({ problem: "broken" });
     expect((await fileText(sheet(shared, { "xl/SharedStrings.xml": "<sst><si><t>Rent</t></si></sst>" }), "excel", MS)).text).toContain(
@@ -64,6 +66,15 @@ describe("what is read", () => {
   test("a web page's cells and blocks stay apart, and its named letters are letters", () => {
     expect(stripHtml("<table><tr><td>12</td><td>50</td></tr><tr><td>7</td></tr></table>").trim()).toBe("12\t50\t\n7");
     expect(stripHtml("<div>a</div><div>M&auml;rz &euro; &#8364; &nope;</div>").trim()).toBe("a\nMärz € € &nope;");
+    // The ends of cells and paragraphs may be left out, and empty cells count.
+    expect(stripHtml("<p>12<p>50").trim()).toBe("12\n50");
+    expect(stripHtml("<tr><td>1<td>2<tr><td></td><td>3</td></tr>").trim()).toBe("1\t2\n\t3");
+    expect(stripHtml("<dt>Total</dt><dd>5</dd>").trim()).toBe("Total\n5");
+    // A letter that is two in small letters.
+    expect(stripHtml("<td>İzmir İstanbul</td><td>1450</td><SCRIPT>steal()</Script><p>Kira</p>").trim()).toBe(
+      "İzmir İstanbul\t1450\t\nKira",
+    );
+    expect(stripHtml("if a <b then pay 100")).toBe("if a <b then pay 100");
     expect(stripHtml("a<!-- <p>b</p> -->c<style>p > a {}</style>d 1 < 2")).toBe("acd 1 < 2");
   });
 
@@ -166,7 +177,12 @@ describe("the reader's process", () => {
     const start = performance.now();
     expect(await readIn(["/bin/sh", "-c", "sleep 5"], new Uint8Array(0), 6_000, undefined, 200e6)).toEqual({ problem: "memory" });
     expect(performance.now() - start).toBeLessThan(1_000);
-    expect(await readIn([process.execPath, "-e", slowly], new Uint8Array(0), 10_000, undefined, 300e6)).toEqual({ problem: "memory" });
+    expect(await readIn([process.execPath, "-e", slowly], new Uint8Array(0), 10_000, undefined, 300e6)).toEqual({ problem: "hungry" });
+  });
+
+  test.skipIf(process.platform !== "linux")("it ends by itself without the server", () => {
+    const [sh, flag, script] = command("text");
+    expect(Bun.spawnSync([sh!, flag!, script!, "sh", "/bin/sh", "-c", "ulimit -t"]).stdout.toString().trim()).toBe("60");
   });
 
   test("its answer is only taken as far as it's one, and up to a size", async () => {
@@ -191,7 +207,10 @@ describe("the reader's process", () => {
   test.skipIf(process.platform !== "linux")("the real one is locked down before it's given the file", async () => {
     for (const kind of ["pdf", "text"] as const) {
       const proc = Bun.spawn(command(kind), { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-      const locked = () => /^Seccomp:\s+2$/m.test(readFileSync(`/proc/${proc.pid}/status`, "utf8"));
+      // One filter more than this process has: a container gives every process one.
+      const filters = (pid: number | "self") =>
+        Number(/^Seccomp_filters:\s+(\d+)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]);
+      const locked = () => filters(proc.pid) > filters("self");
       for (let i = 0; i < 100 && !locked(); i++) await Bun.sleep(50);
       expect([kind, locked()]).toEqual([kind, true]);
       proc.kill("SIGKILL");

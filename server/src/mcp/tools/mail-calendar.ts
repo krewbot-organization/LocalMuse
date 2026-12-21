@@ -604,7 +604,7 @@ function whyNot(f: OpenedFile): string {
   if (f.type.startsWith("image/")) return "it's a picture, and text in pictures isn't read";
   switch (f.problem) {
     case "scan":
-      return "a scan: it has only pictures of its pages";
+      return "it has no text that can be read, so it's probably a scan: pictures of its pages";
     case "password":
       return "it has a password";
     case "old":
@@ -619,6 +619,8 @@ function whyNot(f: OpenedFile): string {
       return "it seems damaged";
     case "memory":
       return "the assistant's computer had too little free memory just now; ask again later";
+    case "hungry":
+      return "it needs more memory than the assistant's computer had free just now; ask again later";
     case "mail":
       return "it has some of the words, but its email's text, to look for the others, didn't come";
     default:
@@ -629,7 +631,9 @@ function whyNot(f: OpenedFile): string {
 /** What of a file wasn't read. */
 const inPart = (f: OpenedFile) =>
   [
-    ...(f.blank ? [`${f.blank} of its ${f.pages} pages ${f.blank === 1 ? "has" : "have"} no text that can be read`] : []),
+    ...(f.blank
+      ? [`${f.blank} of its ${f.cut ? "first " : ""}${f.pages} pages ${f.blank === 1 ? "has" : "have"} no text that can be read`]
+      : []),
     ...(f.cut ? ["only its first 2 million characters were read"] : []),
   ].join(", and ");
 
@@ -652,7 +656,9 @@ async function insideFiles(api: AccountsApi, a: Account, query: string, max: num
     ({ mail, file, line }) =>
       `- [${a.email}] thread ${mail.threadId} message ${mail.id}${mail.folder ? ` in ${oneLine(mail.folder, 80)}` : ""}: ${withOffset(mail.date, tz) || "no date"} from ${oneLine(mail.from, 200)} “${oneLine(mail.subject, 300)}” — in attachment ${file.number} “${oneLine(file.name, 120)}”: ${oneLine(line, 260)}`,
   );
-  const folders = unsearched.length ? [`${account}Attachments: ${notSearched(unsearched)}`] : [];
+  const folders = unsearched.length
+    ? [`${account}Attachments: ${notSearched(unsearched, "too many emails there, or the mail server failed or took too long")}`]
+    : [];
   if (slow && !count) return [`${account}The time was up before any attachment was looked at.`, ...folders];
   const looks = `Looked inside ${looked} attachment${looked === 1 ? "" : "s"}${day ? `, back to ${day}. Older ones weren't searched` : ""}.`;
   const named = (list: OpenedFile[], why: (f: OpenedFile) => string) =>

@@ -214,7 +214,7 @@ export class ImapMail {
       const uids = hits.filter((h) => h.box === box).map((h) => h.uid);
       const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
       for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid)))
-        texts.set(`${box}:${m.uid}`, { body: await this.text(c, m, maxBytes), files: files(m) });
+        texts.set(`${box}:${m.uid}`, { body: await this.text(c, m, maxBytes, !!maxBytes), files: files(m) });
     };
     await w.each([...new Set(hits.map((h) => h.box))], visit, () => 1);
     return texts;
@@ -272,11 +272,14 @@ export class ImapMail {
   }
 
   /** The message's plain text (or its HTML with the tags stripped). */
-  private async text(c: ImapFlow, m: FetchMessageObject, maxBytes?: number): Promise<string> {
+  private async text(c: ImapFlow, m: FetchMessageObject, maxBytes?: number, needed = false): Promise<string> {
     const part = m.bodyStructure && textPart(m.bodyStructure);
     if (!part) return "";
     const dl = await c.download(String(m.uid), part.part ?? "1", { uid: true, ...(maxBytes ? { maxBytes } : {}) });
-    if (!("content" in dl) || !dl.content) return "";
+    if (!("content" in dl) || !dl.content) {
+      if (needed) throw new Error("The text didn't come");
+      return "";
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of dl.content) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString("utf8");
@@ -452,14 +455,16 @@ export class ImapMail {
     };
     const uids = await ask({});
     if (uids.length <= this.fileLimits.dated) return { uids, from: 0 };
-    const until = search.before ? new Date(search.before).getTime() : Date.now();
-    const start = search.since ? new Date(search.since).getTime() : 0;
-    for (const days of [180, 60, 20, 7, 2]) {
-      const from = until - days * 86_400_000;
-      if (from <= start) continue;
-      const some = await ask({ since: new Date(from) });
+    // Halving how far back until some fit, and not none: years without mail may lie between.
+    const until = Math.min(search.before ? new Date(search.before).getTime() : Infinity, Date.now());
+    let [none, many] = [0, search.since ? until - new Date(search.since).getTime() : 7_300 * 86_400_000];
+    for (let i = 0; i < 14 && many - none > 86_400_000; i++) {
+      const back = (none + many) / 2;
+      const some = await ask({ since: new Date(until - back) });
       // A day later than asked: servers cut days by their own clock.
-      if (some.length <= this.fileLimits.dated) return { uids: some, from: from + 86_400_000 };
+      if (some.length && some.length <= this.fileLimits.dated) return { uids: some, from: until - back + 86_400_000 };
+      if (some.length) many = back;
+      else none = back;
     }
     throw new Error("Too many mails");
   }
@@ -506,8 +511,8 @@ export class ImapMail {
   ): Promise<FileText> {
     const key = `${this.login.email} ${box}:${m.uid} ${file.part} ${file.size} ${file.name}`;
     const had = fileTexts.get(key);
-    // Too slow for a search isn't too slow to be opened.
-    if (had && (had.problem !== "slow" || ms < this.fileLimits.openMs)) return had;
+    // Too slow or too much for a search isn't so when it's to be opened.
+    if (had && ((had.problem !== "slow" && had.problem !== "hungry") || ms < this.fileLimits.openMs)) return had;
     w.allow(end - Date.now());
     let data: Buffer | undefined;
     let big = false;
@@ -656,9 +661,9 @@ export class ImapMail {
 const snippet = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, SNIPPET);
 
 /** The folders a search couldn't finish, in words: a few by name. */
-export function notSearched(folders: string[]): string {
+export function notSearched(folders: string[], why = "the mail server failed or took too long"): string {
   const more = folders.length > 5 ? ` and ${folders.length - 5} more` : "";
-  return `Not searched (the mail server failed or took too long): ${folders
+  return `Not searched (${why}): ${folders
     .slice(0, 5)
     .map((f) => boxName(f).replace(/\s+/g, " ").slice(0, 80))
     .join(", ")}${more}.`;

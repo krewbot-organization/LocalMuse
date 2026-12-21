@@ -126,12 +126,13 @@ export function excelText(data: Uint8Array, out: Collected): void {
   for (const sheet of sheets) {
     if (out.full) return;
     const path = paths.get(sheet.id) ?? "";
-    if (path.startsWith("chartsheets/")) continue;
+    if (/^(chart|dialog|macro)sheets\//.test(path)) continue;
     const xml = files.get(`xl/${path}`);
     // Never left out without a word.
     if (!xml) throw new Error("A sheet is missing");
     out.add(`Sheet: ${sheet.name}\n`);
     let row: string[] = [];
+    let [at, last] = [-1, -1]; // the columns of this cell and of the last one that had something
     let cell: Attributes = {};
     let [value, inValue, formula] = ["", false, false];
     const shown = (): string => {
@@ -141,14 +142,14 @@ export function excelText(data: Uint8Array, out: Collected): void {
         return text ?? "";
       }
       if (cell.t === "b") return value === "1" ? "TRUE" : "FALSE";
-      if (!value) return formula ? "[not calculated]" : "";
+      if (!value) return formula && cell.t !== "str" ? "[not calculated]" : "";
       const time = !cell.t || cell.t === "n" ? times.get(Number(cell.s || 0)) : undefined;
       return (time && (time === "length" ? duration(Number(value)) : serialDate(Number(value), from1904))) ?? value;
     };
     readXml(xml, {
       open: (n, a) => {
-        if (n === "row") row = [];
-        else if (n === "c") [cell, value, formula] = [a, "", false];
+        if (n === "row") [row, at, last] = [[], -1, -1];
+        else if (n === "c") [cell, value, formula, at] = [a, "", false, column(a.r) ?? at + 1];
         else if (n === "f") formula = true;
         inValue = n === "v" || n === "t";
       },
@@ -158,9 +159,9 @@ export function excelText(data: Uint8Array, out: Collected): void {
         else if (n === "c") {
           const text = shown();
           if (!text) return;
-          const gap = (column(cell.r) ?? row.length) - row.length;
-          for (let i = 0; i < Math.min(gap, GAP); i++) row.push("");
+          for (let i = 0; i < Math.min(at - last - 1, GAP); i++) row.push("");
           row.push(text);
+          last = at;
         } else if (n === "row" && row.length) out.add(`${row.join("\t")}\n`);
       },
     });
@@ -200,9 +201,8 @@ function timeStyles(xml?: Uint8Array): Map<number, "date" | "length"> {
       else if (n === "xf" && inCells) {
         const id = Number(a.numFmtId ?? 0);
         const code = (custom.get(id) ?? "").replace(/"[^"]*"|\\./g, "");
-        if (id === 46 || /\[(h+|m+|s+)\]/i.test(code)) styles.set(index, "length");
-        else if ((id >= 14 && id <= 22) || id === 45 || id === 47 || /[dmyhs]/i.test(code.replace(/\[[^\]]*\]/g, "")))
-          styles.set(index, "date");
+        if ((id >= 45 && id <= 47) || /\[(h+|m+|s+)\]|^m+:s/i.test(code)) styles.set(index, "length");
+        else if ((id >= 14 && id <= 22) || /[dmyhs]/i.test(code.replace(/\[[^\]]*\]/g, ""))) styles.set(index, "date");
         index++;
       }
     },
@@ -216,8 +216,10 @@ function timeStyles(xml?: Uint8Array): Map<number, "date" | "length"> {
 /** A part of days as hours and minutes: "30:00". */
 function duration(days: number): string | undefined {
   if (!Number.isFinite(days)) return undefined;
-  const minutes = Math.round(Math.abs(days) * 1440);
-  return `${days < 0 ? "-" : ""}${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+  const seconds = Math.round(Math.abs(days) * 86_400);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const rest = seconds % 60 ? `:${two(seconds % 60)}` : "";
+  return `${days < 0 ? "-" : ""}${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}${rest}`;
 }
 
 /** Excel's day count as "2026-12-21", with the time when it has one. */

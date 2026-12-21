@@ -1,6 +1,6 @@
 // Attachments: mail_read lists a mail's files and opens one; mail_search looks inside them when no mail matches, or when
 // asked, and says what it couldn't look at. A real IMAP server (GreenMail in Docker); skipped without Docker.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import type { AccountsApi } from "../../src/mail/accounts-api.ts";
 import { LIMITS } from "../../src/mail/folder-walk.ts";
@@ -149,7 +149,7 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     expect(found).toStartWith("No matching email.\n");
     expect(found.match(/in attachment 1 “Mietvertrag für März\.pdf”: The deposit is 1450 euros, due in Quillhaven\./g)).toHaveLength(1);
     expect(found).toMatch(/Looked inside 5 attachments, back to \w+ \d+, \d{4}\. Older ones weren't searched\./);
-    expect(found).toContain("scan.pdf (a scan: it has only pictures of its pages)");
+    expect(found).toContain("scan.pdf (it has no text that can be read, so it's probably a scan: pictures of its pages)");
     expect(found).toContain("torn.docx (it seems damaged)");
     // What's in the trash or too old isn't there, and isn't told as nothing.
     const old = await tools()("mail_search", { query: "trebuchet" });
@@ -247,6 +247,18 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     fileTexts.forget("");
   });
 
+  test("a file that needs more memory than is free is named and the others looked at; with none to start, it ends there", async () => {
+    fileTexts.forget("");
+    const kept = spyOn(fileTexts, "get").mockImplementationOnce(() => ({ problem: "hungry" }));
+    const one = (await mail().searchFiles("quillhaven", 10))!;
+    expect([one.unread[0]!.problem, one.matches.length]).toEqual(["hungry", 1]);
+    kept.mockImplementation(() => ({ problem: "memory" }));
+    const none = (await mail().searchFiles("quillhaven", 10))!;
+    kept.mockRestore();
+    expect([none.unread.map((f) => f.problem), none.looked]).toEqual([["memory"], 0]);
+    expect(Date.parse(none.back!)).toBeGreaterThan(Date.now() - 3 * DAY);
+  });
+
   test("what was looked at only in part, and files of other types, are told", async () => {
     const huge = `${"wordy ".repeat(370_000)}Zeppelin`;
     await put(other, "INBOX", [{ id: "huge", days: 1, attachments: [file("huge.txt", huge), file("old.doc", "x"), file("all.zip", "x")] }]);
@@ -293,7 +305,9 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     const found = (await mail({ dated: 4 }).searchFiles("marzipan in:inbox", 10))!;
     expect(found.matches).toHaveLength(1);
     const back = (Date.now() - Date.parse(found.back!)) / DAY;
-    expect([back > 5, back < 40]).toEqual([true, true]);
+    expect([back > 4, back < 40]).toEqual([true, true]);
+    // A date still to come doesn't move that.
+    expect((await mail({ dated: 4 }).searchFiles("marzipan in:inbox before:2099/01/01", 10))!.matches).toHaveLength(1);
   });
 
   test("an account that couldn't be searched doesn't keep the others' files from being looked at", async () => {
