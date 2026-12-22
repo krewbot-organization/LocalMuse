@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.23](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.22...v1.7.23) (2026-12-22)
+
+
+### Features
+
+* Assistant follow-through, Mac apps, searches and fixes ([#307](https://github.com/krewbot-organization/LocalMuse/issues/307)) ([15fd1cb](https://github.com/krewbot-organization/LocalMuse/commit/15fd1cb71ea08342e11d43f0f4a4759b07ffbc22))
+
+
+### Bug Fixes
+
+* A picture a model can't read no longer stops the chat ([#305](https://github.com/krewbot-organization/LocalMuse/issues/305)) ([61298ba](https://github.com/krewbot-organization/LocalMuse/commit/61298bab96f368289b9a6b31d9f0f07595189bbb))
+* Background runs give their browser pages back ([#302](https://github.com/krewbot-organization/LocalMuse/issues/302)) ([92abc9f](https://github.com/krewbot-organization/LocalMuse/commit/92abc9f0750c6e6c8835b4629a4c73042fe7a982))
+* Clicking an option of a drop-down list chooses it ([#304](https://github.com/krewbot-organization/LocalMuse/issues/304)) ([e3b58aa](https://github.com/krewbot-organization/LocalMuse/commit/e3b58aa92b4952ea10e1c7c2272ee401a4071fcd))
+* Files dropped on or pasted into the Mac message field become attachments ([#309](https://github.com/krewbot-organization/LocalMuse/issues/309)) ([de58063](https://github.com/krewbot-organization/LocalMuse/commit/de580632f3fc9b233a05eda586a23a942497223c))
+* Say when the free models' messages come back, and that the message is kept ([#308](https://github.com/krewbot-organization/LocalMuse/issues/308)) ([8c1696a](https://github.com/krewbot-organization/LocalMuse/commit/8c1696ab56210fc7d7434d1c067d3f7767c41546))
+* When the free web search runs out, KrewBot searches in its browser ([#306](https://github.com/krewbot-organization/LocalMuse/issues/306)) ([a4c09c8](https://github.com/krewbot-organization/LocalMuse/commit/a4c09c801c1f744e33b1718829ae91f4730af04d))
+
 ## [1.7.22](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.21...v1.7.22) (2026-12-21)
 
 
