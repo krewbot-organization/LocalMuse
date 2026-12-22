@@ -263,6 +263,9 @@ export class Connections {
   ): Promise<ToolResult> {
     const refused = this.refusal(id, capability);
     if (refused) return refused;
+    // search_everywhere asks nothing: whatever would ask (a card) says so instead.
+    if (ctx.quiet && (call.askAnyway || capability === "send" || this.permission(id, capability) === "ask"))
+      return { text: "needs the person's OK to read it (a card when asked for directly)", isError: true };
     // A sensitive detail in a mail it sends asks until it has its own Always for those recipients, whatever the level.
     const what = capability === "send" ? sensitiveKinds(JSON.stringify(call.args ?? null)) : [];
     if (what.length) {

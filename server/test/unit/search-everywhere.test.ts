@@ -76,7 +76,7 @@ test("a read that needs the person's OK isn't asked: it's named", async () => {
   });
   const r = await run(own, "dentist");
   expect(r.text).toContain("Not searched: Calendar (needs the person's OK");
-  expect(r.empty).toBe(true);
+  expect(r.empty).toBeUndefined();
 });
 
 test("mail and calendars connected as apps are named as searched elsewhere", async () => {

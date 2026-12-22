@@ -249,6 +249,38 @@ describe("the card, until an Always for that detail and destination", () => {
     expect(sent).toBe(2);
   });
 
+  test("a quiet call (search_everywhere) never queues a card: a read set to Ask says so instead", async () => {
+    const { approvals, events, db } = setup();
+    const dir = mkdtempSync(join(tmpdir(), "quiet-"));
+    const settings = new SettingsFile(join(dir, "settings.json"), join(dir, "no-policy.json"));
+    const connections = new Connections({
+      settings,
+      events,
+      approvals,
+      accounts: () => [],
+      removeAccount: async () => {},
+      macAvailable: () => true,
+    });
+    const chat = new ChatStore(db, events).create("search");
+    let read = 0;
+    const events_ = () =>
+      connections.gate(
+        { ...ctx(chat.id), quiet: true },
+        "apple_calendar",
+        "read_events",
+        { tool: "mac_calendar_events", args: {}, action: "Read calendar events" },
+        async () => (read++, { text: "events" }),
+      );
+    connections.setPermission("apple_calendar", "read_events", "ask");
+    const asked = await events_();
+    expect(asked.isError).toBe(true);
+    expect(asked.text).toContain("needs the person's OK");
+    expect(approvals.list(true)).toEqual([]);
+    connections.setPermission("apple_calendar", "read_events", "allow");
+    expect((await events_()).text).toBe("events");
+    expect(read).toBe(1);
+  });
+
   test("a message at Always: one with a date of birth asks until Always for that chat", async () => {
     const { approvals, chat } = setup();
     approvals.queue(chat.id, "mac_message_send", "k0", "Send", { kind: "send-imessage", scope: "Anna" });

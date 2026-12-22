@@ -136,7 +136,8 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
           ...(off.length ? [`Not connected here: ${off.join(", ")}.`] : []),
           `(${((Date.now() - started) / 1000).toFixed(1)} s)`,
         ];
-        return { text: lines.join("\n\n"), ...(found.length ? {} : { empty: true }) };
+        // Never `empty`: its "could also be in" would name the places just searched (each is said above).
+        return { text: lines.join("\n\n") };
       },
     }),
   ];
