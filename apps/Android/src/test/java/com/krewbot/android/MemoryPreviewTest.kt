@@ -5,11 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MemoryPreviewTest {
-    @Test fun paragraphSlicingRetainsStylesAndText() {
+    @Test fun paragraphsRetainStylesAndText() {
         val parts = memoryParagraphs("# Title\n\n- **One**\n- Two\n\nEnd.")
-        assertEquals(listOf("Title","•  One\n•  Two","End."), parts.map { it.text })
-        assertEquals(2, parts[1].paragraphStyles.size)
+        assertEquals(listOf("Title","•  One","•  Two","End."), parts.map { it.text })
+        assertEquals(1, parts[1].paragraphStyles.size)
         assertTrue(parts[1].spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+    }
+
+    @Test fun fencedBlankLinesStayInTheSameParagraph() {
+        val parts = memoryParagraphs("```text\nA\n\n- literal\n```\n\nB")
+        assertEquals(listOf("A\n\n- literal","B"), parts.map { it.text })
     }
 
     @Test fun formatsTemplateWithoutChangingInput() {

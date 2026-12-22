@@ -63,17 +63,24 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
     if (inBullet) pop()
 }
 
-// Measure the space between Markdown paragraphs separately from the text line height.
-// Slice the formatted text so code spans, emphasis and list indentation survive wrapping.
-internal fun memoryParagraphs(source: String): List<androidx.compose.ui.text.AnnotatedString> {
-    val text = memoryPreview(source)
-    val gaps = Regex("\\n{2,}").findAll(text.text)
-    return buildList {
-        var start = 0
-        for (gap in gaps) {
-            if (gap.range.first > start) add(text.subSequence(start, gap.range.first))
-            start = gap.range.last + 1
-        }
-        if (start < text.length) add(text.subSequence(start, text.length))
+// Space paragraphs and list items separately. A fenced block is one unit, including
+// its blank lines and any lines that would otherwise be parsed as list markers.
+internal fun memoryParagraphs(source: String) = buildList {
+    val lines = mutableListOf<String>()
+    fun flush() {
+        if (lines.isEmpty()) return
+        add(memoryPreview(lines.joinToString("\n")))
+        lines.clear()
     }
+    var fenced = false
+    for (line in source.lineSequence()) {
+        if (!fenced && line.isBlank()) {
+            flush()
+            continue
+        }
+        if (!fenced && (line.startsWith("- ") || line.startsWith("* "))) flush()
+        lines.add(line)
+        if (line.startsWith("```") && (!fenced || line.trimEnd() == "```")) fenced = !fenced
+    }
+    flush()
 }

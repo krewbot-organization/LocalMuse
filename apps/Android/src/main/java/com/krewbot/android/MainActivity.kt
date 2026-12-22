@@ -1622,7 +1622,7 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color=scheme.outlineVariant)
                 }, forget={
                     if(!guest && !info.optBoolean("hosted")) TextButton(onClick={confirmForget=true}) {
-                        Text("Forget this assistant",Modifier.padding(horizontal=6.dp),color=Color(0xFFFF453A))
+                        Text("Forget this assistant",Modifier.padding(horizontal=6.dp),color=if(scheme.surface.luminance()>.5f) Color(0xFFBD2B23) else Color(0xFFFF6961))
                     }
                 }) { title ->
                     category=title
