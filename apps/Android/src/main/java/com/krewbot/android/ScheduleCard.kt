@@ -102,12 +102,14 @@ fun ScheduleCard(row: JSONObject, busy: Boolean, worker: JSONObject?, viewRun: (
         }
         Box {
             IconAction("More","Schedule actions for " + row.getString("title")) { menu=true }
-            DropdownMenu(menu,{menu=false}) {
-                if (!reminder) DropdownMenuItem({ Text("Run now") },{menu=false;run()},enabled=!busy)
-                DropdownMenuItem({ Text(action) },{menu=false;toggle()},enabled=!busy)
-                DropdownMenuItem({ Text("Open chat") },{menu=false;open()},enabled=!busy)
+            DropdownMenu(menu,{menu=false},modifier=Modifier.width(246.dp),
+                shape=RoundedCornerShape(28.dp),containerColor=scheme.surfaceContainerHigh,
+                offset=androidx.compose.ui.unit.DpOffset((-15).dp,(-108).dp)) {
+                if (!reminder) DropdownMenuItem({ Text("Run now") },{menu=false;run()},enabled=!busy,leadingIcon={Glyph("Run now",scheme.primary,20)})
+                DropdownMenuItem({ Text(action) },{menu=false;toggle()},enabled=!busy,leadingIcon={Glyph(action,scheme.primary,18)})
+                DropdownMenuItem({ Text("Open chat") },{menu=false;open()},enabled=!busy,leadingIcon={Glyph("Chat",scheme.primary,20)})
                 HorizontalDivider()
-                DropdownMenuItem({ Text("Delete…",color=scheme.error) },{menu=false;delete()},enabled=!busy)
+                DropdownMenuItem({ Text("Delete…",color=scheme.error) },{menu=false;delete()},enabled=!busy,leadingIcon={Glyph("Trash",scheme.error,20)})
             }
         }
     }

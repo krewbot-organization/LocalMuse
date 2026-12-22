@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolTest {
+    @Test fun expiryUsesTwoUnitsWithoutRoundingToTheNextDay() {
+        assertEquals("2 days, 23 hrs", approvalRemaining(259199999L))
+        assertEquals("1 hr, 1 min", approvalRemaining(3660000L))
+        assertEquals("1 min", approvalRemaining(999L))
+    }
+
     private fun fixture(name: String) = JSONObject(
         checkNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() }
     )

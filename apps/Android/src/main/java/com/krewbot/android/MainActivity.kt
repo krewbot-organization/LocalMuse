@@ -954,6 +954,7 @@ class MainActivity : ComponentActivity() {
                         SideEffect {
                             val drawerWindow=(view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
                             if(drawerWindow!=null) {
+                                drawerWindow.setDimAmount(if(lightBackground) .25f else .46f)
                                 val bars=androidx.core.view.WindowCompat.getInsetsController(drawerWindow,view)
                                 bars.isAppearanceLightStatusBars=lightBackground
                                 bars.isAppearanceLightNavigationBars=lightBackground
@@ -972,9 +973,9 @@ class MainActivity : ComponentActivity() {
                         fun navigate(target:Page) { menu=false; show(target) }
                         Box(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxSize().clickable { menu=false })
-                            Column(Modifier.fillMaxHeight().fillMaxWidth(.82f).background(scheme.background).safeDrawingPadding().padding(8.dp)) {
+                            Column(Modifier.fillMaxHeight().fillMaxWidth(.84f).background(scheme.background).safeDrawingPadding().padding(horizontal=10.dp,vertical=14.dp)) {
                                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(drawerScroll)) {
-                                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=12.dp),verticalAlignment=Alignment.CenterVertically) {
                                         if(assistants.size<2) {
                                             var add by remember { mutableStateOf(false) }
                                             IconAction("Attach","Add an assistant") { add=true }
@@ -1007,7 +1008,7 @@ class MainActivity : ComponentActivity() {
                                             choice==page && (page!=Page.Thread || main?.optString("id")==chat)) {
                                             if(choice==Page.Thread) main?.let { menu=false; openChat(it.getString("id")) } else navigate(choice)
                                         }
-                                        HorizontalDivider(Modifier.padding(12.dp))
+                                        HorizontalDivider(Modifier.padding(horizontal=12.dp,vertical=14.dp))
                                         DrawerHeading("Spaces")
                                         for(entry in spaces.sortedWith(compareByDescending<JSONObject> { it.optBoolean("pinned") }.thenByDescending { it.optLong("updatedAt") })) DrawerRow(entry.getString("title")) {
                                             navigate(Page.Library)
@@ -1515,18 +1516,22 @@ class MainActivity : ComponentActivity() {
         fun exitPairing() { link = ""; warning = ""; cancel() }
         BackHandler { exitPairing() }
         TextButton(onClick=::exitPairing,modifier=Modifier.raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) { Text("Cancel",color=scheme.onSurface,style=MaterialTheme.typography.bodyLarge) }
-        Text(if(addingAssistant) "Add an assistant" else "KrewBot",Modifier.padding(bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
+        Text(if(addingAssistant) "Add an assistant" else "KrewBot",Modifier.padding(top=14.dp,bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
         if(!addingAssistant) for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
         Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
             MuseFace(sizeDp=72,smiling=true)
             Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
             Text("Scan a pairing code: from KrewBot on a Mac (Devices → Add device), or the one your server printed.",
                 color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-            Button(modifier=Modifier.fillMaxWidth().height(46.dp),onClick={
+            val camera = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+            Button(enabled=camera,modifier=Modifier.fillMaxWidth().height(46.dp),onClick={
                 scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
             }) { Glyph("QR",scheme.onPrimary,17);Spacer(Modifier.width(8.dp));Text("Scan QR code",style=MaterialTheme.typography.titleMedium) }
+            if (!camera) Text("This phone can’t scan codes here. Paste the link instead.",
+                style=MaterialTheme.typography.bodyMedium, color=scheme.onSurfaceVariant,
+                textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         }
-        Text("Or paste the pairing link",Modifier.padding(start=16.dp,top=30.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
+        Text("Or paste the pairing link",Modifier.padding(start=20.dp,top=42.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
         Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(24.dp)).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             androidx.compose.foundation.text.BasicTextField(link,{link=it},Modifier.fillMaxWidth().heightIn(min=32.dp)
@@ -1617,7 +1622,7 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color=scheme.outlineVariant)
                 }, forget={
                     if(!guest && !info.optBoolean("hosted")) TextButton(onClick={confirmForget=true}) {
-                        Text("Forget this assistant",color=scheme.error)
+                        Text("Forget this assistant",Modifier.padding(horizontal=6.dp),color=Color(0xFFFF453A))
                     }
                 }) { title ->
                     category=title
@@ -1641,6 +1646,18 @@ class MainActivity : ComponentActivity() {
                 open={openChat(row.getString("chatId"))},
                 delete={prompt("Delete this schedule?") {act("schedules.delete",obj("id" to id))}},
                 seen={act("schedules.markSeen",obj("id" to id))})
+            return
+        }
+        if (page == Page.Requests) {
+            Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp)) {
+                Column(Modifier.fillMaxWidth().raised().padding(16.dp),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    RequestActions(row)
+                    if(row.has("expiresAt")) ApprovalExpiry(row.getLong("expiresAt"))
+                }
+                if (panelOrigin!=null && row.has("chatId")) TextButton(modifier=Modifier.align(Alignment.End),
+                    onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
+            }
             return
         }
         val thread = page == Page.Thread
@@ -1668,7 +1685,7 @@ class MainActivity : ComponentActivity() {
                         val parts = row.rows("parts")
                         val time=row.optLong("createdAt")
                         if(time>0 && (previousTime==null || time-previousTime>=30*60*1000L)) {
-                            Text(messageTime(time),Modifier.fillMaxWidth().padding(vertical=5.dp),
+                            Text(messageTime(time),Modifier.fillMaxWidth().padding(top=3.dp,bottom=7.dp),
                                 textAlign=androidx.compose.ui.text.style.TextAlign.Center,
                                 style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
                         }
@@ -1708,10 +1725,10 @@ class MainActivity : ComponentActivity() {
                                     ChatNotice(text,notice.optString("level")=="warning")
                                 }
                             } else if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 352.dp else 370.dp)
+                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 354.dp else 372.dp)
                                     .then(if(steps.isNotEmpty()) Modifier.clickable(onClickLabel="How I did this") { showSteps=true } else Modifier)
                                     .background(if(mine) scheme.primary else scheme.surfaceVariant,RoundedCornerShape(topStart=18.dp,topEnd=if(mine) 6.dp else 18.dp,bottomEnd=18.dp,bottomStart=18.dp)).padding(15.dp,12.dp)) {
-                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,fontSize=17.4.sp,lineHeight=23.5.sp,letterSpacing=.03.sp)
+                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,fontSize=17.5.sp,lineHeight=23.sp,letterSpacing=(-.32).sp)
                                 }
                             }
                         }
@@ -1733,13 +1750,6 @@ class MainActivity : ComponentActivity() {
                         for (part in row.rows("parts")) if (part.optString("type") == "attachment") {
                             FileActions(JSONObject(part.toString()).put("id", "att:" + part.getString("attachmentId")))
                         }
-                    }
-                    Page.Requests -> {
-                        RequestActions(row)
-                        if(row.has("expiresAt")) {
-                            ApprovalExpiry(row.getLong("expiresAt"))
-                        }
-                        if (panelOrigin!=null && row.has("chatId")) TextButton(modifier=Modifier.align(Alignment.End),onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
                     }
                     Page.Tasks -> {
                         var details by remember(id) { mutableStateOf(false) }
@@ -1913,7 +1923,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ApprovalCard(row: JSONObject) {
-        Column(Modifier.fillMaxWidth().raised().padding(start=16.dp,top=16.dp,end=16.dp,bottom=24.dp),
+        Column(Modifier.fillMaxWidth().raised().padding(start=16.dp,top=16.dp,end=16.dp,bottom=28.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
     }
 
@@ -1921,7 +1931,7 @@ class MainActivity : ComponentActivity() {
     private fun RequestActions(row: JSONObject) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Box(Modifier.background(scheme.tertiary.copy(alpha=.14f),RoundedCornerShape(10.dp)).padding(8.dp)) { Glyph("Approval",scheme.tertiary,18) }
-            Text("Okay to go ahead?",style=MaterialTheme.typography.titleMedium)
+            Text(if(row.isNull("draft")) "Okay to go ahead?" else "Send this answer?",style=MaterialTheme.typography.titleMedium)
         }
         Text(row.getString("action"),Modifier.fillMaxWidth().background(scheme.background,RoundedCornerShape(10.dp)).padding(10.dp))
         // Assistant-provided explanations must remain plain text, separate from the page action.

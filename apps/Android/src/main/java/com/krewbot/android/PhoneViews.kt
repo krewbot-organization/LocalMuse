@@ -71,7 +71,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement=Arrangement.spacedBy(22.dp)) {
+        verticalArrangement=Arrangement.spacedBy(27.dp)) {
         if (needle.isEmpty() && store != null) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             AccountSignIn(store)
             HelpText("Reach your assistants from all your devices.")
@@ -94,7 +94,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
                     if (needle.isEmpty() && "KrewBot" in group) assistant()
                     for ((i,title) in group.withIndex()) {
                         if (i>0) HorizontalDivider(Modifier.padding(start=60.dp,end=18.dp),color=scheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth().heightIn(min=51.dp).clickable(role=Role.Button) { select(title) }
+                        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable(role=Role.Button) { select(title) }
                             .padding(horizontal=18.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                             Glyph(title,dp=24)
@@ -249,6 +249,18 @@ fun ChatNotice(text: String, warning: Boolean) {
     }
 }
 
+internal fun approvalRemaining(millis: Long): String {
+    val minutes = (millis / 60_000L).coerceAtLeast(1)
+    val hours = minutes / 60
+    val days = hours / 24
+    fun unit(value: Long, name: String) = "$value $name" + if(value==1L) "" else "s"
+    return when {
+        days > 0 -> unit(days,"day") + if(hours % 24 == 0L) "" else ", " + unit(hours % 24,"hr")
+        hours > 0 -> unit(hours,"hr") + if(minutes % 60 == 0L) "" else ", " + unit(minutes % 60,"min")
+        else -> unit(minutes,"min")
+    }
+}
+
 @Composable
 fun ApprovalExpiry(deadline: Long) {
     val now by produceState(System.currentTimeMillis(),deadline) {
@@ -258,9 +270,7 @@ fun ApprovalExpiry(deadline: Long) {
         }
     }
     val label=if(deadline<=now) "Expired" else {
-        val relative=android.text.format.DateUtils.getRelativeTimeSpanString(deadline,now,
-            android.text.format.DateUtils.MINUTE_IN_MILLIS,android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
-        "Expires $relative"
+        "Expires " + approvalRemaining(deadline-now)
     }
     Text(label,Modifier.fillMaxWidth(),textAlign=TextAlign.End,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
 }

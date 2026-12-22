@@ -62,3 +62,18 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
     }
     if (inBullet) pop()
 }
+
+// Measure the space between Markdown paragraphs separately from the text line height.
+// Slice the formatted text so code spans, emphasis and list indentation survive wrapping.
+internal fun memoryParagraphs(source: String): List<androidx.compose.ui.text.AnnotatedString> {
+    val text = memoryPreview(source)
+    val gaps = Regex("\\n{2,}").findAll(text.text)
+    return buildList {
+        var start = 0
+        for (gap in gaps) {
+            if (gap.range.first > start) add(text.subSequence(start, gap.range.first))
+            start = gap.range.last + 1
+        }
+        if (start < text.length) add(text.subSequence(start, text.length))
+    }
+}

@@ -112,6 +112,10 @@ val capsule = RoundedCornerShape(50)
                     },color,style=stroke)
                 }
                 "Pause" -> for(x in listOf(5,14)) drawRoundRect(color,Offset(x.toFloat(),3f),Size(5f,18f),CornerRadius(1f))
+                "Run now" -> {
+                    drawCircle(color,9f,Offset(12f,12f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+                    drawPath(Path().apply { moveTo(10f,7.5f);lineTo(16f,12f);lineTo(10f,16.5f);close() },color)
+                }
                 "Resume" -> drawPath(Path().apply { moveTo(5f,2f);lineTo(21f,12f);lineTo(5f,22f);close() },color)
                 "Bell" -> {
                     drawPath(Path().apply {
@@ -260,14 +264,14 @@ val capsule = RoundedCornerShape(50)
 }
 
 @Composable fun PhoneTabs(page:Page,counts:Map<Page,Int>,select:(Page)->Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom=4.dp).raised(capsule,scheme.surfaceContainerHighest.copy(alpha=.8f)).padding(6.dp),
+    Row(Modifier.fillMaxWidth().padding(bottom=9.dp).raised(capsule,scheme.surfaceContainerHighest.copy(alpha=.8f)).padding(6.dp),
         horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         for(target in listOf(Page.Thread, Page.Feed, Page.Ideas, Page.Tasks, Page.Library)) {
             val label=if(target==Page.Thread) "Chat" else target.label
             val active=target==page || (target==Page.Thread && page==Page.Chats)
             Box(Modifier.weight(1f).height(46.dp).clip(capsule).background(if(active) scheme.primaryContainer else Color.Transparent)
                 .clickable { select(target) }.semantics { contentDescription=label; selected=active },contentAlignment=Alignment.Center) {
-                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,19,bold=active)
+                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,21,bold=active)
                 BadgeNumber(counts[target]?:0,Modifier.align(Alignment.TopEnd).offset((-5).dp,1.dp))
             }
         }
@@ -354,7 +358,7 @@ fun librarySection(item:org.json.JSONObject):String {
     var expanded by remember(title) { mutableStateOf(false) }
     val colors=listOf(scheme.tertiary, Color(0xff4F8A6B), Color(0xffF5B562), scheme.primary,Color(0xff5C8CCC),Color(0xff8C73BF))
     val fill=if(space) colors[title.codePoints().sum().mod(colors.size)] else scheme.primaryContainer.copy(alpha=.6f)
-    Row(Modifier.fillMaxWidth().clickable(onClick=open).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().clickable(onClick=open).padding(horizontal=8.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(36.dp).background(fill,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
             if(space) Text(title.take(1).uppercase(),fontWeight=FontWeight.SemiBold,color=Color.White)
             else Text(title.substringAfterLast('.', "").uppercase().take(4),fontWeight=FontWeight.Bold,color=scheme.onSurfaceVariant,fontSize=10.sp)
@@ -369,7 +373,6 @@ fun librarySection(item:org.json.JSONObject):String {
             DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { menu { expanded=false } }
         }
     }
-    HorizontalDivider(color=scheme.outlineVariant)
 }
 
 @Composable fun PasscodePad(busy:Boolean,problem:String,hosted:Boolean,verify:(String)->Unit) {
@@ -460,9 +463,9 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
     }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
         .background(if(active) scheme.primaryContainer else Color.Transparent)
-        .clickable(onClick=action).padding(12.dp,8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(20.dp).padding(top=2.dp),contentAlignment=Alignment.Center) {
-            if(busy) MuseFace(sizeDp=18,thinking=true) else Glyph("Chat",scheme.primary,18)
+        .clickable(onClick=action).padding(12.dp,10.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.width(22.dp).padding(top=2.dp),contentAlignment=Alignment.Center) {
+            if(busy) MuseFace(sizeDp=18,thinking=true) else Glyph("Chat",scheme.primary,20)
         }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -485,8 +488,8 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
 
 @Composable fun DrawerRow(label:String,icon:String?=null,active:Boolean=false,detail:String="",detailLines:Int=1,action:()->Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if(active) scheme.primaryContainer else Color.Transparent)
-        .clickable(onClick=action).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(icon!=null) Box(Modifier.width(24.dp),contentAlignment=Alignment.Center) { Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,18) }
+        .clickable(onClick=action).heightIn(min=46.dp).padding(12.dp,10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+        if(icon!=null) Box(Modifier.width(24.dp),contentAlignment=Alignment.Center) { Glyph(icon,if(detail.isBlank()) scheme.onSurface else scheme.primary,20) }
         else Box(Modifier.size(24.dp).background(drawerColor(label),RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center) {
             Text(remember(label) { val boundary=android.icu.text.BreakIterator.getCharacterInstance().apply { setText(label) }.next(); label.take(boundary.coerceAtLeast(0)).uppercase() },color=Color.White,style=MaterialTheme.typography.labelMedium)
         }

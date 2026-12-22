@@ -26,7 +26,9 @@ fun LibraryOptions(byTitle:Boolean, sort:(Boolean)->Unit, open:()->Unit) {
     var showing by remember { mutableStateOf(false) }
     Box {
         IconAction("More","Library options",true) { showing=true }
-        DropdownMenu(expanded=showing,onDismissRequest={showing=false}) {
+        DropdownMenu(expanded=showing,onDismissRequest={showing=false},
+            modifier=Modifier.width(258.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            offset=androidx.compose.ui.unit.DpOffset((-10).dp,(-53).dp),containerColor=scheme.surfaceContainerHigh) {
             for((label,value) in listOf("Last modified" to false,"Title" to true)) {
                 DropdownMenuItem(text={Text(label)},modifier=Modifier.semantics { selected=byTitle==value },
                     leadingIcon={if(byTitle==value) Glyph("Done",scheme.primary,18)},

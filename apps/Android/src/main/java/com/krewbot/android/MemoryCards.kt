@@ -101,7 +101,7 @@ fun MemoryCards(connection: Connection) {
                     TextButton(enabled = !saving, onClick = { editing = false; problem = "" }) { Text("Cancel") }
                     Button(enabled = !saving && text != draft, onClick = { update("memory.set", obj("text" to draft), info) }) { Text("Save") }
                 } else {
-                    FilledTonalButton(onClick = { draft = text; editing = true }, enabled = !saving) { Text("Edit") }
+                    FilledTonalButton(contentPadding = PaddingValues(horizontal = 14.dp), onClick = { draft = text; editing = true }, enabled = !saving) { Text("Edit") }
                     TextButton(enabled = !saving, onClick = { selected = null }) { Text("Done") }
                 }
             }
@@ -118,9 +118,12 @@ fun MemoryCards(connection: Connection) {
                         TextButton(enabled = !saving, onClick = { update("memory.undo", obj(), change) }) { Text("Undo") }
                     }
                 }
-                val preview = remember(text) { memoryPreview(text) }
+                val paragraphs = remember(text) { memoryParagraphs(text) }
                 SelectionContainer {
-                    Text(preview, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), fontSize = 15.sp, lineHeight = 21.sp)
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        for (paragraph in paragraphs) Text(paragraph, fontSize = 16.5.sp, lineHeight = 21.sp)
+                    }
                 }
             }
         }
