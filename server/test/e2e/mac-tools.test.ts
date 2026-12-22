@@ -163,7 +163,12 @@ describe("Mac tools", () => {
     await t.host.call("approvals.decide", { id: pending.id, decision: "approve" });
     await sent;
     await t.app.services.turns.idle(t.mainChatId);
-    expect(calls.at(-1)).toEqual({ tool: "mac_message_send", args: { to: "+15550100", text: "On my way" } });
+    expect(calls.filter((c) => c.tool === "mac_message_send").at(-1)).toEqual({
+      tool: "mac_message_send",
+      args: { to: "+15550100", text: "On my way" },
+    });
+    // The sent text is followed for replies (workers D63): its chat is looked up on the Mac.
+    expect(t.app.services.follows.list(t.mainChatId).map((f) => [f.kind, f.target])).toEqual([["text", "+15550100"]]);
   }, 90_000);
 
   test("a group send: its card names the group and every member, and needs exactly one of to or chat", async () => {

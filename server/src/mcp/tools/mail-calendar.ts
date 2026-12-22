@@ -1,3 +1,4 @@
+import { EXPECTS_ANSWER, type SentHook } from "../endpoint.ts";
 import { realpathSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -44,6 +45,8 @@ export function mailCalendarTools(
    * goes as an attachment only where they could read it. Without it, only workspace files go.
    */
   unreadable?: (path: string) => string | undefined,
+  /** A mail sent for the person: followed for replies (workers D63). */
+  sent?: SentHook,
 ) {
   const attachments = z
     .array(z.string().min(1).max(1000))
@@ -320,13 +323,14 @@ export function mailCalendarTools(
         threadId: z.string().optional(),
         attachments,
         account,
+        expectsAnswer: z.boolean().optional().describe(EXPECTS_ANSWER),
       },
       available: () => connections.usable(mailIds, "send"),
       inUse: () => accountsWith("mail").length > 0,
       handler: async (ctx, args) => {
         const a = writeAccount("mail", args.account);
         if (!isAccount(a)) return a;
-        const { account: _, ...mail } = args;
+        const { account: _, expectsAnswer, ...mail } = args;
         const files = attach(mail.attachments);
         if ("text" in files) return files;
         const action = `Send email from ${a.email} to ${[...mail.to, ...(mail.cc ?? [])].join(", ")}${mail.subject ? ` “${mail.subject}”` : mail.threadId ? " (reply)" : ""}: ${oneLine(mail.body, 200)}${files.names ? ` · Attached: ${files.names}` : ""}`;
@@ -337,8 +341,18 @@ export function mailCalendarTools(
           "send",
           { tool: "mail_send", args: { ...mail, account: a.email }, action },
           async () => {
-            const sent = await api.send(a.id, { ...mail, attachments: files.files });
-            return { text: `Sent from ${a.email} (message ${sent.id}, thread ${sent.threadId}).` };
+            const out = await api.send(a.id, { ...mail, attachments: files.files });
+            await Promise.resolve(
+              sent?.(ctx, {
+                kind: "mail",
+                account: a.id,
+                thread: out.threadId,
+                people: [...mail.to, ...(mail.cc ?? [])],
+                about: mail.subject || oneLine(mail.body, 80),
+                expects: expectsAnswer === true,
+              }),
+            ).catch(() => undefined);
+            return { text: `Sent from ${a.email} (message ${out.id}, thread ${out.threadId}).` };
           },
         );
       },

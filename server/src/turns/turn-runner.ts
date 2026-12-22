@@ -1633,6 +1633,16 @@ export class TurnRunner {
     };
   }
 
+  /**
+   * Replies in a conversation the chat follows (workers D63): queued as watch reports are (after a running turn,
+   * batched), always as others' content.
+   */
+  deliverFollow(chatId: string, asker: string, title: string, note: string): Promise<void> {
+    if (!this.chats.exists(chatId)) return Promise.resolve();
+    this.chats.queueReport(`follow:${chatId}`, chatId, asker, title, note, true);
+    return this.tell(chatId, asker);
+  }
+
   /** The database owns pending reports. Only the batching timer is local to this process. */
   private tells = new Map<string, Promise<void>>();
 
@@ -1657,13 +1667,16 @@ export class TurnRunner {
           this.enqueue(chatId, { kind: "system", message: batch.message, asker, onReply }),
         );
         if (!reply || !this.chats.exists(chatId)) return;
-        this.events.publish({
-          type: "alert",
-          chatId,
-          messageId: reply.id,
-          title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
-          body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
-        });
+        // A reply in a followed conversation that matters to no one: no notification (workers D63).
+        const nothing = reply.status !== "error" && /^nothing to tell\.?$/i.test(textOf(reply).trim());
+        if (!nothing)
+          this.events.publish({
+            type: "alert",
+            chatId,
+            messageId: reply.id,
+            title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
+            body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
+          });
         // A follow-up can keep the session open. It must never delay or replace this alert.
         if (wasOpen) return;
         if (this.running.has(chatId)) await this.idle(chatId);
