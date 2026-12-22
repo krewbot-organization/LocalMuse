@@ -390,7 +390,8 @@ export function macTools(
       name: "mac_reminders_list",
       core: true,
       title: "Read Reminders",
-      description: "The user's Apple Reminders (incomplete ones unless asked), with ids, lists and due dates, then the name of every list, empty ones too.",
+      description:
+        "The user's Apple Reminders (incomplete ones unless asked), with ids, lists and due dates, then the name of every list, empty ones too.",
       input: { list: z.string().max(200).optional(), includeCompleted: z.boolean().optional() },
       readOnly: true,
     }),
