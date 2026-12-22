@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { StaleRef, type Tab } from "../../browser/tab.ts";
+import { NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
 import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
 import {
@@ -561,7 +561,10 @@ export function browserTools(
           const wait = buttons.check(ctx, args.browser, p, info, "click");
           if (wait) return { text: wait };
           if (!clickNeedsApproval(info)) return click();
-          await p.ensureUncovered(byRef(args.ref));
+          // An option of a closed drop-down isn't drawn: nothing to uncover, the click chooses it once approved.
+          await p.ensureUncovered(byRef(args.ref)).catch((e) => {
+            if (!(e instanceof NotShown && e.where === "select")) throw e;
+          });
           return held(ctx.chatId, args.browser, () =>
             withApproval(
               approvals,

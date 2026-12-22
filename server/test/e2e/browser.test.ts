@@ -104,11 +104,17 @@ const site = {
           return html(
             `<h1>Saved addresses</h1><p>12 Example Street</p><form method="post" action="/addresses"><button>Delete</button></form>`,
           );
+        case "/shipping":
+          // A checkout's shipping choice: a priced option of a closed drop-down.
+          return html(`<h1>Checkout</h1><p>Order total $42.00</p><form><label>Shipping <select name="ship">
+            <option>Standard - free</option><option>Express - $12.99</option></select></label><button type="button">Place order</button></form>
+            <p id="log"></p><script>document.querySelector("select").addEventListener("change", (e) => { document.getElementById("log").textContent = "ship=" + e.target.value; });</script>`);
         case "/entry":
           // A form's drop-down lists: a plain one, one with groups and a disabled option, one that takes several.
           return html(`<h1>Entry form</h1><form>
             <label>State <select id="state" name="state"><option value="">Choose…</option><option value="OH">Ohio</option><option value="UT">Utah</option></select></label>
             <label>Size <select id="size" name="size"><optgroup label="Small"><option>XS</option><option disabled>S</option></optgroup><optgroup label="Large" disabled><option>XL</option></optgroup><option>M</option></select></label>
+            <label>Day <select id="day" name="day" size="3"><option>Monday</option><option>Tuesday</option></select></label>
             <label>Topics <select id="topics" name="topics" multiple size="3"><option>News</option><option>Sports</option><option>Weather</option></select></label>
             </form><p id="log"></p>
             <script>for (const s of document.querySelectorAll("select")) s.addEventListener("change", () => {
@@ -286,6 +292,7 @@ describe("browser", () => {
       { tools: [tool("browser_open", { url: at("/entry") })] },
       click("option", "Ohio"),
       click("option", "XS"),
+      click("option", "Tuesday"),
       click("option", "S"),
       click("group", "Small"),
       click("option", "News"),
@@ -300,13 +307,33 @@ describe("browser", () => {
     expect(results).toEqual([
       "Clicked “Ohio”.",
       "Clicked “XS”.",
+      "Clicked “Tuesday”.",
       "That option is disabled: it can't be chosen.",
       "That's a group in a drop-down list, not an option: choose one of its options.",
       "Clicked “News”.",
       "Clicked “Weather”.",
     ]);
     // The page's own change events fired, each with what was chosen then.
-    expect(reply).toContain("state=OH;size=XS;topics=News;topics=News+Weather;");
+    expect(reply).toContain("state=OH;size=XS;day=Tuesday;topics=News;topics=News+Weather;");
+  }, 60_000);
+
+  test("a priced option of a closed drop-down at checkout asks first; approved, it's chosen", async () => {
+    let id = "";
+    let ref = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shipping") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        ref = refOf(lastResult(req), "option", "Express - \\$12.99");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
+      },
+      (req) => ({ text: lastResult(req).split("\n")[0]! }),
+    );
+    const asked = textOf(await t.ask(t.mainChatId, "pick express shipping"));
+    const card = Number(/queued as #(\d+)/.exec(asked)![1]);
+    t.fake.enqueue({ tools: [tool("browser_click", { browser: id, ref })] }, (req) => ({ text: lastResult(req) }));
+    await t.host.call("approvals.decide", { id: card, decision: "approve" });
+    await until("the choice", () => t.fake.mainRequests.some((r) => r.toolResults.some((x) => x.text.includes("ship=Express"))), 30_000);
   }, 60_000);
 
   test("a click's card names what it acts on and the site, never a bare loopback address", async () => {

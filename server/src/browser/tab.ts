@@ -12,6 +12,8 @@ interface NodeRef {
   backendNodeId: number;
   /** As the snapshot showed it (`button "Send"`), when it had a name: to find it again once re-rendered. */
   shown?: string;
+  /** Its role in the snapshot (`option`, `button`…). */
+  role?: string;
 }
 
 /** A cross-site iframe attached to this tab: its own session, inside a frame of its parent session. */
@@ -136,7 +138,7 @@ export class NotShown extends TabError {
   ) {
     super(
       where === "select"
-        ? `${ref} is in a drop-down list: choose it with browser_select.`
+        ? `${ref} is an option of a drop-down list: click it to choose it, or use browser_select.`
         : `${ref} is on the page but not shown (hidden, or inside something closed): open what holds it, or take a fresh snapshot.`,
     );
   }
@@ -784,6 +786,7 @@ export class Tab {
         session,
         backendNodeId: n.backendDOMNodeId,
         shown: name ? `${n.role?.value ?? ""} ${JSON.stringify(name)}` : undefined,
+        role: String(n.role?.value ?? ""),
       });
     }
     return ` [ref=${ref}]`;
@@ -824,7 +827,10 @@ export class Tab {
     const node = this.node(ref);
     await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.session).catch(async () => {
       // Still there but not drawn (inside a closed menu, hidden): say so, not that it's gone.
-      const where = await this.callOn(ref, (el: any) => (el.closest("select") ? "select" : "hidden")).catch(() => undefined);
+      // A node the page replaced may still resolve (detached): that's gone, not hidden.
+      const where = await this.callOn(ref, (el: any) => (!el.isConnected ? undefined : el.closest("select") ? "select" : "hidden")).catch(
+        () => undefined,
+      );
       if (!where) throw this.stale(ref);
       throw new NotShown(ref, where);
     });
@@ -871,7 +877,7 @@ export class Tab {
     const before = this.navigations;
     // An option of a list that takes several: added to what's chosen (a plain click would choose only it).
     if (
-      this.refs.get(bare(ref))?.shown?.startsWith("option ") &&
+      this.refs.get(bare(ref))?.role === "option" &&
       (await this.callOn(ref, (el: any) => !!el.closest("select")?.multiple).catch(() => false))
     ) {
       await this.chooseOption(ref);
