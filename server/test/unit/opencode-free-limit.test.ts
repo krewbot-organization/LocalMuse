@@ -61,7 +61,7 @@ describe("the engine", () => {
     const now = Date.UTC(2026, 11, 22, 14, 3);
     const text = freeLimitMessage(now + 3_736_000, now, "America/New_York");
     expect(text).toBe(
-      "The free models' messages are used up for now, so I can't answer. They come back at 10:05 AM (in about 1 hour). Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
+      "The free models' messages are used up for now, so I can't answer. They should come back around 10:05 AM (in about 1 hour); if not, try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
     );
     expect(freeLimitMessage(undefined, now)).toBe(
       "The free models' messages are used up for now, so I can't answer. Try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",

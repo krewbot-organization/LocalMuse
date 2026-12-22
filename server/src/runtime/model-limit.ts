@@ -165,7 +165,10 @@ export function limitMessage(provider: string, limit: ModelLimit, now = Date.now
  */
 export function freeLimitMessage(resetsAt?: number, now = Date.now(), tz?: string, card = true): string {
   const back =
-    resetsAt && resetsAt > now ? `They come back at ${when(resetsAt, now, tz)} (${within(resetsAt - now)}).` : "Try again later.";
+    resetsAt && resetsAt > now
+      ? // Zen's own time, which has moved on before (a rolling window): "should", and what to do if not.
+        `They should come back around ${when(resetsAt, now, tz)} (${within(resetsAt - now)}); if not, try again later.`
+      : "Try again later.";
   // The refused message stays in the engine's session: the next message gets it answered too (sending it again
   // would put it in twice).
   const kept = "Your message is kept: once they're back, send anything and I'll answer it too.";

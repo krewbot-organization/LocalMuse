@@ -1788,6 +1788,16 @@ export class TurnRunner {
     if (outcome.code === "free_limit") {
       // When the quota comes back, when Zen said: the card shows it in the device's own time.
       const resetsAt = outcome.limit?.resetsAt;
+      // A later refusal's later time: the chat's earlier free-limit cards show it too.
+      if (resetsAt)
+        for (const { message, card } of this.chats.openCards("free_limit"))
+          if (message.chatId === chatId && (card.limit?.resetsAt ?? 0) < resetsAt)
+            this.chats.updateMessage({
+              ...message,
+              parts: message.parts.map((p) =>
+                p === card ? { ...card, limit: { provider: "Free models", kind: "usage" as const, resetsAt } } : p,
+              ),
+            });
       this.chats.addMessage(chatId, "system", [
         { type: "card", card: "free_limit", ...(resetsAt ? { limit: { provider: "Free models", kind: "usage", resetsAt } } : {}) },
       ]);
@@ -2152,8 +2162,12 @@ export class TurnRunner {
   // `card`: a free_limit card follows the reply (a chat's turn or wake, finishFailure), so the text points to it.
   private limited<T extends TurnOutcome>(o: T, card = true): T {
     // The free models' quota: worded here, with when it comes back in the assistant's time zone.
-    if (!o.ok && o.code === "free_limit")
+    if (!o.ok && o.code === "free_limit") {
+      // Nothing of KrewBot's own calls the free models again before Zen's time (titles, summaries, background passes:
+      // the same wait as any provider's limit); each refused call can push that time back. The person's messages do.
+      if (o.limit) this.env.modelLimit?.(o.limit);
       return { ...o, error: freeLimitMessage(o.limit?.resetsAt, Date.now(), this.env.timeZone?.(), card) };
+    }
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
     this.env.modelLimit?.(o.limit);

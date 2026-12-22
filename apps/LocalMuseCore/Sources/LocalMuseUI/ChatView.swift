@@ -2421,8 +2421,9 @@ struct FreeLimitCard: View {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 Group {
                     if let at = Self.back(card, now: context.date) {
-                        Text("They come back at ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative) + Text("). ")
-                            + Text(Self.kept)
+                        // Zen's own time, which has moved on before: "should", and what to do if not.
+                        Text("They should come back around ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative)
+                            + Text("); if not, try again later. ") + Text(Self.kept)
                     } else {
                         Text(Self.later + " ") + Text(Self.kept)
                     }

@@ -68,7 +68,7 @@ test("used up: when it comes back, in the reply and the card; the refused messag
   expect(part.limit!.resetsAt! - Date.now()).toBeLessThanOrEqual(3_600_000);
   const reply = t.app.services.chats.listMessages(chat.id).messages.find((m) => m.author === "agent");
   expect(reply?.error).toMatch(
-    /used up for now.+come back at .+\(in about 1 hour\)\. Your message is kept: once they're back, send anything/,
+    /used up for now.+should come back around .+\(in about 1 hour\); if not, try again later\. Your message is kept: once they're back, send anything/,
   );
   expect(calls).toHaveLength(1); // no retries for an hour inside the turn
 
