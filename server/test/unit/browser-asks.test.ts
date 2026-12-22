@@ -147,6 +147,15 @@ test("closing a pop-up never asks, though its form makes the button a submit; it
   // A confirming dialog with a reason box: its Dismiss commits.
   const reason = { submits: true, overlay: true, fields: [], context: "Dismiss alert. Reason: won't fix. Comment" };
   expect(clickNeedsApproval(button("Dismiss", reason))).toBeDefined();
+  // Confirming an account's closing with its email.
+  const closing = {
+    submits: true,
+    overlay: true,
+    emailForm: true,
+    fields: [],
+    about: "Close your account? Enter your email address to confirm",
+  };
+  expect(clickNeedsApproval(button("Close", closing))).toBeDefined();
   // An order that speaks of cookies, in a dialog.
   expect(
     clickNeedsApproval(button("Accept", { submits: true, overlay: true, context: "Accept this order for 12 cookies?" })),

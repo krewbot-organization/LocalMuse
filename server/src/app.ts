@@ -1018,7 +1018,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }
   }
   // No browser outlives the server: approvals still waiting on one from before can't apply any more.
-  approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined);
+  approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined, undefined, true);
   const logos = new LogoCache(join(paths.dataDir, "logos"), opts.logoFetch?.fetch, undefined, opts.logoFetch?.resolve);
   const composio = new ComposioClient(() => settings.composioKey(), opts.composioUrl);
   const connectors = new Connectors(db, secrets, events, approvals, opts.clock, settingsFile, {
@@ -2175,6 +2175,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       } else
         for (const b of browsers.list(id))
           void browsers.close(b.id).catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
+      // The run's other page approvals, approved or not, can't be used now: their cards say the page closed (and offer a retry).
+      if (w.scheduleId) approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) !== undefined, id, true);
     },
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).

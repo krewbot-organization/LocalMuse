@@ -1422,4 +1422,39 @@ describe("scheduled runs' browsers", () => {
     expect(said).toEqual(["Clicked “Delete”."]); // told once, when it had the page
     for (const b of browsers.list(chat)) await browsers.close(b.id);
   }, 90_000);
+
+  test("approved mid-run but the run went on with its page: the card says the page closed, nobody is told to do it", async () => {
+    const { chats, schedules, approvals } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "Last addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "Last addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    let id = "";
+    let card = 0;
+    t.fake.fallback = () => ({ text: "Done." });
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Delete") })] };
+      },
+      (req) => {
+        card = Number(/queued as #(\d+)/.exec(lastResult(req))![1]);
+        approvals.decide(card, "approve");
+        // It carries on with the same page: it no longer holds it for the card.
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      { text: "Done for now." },
+    );
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the card to expire", () => approvals.get(card).status === "expired", 10_000);
+    await t.app.services.turns.idle(chat);
+    expect(t.fake.mainRequests.some((r) => r.lastUser.includes(`#${card} approved, do it now`))).toBe(false);
+  }, 90_000);
 });

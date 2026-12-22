@@ -543,11 +543,18 @@ export class Approvals {
    * key), in one chat or all, e.g. those for a browser page that closed: the card says why, and so is
    * the agent.
    */
-  expire(reason: string, applies: (tool: string, inputKey: string) => boolean, chatId?: string): Approval[] {
+  expire(
+    reason: string,
+    applies: (tool: string, inputKey: string) => boolean,
+    chatId?: string,
+    /** Also approved ones not used yet: a page-bound grant whose page is gone can't be used any more. */
+    unused = false,
+  ): Approval[] {
+    const which = unused ? "status IN ('pending', 'approved')" : "status = 'pending'";
     const pending = (
       chatId
-        ? this.db.query("SELECT * FROM approvals WHERE chat_id = ? AND status = 'pending'").all(chatId)
-        : this.db.query("SELECT * FROM approvals WHERE status = 'pending'").all()
+        ? this.db.query(`SELECT * FROM approvals WHERE chat_id = ? AND ${which}`).all(chatId)
+        : this.db.query(`SELECT * FROM approvals WHERE ${which}`).all()
     ) as Row[];
     const rows = pending.filter((r) => applies(r.tool, r.input_key));
     return rows.map((r) =>

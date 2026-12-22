@@ -629,11 +629,14 @@ const DISMISSES =
 const BARE_DISMISSES = /^\s*(?:x|close|dismiss|skip|later)\s*$/i;
 const COOKIE_CHOICE =
   /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
+/** A dialog that confirms something with the email it asks for: not an offer. */
+const CONFIRMING = /\b(?:confirm|account|delete|remove|permanent(?:ly)?|cancel|unsubscribe|password)\b/i;
 const COOKIE_BANNER =
   /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:we|site|website) uses? cookies\b/i;
 export function dismissesPopup(info: ElementInfo): boolean {
   if (!info.overlay || isPurchase(info) || info.checkout) return false;
-  if (BARE_DISMISSES.test(info.name)) return !info.submits || !!info.emailForm;
+  if (BARE_DISMISSES.test(info.name))
+    return !info.submits || (!!info.emailForm && !CONFIRMING.test(`${info.context ?? ""} ${info.about ?? ""}`));
   return (
     DISMISSES.test(info.name) ||
     (COOKIE_CHOICE.test(info.name) && (/\bcookies?\b/i.test(info.name) || COOKIE_BANNER.test(info.context ?? "")))
