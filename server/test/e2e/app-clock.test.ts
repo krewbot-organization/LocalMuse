@@ -12,7 +12,11 @@ const turn = async (t: TestServer, chatId: string) => {
   t.fake.enqueue({ text: "Noted.", usage: { input_tokens: 500, output_tokens: 20 } });
   await t.ask(chatId, "The plumber comes on Friday.");
   const sent = t.app.services.chats.listMessages(chatId).messages;
-  return { prompt: t.fake.mainRequests.at(-1)!.lastUser, sent: sent.map((m) => m.createdAt), context: t.app.services.usage.context(chatId)! };
+  return {
+    prompt: t.fake.mainRequests.at(-1)!.lastUser,
+    sent: sent.map((m) => m.createdAt),
+    context: t.app.services.usage.context(chatId)!,
+  };
 };
 
 describe("the app's clock", () => {
