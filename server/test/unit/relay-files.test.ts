@@ -119,6 +119,32 @@ describe("file channel (server side)", () => {
     expect(Buffer.concat(dc.bytes)).toEqual(Buffer.from(big));
   });
 
+  test("a picture the model in use can't see: refused before its bytes, with the sentence; another file is taken", async () => {
+    const said = "Text-only can't see pictures. Choose another model in Settings → Model to send one.";
+    const refuses = (mime: string) => (mime.startsWith("image/") ? said : undefined);
+    let saved = 0;
+    const serve = () => {
+      const dc = new StandIn();
+      serveFileChannel(dc, {
+        files: files({ refuses, upload: async () => (saved++, { id: "a1" }) as never }),
+        deviceId: () => "d1",
+        heard: () => {},
+        ended: () => {},
+      });
+      return dc;
+    };
+    const pic = serve();
+    pic.device(JSON.stringify({ op: "upload", name: "photo.png", mime: "image/png; x=1", size: 4 }));
+    await tick();
+    expect(JSON.parse(pic.texts[0]!)).toEqual({ error: said, status: 415 });
+    const doc = serve();
+    doc.device(JSON.stringify({ op: "upload", name: "notes.txt", mime: "text/plain", size: 4 }));
+    doc.device(new Uint8Array([1, 2, 3, 4]));
+    await tick();
+    expect(JSON.parse(doc.texts[0]!).ok).toBe(true);
+    expect(saved).toBe(1);
+  });
+
   test("a System files download (op file) asks for the path and streams the file", async () => {
     writeFileSync(join(dir, "clip.mov"), "MOVIE");
     const dc = new StandIn();

@@ -310,6 +310,8 @@ export default {
           .catch(() => "");
         if (!REFUSAL.test(said)) return;
         NO_IMAGES.add(modelKey(e.request, body));
+        // KrewBot remembers it (pictures are refused when added from now on) and tells the person in the chat.
+        ask("/images-refused", { sessionID: e.sessionID, model: e.model?.id ?? e.model?.modelID ?? body.model }).catch(() => {});
         // What was sent from now on, also for a summary's retry below.
         e.request = new Request(e.request.url, resent(e.request, out));
         e.response = await fetch(e.request.clone());

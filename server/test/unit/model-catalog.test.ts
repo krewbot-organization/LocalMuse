@@ -149,6 +149,8 @@ describe("model catalog", () => {
         free: true,
         privacy: { keepsData: false },
         hostedIn: ["US", "EU"],
+        // Its service refuses pictures, whatever models.dev says (corrected on our side).
+        images: false,
       },
     ]);
     // Labelled from OpenCode's docs: the ones that keep nothing first; one the table doesn't know counts as keeping data.
