@@ -5,7 +5,7 @@ import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
-import type { Approvals } from "../approvals/approvals.ts";
+import { AFTER_APPROVED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -944,13 +944,18 @@ export class TurnRunner {
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.
       if (!waiting) this.replyToWorker(a.chatId, text);
-    } else if (a.status === "approved") this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    } else if (a.status === "approved") {
+      // A scheduled run still has the page: its chat is told once the page is handed over (Approvals.moveOpen).
+      if (parent && a.tool.startsWith("browser_") && this.chats.worker(a.chatId).endedAt === undefined) return;
+      this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    }
   }
 
   /** A closed page never authorizes its replacement. Retry requests a new review. */
   retryApproval(a: Approval, asker: string) {
     const parent = a.parentChatId;
-    const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
+    const when = a.expiredReason?.endsWith(AFTER_APPROVED) ? "after they approved it, before it was done" : "before they decided";
+    const text = `The user asked to try this again: ${a.action}. #${a.id} expired ${when}, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       this.checkWorkerAnswer(a.chatId, undefined, asker);
       this.replyToWorker(a.chatId, text, `approval-${a.id}`);
@@ -1580,6 +1585,8 @@ export class TurnRunner {
     );
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
+    // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
+    this.env.finishWorkerPages?.(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
