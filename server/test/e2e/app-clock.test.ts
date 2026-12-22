@@ -73,3 +73,46 @@ describe("the date OpenCode shows", () => {
     expect(system(t)).toContain(`Today's date: ${new Date().toDateString()}`);
   }, 60_000);
 });
+
+// The plugin's side, without OpenCode: its date lines take the clock's date. A notice that the date changed keeps the
+// date it first showed, as OpenCode keeps each notice as written, so the history doesn't change from one request to the next.
+test("the plugin: the system's date is today's; a date notice keeps the day it first showed", async () => {
+  const { GUARD_PLUGIN_SOURCE } = await import("../../src/runtime/opencode/guard-plugin.ts");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const file = join(mkdtempSync(join(tmpdir(), "krewbot-plugin-")), "index.js");
+  writeFileSync(file, GUARD_PLUGIN_SOURCE);
+  const saved = { fetch: globalThis.fetch, bridge: process.env.KREWBOT_BRIDGE };
+  let today = "Thu Dec 10 2026";
+  globalThis.fetch = (async () => Response.json({ today })) as unknown as typeof fetch;
+  process.env.KREWBOT_BRIDGE = "http://bridge.invalid";
+  const hooks = new Map<string, (e: unknown) => Promise<void>>();
+  const hook = async (name: string, fn: (e: unknown) => Promise<void>) => void hooks.set(name, fn);
+  const notice = "<system-update>\nToday's date is now: Tue Dec 22 2026\n</system-update>";
+  const event = () => ({
+    sessionID: "s",
+    system: [
+      { type: "text", text: "agent" },
+      { type: "text", text: "Today's date: Tue Dec 22 2026\n" },
+    ],
+    messages: [{ role: "user", content: [{ type: "text", text: notice }] }],
+    tools: {},
+  });
+  try {
+    const { default: plugin } = await import(`${file}?${Date.now()}`);
+    await plugin.setup({ model: { transform: async () => {} }, tool: { hook }, shell: { hook }, session: { hook } });
+    const first = event();
+    await hooks.get("context")!(first);
+    expect(first.system[1]!.text).toContain("Today's date: Thu Dec 10 2026");
+    expect(first.messages[0]!.content[0]!.text).toContain("Today's date is now: Thu Dec 10 2026");
+    today = "Fri Dec 11 2026";
+    const next = event();
+    await hooks.get("context")!(next);
+    expect(next.system[1]!.text).toContain("Today's date: Fri Dec 11 2026");
+    expect(next.messages[0]!.content[0]!.text).toContain("Today's date is now: Thu Dec 10 2026");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    process.env.KREWBOT_BRIDGE = saved.bridge;
+  }
+});

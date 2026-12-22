@@ -223,10 +223,17 @@ export default {
       else e.messages[last] = { ...e.messages[last], content: [...(e.messages[last].content || []), { type: "text", text }] };
     };
     // The app on a clock of its own (tests): OpenCode's date lines show its date, not the machine's.
+    // The system's line is today; a notice that the date changed keeps the date it first showed, as OpenCode keeps
+    // each notice as written (the history the model sees doesn't change under it).
+    const noticed = new Map();
     const dated = (e, today) => {
       if (!today) return;
-      const put = (t) => typeof t === "string" ? t.replace(/(Today's date(?: is now)?: )[^\\n<]+/g, "$1" + today) : t;
-      for (const b of e.system || []) if (b && typeof b.text === "string") b.text = put(b.text);
+      const sys = (t) => typeof t === "string" ? t.replace(/(Today's date: )[^\\n<]+/g, "$1" + today) : t;
+      const put = (t) => typeof t !== "string" ? t : sys(t).replace(/(Today's date is now: )([^\\n<]+)/g, (_, a, real) => {
+        if (!noticed.has(real)) noticed.set(real, today);
+        return a + noticed.get(real);
+      });
+      for (const b of e.system || []) if (b && typeof b.text === "string") b.text = sys(b.text);
       for (const m of e.messages || []) {
         if (typeof m.content === "string") m.content = put(m.content);
         else if (Array.isArray(m.content)) for (const p of m.content) if (p && typeof p.text === "string") p.text = put(p.text);
