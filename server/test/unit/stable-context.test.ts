@@ -344,7 +344,7 @@ test("idle compaction: a chat that comes back past half its point is summarized 
       return summaries;
     })();
   };
-  // Local: due once 8,300 new (half of 16,600): every 5th visit, 4 times a day, not 20.
+  // Local: due once 8,300 new (half of 16,600): every 5th visit, 4 times in 20.
   expect(await visits(true)).toBe(4);
   // Cloud: due at 80% of the room: every 7th visit.
   expect(await visits(false)).toBe(2);
