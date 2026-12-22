@@ -944,7 +944,11 @@ export class TurnRunner {
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.
       if (!waiting) this.replyToWorker(a.chatId, text);
-    } else if (a.status === "approved") this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    } else if (a.status === "approved") {
+      // A scheduled run still has the page: its chat is told once the page is handed over (Approvals.moveOpen).
+      if (parent && a.tool.startsWith("browser_") && this.chats.worker(a.chatId).endedAt === undefined) return;
+      this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    }
   }
 
   /** A closed page never authorizes its replacement. Retry requests a new review. */

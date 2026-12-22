@@ -1374,4 +1374,52 @@ describe("scheduled runs' browsers", () => {
     expect(approvals.get(card.id).status).toBe("used");
     expect(approvals.list(true).filter((a) => a.tool === "browser_click")).toEqual([]);
   }, 90_000);
+
+  test("approved while the run still had the page: the schedule's chat is told again once it has it", async () => {
+    const { browsers, chats, schedules, approvals } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "More addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "More addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    let id = "";
+    let ref = "";
+    let card = 0;
+    const said: string[] = [];
+    // The schedule's chat clicks whenever it's told the delete is approved; it says what the click answered.
+    t.fake.fallback = (req) => {
+      if (req.toolResults.length) {
+        said.push(lastResult(req).split("\n")[0]!);
+        return { text: "ok" };
+      }
+      return req.lastUser.includes(`#${card} approved, do it now`)
+        ? { tools: [tool("browser_click", { browser: id, ref })] }
+        : { text: "Done." };
+    };
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        ref = refOf(lastResult(req), "button", "Delete");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
+      },
+      (req) => {
+        card = Number(/queued as #(\d+)/.exec(lastResult(req))![1]);
+        approvals.decide(card, "approve"); // the user taps Approve before the run ends
+        return { text: "The delete waits on the user's approval." };
+      },
+    );
+    const before = site.deleted.length;
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the delete", () => site.deleted.length > before, 30_000);
+    await t.app.services.turns.idle(chat);
+    expect(approvals.get(card).status).toBe("used");
+    expect(said).toEqual(["Clicked “Delete”."]); // told once, when it had the page
+    for (const b of browsers.list(chat)) await browsers.close(b.id);
+  }, 90_000);
 });

@@ -122,7 +122,7 @@ test("closing a pop-up never asks, though its form makes the button a submit; it
     submits: true,
     overlay: true,
     fields: [],
-    fills: 1,
+    emailForm: true,
     context: "Get our weekly updates. Your email Sign up Close",
   };
   for (const label of ["Close", "×", "No thanks", "No, thanks", "Not now", "Maybe later", "Dismiss", "Skip", "Got it"]) {
@@ -144,6 +144,13 @@ test("closing a pop-up never asks, though its form makes the button a submit; it
   // A confirming dialog whose button says Close: it submits and has nothing to fill (only its token).
   const confirm = { submits: true, overlay: true, fields: [{ name: "token", value: "x", hidden: true }], context: "Close this ticket?" };
   expect(clickNeedsApproval(button("Close", confirm))).toBeDefined();
+  // A confirming dialog with a reason box: its Dismiss commits.
+  const reason = { submits: true, overlay: true, fields: [], context: "Dismiss alert. Reason: won't fix. Comment" };
+  expect(clickNeedsApproval(button("Dismiss", reason))).toBeDefined();
+  // An order that speaks of cookies, in a dialog.
+  expect(
+    clickNeedsApproval(button("Accept", { submits: true, overlay: true, context: "Accept this order for 12 cookies?" })),
+  ).toBeDefined();
   // Not in a pop-up, or at a checkout: as before.
   expect(clickNeedsApproval(button("Skip", { ...offer, overlay: false }))).toBeDefined();
   expect(clickNeedsApproval(button("Got it", { ...offer, checkout: true, context: "Order total $42.00 Place order" }))).toBeDefined();

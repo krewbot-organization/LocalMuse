@@ -205,8 +205,8 @@ export interface ElementInfo {
   checkout?: boolean;
   /** Inside a pop-up over the page: a dialog, or a banner pinned to the window (fixed or sticky). */
   overlay?: boolean;
-  /** For a button in a form: how many text boxes the form shows to fill in. */
-  fills?: number;
+  /** For a button in a form: the form asks for an email and has no message box (a sign-up offer's shape). */
+  emailForm?: boolean;
   /** Store or cart route before the payment step. */
   storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
@@ -597,7 +597,7 @@ function describeElement(el: Element): ElementInfo {
     editable,
     checkout,
     ...(overlay ? { overlay } : {}),
-    ...(form && visibleText ? { fills: visibleText } : {}),
+    ...(form && form.querySelector("input[type=email]") && !form.querySelector("textarea") ? { emailForm: true } : {}),
     storefront: opensCheckout,
     ...(clickable ? { clickable } : {}),
     ...(presses !== undefined ? { presses } : {}),
@@ -630,10 +630,10 @@ const BARE_DISMISSES = /^\s*(?:x|close|dismiss|skip|later)\s*$/i;
 const COOKIE_CHOICE =
   /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
 const COOKIE_BANNER =
-  /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:use|uses|accept|allow|reject)\b[^.]{0,40}\bcookies?\b/i;
+  /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:we|site|website) uses? cookies\b/i;
 export function dismissesPopup(info: ElementInfo): boolean {
   if (!info.overlay || isPurchase(info) || info.checkout) return false;
-  if (BARE_DISMISSES.test(info.name)) return !info.submits || (info.fills ?? 0) > 0;
+  if (BARE_DISMISSES.test(info.name)) return !info.submits || !!info.emailForm;
   return (
     DISMISSES.test(info.name) ||
     (COOKIE_CHOICE.test(info.name) && (/\bcookies?\b/i.test(info.name) || COOKIE_BANNER.test(info.context ?? "")))
