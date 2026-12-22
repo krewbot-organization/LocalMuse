@@ -47,15 +47,32 @@ final class ComposerDropsTests: XCTestCase {
         XCTAssertEqual(ComposerPaste.read(pb), .text)
     }
 
-    /// The drop layer is never hit: clicks and typing reach the field under it. It takes file drags only.
-    func testTheDropLayerTakesFileDragsOnlyAndIsNeverHit() {
+    /// Clicks, typing and scrolling reach the field under the drop layer; a drag looking for where it lands (its own
+    /// event, or none when it comes from another app) finds the layer. It takes file drags only.
+    func testTheDropLayerLetsClicksThroughAndTakesFileDragsOnly() {
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp, .rightMouseDown, .mouseMoved, .scrollWheel, .keyDown, .cursorUpdate] {
+            XCTAssertTrue(ComposerFileDrops.DropView.passesThrough(type), "\(type)")
+        }
+        XCTAssertFalse(ComposerFileDrops.DropView.passesThrough(nil), "a drag from another app")
+        XCTAssertFalse(ComposerFileDrops.DropView.passesThrough(.leftMouseDragged), "a drag from this app")
         let view = ComposerFileDrops.DropView()
         view.registerForDraggedTypes([.fileURL])
-        XCTAssertNil(view.hitTest(.zero))
         XCTAssertEqual(view.registeredDraggedTypes, [.fileURL])
     }
 
-    func testThePasteMonitorStartsAndStops() {
+    /// Only Cmd+V, only while the field has the keyboard, only in the composer's own window while it's the key window
+    /// (a paste in Settings or another chat's window is never this composer's).
+    func testThePasteMonitorTakesOnlyItsOwnCmdV() {
+        let t = { (f: NSEvent.ModifierFlags, k: String, a: Bool, w: Bool, kw: Bool) in
+            ComposerPasteMonitor.takes(flags: f, key: k, active: a, sameWindow: w, keyWindow: kw)
+        }
+        XCTAssertTrue(t(.command, "v", true, true, true))
+        XCTAssertFalse(t(.command, "v", true, false, true), "another window")
+        XCTAssertFalse(t(.command, "v", true, true, false), "its window isn't the key window")
+        XCTAssertFalse(t(.command, "v", false, true, true), "the field doesn't have the keyboard")
+        XCTAssertFalse(t([.command, .shift], "v", true, true, true), "Paste and Match Style")
+        XCTAssertFalse(t([.command, .option], "v", true, true, true))
+        XCTAssertFalse(t(.command, "c", true, true, true))
         let m = ComposerPasteMonitor()
         m.start { _ in true }
         m.stop()

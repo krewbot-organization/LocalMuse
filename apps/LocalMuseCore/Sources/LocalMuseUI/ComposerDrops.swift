@@ -48,24 +48,49 @@ enum ComposerPaste: Equatable {
     }
 }
 
-/// A see-through layer over the message field that takes file drags only. Clicks and typing go through it (it's never
-/// hit), and a text drag still reaches the field; a file drag lands here instead of in the field's text.
+/// A see-through layer over the message field that takes file drags only. Clicks, typing and scrolling go through it
+/// (it isn't hit for them), and a text drag still reaches the field; a file drag lands here instead of in the field's
+/// text. `onWindow`: the window it's in (the paste monitor acts only there).
 struct ComposerFileDrops: NSViewRepresentable {
     let onFiles: ([URL]) -> Void
+    var onWindow: (NSWindow?) -> Void = { _ in }
 
     func makeNSView(context: Context) -> DropView {
         let v = DropView()
         v.onFiles = onFiles
+        v.onWindow = onWindow
         v.registerForDraggedTypes([.fileURL])
         return v
     }
 
-    func updateNSView(_ v: DropView, context: Context) { v.onFiles = onFiles }
+    func updateNSView(_ v: DropView, context: Context) {
+        v.onFiles = onFiles
+        v.onWindow = onWindow
+    }
 
     final class DropView: NSView {
         var onFiles: ([URL]) -> Void = { _ in }
+        var onWindow: (NSWindow?) -> Void = { _ in }
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        /// The events that must reach the field under it. Anything else (a drag looking for where it lands, whose
+        /// current event is the drag's own or none, from another app) finds this layer.
+        static func passesThrough(_ type: NSEvent.EventType?) -> Bool {
+            guard let type else { return false }
+            let through: Set<NSEvent.EventType> = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown,
+                                                   .otherMouseUp, .mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate,
+                                                   .scrollWheel, .keyDown, .keyUp, .flagsChanged, .magnify, .swipe, .rotate,
+                                                   .pressure, .smartMagnify, .directTouch, .tabletPoint, .tabletProximity]
+            return through.contains(type)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            Self.passesThrough(NSApp.currentEvent?.type) ? nil : super.hitTest(point)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow(window)
+        }
 
         private func urls(_ info: NSDraggingInfo) -> [URL] {
             (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
@@ -85,15 +110,23 @@ struct ComposerFileDrops: NSViewRepresentable {
 /// A key-down monitor, since the field's text view handles Paste before any SwiftUI handler would see it.
 @MainActor
 final class ComposerPasteMonitor {
+    /// Cmd+V alone, while the field has the keyboard, in the composer's own window, which is the key window.
+    static func takes(flags: NSEvent.ModifierFlags, key: String?, active: Bool, sameWindow: Bool, keyWindow: Bool) -> Bool {
+        flags.intersection(.deviceIndependentFlagsMask) == .command && key?.lowercased() == "v" && active && sameWindow && keyWindow
+    }
+
     nonisolated(unsafe) private var monitor: Any? // read in deinit, which is nonisolated
     /// The message field has the keyboard (kept in step with the composer's focus).
     var active = false
+    /// The composer's window: a paste in another window (Settings, another chat) is never this composer's.
+    weak var window: NSWindow?
 
     func start(handle: @escaping (ComposerPaste) -> Bool) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "v", self.active else { return event }
+            guard let self, Self.takes(flags: event.modifierFlags, key: event.charactersIgnoringModifiers, active: self.active,
+                                       sameWindow: self.window != nil && event.window === self.window,
+                                       keyWindow: self.window?.isKeyWindow == true) else { return event }
             let paste = ComposerPaste.read(.general)
             if case .text = paste { return event }
             return handle(paste) ? nil : event

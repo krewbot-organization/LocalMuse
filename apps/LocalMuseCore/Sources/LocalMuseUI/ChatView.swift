@@ -2011,10 +2011,12 @@ struct Composer: View {
                         return .handled
                     }
                     // Files dropped on the field are attached, not typed into it as their path (ComposerDrops.swift).
-                    .overlay(ComposerFileDrops { urls in addDropped(urls) })
+                    .overlay(ComposerFileDrops(onFiles: { urls in addDropped(urls) }, onWindow: { pasteMonitor.window = $0 }))
                     .onAppear {
                         pasteMonitor.active = focused
                         pasteMonitor.start { paste in
+                            if case .text = paste { return false }
+                            guard session.isConnected else { error = "Files can be added once \(assistantName) is back"; return true }
                             switch paste {
                             case .files(let urls): for url in urls { upload(url: url) }
                             case .image(let data, _): Task { await upload(data: data, name: "Pasted image.png", mime: "image/png") }
@@ -2187,7 +2189,9 @@ struct Composer: View {
     /// Dropped on the message field: files attached; a folder's path goes into the message, as before.
     private func addDropped(_ urls: [URL]) {
         let sorted = ComposerFiles.sort(urls)
-        for url in sorted.attach { upload(url: url) }
+        // As the + menu: no uploads while the assistant can't be reached.
+        if !sorted.attach.isEmpty && !session.isConnected { error = "Files can be added once \(assistantName) is back" }
+        else { for url in sorted.attach { upload(url: url) } }
         guard !sorted.folderPaths.isEmpty else { return }
         let paths = sorted.folderPaths.joined(separator: " ")
         text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + paths
