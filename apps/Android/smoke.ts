@@ -557,7 +557,10 @@ try {
             text: "Looking.",
             tools: [{ name: runTool, input: { name: "recipes__search_recipes", input: { query: "tomato" } } }],
           };
-        return { text: req.toolResults.at(-1)?.text || "You said: " + text };
+        // Match the iPhone test server's summary of the first tool result.
+        if (req.toolResults.length)
+          return { text: `Tool said: ${req.toolResults[0]!.text.trim().slice(0, 200)}` };
+        return { text: "You said: " + text };
       };
     }
     if (method === "workerApproval") {

@@ -93,7 +93,7 @@ fun MemoryCards(connection: Connection) {
         dragHandle={ Box(Modifier.padding(top=7.dp,bottom=10.dp).size(54.dp,5.dp)
             .background(scheme.onSurface.copy(alpha=.20f),CircleShape)) },
         containerColor = scheme.background) {
-        Column(Modifier.fillMaxHeight(.925f).padding(horizontal = 20.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxHeight(.925f).padding(horizontal = 22.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (key == "soul") "♥︎" else "▤", fontSize = 26.sp, modifier = Modifier.padding(end = 8.dp))
                 Text(title(key), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -118,11 +118,12 @@ fun MemoryCards(connection: Connection) {
                         TextButton(enabled = !saving, onClick = { update("memory.undo", obj(), change) }) { Text("Undo") }
                     }
                 }
-                val paragraphs = remember(text) { memoryParagraphs(text) }
+                val bulletColor = scheme.primary.copy(alpha = .7f)
+                val paragraphs = remember(text, bulletColor) { memoryParagraphs(text, bulletColor) }
                 SelectionContainer {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        for (paragraph in paragraphs) Text(paragraph, fontSize = 16.5.sp, lineHeight = 21.sp)
+                        for (paragraph in paragraphs) Text(paragraph, fontSize = 17.25.sp, lineHeight = 22.sp)
                     }
                 }
             }

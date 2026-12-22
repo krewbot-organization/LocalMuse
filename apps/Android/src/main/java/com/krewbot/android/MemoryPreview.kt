@@ -1,5 +1,6 @@
 package com.krewbot.android
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.style.TextIndent
@@ -15,7 +16,7 @@ private val emphasis = Regex("""\\([*\x60\\])|\*\*(?!\s)([^*]+)(?<!\s)\*\*|`([^`
 
 // Preview the headings, lists and emphasis used by the server's memory templates.
 // The editor and revision checks always receive the original text.
-internal fun memoryPreview(source: String) = buildAnnotatedString {
+internal fun memoryPreview(source: String, bulletColor: Color = Color.Unspecified) = buildAnnotatedString {
     var code = false
     var first = true
     var inBullet = false
@@ -38,8 +39,8 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
             val body = match?.groupValues?.get(2) ?: if (bullet) line.drop(2) else line
             if (bullet) {
                 inBullet = true
-                pushStyle(ParagraphStyle(textIndent = TextIndent(restLine = 16.sp), lineHeight = 21.sp))
-                append("•  ")
+                pushStyle(ParagraphStyle(textIndent = TextIndent(restLine = 16.sp), lineHeight = 22.sp))
+                withStyle(SpanStyle(color = bulletColor)) { append("•  ") }
             }
             if (match != null) {
                 val size = when (match.groupValues[1].length) { 1 -> 22; 2 -> 19; else -> 16 }
@@ -65,11 +66,11 @@ internal fun memoryPreview(source: String) = buildAnnotatedString {
 
 // Space paragraphs and list items separately. A fenced block is one unit, including
 // its blank lines and any lines that would otherwise be parsed as list markers.
-internal fun memoryParagraphs(source: String) = buildList {
+internal fun memoryParagraphs(source: String, bulletColor: Color = Color.Unspecified) = buildList {
     val lines = mutableListOf<String>()
     fun flush() {
         if (lines.isEmpty()) return
-        add(memoryPreview(lines.joinToString("\n")))
+        add(memoryPreview(lines.joinToString("\n"), bulletColor))
         lines.clear()
     }
     var fenced = false

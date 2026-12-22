@@ -1591,7 +1591,7 @@ class MainActivity : ComponentActivity() {
             }
             if(category.isEmpty()) IconAction("Close","Close settings",true,::close) else Spacer(Modifier.width(44.dp))
         }
-        if (category.isEmpty()) Text("Settings",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
+        if (category.isEmpty()) Text("Settings",Modifier.padding(top=6.dp,bottom=9.dp),fontSize=35.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
             Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 SettingsList(hosting, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
