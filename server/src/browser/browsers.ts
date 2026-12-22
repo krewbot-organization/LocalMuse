@@ -185,6 +185,8 @@ export interface BrowsersOptions {
    */
   machine?: {
     open(): Promise<Engine | undefined>;
+    /** Why a new session would run here, not on the browser machine; undefined: it would start the machine. */
+    localReason?(): string | undefined;
     local(engine: Engine): Engine;
     /** A session running here should move to the browser machine (it's been throttled for a while). */
     wantsMove?(): boolean;
@@ -584,6 +586,16 @@ export class Browsers {
 
   inheritedAsker(id: string): string | undefined {
     return this.open.get(id)?.inherited?.asker;
+  }
+
+  /**
+   * Whether a page would open in this server's own browser now: not in the person's own Chrome, and not on the
+   * browser machine (which costs credit). The web search fallback runs only then.
+   */
+  ownBrowserHere(): boolean {
+    if (this.engine === "your-chrome") return false;
+    if (this.context) return this.local;
+    return !this.o.machine || !!this.o.machine.localReason?.();
   }
 
   list(chatId?: string): BrowserInfo[] {

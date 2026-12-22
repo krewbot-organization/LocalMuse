@@ -11,6 +11,7 @@
 import { logger } from "../core/log.ts";
 import { PROVIDERS, type ProviderId } from "../runtime/providers.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
+import { BotCheck, BROWSER_SEARCH } from "./browser-search.ts";
 
 const log = logger("web-search");
 const MAX_RESULTS = 8;
@@ -26,7 +27,24 @@ export interface SearchOutcome {
   results: SearchResult[];
   /** The provider's own short answer, when it gives one. */
   summary?: string;
+  /** Searched in KrewBot's browser: the free search (Exa) is used up for now and no Tavily key is set. */
+  fallback?: true;
 }
+
+/** Exa's free search is used up for now (its limit, told as an error or inside a 200 answer). */
+export class SearchLimited extends Error {}
+
+/** The free search is used up and searching in the browser failed too: no search at all for now. */
+export class NoSearch extends Error {}
+
+/** How long Exa isn't asked after it said its free limit is reached (its limit's window isn't published). */
+export const EXA_PAUSE_MS = 60 * 60_000;
+/** After the search page asked for a bot check, no browser search for this long (searching at a person's pace). */
+export const BOT_CHECK_PAUSE_MS = 60 * 60_000;
+/** The person hears about the missing key at most this often (and once as soon as it happens). */
+export const NOTICE_EVERY_MS = 24 * 60 * 60_000;
+/** What Exa says when its free use is up ("You've hit Exa's free MCP rate limit…"). */
+const EXA_LIMIT = /rate limit|usage limit|too many requests|quota|exaApiKey/i;
 
 export interface WebSearchDeps {
   provider(): ProviderId | undefined;
@@ -44,36 +62,98 @@ export interface WebSearchDeps {
   chatgptSignIn?(): Promise<{ access: string } | undefined>;
   /** ChatGPT's origin (tests point it at a fake). */
   chatgptUrl?: string;
+  /** A search on a search page in KrewBot's own browser (browser-search.ts), for a chat; throws when it can't. */
+  browserSearch?(query: string, chatId: string | undefined): Promise<SearchResult[]>;
+  /** When the owner (or, apart, the guests) was last told the free search is used up (kept across restarts). */
+  noticedAt?(who: Audience): number | undefined;
+  setNoticedAt?(who: Audience, at: number): void;
+  now?(): number;
 }
 
 type Native = (query: string) => Promise<SearchOutcome>;
 
+/** Who hears about the missing key: the owner (their chats get the card) or a guest (the owner adds the key). */
+export type Audience = "owner" | "guest";
+
 export class WebSearch {
+  /** Exa said its free limit is reached: not asked again before this. */
+  private exaPausedUntil = 0;
+  /** The search page asked for a bot check: not opened again before this. */
+  private browserPausedUntil = 0;
+  /** Browser searches go one at a time, as a person's would: each waits for the one before. */
+  private browserQueue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly d: WebSearchDeps) {}
+
+  private now(): number {
+    return this.d.now?.() ?? Date.now();
+  }
+
+  /** Exa's free search is used up for now: searches go to the browser (when this server has one). */
+  limited(): boolean {
+    return this.now() < this.exaPausedUntil;
+  }
+
+  /**
+   * Whether to tell the person now that a search key is needed: no Tavily key, and they weren't told in the last day.
+   * Marks it told.
+   */
+  takeNotice(who: Audience = "owner"): boolean {
+    if (!this.needsKey()) return false;
+    const last = this.d.noticedAt?.(who);
+    if (last !== undefined && this.now() - last < NOTICE_EVERY_MS) return false;
+    this.d.setNoticedAt?.(who, this.now());
+    return true;
+  }
+
+  /** Searches go to the free service (Exa, then the browser): no Tavily key, and the provider has no search of its own. */
+  needsKey(): boolean {
+    return !this.d.hasTavilyKey() && !this.inEngine() && !this.native();
+  }
 
   /** The service searches go to, as named in Settings, or undefined when there's none. */
   service(): string | undefined {
     if (this.inEngine()) return NATIVE_LABEL[this.d.provider()!];
     if (this.d.hasTavilyKey()) return "Tavily";
-    return this.native() ? NATIVE_LABEL[this.d.provider()!] : "Exa";
+    if (this.native()) return NATIVE_LABEL[this.d.provider()!];
+    return this.limited() && this.d.browserSearch ? BROWSER_SEARCH : "Exa";
   }
 
-  async search(query: string): Promise<SearchOutcome> {
+  /** `chatId`: the chat a browser search opens its page for. */
+  async search(query: string, chatId?: string): Promise<SearchOutcome> {
     // Our web_search isn't offered on the Claude engine; this only answers a call that slips through.
     if (this.inEngine()) throw new Error("With a Claude subscription, search with your built-in WebSearch tool instead.");
     const key = await this.d.tavilyKey();
     const native = this.native();
-    const tries: Native[] = [...(key ? [(q: string) => this.tavily(q, key)] : []), ...(native ? [native] : []), (q: string) => this.exa(q)];
+    const tries: Native[] = [...(key ? [(q: string) => this.tavily(q, key)] : []), ...(native ? [native] : [])];
+    if (!this.limited()) tries.push((q) => this.exa(q));
     let first: unknown;
     for (const run of tries) {
       try {
         return await run(query);
       } catch (err) {
-        first ??= err;
-        log.warn("search failed; trying the next service", { error: String(err) });
+        if (err instanceof SearchLimited) this.exaPausedUntil = this.now() + EXA_PAUSE_MS;
+        else first ??= err;
+        log.warn("search failed; trying the next service", { error: err instanceof SearchLimited ? "Exa's free limit" : String(err) });
       }
     }
-    throw first; // the first choice's error says the most
+    if (!this.limited()) throw first; // the first choice's error says the most
+    // The free search is used up: a search page in KrewBot's browser instead, slower but working.
+    if (this.d.browserSearch && this.now() >= this.browserPausedUntil) {
+      const run = this.browserQueue.then(() =>
+        this.now() < this.browserPausedUntil ? Promise.reject(new BotCheck("paused")) : this.d.browserSearch!(query, chatId),
+      );
+      this.browserQueue = run.catch(() => {});
+      try {
+        return { service: BROWSER_SEARCH, results: await run, fallback: true };
+      } catch (err) {
+        if (err instanceof BotCheck && this.now() >= this.browserPausedUntil) this.browserPausedUntil = this.now() + BOT_CHECK_PAUSE_MS;
+        log.warn("search in the browser failed", { error: String(err) });
+      }
+    }
+    // With a key (or the provider's own search), the person has a service: its own error says what's wrong.
+    if (key || native) throw first;
+    throw new NoSearch("The free web search is used up for now, and searching in the browser didn't work either.");
   }
 
   /** Searches run in the engine, as Claude Code's WebSearch (the Claude subscription). */
@@ -220,6 +300,7 @@ export class WebSearch {
       }),
     });
     const raw = await res.text();
+    if (res.status === 429 || (!res.ok && EXA_LIMIT.test(raw))) throw new SearchLimited("Exa's free search is used up for now");
     if (!res.ok) throw new Error(`Exa search failed (${res.status}): ${raw.slice(0, 300)}`);
     // Answered as JSON or as one server-sent event.
     const json = raw.trimStart().startsWith("{")
@@ -233,6 +314,10 @@ export class WebSearch {
       result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
       error?: { message?: string };
     };
+    const said = body.error?.message ?? body.result?.content?.map((c) => c.text ?? "").join(" ") ?? "";
+    // Its limit comes as an error, or as a 200 whose only text says so (no results in it).
+    if ((body.error || body.result?.isError || !/^URL:/m.test(said)) && EXA_LIMIT.test(said))
+      throw new SearchLimited("Exa's free search is used up for now");
     if (body.error || body.result?.isError)
       throw new Error(`Exa search failed: ${(body.error?.message ?? body.result?.content?.[0]?.text ?? "unknown error").slice(0, 300)}`);
     const text = body.result?.content?.find((c) => c.type === "text" && c.text)?.text ?? "";

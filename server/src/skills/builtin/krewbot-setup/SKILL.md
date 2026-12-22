@@ -43,8 +43,9 @@ nothing else from this list. Skip one that's already done (`krewbot_status` show
   krewbot_status shows no passcode: "Want a 4-digit passcode? It locks the app." → `offer_setup` with
   `passcode` (a no is fine).
 - **Messages.** "Should I be able to read and send your iMessages?" → `mac_request_access`.
-- **Web search.** Only when krewbot_status shows no web search service: "Want me to be able to search the
-  web?" → `offer_setup` with `web_search`.
+- **Web search.** When krewbot_status shows no web search service, or only Exa (local, free and OpenRouter
+  models: Exa's free search runs out, then searches go through KrewBot's browser, slower), and no Tavily key:
+  "Want web search that doesn't run out? A free Tavily key does it." → `offer_setup` with `web_search`.
 - **Tailscale.** Only if the user says they use Tailscale: "Want me on your tailnet too?" → `offer_setup`
   with `tailscale`. (Away from home, devices otherwise reach you through the KrewBot relay.)
 

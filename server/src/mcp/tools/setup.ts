@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BROWSER_SEARCH } from "../../search/browser-search.ts";
 import type { Services } from "../../app.ts";
 import { completeCard } from "../../chats/cards.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
@@ -13,6 +14,9 @@ import {
   type SetupKind,
 } from "../../protocol/models.ts";
 import { defineTool } from "../endpoint.ts";
+
+/** The searches that run out without a key. */
+const FREE_SEARCH = new Set(["Exa", BROWSER_SEARCH]);
 
 /** A setup card's offer: the kind, and for `connection` what it connects. */
 export interface SetupOffer {
@@ -94,7 +98,8 @@ export function setupDone(s: Services): (offer: SetupOffer) => boolean {
       case "model":
         return false; // changing it is always possible
       case "web_search":
-        return info.webSearch.tavilyKey || !!info.webSearch.service;
+        // Exa's free search (and the browser after it) runs out: a Tavily key is still worth offering.
+        return info.webSearch.tavilyKey || (!!info.webSearch.service && !FREE_SEARCH.has(info.webSearch.service));
       case "passcode":
         return info.passcode.set;
     }

@@ -769,6 +769,7 @@ export class TurnRunner {
       timeZone: t.timeZone,
       ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
+      background: true,
       ...(t.onlyTools ? { only: t.onlyTools } : {}),
       ...(t.krewbotTools ? { krewbotTools: t.krewbotTools } : {}),
     });

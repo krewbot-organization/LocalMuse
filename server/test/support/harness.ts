@@ -74,6 +74,7 @@ export async function startTestServer(
     tavilyUrl?: string;
     /** Exa's MCP server; unreachable unless a test gives a fake (never the real one). */
     exaUrl?: string;
+    searchPageUrl?: string;
     /** The MCP Registry (a fake); absent: a closed port, so searches find nothing. */
     mcpRegistryUrl?: string;
     /** Composio's API (a fake); absent: a closed port. */
@@ -205,6 +206,7 @@ export async function startTestServer(
     autoCheckIn: false,
     tavilyUrl: opts.tavilyUrl,
     exaUrl: opts.exaUrl ?? "http://127.0.0.1:9/mcp",
+    ...(opts.searchPageUrl ? { searchPageUrl: opts.searchPageUrl } : {}),
     mcpRegistryUrl: opts.mcpRegistryUrl ?? "http://127.0.0.1:9",
     composioUrl: opts.composioUrl ?? "http://127.0.0.1:9",
     composioConnectUrl: opts.composioConnectUrl ?? "http://127.0.0.1:9/mcp",

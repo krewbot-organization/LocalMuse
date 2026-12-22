@@ -532,9 +532,19 @@ struct SettingsPageView: View {
         } header: {
             Text("Web search")
         } footer: {
-            Text("The assistant searches the web in chats and for the daily news in your Feed. Searches use your model provider's built-in search when it has one; Tavily is used otherwise, or when that fails. Queries go to that service.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("The assistant searches the web in chats and for the daily news in your Feed. Searches use your model provider's built-in search when it has one; Tavily is used otherwise, or when that fails. Queries go to that service.")
+                // Without a key, local, free and OpenRouter models search with Exa's free service, which runs out;
+                // then the assistant searches in its own browser, which is slower.
+                if session.info?.webSearch.tavilyKey != true, Self.freeSearch.contains(session.info?.webSearch.service ?? "") {
+                    Text("Without a key, searches use a free service that runs out, then the assistant's browser, which is slower. A free Tavily key fixes that: [get one at app.tavily.com](https://app.tavily.com), then paste it above.")
+                }
+            }
         }
     }
+
+    /// The searches that run out without a key (the server's names: search/web-search.ts and browser-search.ts).
+    static let freeSearch: Set<String> = ["Exa", "DuckDuckGo, in KrewBot's browser"]
 
     @ViewBuilder private var searchKey: some View {
             museSecureField(session.info?.webSearch.tavilyKey == true ? "Tavily key saved (paste to replace)" : "Tavily key (optional fallback)", text: $tavilyKey)

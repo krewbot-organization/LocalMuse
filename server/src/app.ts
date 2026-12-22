@@ -163,6 +163,7 @@ import type { IdeaNeed } from "./ideas/catalog.ts";
 import { ideaTools } from "./mcp/tools/ideas.ts";
 import { SearchLog } from "./search/search-log.ts";
 import { normalizeUrl, WebSearch } from "./search/web-search.ts";
+import { browserSearchUrl, readResultsPage, toResults } from "./search/browser-search.ts";
 import { SkillSource } from "./skills/skill-source.ts";
 import { Skills } from "./skills/skills.ts";
 import { skillTools } from "./mcp/tools/skills.ts";
@@ -343,6 +344,8 @@ export interface AppOptions {
   tavilyUrl?: string;
   /** Exa's MCP server, the keyless web search (tests point it at a fake). */
   exaUrl?: string;
+  /** The search page a search in the browser opens (tests point it at a stand-in). */
+  searchPageUrl?: string;
   /** The GitHub REST API base for installing skills (tests use a fake). */
   githubApi?: string;
   dataDir: string;
@@ -2460,6 +2463,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     tavilyUrl: opts.tavilyUrl,
     ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
     chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
+    // The free search used up: a search page in KrewBot's own browser (search/browser-search.ts), opened, read, closed.
+    browserSearch: async (query, chatId) => {
+      // Never in the person's own Chrome (their logins) or on the browser machine (credit).
+      if (!browsers.ownBrowserHere()) throw new Error("the browser in use isn't KrewBot's own on this machine");
+      const { id, page } = await browsers.openPage(chatId ?? chats.mainChatId(), browserSearchUrl(query, opts.searchPageUrl));
+      try {
+        return toResults(await page.evaluate(readResultsPage), 8);
+      } finally {
+        await browsers.close(id).catch(() => {});
+      }
+    },
+    noticedAt: (who) => Number(kvGet(db, `search.limitNoticedAt.${who}`)) || undefined,
+    setNoticedAt: (who, at) => kvSet(db, `search.limitNoticedAt.${who}`, String(at)),
   });
   // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
   const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
@@ -2523,7 +2539,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           .map((a) => a.name),
       ),
     ),
-    ...webSearchTools(services.webSearch, searchLog, approvals),
+    ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
     ...connectorTools(connectors, chats, logos, composio),
