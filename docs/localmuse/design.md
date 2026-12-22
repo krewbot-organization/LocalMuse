@@ -880,6 +880,12 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
       guard plugin and the local gate): the chat never breaks.
     - This replaces the same day's plan to give such a model the text macOS's text recognition finds in a picture
       (not built).
+  - **A photo is made one the model can see** (2026-12-22): the Mac and iPhone apps turn a HEIC/HEIF photo, or a
+    photo over 5 MB, into a JPEG under 5 MB (at most 4000 px on its long side, turned upright, transparency on
+    white, no metadata, so no location) before it's sent. A PNG, JPEG, GIF or WebP up to 5 MB is sent as it is
+    (a library JPEG keeps its location data). A photo that still reaches the server in a form the model can't be
+    shown (an older app, a file from elsewhere) is passed as a saved file with a note: the model says plainly that it
+    couldn't see it and asks for a JPEG or a screenshot, instead of guessing.
   - Thumbnails and file chips show on every device.
 - **Unread state** is synced: reading on any device clears it everywhere. There is a dot per side chat and a
   count on the Chat tab.
