@@ -26,6 +26,15 @@ const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
 const ENGINE =
   /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server|lamq\/[0-9a-f]{9}-[0-9a-f]{9}\/lamq-runtime|omlx\/[0-9]+\.[0-9]+\.[0-9]+-macos(15|26)-[0-9a-f]{9}-[0-9]+-[0-9]+\/omlx-runtime)-macos-arm64\.tar\.gz$/;
 
+// A 416 for a range that starts at or past the end of `key`; undefined for any other request.
+async function pastEnd(env, key, range) {
+  const start = /^bytes=(\d+)-\d*$/.exec(range ?? "")?.[1];
+  if (start === undefined) return undefined;
+  const head = await env.UPDATES.head(key);
+  if (!head || Number(start) < head.size) return undefined;
+  return new Response(null, { status: 416, headers: { "content-range": `bytes */${head.size}`, "accept-ranges": "bytes" } });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
@@ -38,7 +47,16 @@ export default {
     }
     if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key) && !LLM_MANIFEST.test(key) && !ENGINE.test(key))
       return new Response("Not found", { status: 404 });
-    const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
+    let object;
+    try {
+      object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
+    } catch (err) {
+      // R2 throws on a range that starts past the end (a download whose part is already whole asks for one): 416 with
+      // the size, as HTTP says, not a server error.
+      const unsatisfiable = await pastEnd(env, key, request.headers.get("range"));
+      if (!unsatisfiable) throw err;
+      return unsatisfiable;
+    }
     if (!object) return new Response("Not found", { status: 404 });
     const headers = new Headers();
     object.writeHttpMetadata(headers);
