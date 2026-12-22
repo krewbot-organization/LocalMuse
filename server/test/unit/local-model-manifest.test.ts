@@ -18,7 +18,7 @@ import {
   RETRY_MS,
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
-import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
+import { LocalModel, needsNewerApp, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
 import { BYTES_PER_TOKEN, fits, slotsFor, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
@@ -881,6 +881,19 @@ describe("a published list can't be replayed, swapped or used to download unaske
     // Loading checks the file against the SHA-256 it was chosen with: no download.
     await error(lm.ready());
     expect(weights).toBe(0);
+    lm.stop();
+  });
+
+  test("a model chosen that the list now offers only to a newer KrewBot: said plainly, not as a memory problem", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-newer-"));
+    publish(list("a", model("a"), model("b")), { channel: "dev", serial: 1 });
+    const settings: { model?: string; active?: boolean } = { active: true, model: "b" };
+    const lm = mac(dataDir, settings);
+    await lm.refreshList();
+    // Its minApp raised past this app: the chosen model is left out of the list here.
+    publish(list("a", model("a"), model("b", { minApp: "99.0.0" })), { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    expect(await error(lm.ready())).toBe(needsNewerApp("B"));
     lm.stop();
   });
 
