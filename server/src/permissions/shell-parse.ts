@@ -29,6 +29,11 @@ const DATA_READERS = new Set(
     " ",
   ),
 );
+/**
+ * Interpreters a heredoc gives their own code (`node - <<'JS'`, `python3 - <<'PY'`): the body is that language, run as
+ * `node -e '…'` would be, not shell commands. Only what the shell itself expands in it (an unquoted body's `$(…)`) runs here.
+ */
+const INTERPRETERS = new Set("node nodejs python python3 perl ruby php".split(" "));
 const PREFIX_WORDS = new Set(["command", "exec", "nohup", "time", "nice", "builtin", "caffeinate", "timeout", "arch"]);
 /** A wrapper's options that take a value as the next word (`exec -a name`, `nice -n 5`, `timeout -s KILL`). */
 const PREFIX_VALUE_OPTIONS: Record<string, Set<string>> = {
@@ -199,8 +204,11 @@ function split(input: string, inert = false): { segments: string[][]; substituti
     word = "";
     inWord = false;
   };
+  /** Commands whose output goes on into a pipe: a heredoc they read may reach what's at the other end. */
+  const piped = new Set<string[]>();
   const endSegment = (pipe = false) => {
     endWord();
+    if (pipe) piped.add(words);
     if (words.length) {
       const run = stripPrefixes(words);
       // `| bash`, `| env X=1 bash`: a shell reading the pipe.
@@ -219,7 +227,7 @@ function split(input: string, inert = false): { segments: string[][]; substituti
   const n = input.length;
   /** Heredoc bodies' places in the input, and the ones that may be data. */
   const bodies: Array<[number, number]> = [];
-  const data: Array<{ body: string; quoted: boolean }> = [];
+  const data: Array<{ body: string; quoted: boolean; owner: string[] }> = [];
   while (i < n) {
     const c = input[i]!;
     if (c === "\\" && i + 1 < n) {
@@ -362,7 +370,7 @@ function split(input: string, inert = false): { segments: string[][]; substituti
           // ends may be the shell's own lines).
           if (inert || !ended || !/^[A-Za-z_][\w.-]*$/.test(h.delimiter) || !readsData(h.owner))
             substitutions.push(body, ...xargsLine(h.owner, body));
-          else data.push({ body, quoted: h.quoted });
+          else data.push({ body, quoted: h.quoted, owner: h.owner });
         }
         heredocs = [];
       }
@@ -416,8 +424,10 @@ function split(input: string, inert = false): { segments: string[][]; substituti
     i++;
   }
   endSegment();
-  // A body is data only if nothing outside the bodies can hand it to a shell: a pipe, `>(…)`, `exec`, a group or subshell,
-  // a file descriptor beyond 2, or a shell or `source` run anywhere on the line (`cat > x.sh <<EOF …; bash x.sh`).
+  // A body is data only if nothing outside the bodies can hand it to a shell: a pipe from its own command (`cat <<EOF | sh`)
+  // or from a group (`{ cat <<EOF; } | sh`), `>(…)`, `exec`, a subshell, a file descriptor beyond 2, or a shell or `source`
+  // run anywhere on the line (`cat > x.sh <<EOF …; bash x.sh`). A pipe or a `{ …; } > file` elsewhere on the line doesn't
+  // reach it (`cat > notes.md <<'EOF' …; ls | head`).
   let outside = "";
   let at = 0;
   for (const [a, b] of bodies) {
@@ -426,7 +436,7 @@ function split(input: string, inert = false): { segments: string[][]; substituti
   }
   outside += input.slice(at);
   const handsOn =
-    /\||[<>]\(|[{}()]|\bexec\b|\bcoproc\b|[3-9]\s*[<>]|[<>]&\s*[3-9]/.test(outside) ||
+    /[})]\s*\||[<>]\(|[()]|\bexec\b|\bcoproc\b|[3-9]\s*[<>]|[<>]&\s*[3-9]/.test(outside) ||
     segments.some((w) => {
       const first = stripPrefixes(w)[0] ?? "";
       const cmd = basename(first);
@@ -435,7 +445,7 @@ function split(input: string, inert = false): { segments: string[][]; substituti
       return SHELLS.has(cmd) || cmd === "source" || cmd === "." || cmd === "env" || cmd === "eval" || cmd === "xargs";
     });
   for (const d of data) {
-    if (handsOn) substitutions.push(d.body);
+    if (handsOn || piped.has(d.owner)) substitutions.push(d.body);
     else if (!d.quoted) substitutions.push(...bodySubstitutions(d.body));
   }
   return { segments, substitutions, pipedIntoShell };
@@ -451,7 +461,8 @@ function xargsLine(owner: string[], input: string): string[] {
 /** The command a heredoc or here-string feeds only reads data (DATA_READERS), whatever its options. */
 function readsData(words: string[]): boolean {
   const run = stripPrefixes(words);
-  return run.length > 0 && DATA_READERS.has(basename(run[0]!));
+  const cmd = basename(run[0] ?? "");
+  return DATA_READERS.has(cmd) || INTERPRETERS.has(cmd);
 }
 
 /** The command substitutions an unquoted heredoc body runs (`$(…)`, backticks); the rest of it is text. */

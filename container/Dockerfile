@@ -117,6 +117,7 @@ COPY container/storage.sh bin/storage.sh
 COPY container/storage-restore.ts bin/storage-restore.ts
 COPY container/browser-cgroup.sh bin/browser-cgroup.sh
 COPY container/volume.sh bin/volume.sh
+COPY --chmod=755 container/share-files.sh bin/share-files.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /opt/ffmpeg/runtime-lib/ /usr/local/lib/
@@ -131,14 +132,17 @@ RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/C
 # shells), never the server's. The vault's plain sends (server/src/vault/plain-run.ts) run as `agent` too, in the
 # call's folder (sudo -D), from vault-curl: root's, and runnable but not readable by `agent`, so the kernel keeps
 # `agent`'s other processes out of it (no /proc fd, environ or mem, no core dump) while it holds the secrets.
+# `lmshare` is `agent`'s own group too, so what it makes elsewhere and moves into the workspace is shared there.
 RUN groupadd -g 2000 lmshare \
  && useradd -r -m -d /home/krewbot -s /usr/sbin/nologin -G lmshare krewbot \
  && useradd -r -M -d /data/home -s /bin/bash -G lmshare agent \
+ && usermod -g lmshare agent \
  && printf '%s\n' \
     'Defaults:krewbot umask=0007, umask_override, !lecture' \
     'Defaults>agent secure_path="/data/home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' \
     'krewbot ALL=(agent) NOPASSWD:SETENV: /opt/krewbot/bin/claude, /opt/krewbot/bin/opencode' \
     'krewbot ALL=(agent) CWD=* NOPASSWD: /opt/krewbot/bin/vault-curl' \
+    'krewbot ALL=(agent) NOPASSWD: /opt/krewbot/bin/share-files.sh' \
     > /etc/sudoers.d/krewbot && chmod 0440 /etc/sudoers.d/krewbot && visudo -cf /etc/sudoers.d/krewbot \
  && install -o root -g root -m 0711 /usr/bin/curl /opt/krewbot/bin/vault-curl \
  && printf '%s\n' '#!/bin/sh' \

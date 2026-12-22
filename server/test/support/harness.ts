@@ -60,6 +60,8 @@ export async function startTestServer(
     allowBrowser?: boolean;
     /** The browser to start instead of Chrome, on any platform (a stand-in with no window). */
     browserLaunch?: AppOptions["browserLaunch"];
+    /** Where browser sessions run instead of the browser machine (a stand-in a session can move to). */
+    browserMachine?: AppOptions["browserMachine"];
     /** Use the real Anthropic API with this token. */
     liveToken?: string;
     /** The model provider's API origin (a fake); default: the scripted model. */
@@ -149,10 +151,13 @@ export async function startTestServer(
   } = {},
 ): Promise<TestServer> {
   const home = opts.home ?? realpathSync(mkdtempSync(join(tmpdir(), "krewbot-test-")));
+  // A live model's run keeps its folder (the engine's own record of every tool call, with inputs and outputs).
+  const keep = !!opts.home || Object.keys(process.env).some((k) => k.startsWith("KREWBOT_LIVE"));
+  if (keep && !opts.home) console.log(`krewbot test data kept: ${home}`);
   const removeHome = () => {
-    if (!opts.home) rmSync(home, { recursive: true, force: true });
+    if (!keep) rmSync(home, { recursive: true, force: true });
   };
-  const reaper = reapWhenGone(home, !opts.home);
+  const reaper = reapWhenGone(home, !keep);
   // Servers without a Mac use the container's layout: /data, with the user folder inside it.
   const onMac = opts.onMac ?? true;
   const dataDir = !onMac ? join(home, "data") : join(home, "Library/Application Support/KrewBot");
@@ -215,6 +220,7 @@ export async function startTestServer(
         }
       : {}),
     ...(opts.browserLaunch ? { browserLaunch: opts.browserLaunch } : {}),
+    ...(opts.browserMachine ? { browserMachine: opts.browserMachine } : {}),
     // App logos never come from the real web in tests: none, unless a test gives a fake web.
     logoFetch: opts.logoFetch ?? fakeWeb(() => new Response("not found", { status: 404 })),
     apnsHosts: opts.apnsHosts,

@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { formDetails } from "./details.ts";
+import { BIRTH_FIELD, formDetails, optIns, words } from "./details.ts";
 import { money, moneyIn, type PaymentSigns, paysInWords, saidAmounts } from "./pays.ts";
 import type { Tab } from "./tab.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
@@ -96,9 +96,11 @@ export function actionKind(
   details?: string[];
   says?: string;
   sensitive?: { what: string[]; to: string };
+  optIns?: string[];
 } {
   const what = sensitiveSent(info);
-  const kind = actionKindOf(page, info);
+  const ticked = optIns(info);
+  const kind = { ...actionKindOf(page, info), ...(ticked.length ? { optIns: ticked } : {}) };
   return what.length ? { ...kind, sensitive: { what, to: siteHost(page) } } : kind;
 }
 
@@ -118,7 +120,10 @@ export function sendsSensitive(info: ElementInfo): boolean {
 /** The sensitive details (a date of birth, an ID or tax number) the form or the message boxes would send. */
 export function sensitiveSent(info: ElementInfo): string[] {
   const fields = (info.fields ?? []).map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")}: ${f.value}`);
-  return sensitiveKinds([...fields, info.boxes ?? ""].join("\n"));
+  const found = sensitiveKinds([...fields, info.boxes ?? ""].join("\n"));
+  // A date of birth in parts ("date_of_birth_month: 08", "date_of_birth_year: 1994"), which no one part shows.
+  const born = (info.fields ?? []).some((f) => f.value && !f.hidden && BIRTH_FIELD.test(words(f.name)));
+  return born && !found.includes("date of birth") ? [...found, "date of birth"] : found;
 }
 
 function actionKindOf(
@@ -161,8 +166,10 @@ export interface Field {
   type?: string;
   /** Not what the page put there: typed, ticked or picked since it loaded (details.ts). */
   changed?: boolean;
-  /** A ticked checkbox or radio: its label, to tell agreeing to the rules from opting in (details.ts). */
+  /** A ticked checkbox or radio, or a list: its label, to tell agreeing to the rules or a detail from opting in (details.ts). */
   label?: string;
+  /** A list's chosen option as the person reads it ("New York" for the value "33"), for the details rule (details.ts). */
+  text?: string;
 }
 
 export interface ElementInfo {
@@ -196,6 +203,10 @@ export interface ElementInfo {
   boxes?: string;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
   checkout?: boolean;
+  /** Inside a pop-up over the page: a dialog, or a banner pinned to the window (fixed or sticky). */
+  overlay?: boolean;
+  /** For a button in a form: the form asks for an email and has no message box (a sign-up offer's shape). */
+  emailForm?: boolean;
   /** Store or cart route before the payment step. */
   storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
@@ -326,7 +337,8 @@ function describeElement(el: Element): ElementInfo {
   const editable = (control as HTMLElement).isContentEditable || ctag === "textarea";
   const clean = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
   const name = clean(
-    control.getAttribute("aria-label") ||
+    (el.tagName === "OPTION" ? (el as HTMLOptionElement).label : "") ||
+      control.getAttribute("aria-label") ||
       (isTextInput ? control.getAttribute("placeholder") || (control as HTMLInputElement).name : "") ||
       (control as HTMLElement).innerText ||
       (control as HTMLInputElement).value ||
@@ -334,6 +346,11 @@ function describeElement(el: Element): ElementInfo {
       "",
     120,
   );
+  let overlay = !!control.closest("dialog, [role=dialog], [role=alertdialog], [aria-modal=true]");
+  for (let a = control.parentElement; !overlay && a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+    const pos = getComputedStyle(a).position;
+    overlay = pos === "fixed" || pos === "sticky";
+  }
   const row = control.parentElement?.closest("li, tr, article, [role=row], [role=listitem], [role=article], section");
   const context = row ? clean((row as HTMLElement).innerText || "", 160) : "";
   let about = "";
@@ -394,7 +411,8 @@ function describeElement(el: Element): ElementInfo {
           value,
           type: ft || "text",
           changed: changed(f),
-          ...(ft === "checkbox" || ft === "radio" ? { label: labelOf(f) } : {}),
+          ...(ft === "checkbox" || ft === "radio" || ft === "select-one" ? { label: labelOf(f) } : {}),
+          ...(ft === "select-one" ? { text: clean((f as unknown as HTMLSelectElement).selectedOptions[0]?.text || "", 100) } : {}),
         });
     }
   }
@@ -579,6 +597,8 @@ function describeElement(el: Element): ElementInfo {
     composer,
     editable,
     checkout,
+    ...(overlay ? { overlay } : {}),
+    ...(form && form.querySelector("input[type=email]") && !form.querySelector("textarea") ? { emailForm: true } : {}),
     storefront: opensCheckout,
     ...(clickable ? { clickable } : {}),
     ...(presses !== undefined ? { presses } : {}),
@@ -599,10 +619,36 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
   return info.submits || /^(continue|confirm|submit|complete|finish|next|proceed|done|ok|place|order|pay|buy)\b/i.test(info.name);
 }
 
+/**
+ * A button that only dismisses a pop-up over the page (a newsletter offer, a cookie banner): closing it commits to
+ * nothing, even when the pop-up's form makes it a submit button. Only inside a pop-up (a dialog or a pinned banner),
+ * never on a checkout. A cookie banner's choices count when the label or the text around speaks of the site's cookies.
+ */
+const DISMISSES =
+  /^\s*(?:[×✕✖]|close (?:dialog|popup|pop-up|banner|window)|no,? thanks?|no thank you|not now|maybe later|got it|ok,? got it)\s*$/i;
+/** Plain words a confirming dialog may also use ("Close this position?"): only on a button that submits nothing, or in an offer's form. */
+const BARE_DISMISSES = /^\s*(?:x|close|dismiss|skip|later)\s*$/i;
+const COOKIE_CHOICE =
+  /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
+/** A dialog that confirms something with the email it asks for: not an offer. */
+const CONFIRMING = /\b(?:confirm|account|delete|remove|permanent(?:ly)?|cancel|unsubscribe|password)\b/i;
+const COOKIE_BANNER =
+  /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:we|site|website) uses? cookies\b/i;
+export function dismissesPopup(info: ElementInfo): boolean {
+  if (!info.overlay || isPurchase(info) || info.checkout) return false;
+  if (BARE_DISMISSES.test(info.name))
+    return !info.submits || (!!info.emailForm && !CONFIRMING.test(`${info.context ?? ""} ${info.about ?? ""}`));
+  return (
+    DISMISSES.test(info.name) ||
+    (COOKIE_CHOICE.test(info.name) && (/\bcookies?\b/i.test(info.name) || COOKIE_BANNER.test(info.context ?? "")))
+  );
+}
+
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
   if (info.pays) return "pays";
   if (sendsSensitive(info)) return "sends a sensitive detail";
+  if (dismissesPopup(info)) return undefined;
   // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
   const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
   if (commitsAtCheckout(info)) return "may place the order";

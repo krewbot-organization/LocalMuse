@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { Fact, Facts } from "../../memory/facts.ts";
+import { untilDay } from "../../memory/pass.ts";
 import { MEMORY, NOW, SOUL, USER, subjectMatcher, type Wiki } from "../../memory/wiki.ts";
+import { withOffset } from "../../schedules/recurrence.ts";
 import { withApproval } from "../approval.ts";
 import { defineTool } from "../endpoint.ts";
 
@@ -18,10 +20,10 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
         "Full-text search over the facts memory keeps, after the index and the pages didn't have it. Each hit shows its page, whether it's still true (active) or was superseded or expired, when, the message it came from (read_chat) and what it replaced. Bullets from before facts were kept aren't here: grep the memory folder.",
       input: { query: z.string().min(1).describe("Words to search for"), limit: z.number().int().min(1).max(50).optional() },
       readOnly: true,
-      handler: (_ctx, { query, limit }) => {
+      handler: (ctx, { query, limit }) => {
         const hits = facts.search(query, limit ?? 15);
         if (!hits.length) return { text: "No facts match. Try other words, the memory folder, or search_chats." };
-        return { text: hits.map((f) => describeFact(f, facts)).join("\n") };
+        return { text: hits.map((f) => describeFact(f, facts, ctx.timeZone)).join("\n") };
       },
     }),
     defineTool({
@@ -81,11 +83,11 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
   ];
 }
 
-function describeFact(f: Fact, facts: Facts): string {
-  const day = new Date(f.at).toISOString().slice(0, 10);
+function describeFact(f: Fact, facts: Facts, tz: string): string {
+  const day = withOffset(f.at, tz).slice(0, 10);
   const parts = [`- [${f.status}] ${f.text}`, `${f.page}, ${day}`];
   if (f.message_id) parts.push(`from message ${f.message_id}`);
-  if (f.valid_until) parts.push(`until ${new Date(f.valid_until).toISOString().slice(0, 10)}`);
+  if (f.valid_until) parts.push(`until ${untilDay(f.valid_until)}`);
   const old = f.replaces ? facts.get(f.replaces) : undefined;
   if (old) parts.push(`replaced “${old.text}”`);
   const next = f.status === "superseded" ? facts.replacedBy(f.id) : undefined;

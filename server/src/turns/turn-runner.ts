@@ -5,7 +5,7 @@ import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
-import type { Approvals } from "../approvals/approvals.ts";
+import { AFTER_APPROVED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -29,7 +29,7 @@ import type {
   TurnSink,
   WorkerHost,
 } from "../runtime/types.ts";
-import { isValidTimeZone } from "../schedules/recurrence.ts";
+import { isValidTimeZone, withOffset } from "../schedules/recurrence.ts";
 import { buildSeed } from "./seed.ts";
 import {
   SILENT_AFTER_MS,
@@ -377,6 +377,20 @@ export class TurnRunner {
       if (e.type === "worker.upserted" && !e.worker.scheduleId && !this.shuttingDown) this.trackDeadline(e.worker);
     });
     approvals.onDecision = (a, waiting) => this.approvalDecision(a, waiting);
+  }
+
+  /**
+   * At start, after an update may have changed the rules: a waiting card whose shell command the guard now allows, with
+   * no link that carries data and no secret to fill, is approved as the person would (owner 2026-12-21).
+   */
+  recheckWaiting(): void {
+    const ctx = this.env.guardContext();
+    this.approvals.recheckWaiting((call) => {
+      const c = call as { kind?: unknown; command?: unknown };
+      if (c.kind !== "bash" || typeof c.command !== "string" || c.command.includes("{{vault")) return false;
+      const bash = { kind: "bash" as const, command: c.command };
+      return evaluate(bash, ctx).tier === "allow" && dataLinks(bash).length === 0;
+    });
   }
 
   /** A user message: store it and run (or queue) a turn. */
@@ -930,13 +944,18 @@ export class TurnRunner {
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.
       if (!waiting) this.replyToWorker(a.chatId, text);
-    } else if (a.status === "approved") this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    } else if (a.status === "approved") {
+      // A scheduled run still has the page: its chat is told once the page is handed over (Approvals.moveOpen).
+      if (parent && a.tool.startsWith("browser_") && this.chats.worker(a.chatId).endedAt === undefined) return;
+      this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+    }
   }
 
   /** A closed page never authorizes its replacement. Retry requests a new review. */
   retryApproval(a: Approval, asker: string) {
     const parent = a.parentChatId;
-    const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
+    const when = a.expiredReason?.endsWith(AFTER_APPROVED) ? "after they approved it, before it was done" : "before they decided";
+    const text = `The user asked to try this again: ${a.action}. #${a.id} expired ${when}, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       this.checkWorkerAnswer(a.chatId, undefined, asker);
       this.replyToWorker(a.chatId, text, `approval-${a.id}`);
@@ -1566,6 +1585,8 @@ export class TurnRunner {
     );
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
+    // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
+    this.env.finishWorkerPages?.(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
@@ -1937,7 +1958,7 @@ export class TurnRunner {
       const seedNow = () => {
         told = this.chats.lastMessageId(chatId);
         missed = [];
-        return buildSeed(this.chats, chatId, runtime.engine, firstId, (m, p) =>
+        return buildSeed(this.chats, chatId, runtime.engine, firstId, timeZone, (m, p) =>
           unsent.some((u) => u.id === m.id) ? this.missedAttachment(p, missed) : undefined,
         );
       };
@@ -2312,7 +2333,7 @@ export class TurnRunner {
           "Side chats:\n" +
             side
               .slice(0, 30)
-              .map((c) => `- "${c.title}" (last activity ${new Date(c.lastActivityAt).toISOString().slice(0, 16)})`)
+              .map((c) => `- "${c.title}" (last activity ${withOffset(c.lastActivityAt, tz)})`)
               .join("\n"),
         );
       }

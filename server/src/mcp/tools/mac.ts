@@ -8,9 +8,17 @@ import type { MacBridge } from "../../mac/mac-bridge.ts";
 import type { ConnectionId, MacAccessKind } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
 import { sensitiveKinds } from "../../telemetry/mask.ts";
+import { withSeconds } from "../../schedules/recurrence.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 
 const iso = z.string().max(40).describe("ISO 8601 date-time, e.g. 2026-11-07T15:00:00-05:00");
+
+/** The call's times as every Mac app version reads them: one copied from another tool may have no seconds. */
+function times(args: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...args };
+  for (const k of ["from", "to", "start", "end", "due"]) if (typeof out[k] === "string") out[k] = withSeconds(out[k]);
+  return out;
+}
 
 /** Tools that do something on the Mac (rather than read). */
 const CHANGES = new Set([
@@ -129,7 +137,7 @@ export function macTools(
    */
   const call = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const account = asker(ctx);
-    const r = await bridge.call(tool, args, CHANGES.has(tool), undefined, account);
+    const r = await bridge.call(tool, times(args), CHANGES.has(tool), undefined, account);
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs)
       return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };

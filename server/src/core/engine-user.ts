@@ -6,7 +6,11 @@
 import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Paths } from "./paths.ts";
+import { logger } from "./log.ts";
+import { lowPriority } from "./low-priority.ts";
 import { systemBin } from "./system-bin.ts";
+
+const log = logger("engine-user");
 
 /**
  * Where the engine wrappers live: the server user's alone (0700), never a folder shared with the engine
@@ -87,6 +91,35 @@ export function shareWithEngine(paths: Paths, gid: number): void {
       chmodSync(join(dir, f), 0o640);
     }
   }
+}
+
+/** How long a turn's end waits for the agent's files to be shared: they're the agent's, so it could hold that up. */
+const SHARE_MS = 5_000;
+
+/**
+ * Shares the files the engine user made in the user folder and left the server out of (container/share-files.sh, run as
+ * that user), at start and after each turn. One run at a time, never waited for longer than `ms`.
+ */
+export function shareMade(paths: Paths, user: string, gid: number, ms = SHARE_MS, command = shareCommand): () => Promise<void> {
+  let last: Promise<void> = Promise.resolve();
+  let next: Promise<void> | undefined;
+  return async () => {
+    // One already running may have passed what this turn made: another comes after it, for all who ask meanwhile.
+    next ??= last.then(async () => {
+      next = undefined;
+      try {
+        await Bun.spawn(lowPriority(command(user, paths.userDir, gid)), { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+      } catch (err) {
+        log.warn("couldn't share the agent's files", { error: String(err) });
+      }
+    });
+    last = next;
+    await Promise.race([next, Bun.sleep(ms)]);
+  };
+}
+
+function shareCommand(user: string, dir: string, gid: number): string[] {
+  return ["sudo", "-n", "-u", user, "/opt/krewbot/bin/share-files.sh", dir, String(gid)];
 }
 
 /**

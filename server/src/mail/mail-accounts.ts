@@ -8,6 +8,7 @@ import { kvGet, kvSet, type Db } from "../db/database.ts";
 import type { Account } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import { CalDavCalendar } from "./caldav-calendar.ts";
+import { fileTexts } from "./mail-files.ts";
 import { ImapMail } from "./imap-mail.ts";
 import { presetFor, PRESETS, unencryptedServers, type PresetId, type ServerConfig } from "./presets.ts";
 import type { AccountProvider, CalendarEvent } from "./types.ts";
@@ -114,6 +115,8 @@ export class MailAccounts {
 
   async remove(id: string): Promise<void> {
     if (!this.has(id)) throw RpcError.notFound("Account");
+    const email = this.list().find((a) => a.id === id)?.email;
+    if (email) fileTexts.forget(`${email} `);
     this.db.query("DELETE FROM accounts WHERE id = ?").run(id);
     this.db.query("DELETE FROM kv WHERE key = ?").run(serversKey(id));
     await this.secrets.delete(passwordKey(id));
@@ -135,6 +138,8 @@ export class MailAccounts {
       searchMail: (q, max) => mail.searchMail(q, max),
       readThread: (t, m) => mail.readThread(t, m),
       threadInfo: (t) => mail.threadInfo(t),
+      searchFiles: (q, max, share) => mail.searchFiles(q, max, share),
+      openFile: (id, n) => mail.openFile(id, n),
       createDraft: (m) => mail.createDraft(m),
       send: (m) => mail.send(m),
       moveMail: (id, to) => mail.moveMail(id, to),

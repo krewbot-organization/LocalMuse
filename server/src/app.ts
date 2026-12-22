@@ -131,6 +131,7 @@ import {
   guardPluginDir,
   opencodeConfigDir,
   plainRunDir,
+  shareMade,
   shareWithEngine,
 } from "./core/engine-user.ts";
 import { PlainRuns } from "./vault/plain-run.ts";
@@ -168,7 +169,7 @@ import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
-import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
+import { Browsers, HOLD_MS, VIEWPORT, type BrowsersOptions } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
@@ -327,6 +328,8 @@ export interface AppOptions {
   composioUrl?: string;
   /** Starts the browser instead of the real one (tests on a Mac refuse: no Chrome window ever opens). */
   browserLaunch?: (profileDir: string) => Promise<Engine>;
+  /** Tests: where browser sessions run instead of the browser machine's client (a move to a stand-in). */
+  browserMachine?: BrowsersOptions["machine"];
   /** Composio's MCP server for people signed in to their own account (tests point it at a fake). */
   composioConnectUrl?: string;
   /** The MCP Registry's origin (tests point it at a fake). */
@@ -921,6 +924,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const throttle = new ThrottleMeter({
     statFile: () => test?.procStatFile ?? "/proc/stat",
     onThrottled: (at) => browserMachines.throttled(at),
+    onAwake: (ms) => browserMachines.awake(ms),
   });
   const parking = new Parking({
     db,
@@ -1014,7 +1018,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }
   }
   // No browser outlives the server: approvals still waiting on one from before can't apply any more.
-  approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined);
+  approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined, undefined, true);
   const logos = new LogoCache(join(paths.dataDir, "logos"), opts.logoFetch?.fetch, undefined, opts.logoFetch?.resolve);
   const composio = new ComposioClient(() => settings.composioKey(), opts.composioUrl);
   const connectors = new Connectors(db, secrets, events, approvals, opts.clock, settingsFile, {
@@ -1084,7 +1088,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
     hosted: () => !!settingsFile.value.gateway?.url,
     screenVideo,
-    machine: browserMachines,
+    machine: opts.browserMachine ?? browserMachines,
+    // An approval or a login card waiting on the user for a page: it doesn't move to the browser machine meanwhile.
+    waitingOnUser: (id, chatId) =>
+      approvals.pendingWhere(chatId, (tool, key) => browserApprovalOf(tool, key) === id) ||
+      (chats.exists(chatId) &&
+        chats
+          .listMessages(chatId, { limit: 200 })
+          .messages.some((m) =>
+            m.parts.some((p) => p.type === "card" && p.card === "browser_login" && !p.done && p.login?.browserId === id),
+          )),
     blockedPorts: () => {
       const p = late.http?.ports;
       // Chrome's DevTools ports and your-chrome's switch too (closedPorts).
@@ -1516,6 +1529,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   tmpIn(friendStateDir);
   // After the engines made their folders (and the guard plugin), so those are shared too.
   if (engineUser) shareWithEngine(paths, engineUser.gid);
+  const shareFiles = engineUser && shareMade(paths, engineUser.name, engineUser.gid);
+  void shareFiles?.();
   const runtime = (): ModelRuntime | undefined => {
     const provider = settings.model.provider;
     if (!provider) return undefined;
@@ -1561,6 +1576,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     known: (id) => devices.list().some((d) => d.id === id),
     label: (id) => chats.get(id).title.slice(0, 100) || "Desktop task",
     untrusted: (id) => approvals.readUntrusted(id),
+    timeZone: () => userTimeZone(),
     signal: (id) => services.turns.desktopSignal(id),
     resume: (id, text, done) => {
       services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);
@@ -2098,6 +2114,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {
+      await shareFiles?.();
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
       if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
       services.memoryPass?.schedule();
@@ -2147,11 +2164,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     finishWorkerPages: (id) => {
       const w = chats.worker(id);
-      if (w.scheduleId || !chats.exists(w.chatId)) return;
-      if (w.state === "done") browsers.inherit(id, w.chatId, chats.askerOf(id));
-      else
+      // A scheduled run's too: a page it left waiting on the user goes to the schedule's chat, where the answer lands.
+      if (!chats.exists(w.chatId)) return;
+      if (w.state === "done") {
+        const mine = browsers.list(id).map((b) => b.id);
+        browsers.inherit(id, w.chatId, chats.askerOf(id));
+        // A scheduled run's approval for a handed-over page is acted on in the schedule's chat, where the answer lands.
+        const moved = new Set(mine.filter((b) => browsers.get(b)?.chatId === w.chatId));
+        if (w.scheduleId && moved.size) approvals.moveOpen(id, w.chatId, (tool, key) => moved.has(browserApprovalOf(tool, key) ?? ""));
+      } else
         for (const b of browsers.list(id))
           void browsers.close(b.id).catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
+      // The run's other page approvals, approved or not, can't be used now: their cards say the page closed (and offer a retry).
+      if (w.scheduleId) approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) !== undefined, id, true);
     },
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
@@ -2166,6 +2191,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await browsers.closeFinished(chatId, (id) => waiting.has(id));
     },
   });
+  // Cards that the rules allow since they were asked (an update): approved, so a run still on one carries on.
+  services.turns.recheckWaiting();
 
   services.idleCompaction = new IdleCompaction({
     contexts: () => usage.contexts({ withWorkers: true }),
@@ -2927,7 +2954,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     quotas.start();
     browsers.start();
     // Only a hosted Linux machine can be throttled by its host (CPU steal).
-    if (settingsFile.value.gateway?.url && process.platform === "linux") throttle.start();
+    if (settingsFile.value.gateway?.url && process.platform === "linux") {
+      throttle.start();
+      browserMachines.meterStarted();
+    }
     if (process.platform === "linux") memoryWatchdog.start();
   }
 

@@ -16,6 +16,7 @@ function setup({
   const db = openDatabase(":memory:");
   const mac = new MacBridge(1000);
   const resume: string[] = [];
+  const notes: string[] = [];
   const sent: string[] = [];
   const holds = { active: 0, taken: 0 };
   const clock = { now: Date.now() };
@@ -35,7 +36,11 @@ function setup({
     owner: (id) => id !== "guest",
     signal: () => undefined,
     untrusted: () => {},
-    resume: (chat) => resume.push(chat),
+    timeZone: () => "America/New_York",
+    resume: (chat, text) => {
+      resume.push(chat);
+      notes.push(text);
+    },
   });
   const register = (id: string, account = "") =>
     mac.register(
@@ -107,6 +112,7 @@ function setup({
     driver,
     ctx,
     resume,
+    notes,
     sent,
     inputs,
     holds,
@@ -140,6 +146,7 @@ test("unattended owner jobs use a pinned device, wait for reconnect and verify b
     s.register("A");
     await until("resume", () => s.resume.length > 0);
     expect(s.resume).toEqual(["scheduled"]);
+    expect(s.notes[0]).toMatch(/requested at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}-0[45]:00\. /);
     const next = s.ctx("scheduled");
     expect((await s.driver.call(next, "cua_run_steps", {})).text).toContain("Inspect");
     expect((await s.driver.call(next, "cua_get_window_state", {})).images).toHaveLength(2);

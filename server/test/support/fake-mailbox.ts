@@ -87,6 +87,10 @@ export class FakeMailbox {
       const [first] = this.thread(t);
       return { from: first!.from, subject: first!.subject };
     },
+    searchFiles: async () => undefined,
+    openFile: async (id) => {
+      throw new AccountApiError(404, `No file in ${id}`);
+    },
     createDraft: async () => ({ id: newId() }),
     send: async (m) => {
       this.sent.push({

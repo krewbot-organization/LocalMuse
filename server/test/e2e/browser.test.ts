@@ -91,6 +91,35 @@ const site = {
             <script>document.querySelector('textarea').addEventListener('keydown', (e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fetch('/send', { method: 'POST', body: e.target.value }); }
             });</script>`);
+        case "/offer":
+          // A sign-up offer pinned over the page: its buttons submit its form by default.
+          return html(`<h1>Articles</h1><div style="position:fixed;bottom:0;left:0;right:0;background:#fff">
+            <form method="post" action="/offer"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button>Sign up</button><button>Close</button></form></div>`);
+        case "/addresses":
+          // Deleting asks: a worker's click on it waits on the user's approval.
+          if (req.method === "POST") {
+            site.deleted.push("12 Example Street");
+            return html("<h1>Address deleted</h1>");
+          }
+          return html(
+            `<h1>Saved addresses</h1><p>12 Example Street</p><form method="post" action="/addresses"><button>Delete</button></form>`,
+          );
+        case "/shipping":
+          // A checkout's shipping choice: a priced option of a closed drop-down.
+          return html(`<h1>Checkout</h1><p>Order total $42.00</p><form><label>Shipping <select name="ship">
+            <option>Standard - free</option><option>Express - $12.99</option></select></label><button type="button">Place order</button></form>
+            <p id="log"></p><script>document.querySelector("select").addEventListener("change", (e) => { document.getElementById("log").textContent = "ship=" + e.target.value; });</script>`);
+        case "/entry":
+          // A form's drop-down lists: a plain one, one with groups and a disabled option, one that takes several.
+          return html(`<h1>Entry form</h1><form>
+            <label>State <select id="state" name="state"><option value="">Choose…</option><option value="OH">Ohio</option><option value="UT">Utah</option></select></label>
+            <label>Size <select id="size" name="size"><optgroup label="Small"><option>XS</option><option disabled>S</option></optgroup><optgroup label="Large" disabled><option>XL</option></optgroup><option>M</option></select></label>
+            <label>Day <select id="day" name="day" size="3"><option>Monday</option><option>Tuesday</option></select></label>
+            <label>Topics <select id="topics" name="topics" multiple size="3"><option>News</option><option>Sports</option><option>Weather</option></select></label>
+            </form><p id="log"></p>
+            <script>for (const s of document.querySelectorAll("select")) s.addEventListener("change", () => {
+              document.getElementById("log").textContent += s.name + "=" + [...s.selectedOptions].map((o) => o.value).join("+") + ";";
+            });</script>`);
         case "/popup":
           // A chat pop-up at the end of a long page, focused (like LinkedIn's): past any snapshot's cut.
           return html(`<h1>Feed</h1>${"<p>A post in the feed</p>".repeat(3000)}
@@ -221,6 +250,91 @@ describe("browser", () => {
     expect(text).toContain("Selected “20:00”");
     expect(text).toContain("Time: 20:00");
   }, 90_000);
+
+  test("closing a pop-up's offer doesn't ask; signing up in it does", async () => {
+    let id = "";
+    let snap = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/offer") })] },
+      (req) => {
+        snap = lastResult(req);
+        id = browserIn(snap);
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(snap, "button", "Close") })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toStartWith("Clicked “Close”");
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Sign up") })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toContain("queued as #");
+        return { text: "done" };
+      },
+    );
+    await t.ask(t.mainChatId, "read the articles");
+    const said = t.fake.mainRequests.at(-1)!.toolResults.at(-1)!.text;
+    const card = Number(/queued as #(\d+)/.exec(said)![1]);
+    await t.host.call("approvals.decide", { id: card, decision: "reject" });
+  }, 60_000);
+
+  test("clicking an option of a drop-down chooses it, with the page's events; a disabled one or a group says so", async () => {
+    let id = "";
+    let snap = "";
+    const results: string[] = [];
+    const click = (role: string, name: string) => (req: { toolResults: Array<{ text: string }> }) => {
+      if (snap) results.push(lastResult(req).split("\n")[0]!);
+      else {
+        snap = lastResult(req);
+        id = browserIn(snap);
+      }
+      return { tools: [tool("browser_click", { browser: id, ref: refOf(snap, role, name) })] };
+    };
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/entry") })] },
+      click("option", "Ohio"),
+      click("option", "XS"),
+      click("option", "Tuesday"),
+      click("option", "S"),
+      click("group", "Small"),
+      click("option", "News"),
+      click("option", "Weather"),
+      (req) => {
+        results.push(lastResult(req).split("\n")[0]!);
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const reply = textOf(await t.ask(t.mainChatId, "fill in the entry form"));
+    expect(results).toEqual([
+      "Clicked “Ohio”.",
+      "Clicked “XS”.",
+      "Clicked “Tuesday”.",
+      "That option is disabled: it can't be chosen.",
+      "That's a group in a drop-down list, not an option: choose one of its options.",
+      "Clicked “News”.",
+      "Clicked “Weather”.",
+    ]);
+    // The page's own change events fired, each with what was chosen then.
+    expect(reply).toContain("state=OH;size=XS;day=Tuesday;topics=News;topics=News+Weather;");
+  }, 60_000);
+
+  test("a priced option of a closed drop-down at checkout asks first; approved, it's chosen", async () => {
+    let id = "";
+    let ref = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shipping") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        ref = refOf(lastResult(req), "option", "Express - \\$12.99");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
+      },
+      (req) => ({ text: lastResult(req).split("\n")[0]! }),
+    );
+    const asked = textOf(await t.ask(t.mainChatId, "pick express shipping"));
+    const card = Number(/queued as #(\d+)/.exec(asked)![1]);
+    t.fake.enqueue({ tools: [tool("browser_click", { browser: id, ref })] }, (req) => ({ text: lastResult(req) }));
+    await t.host.call("approvals.decide", { id: card, decision: "approve" });
+    await until("the choice", () => t.fake.mainRequests.some((r) => r.toolResults.some((x) => x.text.includes("ship=Express"))), 30_000);
+  }, 60_000);
 
   test("a click's card names what it acts on and the site, never a bare loopback address", async () => {
     t.fake.enqueue(
@@ -1109,6 +1223,33 @@ describe("browsers for workers", () => {
     expect(browsers.get(id)).toBeUndefined();
   }, 60_000);
 
+  test("no browser free: a worker is told which chats hold them and what they wait on", async () => {
+    const { browsers, approvals } = t.app.services;
+    const busy = (await t.host.call("chats.create", { title: "Trip plans" })).chat.id;
+    const held: string[] = [];
+    while (browsers.list().length < browsers.max) held.push((await browsers.openPage(busy, at("/shop"))).id);
+    const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: held[0], url: at("/shop") } });
+    const ask = approvals.queue(busy, "browser_click", key, "Click “Place order”", { kind: "purchase" });
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "Agent",
+            input: { description: "Check prices", prompt: "Check prices", subagent_type: "worker", run_in_background: true },
+          },
+        ],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker({ tools: [tool("browser_open", { url: at("/shop") })] }, (req) => ({ text: lastResult(req) }));
+    await t.ask(t.mainChatId, "check the prices");
+    await until("the answer", () => t.fake.workerRequests.some((r) => r.toolResults.some((x) => x.text.includes("in use"))), 70_000);
+    const said = t.fake.workerRequests.flatMap((r) => r.toolResults.map((x) => x.text)).find((x) => x.includes("in use"))!;
+    expect(said).toContain(`${held[0]} in "Trip plans", waiting on the user's answer to #${ask.id}`);
+    expect(said).toContain("Wait by repeating this open call");
+    for (const b of held) await browsers.close(b);
+  }, 90_000);
+
   test("a finished worker's retained checkout leaves the other hosted slot available", async () => {
     const { browsers, chats } = t.app.services;
     const opts = browsers["o"];
@@ -1262,4 +1403,135 @@ describe("browsers for workers", () => {
       60_000,
     );
   }, 180_000);
+});
+
+describe("scheduled runs' browsers", () => {
+  test("a scheduled run's page left waiting on an approval goes to the schedule's chat, which can use it", async () => {
+    const { browsers, chats, schedules, approvals } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "Old addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "Old addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    t.fake.fallback = () => ({ text: "Done." });
+    let id = "";
+    let ref = "";
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        ref = refOf(lastResult(req), "button", "Delete");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toContain("queued as #");
+        return { text: "The delete waits on the user's approval." };
+      },
+    );
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the page handed over", () => browsers.get(id)?.chatId === chat, 10_000);
+    expect(await snapshot(browsers.forAgent(id, chat))).toContain("Saved addresses");
+    expect(browsers.list().filter((b) => b.chatId !== chat && chats.parentOf(b.chatId))).toEqual([]);
+
+    // The user approves: the schedule's chat does it on that page, without asking again.
+    const card = approvals.list(true).find((a) => a.tool === "browser_click" && a.action.includes("Delete"))!;
+    expect(card.chatId).toBe(chat);
+    await t.app.services.turns.idle(chat);
+    const before = site.deleted.length;
+    t.fake.enqueue({ tools: [tool("browser_click", { browser: id, ref })] }, (req) => ({ text: lastResult(req).split("\n")[0]! }));
+    await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+    await until("the delete", () => site.deleted.length > before, 30_000);
+    await t.app.services.turns.idle(chat);
+    expect(approvals.get(card.id).status).toBe("used");
+    expect(approvals.list(true).filter((a) => a.tool === "browser_click")).toEqual([]);
+  }, 90_000);
+
+  test("approved while the run still had the page: the schedule's chat is told again once it has it", async () => {
+    const { browsers, chats, schedules, approvals } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "More addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "More addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    let id = "";
+    let ref = "";
+    let card = 0;
+    const said: string[] = [];
+    // The schedule's chat clicks whenever it's told the delete is approved; it says what the click answered.
+    t.fake.fallback = (req) => {
+      if (req.toolResults.length) {
+        said.push(lastResult(req).split("\n")[0]!);
+        return { text: "ok" };
+      }
+      return req.lastUser.includes(`#${card} approved, do it now`)
+        ? { tools: [tool("browser_click", { browser: id, ref })] }
+        : { text: "Done." };
+    };
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        ref = refOf(lastResult(req), "button", "Delete");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
+      },
+      (req) => {
+        card = Number(/queued as #(\d+)/.exec(lastResult(req))![1]);
+        approvals.decide(card, "approve"); // the user taps Approve before the run ends
+        return { text: "The delete waits on the user's approval." };
+      },
+    );
+    const before = site.deleted.length;
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the delete", () => site.deleted.length > before, 30_000);
+    await t.app.services.turns.idle(chat);
+    expect(approvals.get(card).status).toBe("used");
+    expect(said).toEqual(["Clicked “Delete”."]); // told once, when it had the page
+    for (const b of browsers.list(chat)) await browsers.close(b.id);
+  }, 90_000);
+
+  test("approved mid-run but the run went on with its page: the card says the page closed, nobody is told to do it", async () => {
+    const { chats, schedules, approvals } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "Last addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "Last addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    let id = "";
+    let card = 0;
+    t.fake.fallback = () => ({ text: "Done." });
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Delete") })] };
+      },
+      (req) => {
+        card = Number(/queued as #(\d+)/.exec(lastResult(req))![1]);
+        approvals.decide(card, "approve");
+        // It carries on with the same page: it no longer holds it for the card.
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      { text: "Done for now." },
+    );
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the card to expire", () => approvals.get(card).status === "expired", 10_000);
+    await t.app.services.turns.idle(chat);
+    expect(t.fake.mainRequests.some((r) => r.lastUser.includes(`#${card} approved, do it now`))).toBe(false);
+    expect(approvals.get(card).expiredReason).toBe("the page was closed, after the user approved it");
+  }, 90_000);
 });

@@ -131,7 +131,7 @@ export class IdeasPass {
         : "The To-do list is empty.",
       posts.length ? `Recent Feed posts (newest first):\n${posts.map((p) => `- ${postLine(p)}`).join("\n")}` : "The Feed is empty.",
       spaces.length ? `Spaces:\n${spaces.map((s) => `- ${s.name}: “${s.title}”`).join("\n")}` : "No Spaces yet.",
-      ideasText(this.d.ideas),
+      ideasText(this.d.ideas, tz),
       `Set up: ${setUp.length ? setUp.map((n) => NEEDS[n]).join("; ") : "nothing beyond KrewBot itself"}. Always there: chats, Spaces, schedules and reminders, To-do, memory.${
         setUp.length < Object.keys(NEEDS).length
           ? ` Not set up: ${(Object.keys(NEEDS) as IdeaNeed[])

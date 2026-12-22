@@ -108,3 +108,17 @@ test("a Try again that can't start leaves the card as it was", () => {
   expect(approvals.retry(a.id, () => {}).offersRetry).toBeUndefined();
   db.close();
 });
+
+test("an approved card whose page closed before it was used says it was approved, and still offers Try again", () => {
+  const db = openDatabase(join(dir, "approved.db"));
+  const approvals = new Approvals(db, new EventHub(db));
+  const a = approvals.queue("c", "browser_click", JSON.stringify({ browser: "b1" }), "Click “Delete”");
+  approvals.decide(a.id, "approve");
+  expect(approvals.expire(PAGE_CLOSED, () => true, "c")).toEqual([]); // pending only, by default
+  approvals.expire(PAGE_CLOSED, () => true, "c", true);
+  expect(approvals.get(a.id)).toMatchObject({ status: "expired", offersRetry: true });
+  expect(approvals.takeAgentNotes("c")).toEqual([
+    `#${a.id} (Click “Delete”) was approved, but the page was closed before it was done. It wasn't done. If the task still needs it, do it again (it needs a new approval).`,
+  ]);
+  db.close();
+});

@@ -93,3 +93,30 @@ test("Google Calendar and Outlook through Composio: read events merge in; Off is
     /unavailable/,
   );
 });
+
+test("a friend is told UTC times, never the owner's offset: it would say where they are", async () => {
+  const day = { allDay: false, attendees: [], status: "confirmed" };
+  const list = [
+    { id: "e1", summary: "Dentist", start: "2027-01-15T03:30:00.000Z", end: "2027-01-15T04:30:00.000Z", ...day },
+    // Saved without a time zone: its times as written aren't passed on.
+    {
+      id: "e2",
+      summary: "Walk",
+      start: "2027-01-15T14:00:00.000Z",
+      end: "2027-01-15T15:00:00.000Z",
+      wall: { start: "2027-01-15T09:00:00", end: "2027-01-15T10:00:00" },
+      ...day,
+    },
+  ];
+  const mac = JSON.stringify([{ summary: "Gym", start: "2027-01-16T01:00:00Z", end: "2027-01-16T02:00:00Z", ...day }]);
+  const d = deps({ mac }) as { accounts: { listEvents: () => Promise<unknown> } };
+  d.accounts.listEvents = async () => list;
+  const c = await ownerCalendar(d as never)("2027-01-15T00:00:00Z", "2027-01-17T00:00:00Z");
+  const busy = describeCalendar(c, "free-busy");
+  expect(busy.split("\n")).toEqual([
+    "2027-01-15T03:30:00.000Z – 2027-01-15T04:30:00.000Z: busy",
+    "2027-01-15T14:00:00.000Z – 2027-01-15T15:00:00.000Z: busy",
+    "2027-01-16T01:00:00Z – 2027-01-16T02:00:00Z: busy",
+  ]);
+  for (const text of [busy, describeCalendar(c, "details")]) expect(text).not.toMatch(/[+-]\d{2}:\d{2}/);
+});

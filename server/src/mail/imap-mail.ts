@@ -6,8 +6,20 @@ import { ImapFlow, type FetchMessageObject, type MessageStructureObject, type Se
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { FolderWalk, inTurn, LIMITS, type Limits } from "./folder-walk.ts";
-import { AccountApiError, type Found, type MailMessage, type MailSummary, type OutgoingMail } from "./types.ts";
+import {
+  AccountApiError,
+  type FileSearch,
+  type Found,
+  type MailFile,
+  type MailMessage,
+  type MailSummary,
+  type OpenedFile,
+  type OutgoingMail,
+} from "./types.ts";
 import type { ServerConfig } from "./presets.ts";
+import { fileText, type FileText } from "../files/file-text.ts";
+import { stripHtml } from "../files/html-text.ts";
+import { FILE_DAYS, FILE_LIMITS, type FilePart, fileTexts, filesOf, matchIn } from "./mail-files.ts";
 
 export interface MailLogin {
   email: string;
@@ -20,13 +32,23 @@ const SNIPPET = 200;
 /** Of a folder's matches, the newest this many are read: "is:read" in a big folder matches all of it. */
 const NEWEST = 500;
 /** When more match, the dates of this many are compared, asked for in parts: a server refuses a very long command. */
-const DATED = 5_000;
+const DATED = FILE_LIMITS.dated;
 const PART = 500;
 /** Of each message, this much is read for a search's first words: with the matches themselves when they're at most FEW. */
 const FIRST = 4_000;
 const FEW = 30;
 /** Where a mail's text usually is: alone or beside its HTML, and with attachments. */
 const USUAL = ["1", "1.1"];
+/** Of a mail's own text, this much is looked through for words its file doesn't have. */
+const BODY = 1_000_000;
+/** Mails asked at once which files they have. */
+const SHAPES = 200;
+
+interface FileHit {
+  m: FetchMessageObject;
+  box: string;
+  file: FilePart;
+}
 
 /** A mail a search or a thread found, before its text is read. */
 interface Hit {
@@ -44,6 +66,7 @@ export class ImapMail {
   constructor(
     private readonly login: MailLogin,
     private readonly limits: Limits = LIMITS,
+    private readonly fileLimits = FILE_LIMITS,
   ) {}
 
   private client(): ImapFlow {
@@ -120,15 +143,7 @@ export class ImapMail {
       if (!got.length) return;
       let uids = got;
       if (uids.length > NEWEST) {
-        const last = uids.slice(-DATED);
-        const dated: FetchMessageObject[] = [];
-        for (let i = 0; i < last.length; i += PART)
-          dated.push(...(await c.fetchAll(last.slice(i, i + PART).join(","), { uid: true, internalDate: true }, { uid: true })));
-        const at = (m: FetchMessageObject) => new Date(m.internalDate ?? 0).getTime();
-        uids = dated
-          .sort((a, b) => at(b) - at(a))
-          .slice(0, NEWEST)
-          .map((m) => m.uid);
+        uids = (await this.byArrival(c, uids)).slice(0, NEWEST).map((m) => m.uid);
       }
       const fields = {
         uid: true,
@@ -161,6 +176,15 @@ export class ImapMail {
     return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed };
   }
 
+  /** The last DATED of these mails with when they arrived, newest first. */
+  private async byArrival(c: ImapFlow, uids: number[]): Promise<Array<{ uid: number; at: number }>> {
+    const last = uids.slice(-DATED);
+    const dated: FetchMessageObject[] = [];
+    for (let i = 0; i < last.length; i += PART)
+      dated.push(...(await c.fetchAll(last.slice(i, i + PART).join(","), { uid: true, internalDate: true }, { uid: true })));
+    return dated.map((m) => ({ uid: m.uid, at: new Date(m.internalDate ?? 0).getTime() })).sort((a, b) => b.at - a.at);
+  }
+
   /** The first words of these mails, those that didn't come with them, by id: a command a folder, and one for each place it has them in. */
   private async firstWords(w: FolderWalk, hits: Hit[]): Promise<Map<string, string>> {
     const texts = new Map(hits.flatMap((h) => (h.first === undefined ? [] : [[h.mail.id, h.first] as const])));
@@ -179,13 +203,18 @@ export class ImapMail {
     return texts;
   }
 
-  /** The text of each of these mails, by id, in their order; none for one that didn't come in time. */
-  private async texts(w: FolderWalk, hits: Hit[]): Promise<Map<string, string>> {
-    const texts = new Map<string, string>();
+  /** The text and the files of each of these mails, by id, in their order; none for one that didn't come in time. */
+  private async texts(
+    w: FolderWalk,
+    hits: Array<Pick<Hit, "box" | "uid">>,
+    maxBytes?: number,
+  ): Promise<Map<string, { body: string; files: MailFile[] }>> {
+    const texts = new Map<string, { body: string; files: MailFile[] }>();
     const visit = async (c: ImapFlow, box: string) => {
       const uids = hits.filter((h) => h.box === box).map((h) => h.uid);
       const mails = await c.fetchAll(uids.join(","), { uid: true, bodyStructure: true }, { uid: true });
-      for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid))) texts.set(`${box}:${m.uid}`, await this.text(c, m));
+      for (const m of mails.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid)))
+        texts.set(`${box}:${m.uid}`, { body: await this.text(c, m, maxBytes, !!maxBytes), files: files(m) });
     };
     await w.each([...new Set(hits.map((h) => h.box))], visit, () => 1);
     return texts;
@@ -243,11 +272,14 @@ export class ImapMail {
   }
 
   /** The message's plain text (or its HTML with the tags stripped). */
-  private async text(c: ImapFlow, m: FetchMessageObject, maxBytes?: number): Promise<string> {
+  private async text(c: ImapFlow, m: FetchMessageObject, maxBytes?: number, needed = false): Promise<string> {
     const part = m.bodyStructure && textPart(m.bodyStructure);
     if (!part) return "";
     const dl = await c.download(String(m.uid), part.part ?? "1", { uid: true, ...(maxBytes ? { maxBytes } : {}) });
-    if (!("content" in dl) || !dl.content) return "";
+    if (!("content" in dl) || !dl.content) {
+      if (needed) throw new Error("The text didn't come");
+      return "";
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of dl.content) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString("utf8");
@@ -290,8 +322,11 @@ export class ImapMail {
       if (wanted.length && !texts.size)
         throw new AccountApiError(504, "The mail server took too long to send the text, or failed: try again");
       const messages = [...hits].reverse().map((h) => {
-        const body = texts.get(h.mail.id) ?? "[This message's text didn't come in time: read it with its messageId.]";
-        return { ...h.mail, snippet: snippet(body), cc: h.cc, messageIdHeader: h.messageId, body };
+        const { body, files } = texts.get(h.mail.id) ?? {
+          body: "[This message's text didn't come in time: read it with its messageId.]",
+          files: [],
+        };
+        return { ...h.mail, snippet: snippet(body), cc: h.cc, messageIdHeader: h.messageId, body, files };
       });
       return { messages, unsearched: missed };
     });
@@ -301,6 +336,210 @@ export class ImapMail {
     // An id that isn't a Message-ID ("<…>") is most likely another app's: not worth looking in every folder for.
     const { hits } = await this.walk((w) => this.thread(w, threadId, true, threadId.startsWith("<")));
     return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject };
+  }
+
+  /** Looks inside the files of the mails that fit the query's sender, dates and so on, newest first, one at a time. */
+  async searchFiles(query: string, max: number, share = 1): Promise<FileSearch | undefined> {
+    const { q: search, words } = parseQuery(query);
+    if (!words.length) return undefined;
+    const limits = this.fileLimits;
+    const most = { files: Math.max(1, Math.floor(limits.files / share)), bytes: limits.bytes / share };
+    const biggest = Math.min(limits.searchFile, most.bytes);
+    return this.walk(async (w) => {
+      const end = Date.now() + limits.searchMs;
+      const out: FileSearch = { matches: [], looked: 0, unread: [], partly: [], others: 0, unsearched: [] };
+      const since = search.since || search.before ? undefined : new Date(Date.now() - FILE_DAYS * 86_400_000);
+      // Everything that arrived after this was looked at.
+      let back = since?.getTime() ?? 0;
+      w.allow(Math.min(limits.findMs, limits.searchMs));
+      const { paths, all } = await w.folders();
+      const found: Array<FileHit & { at: number }> = [];
+      const boxes = /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths;
+      out.unsearched = await w.each(boxes, async (c, box) => {
+        const wanted = { ...search, ...(since ? { since } : {}), ...(box === all ? { draft: false } : {}) };
+        const { uids, from } = await this.newest(c, wanted);
+        back = Math.max(back, from);
+        const mails = await this.byArrival(c, uids);
+        let [readable, bytes] = [0, 0];
+        for (let i = 0; i < mails.length; i += SHAPES) {
+          const some = new Map(mails.slice(i, i + SHAPES).map((m) => [m.uid, m.at]));
+          const fields = {
+            uid: true,
+            envelope: true,
+            flags: true,
+            internalDate: true,
+            bodyStructure: true,
+            headers: ["references", "in-reply-to"],
+          };
+          for (const m of await c.fetchAll([...some.keys()].join(","), fields, { uid: true })) {
+            for (const file of files(m)) {
+              found.push({ m, box, file, at: some.get(m.uid) ?? 0 });
+              if (file.kind && file.size <= biggest) [readable, bytes] = [readable + 1, bytes + file.size];
+            }
+          }
+          // More than can be read is found here: what's older in this folder doesn't matter.
+          if ((readable >= most.files || bytes >= most.bytes) && i + SHAPES < mails.length) {
+            back = Math.max(back, Math.min(...some.values()));
+            break;
+          }
+        }
+      });
+      found.sort((a, b) => b.at - a.at || a.file.number - b.file.number);
+      const seen = new Set<string>();
+      let bytes = 0;
+      for (const { m, box, file, at } of found) {
+        if (at < back) break;
+        // A copy in another folder.
+        const key = `${m.envelope?.messageId ?? `${box}:${m.uid}`} ${file.part} ${file.size} ${file.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!file.kind) {
+          out.others++;
+          continue;
+        }
+        const over = Date.now() >= end - 200;
+        if (over || out.matches.length >= max || out.looked + out.unread.length >= most.files) {
+          if (over) out.slow = true;
+          back = at;
+          break;
+        }
+        const unread = (problem: OpenedFile["problem"]) => out.unread.push({ ...shown(file), problem });
+        if (file.size > biggest) {
+          unread("big");
+          continue;
+        }
+        if ((bytes += file.size) > most.bytes) {
+          back = at;
+          break;
+        }
+        const got = await this.readFile(w, box, m, file, { end, ms: limits.searchFileMs, most: biggest });
+        if (got.text === undefined) {
+          // Not the file's doing when there was no time left for it.
+          if ((got.problem === "slow" || got.problem === "failed") && Date.now() >= end - 200) {
+            out.slow = true;
+            back = at;
+            break;
+          }
+          unread(got.problem);
+          if (got.problem !== "memory") continue;
+          // Then the others won't be read either, and each would wait.
+          back = at;
+          break;
+        }
+        const mail = summary(box, m);
+        const match = await matchIn({ name: file.name, text: got.text }, words, `${mail.subject} ${mail.from} ${mail.to}`, async () => {
+          w.allow(Math.min(end - Date.now(), limits.searchFileMs));
+          return (await this.texts(w, [{ box, uid: m.uid }], BODY)).get(mail.id)?.body;
+        });
+        if (match === "unsure") {
+          unread("mail");
+          continue;
+        }
+        out.looked++;
+        if (got.cut || got.blank) out.partly.push({ ...shown(file), ...got, text: undefined });
+        if (match) out.matches.push({ mail, file: shown(file), line: match.line });
+      }
+      return { ...out, ...(back ? { back: new Date(back).toISOString() } : {}) };
+    });
+  }
+
+  /**
+   * The mails that match, at most the DATED newest by when they arrived, and since when these are all of them (0: all
+   * that match). A folder's own order is when mails were put there, so for more, the server is asked by date.
+   */
+  private async newest(c: ImapFlow, search: SearchObject): Promise<{ uids: number[]; from: number }> {
+    const ask = async (more: SearchObject) => {
+      const uids = await c.search(Object.keys({ ...search, ...more }).length ? { ...search, ...more } : { all: true }, { uid: true });
+      if (!uids) throw new Error("The search failed");
+      return uids;
+    };
+    const uids = await ask({});
+    if (uids.length <= this.fileLimits.dated) return { uids, from: 0 };
+    // Halving how far back until some fit, and not none: years without mail may lie between.
+    const until = Math.min(search.before ? new Date(search.before).getTime() : Infinity, Date.now());
+    let [none, many] = [0, search.since ? until - new Date(search.since).getTime() : 7_300 * 86_400_000];
+    for (let i = 0; i < 14 && many - none > 86_400_000; i++) {
+      const back = (none + many) / 2;
+      // So many in a day or two: nothing could be said of what was left out.
+      if (back < 2 * 86_400_000) break;
+      const some = await ask({ since: new Date(until - back) });
+      // A day later than asked: servers cut days by their own clock.
+      if (some.length && some.length <= this.fileLimits.dated) return { uids: some, from: until - back + 86_400_000 };
+      if (some.length) many = back;
+      else none = back;
+    }
+    throw new Error("Too many mails");
+  }
+
+  /** A mail's file by its number (`files` of readThread). */
+  async openFile(messageId: string, number: number): Promise<OpenedFile> {
+    const { box, uid } = parseId(messageId);
+    return this.walk(async (w) => {
+      const end = Date.now() + this.fileLimits.openMs;
+      w.allow(this.fileLimits.openMs);
+      let m: FetchMessageObject | false = false;
+      const missed = await w.each(
+        [box],
+        async (c) => {
+          m = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+        },
+        () => 1,
+      );
+      if (missed.length) throw new AccountApiError(504, "The mail server took too long, or failed: try again");
+      const list = m ? files(m) : undefined;
+      if (!m || !list) throw new AccountApiError(404, `No message ${messageId}`);
+      const file = list.find((f) => f.number === number);
+      if (!file)
+        throw new AccountApiError(
+          404,
+          list.length ? `That message has ${list.length} file(s): give a number from 1 to ${list.length}` : "That message has no files",
+        );
+      if (!file.kind) return { ...shown(file), problem: "type" };
+      if (file.size > this.fileLimits.openFile) return { ...shown(file), problem: "big" };
+      return {
+        ...shown(file),
+        ...(await this.readFile(w, box, m, file, { end, ms: this.fileLimits.openMs, most: this.fileLimits.openFile })),
+      };
+    });
+  }
+
+  /** One file's text, from the last hour's or read now: downloaded into memory and given to the reader's process. */
+  private async readFile(
+    w: FolderWalk,
+    box: string,
+    m: FetchMessageObject,
+    file: FilePart,
+    { end, ms, most }: { end: number; ms: number; most: number },
+  ): Promise<FileText> {
+    const key = `${this.login.email} ${box}:${m.uid} ${file.part} ${file.size} ${file.name}`;
+    const had = fileTexts.get(key);
+    // Too slow or too much for a search isn't so when it's to be opened.
+    if (had && ((had.problem !== "slow" && had.problem !== "hungry") || ms < this.fileLimits.openMs)) return had;
+    w.allow(end - Date.now());
+    let data: Buffer | undefined;
+    let big = false;
+    const get = async (c: ImapFlow) => {
+      const dl = await c.download(String(m.uid), file.part, { uid: true, chunkSize: 4 * 1024 * 1024 });
+      if (!("content" in dl) || !dl.content) throw new Error("No such file");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of dl.content) {
+        chunks.push(chunk as Buffer);
+        // The size the server gave needn't be true.
+        if ((size += (chunk as Buffer).length) > most) {
+          big = true;
+          return;
+        }
+      }
+      data = Buffer.concat(chunks);
+    };
+    const missed = await w.each([box], get, () => 1);
+    if (big) return { problem: "big" };
+    if (missed.length || !data) return { problem: "failed" };
+    const got = await fileText(data, file.kind!, ms, end);
+    // Slow because little time was left says nothing about the file.
+    if (got.problem !== "slow" || Date.now() < end - 200) fileTexts.set(key, got);
+    return got;
   }
 
   private async build(mail: OutgoingMail): Promise<{ raw: Buffer; envelope: { from: string; to: string[] } }> {
@@ -424,9 +663,9 @@ export class ImapMail {
 const snippet = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, SNIPPET);
 
 /** The folders a search couldn't finish, in words: a few by name. */
-export function notSearched(folders: string[]): string {
+export function notSearched(folders: string[], why = "the mail server failed or took too long"): string {
   const more = folders.length > 5 ? ` and ${folders.length - 5} more` : "";
-  return `Not searched (the mail server failed or took too long): ${folders
+  return `Not searched (${why}): ${folders
     .slice(0, 5)
     .map((f) => boxName(f).replace(/\s+/g, " ").slice(0, 80))
     .join(", ")}${more}.`;
@@ -482,6 +721,10 @@ function textPart(s: MessageStructureObject): MessageStructureObject | undefined
   return all.find((n) => n.type === "text/plain" && !attachment(n)) ?? all.find((n) => n.type === "text/html" && !attachment(n));
 }
 
+const files = (m: FetchMessageObject): FilePart[] => (m.bodyStructure ? filesOf(m.bodyStructure, textPart(m.bodyStructure)) : []);
+/** What's told of a file: not where it is in the mail. */
+const shown = ({ number, name, type, size }: FilePart): MailFile => ({ number, name, type, size });
+
 const firstOf = (parts: string[]) => parts.map((key) => ({ key, start: 0, maxLength: FIRST }));
 
 /** The mail's first words from the parts fetched with it; undefined when its text is in another part. */
@@ -512,23 +755,20 @@ function decoded(raw: Buffer, encoding?: string): Buffer {
   );
 }
 
-function stripHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>|<\/p>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-}
-
 /**
  * The mail tools take Gmail's search syntax; over IMAP the common parts work: from:, to:, cc:, subject:,
  * is:unread / is:read / is:starred, newer_than:Nd, older_than:Nd, after:YYYY/MM/DD, before:YYYY/MM/DD,
  * and plain words (searched in the whole message).
  */
 export function toImapSearch(query: string, now = Date.now()): SearchObject {
+  const { q, words } = parseQuery(query, now);
+  if (words.length) q.text = words.join(" ");
+  if (!Object.keys(q).length) q.all = true;
+  return q;
+}
+
+/** The search without its plain words, and those: a quoted phrase is one. */
+function parseQuery(query: string, now = Date.now()): { q: SearchObject; words: string[] } {
   const q: SearchObject = {};
   const words: string[] = [];
   const days = (n: string, unit: string) => new Date(now - Number(n) * ({ d: 1, m: 30, y: 365 }[unit] ?? 1) * 86_400_000);
@@ -577,7 +817,5 @@ export function toImapSearch(query: string, now = Date.now()): SearchObject {
         words.push(token.replace(/^"|"$/g, ""));
     }
   }
-  if (words.length) q.text = words.join(" ");
-  if (!Object.keys(q).length) q.all = true;
-  return q;
+  return { q, words: words.filter(Boolean) };
 }

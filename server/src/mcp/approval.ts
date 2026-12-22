@@ -1,4 +1,5 @@
 import type { Approvals, Asks } from "../approvals/approvals.ts";
+import { ANY_SITE, FORM_ON } from "../permissions/any-site.ts";
 import type { McpCallContext, ToolResult } from "./endpoint.ts";
 
 /** Approved calls running now: a second call with the same key is turned away instead of running twice. */
@@ -23,6 +24,12 @@ export async function withApproval(
   act: () => Promise<ToolResult>,
   what: Asks = {},
 ): Promise<ToolResult> {
+  // A scan never ticks an opt-in (owner 2026-12-21): no card, the run unticks it or skips the contest.
+  if (what.optIns?.length && approvals.scheduled(ctx.chatId))
+    return {
+      text: `Not sent, and no card: a scheduled run never opts the person in (${what.optIns.map((o) => `“${o.slice(0, 80)}”`).join(", ")}). Untick ${what.optIns.length > 1 ? "them" : "it"} and submit again. If the entry can't go through without it, skip this contest and note why in your log.`,
+      isError: true,
+    };
   const key = JSON.stringify({ kind: "krewbot", tool, args });
   const base =
     !what.askOnly && (what.sensitive?.allowed || (what.kind && approvals.isAlways([{ kind: what.kind, scope: what.scope ?? "" }])));
@@ -32,10 +39,27 @@ export async function withApproval(
   if (sensitive) {
     // A sensitive detail going out (sensitive-send): asks until it has an Always for this destination, whatever else is Always.
     const asks = sensitive.what.map((w) => ({ kind: "sensitive-send", scope: `${w} → ${sensitive.to}` }));
-    if ((base || details) && approvals.isAlways(asks)) return act();
+    // On a form the date of birth's Always covers every site (owner 2026-12-21: "Always share this information as an
+    // action in the card to enable dob sharing always"); an Always for this one site, given before, still holds.
+    const form = what.kind === "browser-act";
+    const covered = (x: { kind: string; scope: string }) =>
+      approvals.isAlways([x]) ||
+      (form &&
+        x.scope.startsWith("date of birth → ") &&
+        approvals.isAlways([{ ...x, scope: `date of birth → ${FORM_ON}${sensitive.to}` }]));
+    if ((base || details) && asks.every(covered)) return act();
     action = `${action}\nIt includes your ${sensitive.what.join(" and ")}.`;
-    const own = what.kind && !base && !details ? [{ kind: what.kind, scope: what.scope ?? "" }] : [];
-    what = { ...what, details: undefined, asks: [...own, ...asks.filter((x) => !approvals.isAlways([x]))] };
+    // A form whose other values are the person's details offers those apart ("Always send these details"), so the
+    // card's Always is the date of birth's alone.
+    const offers = form && !!what.details?.length && sensitive.what.every((w) => w === "date of birth");
+    const own = what.kind && !base && !details && !offers ? [{ kind: what.kind, scope: what.scope ?? "" }] : [];
+    const wide = (x: { kind: string; scope: string }) =>
+      form && x.scope.startsWith("date of birth → ") ? { ...x, scope: `date of birth${ANY_SITE}` } : x;
+    what = {
+      ...what,
+      details: offers ? what.details : undefined,
+      asks: [...own, ...asks.filter((x) => !covered(x)).map(wide)],
+    };
   } else if (base || details) return act();
   const runKey = `${ctx.chatId} ${key}`;
   if (running.has(runKey)) return { text: "This approved action is running already: don't call it again.", isError: true };

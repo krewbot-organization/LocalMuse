@@ -1214,6 +1214,11 @@ Full detail is in [permissions.md](permissions.md).
   listed in Settings → Privacy & Security under "Set to Always by you" with Back to Ask, kept in the
   `always_allowed` table, out of settings_update's reach); Ask-only (one tap, never Always); Forbidden (no
   card). The agent never suggests Always.
+- **A waiting card the rules allow now isn't left waiting** (owner, 2026-12-21): at each start (so after an update)
+  and whenever an Always is added or details are saved, each waiting card is checked again. One that every Always
+  now covers, one whose details are all saved, or (at start) a command the guard now runs with no card at all, is
+  approved as the person would approve it: the run still on it is told to go ahead, and the card leaves their list.
+  Paying and other passcode cards are never answered this way, nor are a friend's.
 - **Crossing the sandbox has no Always:** the card says Allow / Turn on full access / Don't allow.
   run_outside_sandbox's Allow runs that command under the full-access profile; use_file copies one file in.
   restart_server, remove_connector and transfer_cancel are Allow once too, with no Always.
@@ -1248,10 +1253,14 @@ Full detail is in [permissions.md](permissions.md).
 - **Inline code never asks** (`python3 -c`); `source` and a download piped into a shell ask (shell-code);
   `osascript` asks. A heredoc's body (`<<EOF`, `<<-EOF`, `<<'EOF'`) and a here-string (`<<<`) given to
   a command that only reads data (`cat`, `tee`, `grep`, `jq`…) are data, never commands: only the line that starts
-  them is checked, plus the `$(…)` and backticks an unquoted body runs. Given to anything else (`bash <<EOF`,
-  `xargs git <<< push`, a loop's `done <<EOF`), inside `$(…)` or a subshell, on a command line that could hand it on
-  (a pipe, `>(…)`, `exec`, a group, a file descriptor past 2, or a shell, `source`, `env`, `eval` or `xargs` anywhere
-  on it), with a delimiter that isn't a plain word, or never ended, the body is checked as commands. `source FILE` / `. FILE` with a literal name that has a slash, on the line itself, when it is
+  them is checked, plus the `$(…)` and backticks an unquoted body runs. Given to an interpreter (`node -`,
+  `python3 -`, `perl`, `ruby`, `php`) it's that language's code, run as `node -e` would be, not shell commands.
+  Given to anything else (`bash <<EOF`, `xargs git <<< push`, a loop's `done <<EOF`), inside `$(…)` or a subshell,
+  piped on from its own command or from a group (`cat <<EOF | sh`, `{ cat <<EOF; } | sh`), on a command line that
+  could hand it on (`>(…)`, `exec`, a subshell, a file descriptor past 2, or a shell, `source`, `env`, `eval` or
+  `xargs` anywhere on it), with a delimiter that isn't a plain word, or never ended, the body is checked as commands.
+  A pipe or a `{ …; } > file` elsewhere on the line doesn't reach it: a scan rebuilding its notes, or a filter piped
+  on another command, doesn't ask (2026-12-21). `source FILE` / `. FILE` with a literal name that has a slash, on the line itself, when it is
   the line's only unreadable code, offers an Always for that one file (`source-file`, "Run the shell script
   ~/proj/.venv/bin/activate"). A name with a variable or pattern, a device file (`/dev/stdin`), a `~/` name on a line
   that mentions HOME, a relative name on a line that changes folder, a file the line also writes, a line that sets
@@ -1473,6 +1482,24 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   then the text at most 10 more, or 30 for a thread, where a message whose text didn't come says so. A folder that
   fails or isn't reached is named in the result, so an empty one never reads as "no such mail". A mail in several
   folders is listed once, not from All Mail when it's elsewhere too.
+- **Attachments (IMAP accounts):** `mail_read` lists a message's files (number, name, type, size) and reads one with
+  `file`, in parts like a body. `mail_search` looks inside files when no email matched and no folder was missed, or
+  when the model asks (`files`): newest first, the last 12 months unless the search has dates; its sender and date
+  filters apply, and each word may be in the file or in its email. Same permission as reading email; the text counts
+  as written by someone else.
+  - *Types:* PDF with text, Word (.docx), Excel (.xlsx), plain text, CSV, web pages and calendar files. Not scans,
+    pictures, zip files, files with a password or the older Office formats: the answer says which and why, or how many
+    there were. It also names files read only in part (over 2 million characters, or a PDF with pages that are pictures).
+  - *Limits:* a search 20 seconds on top of the normal one, 25 files and 40 MB in all (shared by the accounts
+    searched), 10 MB and 5 seconds a file; opening one 20 seconds and 25 MB. The answer says how far back it looked and which files
+    it couldn't read, so it never reads as "there's nothing".
+  - *Untrusted files:* each is read in a process of its own (`server/src/files/`), one at a time, which has no network,
+    can't start or signal other programs, and can't write files or open the person's (seccomp on Linux, `sandbox-exec`
+    on a Mac). The server kills it at the time limit or above 512 MB, and takes only text of a limited size from it.
+    On Linux it gets only memory that's free, leaving 100 MB; with under 250 MB free it isn't started, and after one
+    more try the answer says to ask again later. After 60 seconds of computing it ends even without the server. Unpacking stops at 60 MB. Where the process can't be locked down, nothing is read.
+  - *Kept:* nothing on disk. The text stays in memory for up to an hour, 20 million characters in all, and goes when
+    the account is removed.
 - **Message ids are visible** (2026-12-19): `mail_search` lines and each message in `mail_read` show the
   message id next to the thread id, because `mail_move` and `mail_flag` act on message ids and the model has no
   other way to learn them.
@@ -1959,6 +1986,12 @@ from the default Mac browser.
   other IP address, which says nothing to the person, it's the site's own name (`og:site_name`, else
   `application-name`, else the page's title) with "this computer" or the address, and "a page on this
   computer" when there's no name. Never a bare loopback address.
+  **Forms a scan fills in** (owner, 2026-12-21: "I don't want to have to approve any of these"): a form whose values
+  are all the person's saved details, plus boxes that only agree to the entry's rules, goes without a card on any
+  site. A choice picked from a list counts as a detail when it reads as one (a state, a country: letters, not a
+  yes/no answer, not an opt-in by its label or name). A scheduled run never ticks an opt-in to mail, texts or partners
+  (by its label, or by its name when it has none, as `optin1`): such a submit is refused with no card, and the run
+  unticks it or skips that contest and notes why in its log. In a chat the person started, it asks as before.
   Paying is one check for every path (security review 2026-11-26, `isPurchase` in `browser/actions.ts`): a
   paying label or a price, a checkout's own commit (its Continue or Confirm on the payment step), "Complete
   reservation", and a click inside a payment provider's frame (Stripe, PayPal, Google Pay, Square, Klarna…).
@@ -2148,7 +2181,12 @@ from the default Mac browser.
     ("It includes your passport number"), even where the channel itself is Always (a connection or app at
     Always, a site's Always, details saved for any site). That card's Always is for that detail and
     destination ("Always allow sending your passport number to evisa.example.org"), listed in Privacy &
-    Security with Back to Ask; once given, scheduled tasks and workers send it there with no card. ID document
+    Security with Back to Ask; once given, scheduled tasks and workers send it there with no card. The date of
+    birth on a website's form is the exception (owner, 2026-12-21: "Always share this information as an action in
+    the card to enable dob sharing always"): its card's Always is "Always share my date of birth", for every site's
+    forms (not mail or messages to a person); an Always for one site still holds. A date of birth in parts (a month
+    and a year list) counts as one. When the form's other values are the person's details, the card offers those
+    apart ("Always send these details"), so its Always covers the date of birth alone. ID document
     numbers are known by their label next to them; tax and social numbers by shape and, where the format has
     one, its check (Steuer-ID, NIR, SIN, TFN, NIF/NIE);
   - connector OAuth tokens live in the vault.

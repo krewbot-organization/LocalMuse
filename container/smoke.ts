@@ -68,6 +68,22 @@ if (!text.includes("ok")) fail("the engine user couldn't write its workspace");
 if (!text.includes("home=/data/home")) fail(`the engine user's home isn't on the data volume:\n${text}`);
 if (!text.includes("tool-installed")) fail(`a tool the agent installed in ~/.local/bin isn't on its PATH:\n${text}`);
 
+// What the agent moves into its workspace from a temporary folder, the server can read after the reply: with its group
+// there, and made by mktemp (the agent's alone).
+fake.enqueue(
+  { tools: [{ name: "Bash", input: { command: "echo moved > /tmp/moved.md && mv /tmp/moved.md . && f=$(mktemp) && echo private > $f && mv $f private.md && d=$(mktemp -d) && echo inside > $d/in.md && mv $d folder" } }] },
+  { text: "Moved." },
+);
+await phone.call("messages.send", { chatId: main, text: "move some files in" });
+for (const [path, want] of [["moved.md", "moved"], ["private.md", "private"], ["folder/in.md", "inside"]] as const) {
+  let got = "";
+  for (let i = 0; i < 60 && got !== want; i++) {
+    await Bun.sleep(500);
+    got = await phone.call("files.get", { path: `workspace/${path}` }).then((f) => f.text?.trim() ?? "", (err) => String(err));
+  }
+  if (got !== want) fail(`the server can't read ${path}, which the agent moved into its workspace: ${got}`);
+}
+
 // A vault secret's plain send (server/src/vault/plain-run.ts) runs as the engine user too, through sudo, in the
 // call's folder: its results folder is the server's, which that user reads but doesn't write (2750); while curl runs,
 // that user reads none of its stdin, environment or memory; and a folder only that user can enter (made in /tmp,
