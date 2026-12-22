@@ -443,7 +443,7 @@ export class Schedules {
   runNow(id: string): void {
     const s = this.get(id);
     if (s.kind !== "task") throw new RpcError(ErrorCodes.InvalidParams, "Only scheduled tasks can run now");
-    void this.runTask(s);
+    void this.runTask(s, { now: true });
   }
 
   /** When a schedule next fires (WakeClock). A task run that hasn't finished is due since it came due. */
@@ -508,24 +508,30 @@ export class Schedules {
         this.db
           // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count.
           .query(
-            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END WHERE id = ?",
+            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END, limit_owed_at = CASE WHEN kind = 'task' THEN NULL ELSE limit_owed_at END WHERE id = ?",
           )
           .run(next ?? null, now, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
       if (task) runs.push(this.runTask(s));
     }
-    if (lifts === undefined) runs.push(...this.catchUp(now));
+    if (lifts === undefined) runs.push(...this.catchUp(now, min, lastRun));
     this.reschedule();
     await Promise.all(runs);
     if (due.length && !this.stopped) this.afterRun();
+  }
+
+  /** Its run waits for the model provider's limit to lift (from its first such time). */
+  private oweForLimit(id: string) {
+    log.info("a scheduled run waits for the model provider's limit", { id });
+    this.db.query("UPDATE schedules SET limit_owed_at = COALESCE(limit_owed_at, owed_at, ?) WHERE id = ?").run(this.now(), id);
   }
 
   /**
    * The limit lifted: each task that owes a run from while it held runs once now, unless its next time is within the
    * hour (that run comes soon anyway). Run as any due run: owed until it finishes.
    */
-  private catchUp(now: number): Promise<void>[] {
+  private catchUp(now: number, min: number | undefined, lastRun: number | null): Promise<void>[] {
     const runs: Promise<void>[] = [];
     for (const row of this.db.query("SELECT * FROM schedules WHERE limit_owed_at IS NOT NULL AND paused = 0").all() as Row[]) {
       if (this.running.has(row.id)) continue;
@@ -535,6 +541,9 @@ export class Schedules {
         this.db.query("UPDATE schedules SET limit_owed_at = NULL WHERE id = ?").run(row.id);
         continue;
       }
+      // Hosted: no closer than the minimum to the previous run; the rest wait for the next ticks.
+      if (min !== undefined && lastRun !== null && now - lastRun < min) continue;
+      lastRun = now;
       log.info("catching up a scheduled run put off for a limit", { id: row.id });
       this.db
         .query("UPDATE schedules SET limit_owed_at = NULL, owed_at = ?, owed_tries = 0, last_slot_at = ? WHERE id = ?")
@@ -560,7 +569,8 @@ export class Schedules {
     for (const run of this.running.values()) if (run.started && run.asker === asker) return run.chatId;
   }
 
-  private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
+  /** `now`: "Run now", the person's: it runs whatever the limit. */
+  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
     const run: Run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
@@ -573,6 +583,12 @@ export class Schedules {
         if (!current() || this.ended(this.row(s.id))) return;
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
+        // The limit became known while it waited (behind another of the chat's tasks, or resumed at start): it waits
+        // for the limit too, and isn't removed meanwhile.
+        if (!opts.now && this.limitLiftsAt() !== undefined) {
+          this.oweForLimit(s.id);
+          return;
+        }
         run.chatId = chat();
         run.started = true;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
@@ -587,7 +603,6 @@ export class Schedules {
           ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
-        const limitBefore = this.limitLiftsAt();
         const { result, accept, found, reported } = await this.turns.runScheduled(
           chat(),
           s.id,
@@ -598,11 +613,9 @@ export class Schedules {
           ends,
         );
         if (this.stopped) return;
-        // Refused by a limit that wasn't known when it started: it's owed too, and runs once the limit lifts.
-        if (limitBefore === undefined && this.limitLiftsAt() !== undefined && result.startsWith("failed") && !run.ownDelete && current())
-          this.db
-            .query("UPDATE schedules SET limit_owed_at = COALESCE(limit_owed_at, ?) WHERE id = ?")
-            .run(this.row(s.id).owed_at ?? this.now(), s.id);
+        // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
+        if (!opts.now && this.limitLiftsAt() !== undefined && result.startsWith("failed") && !run.ownDelete && current())
+          this.oweForLimit(s.id);
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.
         if (run.ownDelete || run.ownEdit) {

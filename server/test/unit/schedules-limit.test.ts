@@ -138,3 +138,40 @@ test("reminders come on time under a limit; a paused or changed task owes nothin
   await s.at("2027-03-01T15:00");
   expect(s.runs).toEqual([]);
 });
+
+test("two tasks due together in one chat, the first refused: the second waits for the limit too, nothing lost", async () => {
+  const s = server();
+  await s.call("create_schedule", { kind: "task", title: "First", prompt: "Do it", cron: "0 9 * * *" });
+  await s.call("create_schedule", { kind: "task", title: "Once", prompt: "Do it", at: "2027-03-01T09:00" });
+  s.limit.refuse = 3 * HOUR;
+  await s.at("2027-03-01T09:00");
+  // The second started after the limit was known: not run, not removed.
+  expect(s.runs.map((r) => r.title)).toEqual(["First"]);
+  expect(s.schedules.list().map((x) => x.title)).toEqual(["First", "Once"]);
+  await s.at("2027-03-01T12:00");
+  expect(s.runs.map((r) => r.title).sort()).toEqual(["First", "First", "Once"]);
+  expect(s.schedules.list().map((x) => x.title)).toEqual(["First"]);
+});
+
+test("the limit lifts at the task's own time: it runs once, not again as a catch-up", async () => {
+  const s = server();
+  await s.call("create_schedule", { kind: "task", title: "Every 3 h", prompt: "Do it", cron: "0 9,12,15 * * *" });
+  s.limit.refuse = 3 * HOUR;
+  await s.at("2027-03-01T09:00");
+  await s.at("2027-03-01T12:00");
+  await s.at("2027-03-01T12:01");
+  await s.at("2027-03-01T13:00");
+  expect(s.runs.map((r) => r.at)).toEqual([localToInstant("2027-03-01T09:00", TZ), localToInstant("2027-03-01T12:00", TZ)]);
+});
+
+test("Run now runs under a limit and isn't caught up later", async () => {
+  const s = server();
+  await s.call("create_schedule", { kind: "task", title: "Daily", prompt: "Do it", cron: "0 18 * * *" });
+  s.limit.until = localToInstant("2027-03-01T10:00", TZ);
+  s.schedules.runNow(s.schedules.list()[0]!.id);
+  await Bun.sleep(20);
+  expect(s.runs).toHaveLength(1);
+  await s.at("2027-03-01T10:00");
+  await s.at("2027-03-01T11:00");
+  expect(s.runs).toHaveLength(1);
+});
