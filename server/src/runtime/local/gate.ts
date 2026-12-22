@@ -56,7 +56,7 @@ export interface GateTarget {
   omlx?: { id: string; publicId: string; context: number };
   /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
   vision?: boolean;
-  /** It reasons first (thinking on): reply text before a bare `</think>` is reasoning (think-split.ts). */
+  /** Its entry turns thinking on: reply text before a bare `</think>` is reasoning (think-split.ts). */
   thinks?: boolean;
 }
 
@@ -584,7 +584,10 @@ export class LocalGate {
     if (!thinking) return new Response(stream, { status: res.status, headers: res.headers });
     const headers = new Headers(res.headers);
     headers.delete("content-length");
-    return new Response(stream.pipeThrough(body.stream ? splitThinkingStream() : splitAnswerStream()), { status: res.status, headers });
+    return new Response(body.stream ? splitThinkingStream(stream) : stream.pipeThrough(splitAnswerStream()), {
+      status: res.status,
+      headers,
+    });
   }
 
   private use(target: GateTarget) {

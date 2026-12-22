@@ -49,7 +49,7 @@ async function read(input: string, cut = 7) {
       c.close();
     },
   });
-  const out = await new Response(src.pipeThrough(splitThinkingStream())).text();
+  const out = await new Response(splitThinkingStream(src)).text();
   const events = out
     .split("\n\n")
     .filter((e) => e.startsWith("data:") && !e.includes("[DONE]"))
@@ -105,6 +105,61 @@ test("streamed: progress, usage and the end pass; a stray </think> after the rep
   const r = await read(progress + sse([{ reasoning_content: "Hm." }, ...words(long), { content: "</think>tail" }]));
   expect(r.out).toContain('"prompt_progress"');
   expect(r.content).toBe(`${long}tail`);
+});
+
+test("a </think> the reply quotes stays: in backticks, quotes or a code block", async () => {
+  for (const reply of [
+    "The closing tag is `</think>`: everything before it is the model's reasoning.",
+    'Split on "</think>" and keep the rest.',
+    "Like this:\n```python\ntext.split('<think>')[-1].split('</think>')\n```\nThat's it.",
+  ]) {
+    expect(splitThinking(reply)).toBeUndefined();
+    expect((await read(sse(words(reply)))).content).toBe(reply);
+    const long = "word ".repeat(AFTER_REASONING_HOLD / 5 + 1);
+    expect((await read(sse([{ reasoning_content: "Hm." }, ...words(long + reply)]))).content).toBe(long + reply);
+  }
+});
+
+test("streamed: a stray </think> cut between two pieces after the reply started is left out too", async () => {
+  const long = "word ".repeat(AFTER_REASONING_HOLD / 5 + 1);
+  const r = await read(sse([{ reasoning_content: "Hm." }, ...words(long), { content: "end</th" }, { content: "ink> tail" }]));
+  expect(r.content).toBe(`${long}end tail`);
+  // A piece that only looks like a tag's start goes out with the next one, or at the end.
+  expect((await read(sse([{ reasoning_content: "Hm." }, ...words(long), { content: "a </" }]))).content).toBe(`${long}a </`);
+});
+
+test("streamed: an engine's `reasoning` field counts as reasoning; the first event keeps its role", async () => {
+  const long = "word ".repeat(AFTER_REASONING_HOLD / 5 + 50);
+  const r = await read(sse([{ reasoning: "Hm." }, ...words(long)]));
+  expect(r.events.filter((e) => e.choices[0].delta.content).length).toBeGreaterThan(40);
+  const first = await read(sse([{ role: "assistant", content: `${REASONING}</think>${REPLY}` }]));
+  expect(first.events.some((e) => e.choices[0].delta.role === "assistant")).toBe(true);
+  expect(first.content).toBe(REPLY);
+});
+
+test("streamed: broken partway, what was held goes out before the error", async () => {
+  const enc = new TextEncoder();
+  let n = 0;
+  const src = new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (n++ === 0)
+        c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Partial answer" } }] })}\n\n`));
+      else c.error(new Error("engine gone"));
+    },
+  });
+  const reader = splitThinkingStream(src).getReader();
+  let text = "";
+  const dec = new TextDecoder();
+  await expect(
+    (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        text += dec.decode(value);
+      }
+    })(),
+  ).rejects.toThrow("engine gone");
+  expect(text).toContain("Partial answer");
 });
 
 /** An engine that writes `deltas` one per `ms`, streamed or as one answer. */

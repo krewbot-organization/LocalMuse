@@ -919,8 +919,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   With both tree digests pinned, only installation and repair read the archives. If two calls lose
   the engine during prompt processing, both can join one restart. The gate
   stops retrying once generation or a tool call starts.
-  With thinking on, reply text before a bare `</think>` is reasoning, on every
-  engine (2026-12-22). A template can open the reasoning in the prompt (Nemotron
+  With thinking on (an entry with `reasoning: "on"`), reply text before a bare
+  `</think>` is reasoning, on every engine (2026-12-22); a tag the reply quotes
+  (backticks, quotes, a code block) stays. A template can open the reasoning in the prompt (Nemotron
   Cascade 3's ends with `<think>`), so the model writes only the closing tag;
   when the engine's split misses, or the model writes a second stretch, the
   gate moves that text to reasoning. Streamed, reply text that comes before any
