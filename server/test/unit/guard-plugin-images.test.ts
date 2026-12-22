@@ -15,6 +15,8 @@ let sent: string[] = [];
 /** What the plugin asked KrewBot's bridge, and what a summary check answers. */
 let bridge: Array<Record<string, unknown>> = [];
 let summaryAnswer: object = {};
+/** What the bridge answers for a picture (/image-text): the text KrewBot's Mac recognized in it, or nothing. */
+let imageNote: string | undefined;
 let refusal = {
   status: 500,
   text: JSON.stringify({
@@ -39,6 +41,7 @@ beforeAll(() => {
     if (r.url.startsWith("http://bridge.invalid")) {
       const asked = (await r.json()) as Record<string, unknown>;
       bridge.push(asked);
+      if (r.url.endsWith("/image-text")) return Response.json(imageNote ? { note: imageNote } : {});
       return Response.json(r.url.endsWith("/summary") && !asked.retried ? summaryAnswer : {});
     }
     const body = await r.text();
@@ -144,6 +147,24 @@ test.each(shapes)("%s: refused once for the image, sent again with the note, the
   expect((await call(hooks, request(url, body))).ok).toBe(true);
   expect(sent).toHaveLength(1);
   expect(sent[0]).toContain(IMAGE_REFUSED_NOTE);
+});
+
+test("a picture with text KrewBot's Mac can read: its text in the image's place, the picture sent to the bridge once", async () => {
+  const hooks = await load("opencode-text");
+  const note = "[A picture was here. … <<<\nInvoice 4512\n>>>]";
+  imageNote = note;
+  try {
+    sent = [];
+    bridge = [];
+    const [, url, body] = shapes[0]!;
+    expect((await call(hooks, request(url, body))).ok).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[1]!).messages[0].content[1]).toEqual({ type: "text", text: note });
+    const asked = bridge.filter((b) => "part" in b);
+    expect(asked).toEqual([{ part: { type: "image_url", image_url: { url: png } } }]);
+  } finally {
+    imageNote = undefined;
+  }
 });
 
 test("an error about something else, a rate limit, a call without images and another model: passed on as they are", async () => {

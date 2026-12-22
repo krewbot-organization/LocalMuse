@@ -1770,16 +1770,18 @@ test("images in a call reach the model on this Mac as a note: it reads text only
       },
     ],
   ]);
-  expect(withoutImages({ messages: [messages[0]] })).toEqual({ messages: [messages[0]] });
+  expect(await withoutImages({ messages: [messages[0]] })).toEqual({ messages: [messages[0]] });
   // Other shapes of an image: OpenAI's input_image and a file that is one (a PDF stays).
   const file = (file_data: string) => ({ role: "user", content: [{ type: "file", file: { filename: "f", file_data } }] });
   const note = { role: "user", content: [{ type: "text", text: IMAGE_LEFT_OUT }] };
   expect(
-    withoutImages({ messages: [file("data:image/png;base64,AA"), { role: "user", content: [{ type: "input_image", image_url: "x" }] }] }),
+    await withoutImages({
+      messages: [file("data:image/png;base64,AA"), { role: "user", content: [{ type: "input_image", image_url: "x" }] }],
+    }),
   ).toEqual({
     messages: [note, note],
   });
-  expect(withoutImages({ messages: [file("data:application/pdf;base64,AA")] })).toEqual({
+  expect(await withoutImages({ messages: [file("data:application/pdf;base64,AA")] })).toEqual({
     messages: [file("data:application/pdf;base64,AA")],
   });
   // A model with vision (ds4-server with its encoder) gets them as they are.

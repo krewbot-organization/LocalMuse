@@ -47,40 +47,53 @@ const NO_IMAGES = new Set();
 const REFUSAL =
   /mmproj|image input is not supported|(does not|doesn't|do not|cannot|can't) (support|accept|process|handle) (image|vision|multi-?modal)|(image|vision|multi-?modal)[a-z ]{0,20}(input|content|part)s? (is|are) not (supported|allowed|enabled)|not a (multi-?modal|vision) model|no (vision|image) (support|capabilit)/i;
 const isImageType = (v) => typeof v === "string" && /^(data:)?image\\//.test(v);
+// The text part that takes an image part's place, with \`text\`; undefined when it isn't an image.
 const asText = (p) => {
   if (!p || typeof p !== "object" || Array.isArray(p)) return undefined;
   // Google's parts: inline data or a file of an image type.
   const g = p.inlineData || p.inline_data || p.fileData || p.file_data;
-  if (g && typeof g === "object") return isImageType(g.mimeType || g.mime_type) ? { text: IMAGE_NOTE } : undefined;
+  if (g && typeof g === "object") return isImageType(g.mimeType || g.mime_type) ? (text) => ({ text }) : undefined;
   // OpenAI's image_url and input_image, Anthropic's image, and a file that is an image. Exact names: an
   // image_generation tool or call isn't a picture.
-  if (p.type === "input_image") return { type: "input_text", text: IMAGE_NOTE };
-  if (p.type === "image_url" || p.type === "image") return { type: "text", text: IMAGE_NOTE };
-  if (p.type === "file" && p.file && [p.file.file_data, p.file.url, p.file.mime_type].some(isImageType)) return { type: "text", text: IMAGE_NOTE };
+  if (p.type === "input_image") return (text) => ({ type: "input_text", text });
+  if (p.type === "image_url" || p.type === "image") return (text) => ({ type: "text", text });
+  if (p.type === "file" && p.file && [p.file.file_data, p.file.url, p.file.mime_type].some(isImageType)) return (text) => ({ type: "text", text });
   return undefined;
 };
-// The request's JSON with every image part (a person's message, a tool's result, an old turn) a note; null when none.
-const noImages = (v) => {
+// What an image part becomes: the text KrewBot's Mac recognized in it, else the plain note.
+const noteFor = async (p) => {
+  try {
+    const { note } = await ask("/image-text", { part: p });
+    return typeof note === "string" && note ? note : IMAGE_NOTE;
+  } catch {
+    return IMAGE_NOTE;
+  }
+};
+// The request's JSON with every image part (a person's message, a tool's result, an old turn) its text or a note; null
+// when none.
+const noImages = async (v) => {
   let changed = false;
-  const walk = (x) => {
+  const walk = async (x) => {
     if (Array.isArray(x))
-      return x.map((p) => {
-        const t = asText(p);
-        if (t) {
-          changed = true;
-          return t;
-        }
-        return walk(p);
-      });
+      return Promise.all(
+        x.map(async (p) => {
+          const t = asText(p);
+          if (t) {
+            changed = true;
+            return t(await noteFor(p));
+          }
+          return walk(p);
+        }),
+      );
     if (x && typeof x === "object") {
       const o = {};
       // The tools offered aren't the conversation.
-      for (const [k, val] of Object.entries(x)) o[k] = k === "tools" || k === "tool_choice" ? val : walk(val);
+      for (const [k, val] of Object.entries(x)) o[k] = k === "tools" || k === "tool_choice" ? val : await walk(val);
       return o;
     }
     return x;
   };
-  const out = walk(v);
+  const out = await walk(v);
   return changed ? out : null;
 };
 const callOf = async (request) => {
@@ -292,7 +305,7 @@ export default {
           try {
             const body = await callOf(e.request);
             if (!body || !NO_IMAGES.has(modelKey(e.request, body))) return;
-            const out = noImages(body);
+            const out = await noImages(body);
             if (out) e.request = new Request(e.request.url, resent(e.request, out));
           } catch {}
         },
@@ -301,14 +314,15 @@ export default {
       // A call refused for its image: sent again at once with the note, and the model remembered.
       const refusedImage = async (e) => {
         if (!e.response || e.response.ok || [401, 403, 429].includes(e.response.status) || !e.request) return;
-        const body = await callOf(e.request);
-        const out = body && noImages(body);
-        if (!out) return;
         const said = await e.response
           .clone()
           .text()
           .catch(() => "");
         if (!REFUSAL.test(said)) return;
+        const body = await callOf(e.request);
+        // Its images read (or noted) only once it's known to be a refusal for them.
+        const out = body && (await noImages(body));
+        if (!out) return;
         NO_IMAGES.add(modelKey(e.request, body));
         // What was sent from now on, also for a summary's retry below.
         e.request = new Request(e.request.url, resent(e.request, out));

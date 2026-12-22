@@ -1,4 +1,5 @@
 // The composition root: builds every service, wires them together and starts the listeners.
+import { IMAGE_TEXT_TIMEOUT_MS, IMAGE_TEXT_TOOL, ImageText } from "./runtime/image-text.ts";
 import { Database } from "bun:sqlite";
 import { Directory } from "./apps/directory.ts";
 import { lastChatModel } from "./runtime/claude/default-model.ts";
@@ -683,6 +684,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const defaultTelemetry = opts.defaultTelemetryUrl === undefined ? DEFAULT_TELEMETRY_URL : opts.defaultTelemetryUrl;
   // Filled in once they exist (below): the registration, and the Mac tools' bridge to the Mac app.
   const relayLate: { link?: RelayLink; registration?: RelayRegistration; mac?: MacBridge } = {};
+  // A picture for a model that can't see it: the text the owner's Mac recognizes in it (the Mac running this server,
+  // or one connected to a hosted assistant); without one, the plain note (image-text.ts).
+  const imageText = new ImageText(() =>
+    relayLate.mac?.has(IMAGE_TEXT_TOOL)
+      ? async (picture) => {
+          const r = await relayLate.mac!.call(IMAGE_TEXT_TOOL, { image: picture.data }, false, IMAGE_TEXT_TIMEOUT_MS);
+          return r.isError ? undefined : r.text;
+        }
+      : undefined,
+  );
   // The assistant's lm-attest (design §4, "Assistant attestation"): a published Mac's server joins the relay by
   // itself, others get theirs by joining (email) or from their gateway; renewed in the background, sent on the
   // relay link and with telemetry. Quiet throughout.
@@ -1280,6 +1291,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.
   const localHardware = opts.localModel?.hardware ?? hardware();
   const localModel = new LocalModel({
+    imageText,
     dataDir: paths.dataDir,
     ...((opts.sandbox ?? process.platform === "darwin") ? { runDir: paths.run } : {}),
     runsOn: () => runsOn(),
@@ -1515,6 +1527,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   /** Stable-context chats whose summary request the model proxy recognised, until their compaction ends. */
   const claudeSummaries = new Set<string>();
   const opencode = new OpenCodeEngine({
+    imageText,
     plainRuns,
     stateDir: join(paths.engineState, "opencode"),
     runDir: paths.run,

@@ -1,6 +1,7 @@
 // "Run on this Mac" (provider mac-local): the model's download, its llama-server, and what Settings → Model shows
 // (ServerInfo.localModel). Nothing here ever reaches a cloud model: while the model downloads or loads, model calls
 // wait (runtime/local/gate.ts), and turns are answered once it's ready.
+import type { ImageText } from "../image-text.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -80,6 +81,8 @@ export const UPGRADE_NO_ROOM = "Not enough free disk space for the newer model. 
 export const UPGRADE_FAILED = "The newer model didn't download correctly. KrewBot tries again with the next update.";
 
 export interface LocalModelDeps {
+  /** Reads the text in pictures for a model that can't see them (the gate's notes). */
+  imageText?: ImageText;
   stage?: GateDeps["stage"];
   localTurn?: GateDeps["localTurn"];
   /** The disk the gate saves caches to, free and total bytes (tests): the real one when left out. */
@@ -210,6 +213,7 @@ export class LocalModel {
     this.noteSettings(!this.catalog.lost);
 
     this.gate = new LocalGate({
+      imageText: this.d.imageText,
       omlxOverlap: omlxOverlap(this.hw.memoryGB),
       omlxSerialBytes: this.hw.memoryGB === 32 ? 32 * 1024 : undefined,
       ready: () => this.ready(),

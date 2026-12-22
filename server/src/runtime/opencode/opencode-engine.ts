@@ -13,7 +13,8 @@ import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
-import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE, IMAGE_REFUSED_NOTE } from "./guard-plugin.ts";
+import { type ImageText, pictureOf } from "../image-text.ts";
 import { checkedSummary } from "../local/summary.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
@@ -85,6 +86,8 @@ export function contextTools(
 }
 
 export interface OpenCodeEngineOptions {
+  /** Reads the text in pictures for a model that refused them (the guard plugin's /image-text); else the plain note. */
+  imageText?: ImageText;
   /** The folder of the user's enabled skills (design §15; OpenCode's `skills`). */
   skillsPath?: string;
   enabledSkills?(): [string, string | undefined][];
@@ -1515,6 +1518,12 @@ export class OpenCodeEngine implements ModelRuntime {
         if (!check) return Response.json({});
         if ("retry" in check) return Response.json({ retry: check.retry });
         return Response.json({ body: await check.use.text(), contentType: check.use.headers.get("content-type") ?? "application/json" });
+      }
+      case "/image-text": {
+        // A picture a model refused: the text the Mac recognized in it, else the plain note (image-text.ts). Its
+        // text is never logged.
+        const note = this.opts.imageText ? await this.opts.imageText.noteFor(pictureOf(body.part), IMAGE_REFUSED_NOTE) : IMAGE_REFUSED_NOTE;
+        return Response.json({ note });
       }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;

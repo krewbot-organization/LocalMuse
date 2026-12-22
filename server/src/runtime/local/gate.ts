@@ -10,6 +10,7 @@
 //   conversation's cache themselves.
 import { createHash } from "node:crypto";
 import { splitAnswerStream, splitThinkingStream } from "./think-split.ts";
+import { type ImageText, pictureOf } from "../image-text.ts";
 import {
   existsSync,
   linkSync,
@@ -79,6 +80,8 @@ export interface GateDeps {
   broken?(target: GateTarget): void;
   /** A call of this OpenCode session goes first: its chat's turn was started by the person. */
   first(session: string | undefined): boolean;
+  /** Reads the text in pictures for a model that can't see them (else each is the plain note). */
+  imageText?: ImageText;
   /** A call of `session` waits (`waiting`), or shows a sign of life. */
   activity(session: string | undefined, waiting: boolean): void;
   /** The slot caches' folder (llama-server's --slot-save-path). */
@@ -311,7 +314,7 @@ export class LocalGate {
       if (session && Array.isArray(body.messages) && (target.omlx || this.d.stable?.())) this.remember(session, body);
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
-      const read = target.vision ? body : withoutImages(body);
+      const read = target.vision ? body : await withoutImages(body, this.d.imageText);
       const sent = target.omlx
         ? undefined
         : JSON.stringify(
@@ -1220,18 +1223,23 @@ export const IMAGE_LEFT_OUT =
  * refuses a whole call with an image in it: one screenshot in a chat would fail every later call. Each image part of
  * a chat call's messages becomes a short note.
  */
-export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
+export async function withoutImages(body: Record<string, unknown>, imageText?: ImageText): Promise<Record<string, unknown>> {
   if (!Array.isArray(body.messages)) return body;
   let changed = false;
-  const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
-    if (!m || !Array.isArray(m.content)) return m;
-    const content = (m.content as Array<Record<string, unknown>>).map((p) => {
-      if (!isImagePart(p)) return p;
-      changed = true;
-      return { type: "text", text: IMAGE_LEFT_OUT };
-    });
-    return { ...m, content };
-  });
+  const messages = await Promise.all(
+    (body.messages as Array<Record<string, unknown>>).map(async (m) => {
+      if (!m || !Array.isArray(m.content)) return m;
+      const content = await Promise.all(
+        (m.content as Array<Record<string, unknown>>).map(async (p) => {
+          if (!isImagePart(p)) return p;
+          changed = true;
+          // The text macOS recognized in it, when a Mac can read it (image-text.ts); else the plain note.
+          return { type: "text", text: imageText ? await imageText.noteFor(pictureOf(p), IMAGE_LEFT_OUT) : IMAGE_LEFT_OUT };
+        }),
+      );
+      return { ...m, content };
+    }),
+  );
   return changed ? { ...body, messages } : body;
 }
 

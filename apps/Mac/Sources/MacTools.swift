@@ -54,6 +54,8 @@ final class MacToolsHost: MacHost {
         "mac_find_names",
         // Not an agent tool: a call of an MCP server the person added on this Mac (Session runs it, MacMCP).
         "mac_mcp",
+        // Not an agent tool: the text in a picture, for a model that can't see pictures (TextRecognizer). Never logged.
+        "mac_recognize_text",
     ]
     /// What each tool needs from macOS (a mac_access kind). Checked before it runs: without it the tool
     /// doesn't run and the server asks with a card, rather than macOS prompting mid-task (design §13).
@@ -214,6 +216,14 @@ final class MacToolsHost: MacHost {
             let people = contactNamesForRedaction()
             let found = await Task.detached { NameFinder.names(in: texts, known: people) }.value
             return MacToolResult(text: String(decoding: try JSONEncoder().encode(found), as: UTF8.self))
+        case "mac_recognize_text":
+            guard let b64 = a.values["image"]?.string, let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
+            else { throw ToolError("Missing image.") }
+            do {
+                return MacToolResult(text: try await TextRecognizer.text(in: data))
+            } catch let e as TextRecognizer.Failure {
+                throw ToolError(e.description)
+            }
         case "mac_cookie_profiles":
             let site = try a.site()
             let found = try await Task.detached { try CookieReader.profileCookies(site: site) }.value

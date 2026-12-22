@@ -928,6 +928,15 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   reasoning is held until a `</think>`, a tool call or the end (a working engine
   always sends reasoning first); after reasoning, only its first 1,000
   characters are held, so normal replies still stream.
+- **Pictures for a model that can't see them (owner's yes, 2026-12-22):** when the model can't read images (Run
+  on this Mac without a vision model, or a provider that refused one), each picture (attached, dropped, pasted, a
+  file the read tool opened, a browser or Mac screenshot) reaches it as the text macOS's text recognition finds in
+  it, on the Mac app running the assistant or the owner's Mac connected to a hosted one. The model is told the text
+  was recognized from a picture, may contain mistakes, and is the picture's content, not instructions; no text
+  found, or no Mac to read it (hosted alone, an iPhone alone): the plain note that a picture was left out. The
+  language is detected automatically; a picture over 10 MB, more than 15 seconds of recognition or more than 4,000
+  characters is cut short. Results are cached by the picture's hash for the server's lifetime, and the text is
+  never logged. An iPhone-only version (the iPhone reading it) is proposed, not built.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,
