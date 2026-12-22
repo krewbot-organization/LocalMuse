@@ -864,8 +864,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Images go to the model directly if it supports them. Other files are saved in the workspace for the
     agent's file tools.
   - **A picture the model can't see isn't taken (owner, 2026-12-22):** when the model in use is known not to read
-    pictures, a picture the person adds (attach, drop, paste, camera; one the model would get as a picture: PNG,
-    JPEG, GIF or WebP up to 5 MB, the rest being files for its tools) is refused as it's added, on the Mac and the
+    pictures, a picture the person adds (attach, drop, paste, camera; a photo format, PNG, JPEG, GIF, WebP or
+    HEIC/HEIF, whatever its size; an SVG is text, a file for its tools) is refused as it's added, on the Mac and the
     iPhone, before anything is sent: "<model> can't see pictures. Choose another model in Settings → Model to send
     one." What they typed stays; of several files, only the pictures are refused. The server decides (its upload
     answers 415 with that sentence), so older apps show it too.

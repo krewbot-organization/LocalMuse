@@ -8,7 +8,7 @@ import { logger } from "../core/log.ts";
 import { MCP_PATH } from "../mcp/endpoint.ts";
 import { Value } from "@sinclair/typebox/value";
 import { CloseCodes, MAX_ATTACHMENT_BYTES, PairRequest, type PairResponse, type UploadResponse } from "../protocol/http.ts";
-import { reachesModelAsPicture } from "../attachments/attachment-store.ts";
+import { isPhoto } from "../runtime/pictures.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { Device } from "../protocol/models.ts";
 import type { ChannelFiles } from "../relay/files.ts";
@@ -304,7 +304,7 @@ export class HttpServers {
         if (len > MAX_ATTACHMENT_BYTES) return Response.json({ error: "Attachments are limited to 25 MB" }, { status: 413 });
         if (!req.body) return Response.json({ error: "Empty body" }, { status: 400 });
         // A picture the model in use can't see isn't taken: the person reads why where they added it (runtime/pictures.ts).
-        const refused = reachesModelAsPicture(mime, len) ? this.s.pictureRefusal?.() : undefined;
+        const refused = isPhoto(mime) ? this.s.pictureRefusal?.() : undefined;
         if (refused) return Response.json({ error: refused }, { status: 415 });
         const attachment = await this.s.attachments.save(await req.blob(), name, mime, auth.device.id);
         return Response.json({ attachment } satisfies UploadResponse);
@@ -400,7 +400,7 @@ export class HttpServers {
    */
   readonly files: ChannelFiles = {
     upload: (deviceId, blob, name, mime) => this.s.attachments.save(blob, name, mime, deviceId),
-    refuses: (mime, size) => (reachesModelAsPicture(mime, size) ? this.s.pictureRefusal?.() : undefined),
+    refuses: (mime) => (isPhoto(mime) ? this.s.pictureRefusal?.() : undefined),
     attachment: (id) => {
       const a = this.s.attachments.get(id);
       return { path: this.s.attachments.filePath(a.id), mime: a.mime, name: a.name };

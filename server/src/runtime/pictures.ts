@@ -42,6 +42,15 @@ export function cantSeePictures(name: string): string {
   return `${who} can't see pictures. Choose another model in Settings → Model to send one.`;
 }
 
+/**
+ * The photo formats a picture the person adds comes in (an iPhone's are often HEIC, and often over 5 MB): refused
+ * whatever their size while the model can't see pictures. An SVG is text, a file for the agent's tools.
+ */
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/heic", "image/heif"]);
+
+/** Whether an upload is a photo (by its type, whatever its size). */
+export const isPhoto = (mime: string) => PHOTO_TYPES.has(mime.trim().toLowerCase());
+
 export class Pictures {
   constructor(private readonly d: { db: Db; current(): PictureModel | undefined; now?: () => number }) {}
 

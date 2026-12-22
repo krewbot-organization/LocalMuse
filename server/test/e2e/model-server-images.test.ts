@@ -136,7 +136,9 @@ test("after the service refuses a picture: said in the chat once, and a picture 
   const refused = await upload("photo.png", "image/png", new Blob([PNG]));
   expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([415, said]);
   expect((await upload("notes.txt", "text/plain", "notes")).status).toBe(200);
-  // An image the model never gets as a picture (an SVG: a file for its tools) is taken too.
+  // An iPhone photo (HEIC), and one over 5 MB: refused the same. An SVG is text, a file for its tools: taken.
+  expect((await upload("IMG_0001.heic", "image/heic", new Blob([PNG]))).status).toBe(415);
+  expect((await upload("big.jpg", "image/jpeg", new Blob([new Uint8Array(6 * 1024 * 1024)]))).status).toBe(415);
   expect((await upload("logo.svg", "image/svg+xml", "<svg/>")).status).toBe(200);
   // The picture already in the chat: the note, no new notice.
   expect((await t.ask(chat.id, "go on")).status).toBe("complete");

@@ -6,8 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../../src/db/database.ts";
-import { reachesModelAsPicture } from "../../src/attachments/attachment-store.ts";
-import { cantSeePictures, Pictures, type PictureModel, UNLISTED_FOR_MS } from "../../src/runtime/pictures.ts";
+import { cantSeePictures, isPhoto, Pictures, type PictureModel, UNLISTED_FOR_MS } from "../../src/runtime/pictures.ts";
 import { ModelCatalog, parseModelsDevProvider, parseOpenCodeFree, parseOpenRouter } from "../../src/runtime/model-catalog.ts";
 
 const path = join(mkdtempSync(join(tmpdir(), "lm-pictures-")), "db.sqlite");
@@ -20,15 +19,9 @@ test("a model whose list says it can't see pictures: refused with its name; one 
   expect(p.refusal()).toBeUndefined();
   now = { provider: "model-server", model: "x", name: "x" };
   expect(p.refusal()).toBeUndefined();
-  // Only what reaches the model as a picture is refused: an SVG, a HEIC or a PNG over 5 MB is a file for its tools.
-  const MB = 1024 * 1024;
-  expect([
-    reachesModelAsPicture("image/png", MB),
-    reachesModelAsPicture("IMAGE/JPEG", MB),
-    reachesModelAsPicture("image/svg+xml", 1),
-    reachesModelAsPicture("image/heic", 1),
-    reachesModelAsPicture("image/png", 8 * MB),
-  ]).toEqual([true, true, false, false, false]);
+  // Photo formats, whatever their size (an iPhone's HEIC included); an SVG is text, a file for the agent's tools.
+  expect(["image/png", "IMAGE/JPEG", "image/gif", "image/webp", "image/heic", "image/heif"].every(isPhoto)).toBe(true);
+  expect(["image/svg+xml", "application/pdf", "text/plain"].some(isPhoto)).toBe(false);
   // Always a sentence (the apps show an upload's words only then).
   expect(cantSeePictures("deepseek")).toStartWith("Deepseek can't see pictures.");
   expect(cantSeePictures("4o-mini")).toStartWith("The model 4o-mini can't see pictures.");
