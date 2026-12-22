@@ -76,6 +76,8 @@ export class ChatStore {
   constructor(
     private readonly db: Db,
     private readonly events: EventHub,
+    /** When things happen (AppOptions.clock); the real time unless a test moves it. */
+    private readonly now: () => number = Date.now,
   ) {}
 
   // ---- chats ----
@@ -83,7 +85,7 @@ export class ChatStore {
   ensureMainChat(): Chat {
     const row = this.db.query("SELECT * FROM chats WHERE kind = 'main'").get() as ChatRow | null;
     if (row) return this.toChat(row);
-    const now = Date.now();
+    const now = this.now();
     const id = newId();
     this.db
       .query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES (?, 'main', ?, ?, ?)")
@@ -113,7 +115,7 @@ export class ChatStore {
   }
 
   create(title?: string): Chat {
-    const now = Date.now();
+    const now = this.now();
     const id = newId();
     this.db
       .query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES (?, 'side', ?, ?, ?)")
@@ -129,7 +131,7 @@ export class ChatStore {
     opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string } = {},
   ): Worker {
     this.assertOpen(parentChatId);
-    const now = Date.now();
+    const now = this.now();
     const id = newId();
     this.db
       .query(
@@ -195,7 +197,7 @@ export class ChatStore {
   }
 
   private markEnded(id: string) {
-    return this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id).changes;
+    return this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(this.now(), id).changes;
   }
 
   private publishEnd(id: string) {
@@ -318,7 +320,7 @@ export class ChatStore {
         `SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND (ended_at IS NULL OR ended_at > ?)
          ORDER BY ended_at IS NULL DESC, created_at DESC`,
       )
-      .all(Date.now() - WORKERS_SHOWN_MS) as ChatRow[];
+      .all(this.now() - WORKERS_SHOWN_MS) as ChatRow[];
     return rows.map((r) => this.toWorker(r));
   }
 
@@ -445,7 +447,7 @@ export class ChatStore {
         `INSERT INTO chat_engine_sessions (chat_id, engine, session_id, updated_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(chat_id, engine) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at`,
       )
-      .run(chatId, engine, sessionId, Date.now());
+      .run(chatId, engine, sessionId, this.now());
   }
 
   // ---- messages ----
@@ -472,7 +474,7 @@ export class ChatStore {
   ): Message {
     this.row(chatId);
     const id = newId();
-    const now = Date.now();
+    const now = this.now();
     this.db
       .query(
         "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id, idea_brief) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -537,7 +539,7 @@ export class ChatStore {
       .query(
         "INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden, sender) VALUES (?, ?, ?, ?, 'complete', ?, 1, ?)",
       )
-      .run(id, chatId, author, Date.now(), JSON.stringify(parts), sender ?? null);
+      .run(id, chatId, author, this.now(), JSON.stringify(parts), sender ?? null);
     return this.getMessage(id);
   }
 
@@ -771,7 +773,7 @@ export class ChatStore {
       .query(
         "INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, notices_up_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(newId(), chatId, engine, summary, through, notices ?? this.engineSeen(chatId, engine)?.notices ?? null, Date.now());
+      .run(newId(), chatId, engine, summary, through, notices ?? this.engineSeen(chatId, engine)?.notices ?? null, this.now());
   }
 
   /**
