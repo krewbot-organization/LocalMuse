@@ -215,7 +215,7 @@ export function macTools(
   name: () => string = () => "KrewBot",
   /** Whether calendar_create can be used now: the one that invites guests. */
   invites: () => boolean = () => false,
-  /** A text sent for the person: followed for replies (workers D63). */
+  /** A text sent for the person: followed for replies. */
   sent?: SentHook,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */

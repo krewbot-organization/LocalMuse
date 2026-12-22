@@ -1,4 +1,4 @@
-// Replies wake the chat that owns the plan (workers D63): what wakes it, what only comes along, bundling, caps, the
+// Replies wake the chat that owns the plan: what wakes it, what only comes along, bundling, caps, the
 // person's day, guests, plans already done, and others' words as information only.
 import { expect, test } from "bun:test";
 import { openDatabase } from "../../src/db/database.ts";

@@ -45,7 +45,7 @@ export function mailCalendarTools(
    * goes as an attachment only where they could read it. Without it, only workspace files go.
    */
   unreadable?: (path: string) => string | undefined,
-  /** A mail sent for the person: followed for replies (workers D63). */
+  /** A mail sent for the person: followed for replies. */
   sent?: SentHook,
 ) {
   const attachments = z

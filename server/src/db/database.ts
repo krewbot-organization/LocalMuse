@@ -660,7 +660,7 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN limit_owed_at INTEGER;
   `,
-  // Conversations a chat follows for replies (workers D63): what it sent or waits on, and when to look next.
+  // Conversations a chat follows for replies: what it sent or waits on, and when to look next.
   `
   CREATE TABLE follows (
     id TEXT PRIMARY KEY,

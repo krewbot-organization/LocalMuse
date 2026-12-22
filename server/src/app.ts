@@ -505,7 +505,7 @@ export interface Services {
   /** Usage metrics (off while no metrics URL is set). */
   metrics: Metrics;
   schedules: Schedules;
-  /** Conversations chats follow for replies (workers D63). */
+  /** Conversations chats follow for replies. */
   follows: Follows;
   tracking: Tracking;
   feed: Feed;
@@ -3005,7 +3005,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   if (!opts.standby) {
     // The person's own tasks and reminders: all a parked hosted assistant is woken for (nextUserDueAt).
     clock.register("schedules", () => services.schedules.nextDueAt(), { user: true });
-    // Replies the person waits on are theirs too (workers D63).
+    // Replies the person waits on are theirs too.
     clock.register("follows", () => services.follows.nextDue(), { user: true });
     clock.register("check-in", () => services.checkIn.nextDueAt());
     clock.register("news pass", () => services.newsPass.nextDueAt());

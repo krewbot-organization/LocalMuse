@@ -63,7 +63,7 @@ export function askerOf(db: Db, chatId: string): string {
   return "";
 }
 
-/** How a batch of only followed conversations' replies ends (workers D63): its answer is held back unless it tells. */
+/** How a batch of only followed conversations' replies ends: its answer is held back unless it tells. */
 export const FOLLOWS_END = '\nTell the user what matters, in one reply, or say only "Nothing to tell."';
 
 export class ChatStore {
@@ -523,7 +523,7 @@ export class ChatStore {
       if (!rows.length) return;
       this.db.query("DELETE FROM scheduled_reports WHERE chat_id = ? AND asker = ?").run(chatId, asker);
       if (removed) return;
-      // Only replies in followed conversations (workers D63): the answer shows only if it has something to tell.
+      // Only replies in followed conversations: the answer shows only if it has something to tell.
       const follows = rows.every((r) => r.worker_id.startsWith("follow:"));
       const text = rows.map((r) => r.note).join("\n\n") + (follows ? FOLLOWS_END : "\nTell the user what matters, in one reply.");
       const message = this.addHiddenMessage(chatId, "system", [{ type: "text", text }], asker);
@@ -547,7 +547,7 @@ export class ChatStore {
   }
 
   /**
-   * A reply held back until it's clear it has something to tell (a followed conversation's wake, workers D63): stored
+   * A reply held back until it's clear it has something to tell (a followed conversation's wake): stored
    * hidden, never resumed as a queued note, shown by reveal().
    */
   addHeldReply(chatId: string): Message {

@@ -275,7 +275,7 @@ type MessageItem = (
       asker?: string;
       /** A background task's result note, answered in a turn of its person's (what it read is from outside). */
       result?: true;
-      /** Replies in followed conversations only (workers D63): the answer is held back unless it has something to tell. */
+      /** Replies in followed conversations only: the answer is held back unless it has something to tell. */
       held?: true;
       onReply?: (reply?: Message) => void;
     }
@@ -315,7 +315,7 @@ export const RESTARTED_TOLD_MS = 24 * 60 * 60_000;
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
-/** A followed conversation's wake with nothing for the person (workers D63): its answer is never shown. */
+/** A followed conversation's wake with nothing for the person: its answer is never shown. */
 const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
   "End your report with two lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
@@ -1644,7 +1644,7 @@ export class TurnRunner {
   }
 
   /**
-   * Replies in a conversation the chat follows (workers D63): queued as watch reports are (after a running turn,
+   * Replies in a conversation the chat follows: queued as watch reports are (after a running turn,
    * batched), always as others' content.
    */
   deliverFollow(chatId: string, asker: string, title: string, note: string): Promise<void> {
@@ -1683,7 +1683,7 @@ export class TurnRunner {
           }),
         );
         if (!reply || !this.chats.exists(chatId)) return;
-        // A reply in a followed conversation that matters to no one: no notification (workers D63).
+        // A reply in a followed conversation that matters to no one: no notification.
         const nothing = reply.status !== "error" && NOTHING_TO_TELL.test(textOf(reply).trim());
         if (!nothing)
           this.events.publish({
@@ -1842,7 +1842,7 @@ export class TurnRunner {
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
-    // A followed conversation's wake alone (workers D63): its answer shows only if it isn't "Nothing to tell."
+    // A followed conversation's wake alone: its answer shows only if it isn't "Nothing to tell."
     const held = items.every((i) => i.kind === "system" && i.held);
     const reply = held ? this.chats.addHeldReply(chatId) : this.chats.addMessage(chatId, "agent", [], "streaming");
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:

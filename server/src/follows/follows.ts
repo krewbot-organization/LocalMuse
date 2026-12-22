@@ -1,4 +1,4 @@
-// Replies wake the chat that owns the plan (workers D63, 2026-12-22). A follow is a conversation a chat waits on: a
+// Replies wake the chat that owns the plan (decided 2026-12-22). A follow is a conversation a chat waits on: a
 // mail or text the assistant sent for the person, or people a plan waits on (follow_up). New mail in the thread, a
 // text from the person written to, or a bounce of the sent mail wakes that chat, bundled, capped, in the person's day
 // hours. Nothing else does: not the rest of the inbox, not automated mail, not someone newly added to a thread (their

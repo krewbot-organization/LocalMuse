@@ -1,4 +1,4 @@
-// Replies wake the chat that owns the plan (workers D63), through the real turn runner: the chat's agent gets the
+// Replies wake the chat that owns the plan, through the real turn runner: the chat's agent gets the
 // note as others' content, a reply that matters shows and alerts the person, "Nothing to tell." never appears.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { EventEnvelope } from "../../src/protocol/events.ts";

@@ -167,7 +167,7 @@ describe("Mac tools", () => {
       tool: "mac_message_send",
       args: { to: "+15550100", text: "On my way" },
     });
-    // The sent text is followed for replies (workers D63): its chat is looked up on the Mac.
+    // The sent text is followed for replies: its chat is looked up on the Mac.
     expect(t.app.services.follows.list(t.mainChatId).map((f) => [f.kind, f.target])).toEqual([["text", "+15550100"]]);
   }, 90_000);
 

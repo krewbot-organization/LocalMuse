@@ -11,7 +11,7 @@ export function owner(chats: ChatStore, ctx: McpCallContext) {
   return { chatId: parent ?? ctx.chatId, asker: chats.askerOf(ctx.chatId), ...(scheduleId ? { scheduleId } : {}) };
 }
 
-/** Every mail or text sent for the person opens a follow (workers D63). */
+/** Every mail or text sent for the person opens a follow. */
 export function followSent(follows: Follows, chats: ChatStore): SentHook {
   return async (ctx, sent) => {
     const o = owner(chats, ctx);
@@ -20,7 +20,7 @@ export function followSent(follows: Follows, chats: ChatStore): SentHook {
   };
 }
 
-/** follow_up (workers D63): a plan that waits on people, and ending a follow once the plan is settled. */
+/** follow_up: a plan that waits on people, and ending a follow once the plan is settled. */
 export function followUpTools(follows: Follows, chats: ChatStore) {
   return [
     defineTool({
