@@ -14,6 +14,8 @@ const saved = { fetch: globalThis.fetch, provider: process.env.KREWBOT_OPENCODE_
 let sent: string[] = [];
 /** What the plugin asked KrewBot's bridge, and what a summary check answers. */
 let bridge: Array<Record<string, unknown>> = [];
+/** The refusals the plugin told KrewBot about (/images-refused). */
+let told: Array<Record<string, unknown>> = [];
 let summaryAnswer: object = {};
 let refusal = {
   status: 500,
@@ -39,6 +41,7 @@ beforeAll(() => {
     if (r.url.startsWith("http://bridge.invalid")) {
       const asked = (await r.json()) as Record<string, unknown>;
       bridge.push(asked);
+      if (r.url.endsWith("/images-refused")) told.push(asked);
       return Response.json(r.url.endsWith("/summary") && !asked.retried ? summaryAnswer : {});
     }
     const body = await r.text();
@@ -134,6 +137,7 @@ const shapes: Array<[string, string, object]> = [
 test.each(shapes)("%s: refused once for the image, sent again with the note, then the note from the start", async (_name, url, body) => {
   const hooks = await load("opencode");
   sent = [];
+  told = [];
   const res = await call(hooks, request(url, body));
   expect(res.ok).toBe(true);
   expect(sent).toHaveLength(2);
@@ -144,6 +148,10 @@ test.each(shapes)("%s: refused once for the image, sent again with the note, the
   expect((await call(hooks, request(url, body))).ok).toBe(true);
   expect(sent).toHaveLength(1);
   expect(sent[0]).toContain(IMAGE_REFUSED_NOTE);
+  // KrewBot was told once, with the chat's session, so it remembers the model and says so in the chat.
+  await Bun.sleep(1);
+  expect(told).toHaveLength(1);
+  expect(told[0]!.sessionID).toBe("s");
 });
 
 test("an error about something else, a rate limit, a call without images and another model: passed on as they are", async () => {

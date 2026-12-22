@@ -1,4 +1,5 @@
 // The composition root: builds every service, wires them together and starts the listeners.
+import { Pictures } from "./runtime/pictures.ts";
 import { Database } from "bun:sqlite";
 import { Directory } from "./apps/directory.ts";
 import { lastChatModel } from "./runtime/claude/default-model.ts";
@@ -450,6 +451,8 @@ export interface Services {
   auth: Authenticator;
   /** The models a provider lists, for the model picker. */
   modelCatalog: ModelCatalog;
+  /** Why a picture added now isn't taken (the model in use can't see pictures), else undefined (runtime/pictures.ts). */
+  pictureRefusal?: () => string | undefined;
   /** Whether the provider refuses a pasted key (runtime/key-check.ts); none when tests stand in for the provider. */
   keyRefused?: (provider: ProviderId, key: string) => Promise<boolean>;
   /** Run on this Mac (provider mac-local): its download, llama-server and queue. */
@@ -1515,6 +1518,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   /** Stable-context chats whose summary request the model proxy recognised, until their compaction ends. */
   const claudeSummaries = new Set<string>();
   const opencode = new OpenCodeEngine({
+    // The service refused a picture: remembered, and said in the chat the first time (runtime/pictures.ts).
+    imagesRefused: (chatId, model) => {
+      const text = pictures.refused(model);
+      if (text) chats.addMessage(chatId, "system", [{ type: "card", card: "notice", notice: { text, level: "info" } }]);
+    },
     plainRuns,
     stateDir: join(paths.engineState, "opencode"),
     runDir: paths.run,
@@ -2485,6 +2493,36 @@ export async function startApp(opts: AppOptions): Promise<App> {
     noticedAt: (who) => Number(kvGet(db, `search.limitNoticedAt.${who}`)) || undefined,
     setNoticedAt: (who, at) => kvSet(db, `search.limitNoticedAt.${who}`, String(at)),
   });
+  // Pictures and the model in use (runtime/pictures.ts): Run on this Mac's says whether it reads them, another
+  // provider's list entry may (corrected on our side where it's wrong), and a refusal by the service is remembered.
+  const pictures = new Pictures({
+    db,
+    current: () => {
+      const m = settings.model;
+      if (!m.provider) return undefined;
+      if (m.provider === "mac-local") {
+        const local = localModel.current();
+        return local
+          ? { provider: m.provider, model: local.id, name: local.name, reads: !!local.vision, entry: JSON.stringify(local) }
+          : undefined;
+      }
+      const model = m.model || PROVIDERS[m.provider].defaultModel;
+      if (!model) return undefined;
+      // The list as fetched (its entry, to forget a refusal once it changes), else what's corrected on our side.
+      const fetched = services.modelCatalog.fetchedEntry(m.provider, model);
+      // Not fetched yet: fetched in the background, for next time (cached for hours; never throws).
+      if (!fetched) void services.modelCatalog.list(m.provider);
+      const listed = fetched ?? services.modelCatalog.cachedEntry(m.provider, model);
+      return {
+        provider: m.provider,
+        model,
+        name: listed?.name ?? model,
+        ...(listed?.images === undefined ? {} : { reads: listed.images }),
+        ...(fetched ? { entry: JSON.stringify(fetched) } : {}),
+      };
+    },
+  });
+  services.pictureRefusal = () => pictures.refusal();
   // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
   const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
   const readsImages = () => settings.model.provider !== "mac-local" || !!localModel.current()?.vision;

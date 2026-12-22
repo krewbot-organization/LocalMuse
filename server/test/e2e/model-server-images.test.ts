@@ -5,9 +5,10 @@
 // the start. The guard plugin does it for every provider but Run on this Mac, so this covers the free models' path too
 // (their address can't be pointed at a stand-in); its parts are test/unit/guard-plugin-images.test.ts.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IMAGE_REFUSED_NOTE } from "../../src/runtime/opencode/guard-plugin.ts";
+import { cantSeePictures } from "../../src/runtime/pictures.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -64,6 +65,19 @@ const server = Bun.serve({
 });
 
 let t: TestServer;
+/** A file added in the composer: the apps upload it as they add it. */
+const upload = (name: string, type: string, body: Blob | string) =>
+  fetch(`${t.baseUrl}/attachments`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${readFileSync(t.app.hostTokenPath, "utf8")}`, "x-filename": name, "content-type": type },
+    body,
+  });
+/** The notice cards of a chat, as their text. */
+const notices = async (chatId: string) =>
+  ((await t.host.call("messages.list", { chatId })).messages as Array<{ parts: Array<Record<string, unknown>> }>)
+    .flatMap((m) => m.parts)
+    .filter((p) => p.type === "card" && p.card === "notice")
+    .map((p) => (p.notice as { text: string }).text);
 beforeAll(async () => {
   t = await startTestServer({ configureModel: false });
   await t.host.call("localModel.setServer", { url: `http://127.0.0.1:${server.port}` });
@@ -102,6 +116,32 @@ test("a picture a model can't read: the call goes again with the note, and the c
     [true, false],
     [false, true],
   ]);
+  await t.host.call("settings.setModel", { provider: "model-server", model: "text-only" });
+}, 180_000);
+
+// The owner's decision of 2026-12-22: a picture the model can't see isn't taken when it's added, and the person reads
+// why right there. Your model server's list doesn't say, so the first refusal by the service teaches it, said in the chat.
+test("after the service refuses a picture: said in the chat once, and a picture added from then on isn't taken; other files are", async () => {
+  await t.host.call("settings.setModel", { provider: "model-server", model: "text-only-3" });
+  const said = cantSeePictures("text-only-3");
+  expect(said).toBe("Text-only-3 can't see pictures. Choose another model in Settings → Model to send one.");
+  // Not known yet: the picture is taken, and the service refuses it.
+  const first = await upload("photo.png", "image/png", new Blob([PNG]));
+  expect(first.status).toBe(200);
+  const { attachment } = (await first.json()) as { attachment: { id: string } };
+  const { chat } = await t.host.call("chats.create", { title: "Learned" });
+  expect((await t.ask(chat.id, "what is this?", { attachmentIds: [attachment.id] })).status).toBe("complete");
+  expect(await notices(chat.id)).toEqual([said]);
+  // From now on a picture isn't taken, with the sentence the apps show; a text file is.
+  const refused = await upload("photo.png", "image/png", new Blob([PNG]));
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([415, said]);
+  expect((await upload("notes.txt", "text/plain", "notes")).status).toBe(200);
+  // The picture already in the chat: the note, no new notice.
+  expect((await t.ask(chat.id, "go on")).status).toBe("complete");
+  expect(await notices(chat.id)).toEqual([said]);
+  // Another model isn't known: its pictures are taken.
+  await t.host.call("settings.setModel", { provider: "model-server", model: "text-only-4" });
+  expect((await upload("photo.png", "image/png", new Blob([PNG]))).status).toBe(200);
   await t.host.call("settings.setModel", { provider: "model-server", model: "text-only" });
 }, 180_000);
 

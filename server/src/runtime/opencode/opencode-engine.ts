@@ -85,6 +85,11 @@ export function contextTools(
 }
 
 export interface OpenCodeEngineOptions {
+  /**
+   * The service refused a call of `chatId`'s for a picture in it (the guard plugin): KrewBot remembers it for the model
+   * (`model`, when the call named it) and says so in the chat (runtime/pictures.ts).
+   */
+  imagesRefused?(chatId: string, model: string | undefined): void;
   /** The folder of the user's enabled skills (design §15; OpenCode's `skills`). */
   skillsPath?: string;
   enabledSkills?(): [string, string | undefined][];
@@ -1466,6 +1471,11 @@ export class OpenCodeEngine implements ModelRuntime {
     const compactReq = typeof body.sessionID === "string" ? this.compactReqs.get(body.sessionID) : undefined;
     if (!turn && compactReq) turn = { req: compactReq } as unknown as ActiveTurn;
     switch (url.pathname) {
+      case "/images-refused": {
+        const chatId = turn?.req.chatId;
+        if (chatId) this.opts.imagesRefused?.(chatId, typeof body.model === "string" && body.model ? body.model : undefined);
+        return Response.json({});
+      }
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
       case "/context": {

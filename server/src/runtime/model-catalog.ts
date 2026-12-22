@@ -20,6 +20,22 @@ export interface CatalogModel {
   privacy?: { keepsData: boolean; note?: string };
   /** Where it runs, when the list says (OpenCode's free models): ISO 3166 country codes, or "EU". */
   hostedIn?: string[];
+  /** Whether it reads pictures, when the list says (corrected by OPENCODE_FREE_IMAGES where it's wrong). */
+  images?: boolean;
+}
+
+/**
+ * OpenCode's free models whose models.dev entry is wrong about pictures: DeepSeek V4.1 Flash Free (the default free
+ * model) is listed as reading them, and its service refuses every call with one (checked 2026-12-22).
+ */
+export const OPENCODE_FREE_IMAGES: Record<string, { images: boolean; name: string }> = {
+  "deepseek-v4.1-flash-free": { images: false, name: "DeepSeek V4.1 Flash Free" },
+};
+
+/** Whether a models.dev entry reads pictures: its input types, when listed. */
+function modelsDevImages(m: Record<string, unknown>): boolean | undefined {
+  const input = (m.modalities as { input?: unknown } | undefined)?.input;
+  return Array.isArray(input) ? input.includes("image") : undefined;
 }
 
 /** Where a model may run: each host that serves it, and the countries of them all (unknown ones left out). */
@@ -170,6 +186,22 @@ export class ModelCatalog {
       log.warn("couldn't fetch the model list", { provider, error: String(err) });
       return hit?.models ?? [];
     }
+  }
+
+  /**
+   * A provider's model as the list already fetched has it (no request); for OpenCode's free models not fetched yet,
+   * what's corrected on our side. Undefined when neither says.
+   */
+  cachedEntry(provider: ProviderId, model: string): CatalogModel | undefined {
+    const listed = this.fetchedEntry(provider, model);
+    if (listed) return listed;
+    if (provider === "opencode-free" && model in OPENCODE_FREE_IMAGES) return { id: model, free: true, ...OPENCODE_FREE_IMAGES[model]! };
+    return undefined;
+  }
+
+  /** A provider's model in the list already fetched (no request), undefined when it isn't there. */
+  fetchedEntry(provider: ProviderId, model: string): CatalogModel | undefined {
+    return this.cached.get(provider)?.models.find((m) => m.id === model);
   }
 
   /** A model's name from the lists already fetched (no request); undefined when none lists it. */
@@ -332,10 +364,12 @@ export function parseOpenRouter(body: unknown): CatalogModel[] {
     const params = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
     if (!params.includes("tools")) continue;
     const pricing = (m.pricing ?? {}) as { prompt?: unknown; completion?: unknown };
+    const input = (m.architecture as { input_modalities?: unknown } | undefined)?.input_modalities;
     out.push({
       id: m.id,
       name: typeof m.name === "string" && m.name ? m.name : m.id,
       free: Number(pricing.prompt) === 0 && Number(pricing.completion) === 0,
+      ...(Array.isArray(input) ? { images: input.includes("image") } : {}),
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -347,9 +381,14 @@ export function parseModelsDevProvider(body: unknown, provider: string): Catalog
   if (!models || typeof models !== "object") return [];
   return Object.entries(models)
     .filter(([, m]) => m.tool_call === true && m.status !== "deprecated")
-    .map(([id, m]) => ({ id, name: typeof m.name === "string" && m.name ? m.name : id, released: String(m.release_date ?? "") }))
+    .map(([id, m]) => ({
+      id,
+      name: typeof m.name === "string" && m.name ? m.name : id,
+      released: String(m.release_date ?? ""),
+      images: modelsDevImages(m),
+    }))
     .sort((a, b) => b.released.localeCompare(a.released) || a.name.localeCompare(b.name))
-    .map(({ id, name }) => ({ id, name, free: false }));
+    .map(({ id, name, images }) => ({ id, name, free: false, ...(images === undefined ? {} : { images }) }));
 }
 
 /** models.dev's OpenCode models that OpenCode offers without a key: free, not deprecated, taking tools. */
@@ -362,7 +401,15 @@ export function parseOpenCodeFree(body: unknown): CatalogModel[] {
     if (cost.input !== 0 || cost.output !== 0 || m.status === "deprecated" || m.tool_call !== true) continue;
     const privacy = OPENCODE_FREE_PRIVACY[id] ?? UNKNOWN_PRIVACY;
     const hostedIn = OPENCODE_FREE_HOSTED_IN[id] ?? OPENCODE_HOSTED_IN;
-    out.push({ id, name: typeof m.name === "string" && m.name ? m.name : id, free: true, privacy, hostedIn });
+    const images = OPENCODE_FREE_IMAGES[id]?.images ?? modelsDevImages(m);
+    out.push({
+      id,
+      name: typeof m.name === "string" && m.name ? m.name : id,
+      free: true,
+      privacy,
+      hostedIn,
+      ...(images === undefined ? {} : { images }),
+    });
   }
   // The ones that keep nothing first.
   return out.sort((a, b) => Number(a.privacy!.keepsData) - Number(b.privacy!.keepsData) || a.name.localeCompare(b.name));

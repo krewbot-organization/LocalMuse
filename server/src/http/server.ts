@@ -1,4 +1,5 @@
 import { HOSTED_INVITE_APPLE } from "../devices/device-registry.ts";
+import { isPicture } from "../runtime/pictures.ts";
 import { randomToken, sha256Hex } from "../core/ids.ts";
 import type { Server } from "bun";
 import { createHmac } from "node:crypto";
@@ -302,6 +303,9 @@ export class HttpServers {
         const len = Number(req.headers.get("content-length") ?? 0);
         if (len > MAX_ATTACHMENT_BYTES) return Response.json({ error: "Attachments are limited to 25 MB" }, { status: 413 });
         if (!req.body) return Response.json({ error: "Empty body" }, { status: 400 });
+        // A picture the model in use can't see isn't taken: the person reads why where they added it (runtime/pictures.ts).
+        const refused = isPicture(mime) ? this.s.pictureRefusal?.() : undefined;
+        if (refused) return Response.json({ error: refused }, { status: 415 });
         const attachment = await this.s.attachments.save(await req.blob(), name, mime, auth.device.id);
         return Response.json({ attachment } satisfies UploadResponse);
       }
@@ -396,6 +400,7 @@ export class HttpServers {
    */
   readonly files: ChannelFiles = {
     upload: (deviceId, blob, name, mime) => this.s.attachments.save(blob, name, mime, deviceId),
+    refuses: (mime) => (isPicture(mime) ? this.s.pictureRefusal?.() : undefined),
     attachment: (id) => {
       const a = this.s.attachments.get(id);
       return { path: this.s.attachments.filePath(a.id), mime: a.mime, name: a.name };

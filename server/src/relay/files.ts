@@ -48,6 +48,8 @@ export interface FileSource {
 /** What the HTTP file routes do, for a file channel (app.ts wires the same stores). */
 export interface ChannelFiles {
   upload(deviceId: string, blob: Blob, name: string, mime: string): Promise<Attachment>;
+  /** Why an upload of this type isn't taken now (a picture the model in use can't see), else undefined. */
+  refuses?(mime: string): string | undefined;
   /** `GET /attachments/<id>`. */
   attachment(id: string): FileSource;
   /** `GET /library/<id>`. */
@@ -151,6 +153,9 @@ export function serveFileChannel(
     if (!deviceId) throw new RpcError(401, "device_removed");
     if (req.op === "upload") {
       if (req.size > MAX_ATTACHMENT_BYTES) throw new RpcError(413, "Attachments are limited to 25 MB");
+      // Before its bytes, as over HTTP: refused with the reason the device shows.
+      const refused = o.files.refuses?.((req.mime || "").split(";")[0]!.trim());
+      if (refused) throw new RpcError(415, refused);
       upload = {
         name: req.name ?? "file",
         mime: (req.mime || "application/octet-stream").split(";")[0]!.trim(),
