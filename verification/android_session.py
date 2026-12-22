@@ -137,3 +137,34 @@ def approval_history(guard):
 
 assert approval_history(True)
 assert not approval_history(False)
+
+
+def earlier_receipt(reload_after_merge, guard):
+    # Two message pages. The second introduces approval 42. A refresh of page
+    # one can finish either side of the page merge, including duplicate replies.
+    for trace in product(("first", "merge", "merged"), repeat=4):
+        ticket, visible, loaded = 1, set(), False
+        for event in trace:
+            if event == "merge":
+                ticket = 2
+                continue
+            if event == "merged" and (ticket == 1 or not reload_after_merge):
+                continue
+            origin = 1 if event == "first" else 2
+            if not guard or origin == ticket:
+                visible = set() if origin == 1 else {42}
+                loaded |= origin == 2
+            if loaded and 42 not in visible:
+                return False
+        # Deliver any outstanding response after interactions settle.
+        if ticket == 2:
+            if reload_after_merge:
+                visible = {42}
+            if 42 not in visible:
+                return False
+    return True
+
+
+assert earlier_receipt(True, True)
+assert not earlier_receipt(False, True)
+assert not earlier_receipt(True, False)

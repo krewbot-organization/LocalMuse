@@ -523,7 +523,9 @@ fun ToolChip(label:String,status:String,indent:Boolean=false,expandable:Boolean=
     val dark=scheme.background.luminance()<.5f
     Row(Modifier.padding(start=if(indent)14.dp else 0.dp)
         .background(scheme.primaryContainer.copy(alpha=.45f),capsule)
-        .then(if (expandable) Modifier.clickable(onClick=onClick) else Modifier).padding(10.dp,6.dp),
+        .then(if (expandable) Modifier.clickable(onClick=onClick).semantics {
+            stateDescription = if (expanded) "Expanded" else "Collapsed"
+        } else Modifier).padding(10.dp,6.dp),
         horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
         when(status) {
             "done" -> Text("✓",color=if(dark) Color(0xff8cc7a6) else Color(0xff4f8a6b))

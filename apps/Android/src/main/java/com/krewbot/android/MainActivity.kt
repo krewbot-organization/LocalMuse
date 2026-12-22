@@ -707,6 +707,7 @@ class MainActivity : ComponentActivity() {
                 rows = history
                 older = it.getBoolean("hasMore")
                 loading = false
+                if (!worker) loadReceipts(ticket)
             }
         }
     }
@@ -1744,7 +1745,7 @@ class MainActivity : ComponentActivity() {
                         for (part in parts) {
                             if (part.optString("type")=="tool") {
                                 if (part !in steps) {
-                                    var detail by remember(part) { mutableStateOf(false) }
+                                    var detail by remember(id, part.getString("toolCallId")) { mutableStateOf(false) }
                                     val status = part.optString("status")
                                     val plain = part.optString("summary").ifBlank { part.optString("name") }
                                     val line = when (status) {

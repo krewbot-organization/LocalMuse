@@ -551,6 +551,17 @@ try {
           ],
         },
       );
+      // Keep a completed request on the previous page, outside the 50 newest messages.
+      const archive = (await t.host.call("chats.create", { title: "Receipt history" })).chat;
+      const old = approvals.queue(archive.id, "Bash", "history-only", "Old test request");
+      approvals.decide(old.id, "reject");
+      chats.addMessage(archive.id, "agent", [{
+        type: "tool", toolCallId: "old-test-tool", name: "Archive", rawName: "Bash",
+        status: "awaiting_approval", summary: "Historical action", approvalId: old.id,
+      }]);
+      for (let n = 1; n <= 50; n++) {
+        chats.addMessage(archive.id, "agent", [{ type: "text", text: "Newer reply " + n }]);
+      }
       const parent = await t.host.call("chats.create", { title: "Kitchen test" });
       const w = chats.createWorker(parent.chat.id, "Buy a desk lamp", { waiting: true });
       purchase = approvals.queue(w.id, "browser_click", "buycard", "Click “button” on shop.example.org\nDesk lamp × 1", {
