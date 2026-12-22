@@ -204,3 +204,22 @@ test("on oMLX the retry gets its longer answer, within the context; everything e
     await server.stop(true);
   }
 });
+
+test("one refused for an image in the chat: passed on as it came (the guard plugin sends it again with a note)", async () => {
+  const withImage = [
+    ...messages.slice(0, -1),
+    { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] },
+    messages.at(-1),
+  ];
+  const refused = () => Response.json({ error: { message: "image input is not supported" } }, { status: 500 });
+  const e = engine([refused()]);
+  const req = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({ model: "m", stream: true, messages: withImage }),
+  });
+  const res = await summarize(req, "/v1/chat/completions", e.handle, 65_536);
+  expect(e.sent).toHaveLength(1);
+  expect(res.status).toBe(500);
+  expect(await res.text()).toContain("image input is not supported");
+});

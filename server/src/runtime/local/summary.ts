@@ -6,6 +6,7 @@
 // if that isn't one either, KrewBot writes the checkpoint itself from the latest turns, and the chat goes on without the
 // older ones. The person sees none of it.
 import { logger } from "../../core/log.ts";
+import { hasImages } from "./images.ts";
 import { MEMORY_HEADING, withNote } from "../stable-request.ts";
 import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
 
@@ -62,6 +63,9 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
   const ask = (b: Body) =>
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
   const first = await whole(await ask(body));
+  // Refused for an image in the chat (a model that reads none): passed on, so the guard plugin sends it again with a
+  // note in its place (guard-plugin.ts NO_IMAGES), rather than asked again with the image and replaced.
+  if (!first.res.ok && hasImages(body)) return first.res;
   const why = problem(first.end, first.text);
   if (!why || req.signal.aborted) return first.res;
   log.warn(`a summary ${why}: asked again, thinking least`);

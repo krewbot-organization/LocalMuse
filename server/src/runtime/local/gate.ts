@@ -27,6 +27,7 @@ import { randomToken } from "../../core/ids.ts";
 import type { Chat } from "../../protocol/models.ts";
 import { logger } from "../../core/log.ts";
 import { SUMMARY_RETRY_TOKENS } from "./summary.ts";
+import { isImagePart } from "./images.ts";
 
 const log = logger("local-model");
 export const CONTEXT_EXCEEDED = "The prompt exceeds the context window.";
@@ -1201,12 +1202,12 @@ export function modelError(message: string): Response {
 
 /** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
 export const IMAGE_LEFT_OUT =
-  "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
+  "[An image was here, left out: the model on this Mac reads text only and can't see pictures. Tell the person so plainly if they asked about it; read the page's text or ask them instead.]";
 
 /**
- * A model on this Mac without vision (llama-server, ds4-server without its encoder) refuses a whole call with an
- * image in it: one screenshot in a chat would fail every later call. Each image part of a chat call's messages
- * becomes a short note.
+ * A model without vision (llama-server without its mmproj, ds4-server without its encoder, most model servers)
+ * refuses a whole call with an image in it: one screenshot in a chat would fail every later call. Each image part of
+ * a chat call's messages becomes a short note.
  */
 export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body;
@@ -1214,7 +1215,7 @@ export function withoutImages(body: Record<string, unknown>): Record<string, unk
   const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
     if (!m || !Array.isArray(m.content)) return m;
     const content = (m.content as Array<Record<string, unknown>>).map((p) => {
-      if (!p || typeof p.type !== "string" || !/image/.test(p.type)) return p;
+      if (!isImagePart(p)) return p;
       changed = true;
       return { type: "text", text: IMAGE_LEFT_OUT };
     });
