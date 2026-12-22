@@ -2387,8 +2387,10 @@ struct FreeLimitCard: View {
 
     static let title = "Free messages used up"
     static let symbol = "hourglass"
-    static let kept = "Your message is kept: send it again then."
-    static let later = "Try again later. Your message is kept."
+    /// The refused message stays in the assistant's conversation: the next message gets it answered too (sending it
+    /// again would put it in twice).
+    static let kept = "Your message is kept: once they're back, send anything and it's answered too."
+    static let later = "Try again later."
     static let note = "Or keep going now with your Claude or ChatGPT plan:"
     static let localNote = "Or run a model on this Mac, private and free:"
     /// The sign-ins it offers, in order.
@@ -2415,21 +2417,26 @@ struct FreeLimitCard: View {
         let plan = Self.signedIn(provider: session.info?.model.provider)
         MuseChatCard(title: Self.title, symbol: Self.symbol, done: plan != nil,
                      receipt: plan.map { $0 == .macLocal ? "Using \($0.label)" : "Using your \($0.label)" }) {
-            Group {
-                if let at = Self.back(card) {
-                    Text("They come back at ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative) + Text("). ")
-                        + Text(Self.kept)
-                } else {
-                    Text(Self.later)
+            // Redrawn each minute: once the time has passed, "Try again later" (a relative time would count up past it).
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                Group {
+                    if let at = Self.back(card, now: context.date) {
+                        Text("They come back at ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative) + Text("). ")
+                            + Text(Self.kept)
+                    } else {
+                        Text(Self.later + " ") + Text(Self.kept)
+                    }
                 }
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(Self.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(Self.providers, id: \.self) { p in
                 SignInPanel(session: session, provider: p, chatMessageId: messageId)
             }
-            if Self.offersLocal(session.info) {
+            if Self.offersLocal(session.info), let local = session.info?.localModel {
                 Text(Self.localNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // What it costs to start (a download, when the model isn't on this Mac yet), as on the first run's card.
+                Text(local.pitch).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Use \(ModelProvider.macLocal.label)") {
                     localError = nil
                     Task {

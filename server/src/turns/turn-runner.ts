@@ -831,7 +831,8 @@ export class TurnRunner {
       );
       counted = true;
       const session = { engine: runtime.engine, ...(sessionId ? { sessionId } : {}) };
-      outcome = this.limited(outcome);
+      // A worker's or scheduled run's: no card follows.
+      outcome = this.limited(outcome, false);
       const note = this.stoppedNote(watched);
       if (note) return { ok: false, text, error: note, toolCalls, ...session };
       // A friend's run never warns the owner (decision of 2026-11-25): the friends service pauses on `code`.
@@ -2148,9 +2149,11 @@ export class TurnRunner {
    * A provider's limit ends the turn in our words (who refused, why, when it lifts), never
    * the provider's own text; background passes are told to wait.
    */
-  private limited<T extends TurnOutcome>(o: T): T {
+  // `card`: a free_limit card follows the reply (a chat's turn or wake, finishFailure), so the text points to it.
+  private limited<T extends TurnOutcome>(o: T, card = true): T {
     // The free models' quota: worded here, with when it comes back in the assistant's time zone.
-    if (!o.ok && o.code === "free_limit") return { ...o, error: freeLimitMessage(o.limit?.resetsAt, Date.now(), this.env.timeZone?.()) };
+    if (!o.ok && o.code === "free_limit")
+      return { ...o, error: freeLimitMessage(o.limit?.resetsAt, Date.now(), this.env.timeZone?.(), card) };
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
     this.env.modelLimit?.(o.limit);

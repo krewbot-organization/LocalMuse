@@ -25,6 +25,7 @@ final class FreeLimitCardTests: XCTestCase {
         XCTAssertTrue(FreeLimitCard.note.contains("Claude") && FreeLimitCard.note.contains("ChatGPT"))
         XCTAssertNil(FreeLimitCard.title.range(of: "busy", options: .caseInsensitive), "used up, not busy: busy is an overload")
         XCTAssertNil(FreeLimitCard.back(card), "no time from an older server: try again later")
+        XCTAssertNil(FreeLimitCard.kept.range(of: "again", options: .caseInsensitive), "never asks to send it again: it'd be in twice")
     }
 
     func testWhenTheyComeBackIsTheServersTimeWhileItIsAhead() throws {
@@ -39,7 +40,7 @@ final class FreeLimitCardTests: XCTestCase {
     }
 
     func testTheReplyCarriesTheServersMessage() throws {
-        let text = "The free models' messages are used up for now, so I can't answer. Try again later: your message is kept, or keep going now with one of the options below."
+        let text = "The free models' messages are used up for now, so I can't answer. Try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below."
         let json = #"{"id":"m1","chatId":"c1","author":"agent","parts":[],"status":"error","createdAt":1,"error":"\#(text)"}"#
         let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
         XCTAssertEqual(m.error, text)

@@ -99,7 +99,7 @@ describe("on the Mac (not hosted)", () => {
     const { reply, card } = await refusedTurn(t);
     expect(reply?.status).toBe("error");
     expect(reply?.error).toMatch(
-      /^The free models' messages are used up for now, so I can't answer\. They come back at .+ \(in about 1 hour\)\. Your message is kept/,
+      /^The free models' messages are used up for now, so I can't answer\. They come back at .+ \(in about 1 hour\)\. Your message is kept: once they're back, send anything/,
     );
     expect(reply?.error).not.toMatch(/OpenCode Go|subscribe|busy/i);
     expect(card.author).toBe("system");
