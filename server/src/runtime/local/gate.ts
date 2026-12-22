@@ -1201,12 +1201,21 @@ export function modelError(message: string): Response {
 
 /** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
 export const IMAGE_LEFT_OUT =
-  "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
+  "[An image was here, left out: the model on this Mac reads text only and can't see pictures. Tell the person so plainly if they asked about it; read the page's text or ask them instead.]";
+
+/** A part of a chat call's message that carries an image: image_url, input_image, image, or a file that is one. */
+function isImagePart(p: Record<string, unknown>): boolean {
+  if (!p || typeof p.type !== "string") return false;
+  if (/image/.test(p.type)) return true;
+  if (p.type !== "file") return false;
+  const f = (p.file ?? {}) as Record<string, unknown>;
+  return [f.file_data, f.url, f.mime_type, f.mimeType].some((v) => typeof v === "string" && /^(data:)?image\//.test(v));
+}
 
 /**
- * A model on this Mac without vision (llama-server, ds4-server without its encoder) refuses a whole call with an
- * image in it: one screenshot in a chat would fail every later call. Each image part of a chat call's messages
- * becomes a short note.
+ * A model without vision (llama-server without its mmproj, ds4-server without its encoder, most model servers)
+ * refuses a whole call with an image in it: one screenshot in a chat would fail every later call. Each image part of
+ * a chat call's messages becomes a short note.
  */
 export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body;
@@ -1214,7 +1223,7 @@ export function withoutImages(body: Record<string, unknown>): Record<string, unk
   const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
     if (!m || !Array.isArray(m.content)) return m;
     const content = (m.content as Array<Record<string, unknown>>).map((p) => {
-      if (!p || typeof p.type !== "string" || !/image/.test(p.type)) return p;
+      if (!isImagePart(p)) return p;
       changed = true;
       return { type: "text", text: IMAGE_LEFT_OUT };
     });
