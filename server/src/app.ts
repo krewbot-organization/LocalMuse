@@ -2164,7 +2164,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     finishWorkerPages: (id) => {
       const w = chats.worker(id);
-      if (w.scheduleId || !chats.exists(w.chatId)) return;
+      // A scheduled run's too: a page it left waiting on the user goes to the schedule's chat, where the answer lands.
+      if (!chats.exists(w.chatId)) return;
       if (w.state === "done") browsers.inherit(id, w.chatId, chats.askerOf(id));
       else
         for (const b of browsers.list(id))

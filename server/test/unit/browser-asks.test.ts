@@ -115,3 +115,20 @@ test("a search form still doesn't ask; Enter in a quantity field that submits th
   expect(keyNeedsApproval("Enter", qty)).toBeUndefined();
   expect(keyNeedsApproval("Enter", { ...qty, name: "Message" })).toBeDefined();
 });
+
+test("closing a pop-up never asks, though its form makes the button a submit; its own sign-up still does", () => {
+  // A sign-up offer over the page, its form holding an email field: every button in it submits by default.
+  const offer = { submits: true, context: "Get our weekly updates. Your email Sign up Close" };
+  for (const label of ["Close", "×", "No thanks", "No, thanks", "Not now", "Maybe later", "Dismiss", "Skip", "Got it"]) {
+    expect(clickNeedsApproval(button(label, offer))).toBeUndefined();
+    expect(keyNeedsApproval("Enter", button(label, offer))).toBeUndefined();
+  }
+  expect(clickNeedsApproval(button("Sign up", offer))).toBe("submits a form");
+  // A cookie banner's choices, by the text around them; the same words elsewhere still ask.
+  const banner = { submits: true, context: "We use cookies to improve the site. Accept all Reject all" };
+  for (const label of ["Accept all", "Reject all", "Accept cookies", "Only necessary", "Necessary cookies only"])
+    expect(clickNeedsApproval(button(label, banner))).toBeUndefined();
+  expect(clickNeedsApproval(button("Accept", { submits: true, context: "Accept the offer of €200 for your item" }))).toBeDefined();
+  // A dismiss-looking button that pays or sends a sensitive detail still asks.
+  expect(clickNeedsApproval(button("Close", { ...offer, pays: true }))).toBe("pays");
+});

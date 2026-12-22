@@ -91,6 +91,11 @@ const site = {
             <script>document.querySelector('textarea').addEventListener('keydown', (e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fetch('/send', { method: 'POST', body: e.target.value }); }
             });</script>`);
+        case "/addresses":
+          // Deleting asks: a worker's click on it waits on the user's approval.
+          return html(
+            `<h1>Saved addresses</h1><p>12 Example Street</p><form method="post" action="/addresses"><button>Delete</button></form>`,
+          );
         case "/popup":
           // A chat pop-up at the end of a long page, focused (like LinkedIn's): past any snapshot's cut.
           return html(`<h1>Feed</h1>${"<p>A post in the feed</p>".repeat(3000)}
@@ -1109,6 +1114,33 @@ describe("browsers for workers", () => {
     expect(browsers.get(id)).toBeUndefined();
   }, 60_000);
 
+  test("no browser free: a worker is told which chats hold them and what they wait on", async () => {
+    const { browsers, approvals } = t.app.services;
+    const busy = (await t.host.call("chats.create", { title: "Trip plans" })).chat.id;
+    const held: string[] = [];
+    while (browsers.list().length < browsers.max) held.push((await browsers.openPage(busy, at("/shop"))).id);
+    const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: held[0], url: at("/shop") } });
+    const ask = approvals.queue(busy, "browser_click", key, "Click “Place order”", { kind: "purchase" });
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "Agent",
+            input: { description: "Check prices", prompt: "Check prices", subagent_type: "worker", run_in_background: true },
+          },
+        ],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker({ tools: [tool("browser_open", { url: at("/shop") })] }, (req) => ({ text: lastResult(req) }));
+    await t.ask(t.mainChatId, "check the prices");
+    await until("the answer", () => t.fake.workerRequests.some((r) => r.toolResults.some((x) => x.text.includes("in use"))), 70_000);
+    const said = t.fake.workerRequests.flatMap((r) => r.toolResults.map((x) => x.text)).find((x) => x.includes("in use"))!;
+    expect(said).toContain(`${held[0]} in "Trip plans", waiting on the user's answer to #${ask.id}`);
+    expect(said).toContain("Wait by repeating this open call");
+    for (const b of held) await browsers.close(b);
+  }, 90_000);
+
   test("a finished worker's retained checkout leaves the other hosted slot available", async () => {
     const { browsers, chats } = t.app.services;
     const opts = browsers["o"];
@@ -1262,4 +1294,37 @@ describe("browsers for workers", () => {
       60_000,
     );
   }, 180_000);
+});
+
+describe("scheduled runs' browsers", () => {
+  test("a scheduled run's page left waiting on an approval goes to the schedule's chat, which can use it", async () => {
+    const { browsers, chats, schedules } = t.app.services;
+    const chat = (await t.host.call("chats.create", { title: "Old addresses" })).chat.id;
+    const s = schedules.create({
+      kind: "task",
+      title: "Old addresses",
+      prompt: "Delete the old saved address",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+    t.fake.fallback = () => ({ text: "Done." });
+    let id = "";
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/addresses") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Delete") })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toContain("queued as #");
+        return { text: "The delete waits on the user's approval." };
+      },
+    );
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the run to end", () => chats.workers().some((w) => w.scheduleId === s.id && w.state === "done"), 60_000);
+    await until("the page handed over", () => browsers.get(id)?.chatId === chat, 10_000);
+    expect(await snapshot(browsers.forAgent(id, chat))).toContain("Saved addresses");
+    expect(browsers.list().filter((b) => b.chatId !== chat && chats.parentOf(b.chatId))).toEqual([]);
+  }, 90_000);
 });

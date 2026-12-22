@@ -607,10 +607,23 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
   return info.submits || /^(continue|confirm|submit|complete|finish|next|proceed|done|ok|place|order|pay|buy)\b/i.test(info.name);
 }
 
+/**
+ * A button that only dismisses a pop-up (a newsletter offer, a cookie banner): closing it commits to nothing, even
+ * when the pop-up's form makes it a submit button. Cookie choices count when the text around says cookies.
+ */
+const DISMISSES =
+  /^\s*(?:[×✕✖x]|close(?: (?:dialog|popup|pop-up|banner|window|this))?|dismiss|no,? thanks?|no thank you|not now|maybe later|later|skip|got it|ok,? got it|continue without (?:signing up|subscribing|an account))\s*$/i;
+const COOKIE_CHOICE =
+  /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
+export function dismissesPopup(info: ElementInfo): boolean {
+  return DISMISSES.test(info.name) || (COOKIE_CHOICE.test(info.name) && /\bcookies?\b|\bconsent\b/i.test(info.context ?? ""));
+}
+
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
   if (info.pays) return "pays";
   if (sendsSensitive(info)) return "sends a sensitive detail";
+  if (dismissesPopup(info)) return undefined;
   // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
   const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
   if (commitsAtCheckout(info)) return "may place the order";

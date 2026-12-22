@@ -60,6 +60,19 @@ const intent = z
  */
 /** One slice of a worker's wait (its checkout card, a free browser): under OpenCode's MCP call timeout and the engines' 2-minute commands. */
 const CHECKOUT_WAIT_MS = 45_000;
+/** A worker told "all in use" this many times in a row stops and reports itself blocked. */
+const BLOCKED_AFTER = 3;
+
+/**
+ * A worker's answer when no browser is free: what holds them, and to wait by asking again; from the
+ * BLOCKED_AFTER-th time in a row, to stop and report itself blocked, naming the approvals waiting on the user.
+ */
+export function noBrowserFree(all: boolean, h: { browsers: string; approvals: string }, times: number): string {
+  const why = all ? "All browsers are in use" : "The worker browser limit is reached";
+  if (times < BLOCKED_AFTER) return `${why}: ${h.browsers}. Wait by repeating this open call; don't ask the user to close them.`;
+  const asks = h.approvals ? ` and naming the approvals waiting on the user (${h.approvals})` : "";
+  return `${why} (${h.browsers}), still after ${times} waits. Stop trying: end your work now and report that you're blocked on a browser, saying what holds them${asks}.`;
+}
 
 /** A worker may open a browser: one is free, and the workers' together leave one for the chats' own agents. */
 export function workerMayOpen(openByWorker: boolean[], max = MAX_BROWSERS): boolean {
@@ -249,6 +262,22 @@ export function browserTools(
       );
   };
 
+  /** Workers' "all in use" answers in a row, to stop the asking after BLOCKED_AFTER. */
+  const refused = new Map<string, number>();
+  /** What holds the browsers: each one's chat, and the approvals waiting on the user there. */
+  const holders = (): { browsers: string; approvals: string } => {
+    const waiting = approvals.list(true);
+    const lines = browsers.list().map((b) => {
+      const chat = chats.exists(b.chatId) ? chats.get(b.chatId).title : "a closed chat";
+      const asks = waiting.filter((a) => a.chatId === b.chatId).map((a) => `#${a.id}`);
+      const why = b.takenOver ? ", the user is using it" : asks.length ? `, waiting on the user's answer to ${asks.join(", ")}` : "";
+      return `${b.id} in "${chat}"${why}`;
+    });
+    const held = new Set(browsers.list().map((b) => b.chatId));
+    const asks = waiting.filter((a) => held.has(a.chatId)).map((a) => `#${a.id} ${a.action}`);
+    return { browsers: lines.join("; "), approvals: asks.join("; ") };
+  };
+
   /** Opens a browser for the chat, or says what the user has to do first (setup card, profiles, Chrome access). */
   const openFor = async (chatId: string, url: string): Promise<{ id: string; page: Tab } | string> => {
     // The user's own Chrome not set up yet: one card asks for everything it needs; the agent waits.
@@ -273,10 +302,12 @@ export function browserTools(
         while (!free() && Date.now() < end) await Bun.sleep(500);
         // Still none: its row keeps saying so across its next wait, not "Running" between two.
         if (!free()) {
-          const why = browsers.list().length >= browsers.max ? "All browsers are in use." : "The worker browser limit is reached.";
-          return why + " Wait by repeating this open call. Do not ask the user to close tabs or assume another chat is responsible.";
+          const n = (refused.get(chatId) ?? 0) + 1;
+          refused.set(chatId, n);
+          return noBrowserFree(browsers.list().length >= browsers.max, holders(), n);
         }
       }
+      refused.delete(chatId);
       chats.waitForBrowser(chatId, false);
     }
     if (url !== "about:blank") {

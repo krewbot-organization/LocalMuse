@@ -1580,6 +1580,8 @@ export class TurnRunner {
     );
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
+    // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
+    this.env.finishWorkerPages?.(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const text = reply ? textOf(reply) || reply.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
