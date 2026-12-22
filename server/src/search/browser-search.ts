@@ -13,6 +13,9 @@ export function browserSearchUrl(query: string, page = "https://html.duckduckgo.
   return `${page}?q=${encodeURIComponent(query)}`;
 }
 
+/** The search page asked for a bot check: no browser searches for a while (web-search.ts BOT_CHECK_PAUSE_MS). */
+export class BotCheck extends Error {}
+
 /** What a results page gives back: its results, or that it asked for a challenge (a bot check) instead. */
 export interface PageResults {
   challenge: boolean;
@@ -53,7 +56,7 @@ export function resultUrl(href: string): string | undefined {
 
 /** The page's results as search results: real addresses, no ads, no duplicates, at most `max`. */
 export function toResults(page: PageResults, max: number): SearchResult[] {
-  if (page.challenge) throw new Error("the search page asked for a bot check");
+  if (page.challenge) throw new BotCheck("the search page asked for a bot check");
   const seen = new Set<string>();
   const out: SearchResult[] = [];
   for (const r of page.results) {

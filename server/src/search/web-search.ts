@@ -11,7 +11,7 @@
 import { logger } from "../core/log.ts";
 import { PROVIDERS, type ProviderId } from "../runtime/providers.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
-import { BROWSER_SEARCH } from "./browser-search.ts";
+import { BotCheck, BROWSER_SEARCH } from "./browser-search.ts";
 
 const log = logger("web-search");
 const MAX_RESULTS = 8;
@@ -39,6 +39,8 @@ export class NoSearch extends Error {}
 
 /** How long Exa isn't asked after it said its free limit is reached (its limit's window isn't published). */
 export const EXA_PAUSE_MS = 60 * 60_000;
+/** After the search page asked for a bot check, no browser search for this long (searching at a person's pace). */
+export const BOT_CHECK_PAUSE_MS = 60 * 60_000;
 /** The person hears about the missing key at most this often (and once as soon as it happens). */
 export const NOTICE_EVERY_MS = 24 * 60 * 60_000;
 /** What Exa says when its free use is up ("You've hit Exa's free MCP rate limit…"). */
@@ -62,17 +64,24 @@ export interface WebSearchDeps {
   chatgptUrl?: string;
   /** A search on a search page in KrewBot's own browser (browser-search.ts), for a chat; throws when it can't. */
   browserSearch?(query: string, chatId: string | undefined): Promise<SearchResult[]>;
-  /** When the person was last told the free search is used up (kept across restarts). */
-  noticedAt?(): number | undefined;
-  setNoticedAt?(at: number): void;
+  /** When the owner (or, apart, the guests) was last told the free search is used up (kept across restarts). */
+  noticedAt?(who: Audience): number | undefined;
+  setNoticedAt?(who: Audience, at: number): void;
   now?(): number;
 }
 
 type Native = (query: string) => Promise<SearchOutcome>;
 
+/** Who hears about the missing key: the owner (their chats get the card) or a guest (the owner adds the key). */
+export type Audience = "owner" | "guest";
+
 export class WebSearch {
   /** Exa said its free limit is reached: not asked again before this. */
   private exaPausedUntil = 0;
+  /** The search page asked for a bot check: not opened again before this. */
+  private browserPausedUntil = 0;
+  /** Browser searches go one at a time, as a person's would: each waits for the one before. */
+  private browserQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly d: WebSearchDeps) {}
 
@@ -89,12 +98,17 @@ export class WebSearch {
    * Whether to tell the person now that a search key is needed: no Tavily key, and they weren't told in the last day.
    * Marks it told.
    */
-  takeNotice(): boolean {
-    if (this.d.hasTavilyKey()) return false;
-    const last = this.d.noticedAt?.();
+  takeNotice(who: Audience = "owner"): boolean {
+    if (!this.needsKey()) return false;
+    const last = this.d.noticedAt?.(who);
     if (last !== undefined && this.now() - last < NOTICE_EVERY_MS) return false;
-    this.d.setNoticedAt?.(this.now());
+    this.d.setNoticedAt?.(who, this.now());
     return true;
+  }
+
+  /** Searches go to the free service (Exa, then the browser): no Tavily key, and the provider has no search of its own. */
+  needsKey(): boolean {
+    return !this.d.hasTavilyKey() && !this.inEngine() && !this.native();
   }
 
   /** The service searches go to, as named in Settings, or undefined when there's none. */
@@ -125,13 +139,20 @@ export class WebSearch {
     }
     if (!this.limited()) throw first; // the first choice's error says the most
     // The free search is used up: a search page in KrewBot's browser instead, slower but working.
-    if (this.d.browserSearch) {
+    if (this.d.browserSearch && this.now() >= this.browserPausedUntil) {
+      const run = this.browserQueue.then(() =>
+        this.now() < this.browserPausedUntil ? Promise.reject(new BotCheck("paused")) : this.d.browserSearch!(query, chatId),
+      );
+      this.browserQueue = run.catch(() => {});
       try {
-        return { service: BROWSER_SEARCH, results: await this.d.browserSearch(query, chatId), fallback: true };
+        return { service: BROWSER_SEARCH, results: await run, fallback: true };
       } catch (err) {
+        if (err instanceof BotCheck && this.now() >= this.browserPausedUntil) this.browserPausedUntil = this.now() + BOT_CHECK_PAUSE_MS;
         log.warn("search in the browser failed", { error: String(err) });
       }
     }
+    // With a key (or the provider's own search), the person has a service: its own error says what's wrong.
+    if (key || native) throw first;
     throw new NoSearch("The free web search is used up for now, and searching in the browser didn't work either.");
   }
 

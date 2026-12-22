@@ -1,8 +1,7 @@
-// Exa's free search used up, end to end: the real server and OpenCode (the provider's own search failing, as OpenRouter
-// and the free models have none), a stand-in
-// Exa that answers with its limit inside a 200, and a stand-in search page that KrewBot's real browser opens, reads
-// and closes. The results come back to the agent as any search's do, the person is told once with the key card, and
-// the browser isn't left open. Its parts: test/unit/web-search-fallback.test.ts.
+// Exa's free search used up, end to end: the real server and OpenCode (the provider's own search failing here), a
+// stand-in Exa that answers with its limit inside a 200, and a stand-in search page that KrewBot's real browser opens,
+// reads and closes. The results come back to the agent as any search's do, and the browser isn't left open. Its
+// parts, and the key notice for the free models: test/unit/web-search-fallback.test.ts.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { setupDone } from "../../src/mcp/tools/setup.ts";
 import { BROWSER_SEARCH } from "../../src/search/browser-search.ts";
@@ -72,10 +71,12 @@ test("Exa used up: the search runs on the search page in KrewBot's browser, the 
   expect(result).toContain("https://mac-stats.com/");
   expect(result).not.toContain("ads.example.com");
   expect(result).not.toContain("Exa's free MCP");
-  expect(result).toContain("a free Tavily key fixes it");
-  // The card that takes the key, in the chat; the search page's browser closed again.
+  // This provider has a search of its own (failing here): no key to offer. The notice and its card for the free
+  // models are the unit test's (their address can't be pointed at a stand-in).
+  expect(result).not.toContain("Tavily");
   const cards = t.app.services.chats.listMessages(chat.id).messages.flatMap((m) => m.parts.filter((p) => p.type === "card"));
-  expect(cards.map((c) => (c as { setup?: { what: string } }).setup?.what)).toContain("web_search");
+  expect(cards).toEqual([]);
+  // The search page's browser closed again.
   expect(t.app.services.browsers.list()).toEqual([]);
 
   // The next search, still within the limit: Exa isn't asked again, and nothing more is said.

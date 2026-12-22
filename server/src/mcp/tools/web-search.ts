@@ -33,11 +33,14 @@ export function webSearchTools(search: WebSearch, log: SearchLog, approvals: App
    * The person hears about the missing key once, then at most once a day, never in a background run (a scheduled run,
    * a watch, the Feed's pass: they search the same way, quietly). The owner's chats get the card that takes the key.
    */
-  const quietIn = (ctx: { chatId: string; background?: boolean }) => !!ctx.background || approvals.scheduled(ctx.chatId);
+  // A background pass, a scheduled run or a worker (its chat isn't watched): the same fallback, quietly.
+  const quietIn = (ctx: { chatId: string; background?: boolean }) =>
+    !!ctx.background || approvals.scheduled(ctx.chatId) || !!chats?.parentOf(ctx.chatId);
   const notice = (ctx: { chatId: string; background?: boolean }): { card: boolean } | undefined => {
     const chatId = ctx.chatId;
-    if (quietIn(ctx) || !search.takeNotice()) return undefined;
-    if (!chats || guestOf(chatId)) return { card: false };
+    const guest = guestOf(chatId);
+    if (quietIn(ctx) || !search.takeNotice(guest ? "guest" : "owner")) return undefined;
+    if (!chats || guest) return { card: false };
     chats.addMessage(chatId, "system", [
       { type: "card", card: "setup", setup: { what: "web_search", reason: "A free Tavily key makes web search fast again." } },
     ]);

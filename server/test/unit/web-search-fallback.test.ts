@@ -2,8 +2,8 @@
 // search page in its own browser instead, leaves Exa alone for a while, and the person hears once (then at most once a
 // day) that a free Tavily key fixes it. The browser search end to end: test/e2e/search-fallback.test.ts.
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { BROWSER_SEARCH, resultUrl, toResults } from "../../src/search/browser-search.ts";
-import { EXA_PAUSE_MS, NOTICE_EVERY_MS, NoSearch, WebSearch, type SearchResult } from "../../src/search/web-search.ts";
+import { BotCheck, BROWSER_SEARCH, resultUrl, toResults } from "../../src/search/browser-search.ts";
+import { BOT_CHECK_PAUSE_MS, EXA_PAUSE_MS, NOTICE_EVERY_MS, NoSearch, WebSearch, type SearchResult } from "../../src/search/web-search.ts";
 import { fallbackNotice, webSearchTools } from "../../src/mcp/tools/web-search.ts";
 
 const LIMIT =
@@ -25,10 +25,12 @@ const exa = Bun.serve({
   },
 });
 let tavilyCalls = 0;
+let tavilyDown = false;
 const tavily = Bun.serve({
   port: 0,
   fetch: () => {
     tavilyCalls++;
+    if (tavilyDown) return new Response("invalid key", { status: 401 });
     return Response.json({ results: [{ title: "From Tavily", url: "https://tavily.example.com/a" }] });
   },
 });
@@ -38,13 +40,15 @@ afterAll(() => {
 });
 
 let now = 1_000_000;
+let provider: "opencode-free" | "openai" = "opencode-free";
 let key: string | undefined;
 let noticed: number | undefined;
-let browser: { calls: Array<{ query: string; chatId?: string }>; fails: boolean };
+let guestNoticed: number | undefined;
+let browser: { calls: Array<{ query: string; chatId?: string }>; fails: boolean | "check"; open: number; most: number };
 const PAGE: SearchResult[] = [{ title: "Stats", url: "https://github.com/exelban/stats" }];
 const search = () =>
   new WebSearch({
-    provider: () => "opencode-free",
+    provider: () => provider,
     model: () => "deepseek-v4.1-flash-free",
     modelEndpoint: () => ({ baseUrl: "http://127.0.0.1:9", token: "t" }),
     tavilyKey: async () => key,
@@ -53,18 +57,23 @@ const search = () =>
     exaUrl: `http://127.0.0.1:${exa.port}/mcp`,
     browserSearch: async (query, chatId) => {
       browser.calls.push({ query, chatId });
-      if (browser.fails) throw new Error("the search page asked for a bot check");
+      browser.most = Math.max(browser.most, ++browser.open);
+      await Bun.sleep(20);
+      browser.open--;
+      if (browser.fails === "check") throw new BotCheck("the search page asked for a bot check");
+      if (browser.fails) throw new Error("the page didn't load");
       return PAGE;
     },
-    noticedAt: () => noticed,
-    setNoticedAt: (at) => void (noticed = at),
+    noticedAt: (who) => (who === "guest" ? guestNoticed : noticed),
+    setNoticedAt: (who, at) => void (who === "guest" ? (guestNoticed = at) : (noticed = at)),
     now: () => now,
   });
 beforeEach(() => {
   exaMode = "ok";
   exaCalls = tavilyCalls = 0;
-  key = noticed = undefined;
-  browser = { calls: [], fails: false };
+  key = noticed = guestNoticed = undefined;
+  provider = "opencode-free";
+  browser = { calls: [], fails: false, open: 0, most: 0 };
 });
 
 test.each(["error", "hidden", "429"] as const)("Exa's limit (%s): the browser searches instead, in the same call", async (mode) => {
@@ -144,11 +153,11 @@ test("the search page's results: real addresses through its redirect, no duplica
 });
 
 // The tool: what the agent is told, the card in the owner's chat, and quiet background runs.
-const tool = (s: WebSearch, scheduled = false, asker = "") => {
+const tool = (s: WebSearch, scheduled = false, asker = "", parent?: string) => {
   const cards: string[] = [];
   const approvals = { scheduled: () => scheduled } as never;
   const log = { begin: () => undefined, record: () => {} } as never;
-  const chats = { askerOf: () => asker, addMessage: (chatId: string) => void cards.push(chatId) } as never;
+  const chats = { askerOf: () => asker, parentOf: () => parent, addMessage: (chatId: string) => void cards.push(chatId) } as never;
   const [t] = webSearchTools(s, log, approvals, chats);
   const call = (ctx: object = {}) =>
     (t as unknown as { handler: (ctx: object, a: object) => Promise<{ text: string; isError?: boolean }> }).handler(
@@ -195,4 +204,81 @@ test("the tool when the browser fails too: says so plainly, asks to say when ans
   expect(out.text).not.toContain("exaApiKey");
   const bg = await tool(search(), true).call();
   expect(bg.text).toContain("Don't message the person");
+});
+
+test("browser searches go one at a time, and a bot check stops them for an hour", async () => {
+  const s = search();
+  exaMode = "error";
+  const all = await Promise.all(["a", "b", "c"].map((q) => s.search(q)));
+  expect(all.every((o) => o.fallback)).toBe(true);
+  expect([browser.calls.length, browser.most]).toEqual([3, 1]);
+  browser.fails = "check";
+  expect(await s.search("d").catch((e) => e)).toBeInstanceOf(NoSearch);
+  browser.fails = false;
+  // Paused: the page isn't opened again, the search says there's none.
+  expect(await s.search("e").catch((e) => e)).toBeInstanceOf(NoSearch);
+  expect(browser.calls).toHaveLength(4);
+  now += BOT_CHECK_PAUSE_MS;
+  expect((await s.search("f")).fallback).toBe(true);
+  expect(browser.calls).toHaveLength(5);
+});
+
+// Review of the first version.
+test("a guest's chat first: the owner still gets their notice and card; a worker searches quietly", async () => {
+  exaMode = "error";
+  const guest = tool(search(), false, "guest-1");
+  expect((await guest.call()).text).toContain(fallbackNotice(false, true));
+  const worker = tool(search(), false, "", "main-chat");
+  expect((await worker.call()).text).not.toContain("Tavily");
+  expect(worker.cards).toEqual([]);
+  const owner = tool(search());
+  expect((await owner.call()).text).toContain(fallbackNotice(true));
+  expect(owner.cards).toEqual(["c"]);
+});
+
+test("a Tavily key set but failing, Exa used up, the browser too: Tavily's own error, never 'get a key'", async () => {
+  const s = search();
+  exaMode = "error";
+  await s.search("first"); // Exa paused
+  key = "tvly-broken";
+  tavilyDown = true;
+  browser.fails = true;
+  const err = await s.search("second").catch((e) => e);
+  expect(err).not.toBeInstanceOf(NoSearch);
+  expect(String(err)).toContain("Tavily search failed");
+  tavilyDown = false;
+});
+
+test("a provider with its own search: no key notice and no card, even when it falls back to the browser", async () => {
+  const s = search();
+  provider = "openai"; // its own search fails here (no endpoint): Exa, used up, then the browser
+  exaMode = "error";
+  const { call, cards } = tool(s);
+  const out = await call();
+  expect(out.text).toContain(`Searched with ${BROWSER_SEARCH}`);
+  expect(out.text).not.toContain("Tavily");
+  expect(cards).toEqual([]);
+  expect(s.needsKey()).toBe(false);
+});
+
+test("the fallback opens a page only in KrewBot's own browser here: never the person's Chrome or the browser machine", async () => {
+  const { Browsers } = await import("../../src/browser/browsers.ts");
+  const { EventHub } = await import("../../src/core/events.ts");
+  const { openDatabase } = await import("../../src/db/database.ts");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "search-browser-"));
+  const events = new EventHub(openDatabase(join(dir, "db.sqlite")));
+  const make = (engine: "chromium" | "your-chrome", machine?: { localReason: () => string | undefined }) =>
+    new Browsers({
+      profileDir: join(dir, "profile"),
+      events,
+      engine: () => engine,
+      ...(machine ? { machine: { open: async () => undefined, local: (e: never) => e, ...machine } } : {}),
+    });
+  expect(make("chromium").ownBrowserHere()).toBe(true);
+  expect(make("your-chrome").ownBrowserHere()).toBe(false);
+  expect(make("chromium", { localReason: () => undefined }).ownBrowserHere()).toBe(false); // it would start the machine
+  expect(make("chromium", { localReason: () => "balance" }).ownBrowserHere()).toBe(true);
 });

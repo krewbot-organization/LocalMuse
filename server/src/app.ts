@@ -2465,6 +2465,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
     // The free search used up: a search page in KrewBot's own browser (search/browser-search.ts), opened, read, closed.
     browserSearch: async (query, chatId) => {
+      // Never in the person's own Chrome (their logins) or on the browser machine (credit).
+      if (!browsers.ownBrowserHere()) throw new Error("the browser in use isn't KrewBot's own on this machine");
       const { id, page } = await browsers.openPage(chatId ?? chats.mainChatId(), browserSearchUrl(query, opts.searchPageUrl));
       try {
         return toResults(await page.evaluate(readResultsPage), 8);
@@ -2472,8 +2474,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         await browsers.close(id).catch(() => {});
       }
     },
-    noticedAt: () => Number(kvGet(db, "search.limitNoticedAt")) || undefined,
-    setNoticedAt: (at) => kvSet(db, "search.limitNoticedAt", String(at)),
+    noticedAt: (who) => Number(kvGet(db, `search.limitNoticedAt.${who}`)) || undefined,
+    setNoticedAt: (who, at) => kvSet(db, `search.limitNoticedAt.${who}`, String(at)),
   });
   // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
   const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
