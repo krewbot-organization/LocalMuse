@@ -330,9 +330,11 @@ Offer these, one at a time. Skip any the person doesn't want.
   <name> use this Mac" (Settings → This Mac) has to be on. Its tools ask before each use until the person sets them
   to Allow (or `"connectors.permissions"`), work only in that person's chats, and only while that Mac is awake with
   KrewBot open. Check-ins don't read it unless `"connectors.feed"` turns it on.
-- **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
-  built-in WebSearch) or an Anthropic, OpenAI or Gemini key (their own search). Other providers (a ChatGPT
-  plan, OpenRouter, the free models) search with Exa, which needs no key; Tavily is used when Exa fails.
+- **Web search key (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
+  built-in WebSearch), a ChatGPT plan or an Anthropic, OpenAI or Gemini key (their own search). Other providers
+  (OpenRouter, the free models, Run on this Mac, your model server) search with Exa's free service, which needs no
+  key but runs out; KrewBot then searches on DuckDuckGo in its own browser, which is slower, and tells the person
+  once a day that a key fixes it. A free key from https://app.tavily.com avoids both: set it up for these providers.
   `read -rs KEY && printf %s "$KEY" | krewbot secret set tavily-key; unset KEY`
 - **Composio with a project key instead** (optional). Instead of signing in to Composio, the person can
   use their own [Composio](https://composio.dev) project: its logins and calls then go through that

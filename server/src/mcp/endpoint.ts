@@ -35,6 +35,8 @@ export interface McpCallContext {
    * connectors hold a pass to reads): the check-in was shown every tool, tried Mac ones and was refused.
    */
   krewbotTools?: ReadonlySet<string>;
+  /** A hidden background pass (the Feed's news pass, a check-in, …): nothing it does messages the person. */
+  background?: boolean;
   /** A chat turn on the stable context (settings.json model.stableContext): the same tool list for the whole chat. */
   stable?: boolean;
 }
