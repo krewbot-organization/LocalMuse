@@ -203,6 +203,10 @@ export interface ElementInfo {
   boxes?: string;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
   checkout?: boolean;
+  /** Inside a pop-up over the page: a dialog, or a banner pinned to the window (fixed or sticky). */
+  overlay?: boolean;
+  /** For a button in a form: how many text boxes the form shows to fill in. */
+  fills?: number;
   /** Store or cart route before the payment step. */
   storefront?: boolean;
   /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
@@ -341,6 +345,11 @@ function describeElement(el: Element): ElementInfo {
       "",
     120,
   );
+  let overlay = !!control.closest("dialog, [role=dialog], [role=alertdialog], [aria-modal=true]");
+  for (let a = control.parentElement; !overlay && a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+    const pos = getComputedStyle(a).position;
+    overlay = pos === "fixed" || pos === "sticky";
+  }
   const row = control.parentElement?.closest("li, tr, article, [role=row], [role=listitem], [role=article], section");
   const context = row ? clean((row as HTMLElement).innerText || "", 160) : "";
   let about = "";
@@ -587,6 +596,8 @@ function describeElement(el: Element): ElementInfo {
     composer,
     editable,
     checkout,
+    ...(overlay ? { overlay } : {}),
+    ...(form && visibleText ? { fills: visibleText } : {}),
     storefront: opensCheckout,
     ...(clickable ? { clickable } : {}),
     ...(presses !== undefined ? { presses } : {}),
@@ -608,15 +619,25 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
 }
 
 /**
- * A button that only dismisses a pop-up (a newsletter offer, a cookie banner): closing it commits to nothing, even
- * when the pop-up's form makes it a submit button. Cookie choices count when the text around says cookies.
+ * A button that only dismisses a pop-up over the page (a newsletter offer, a cookie banner): closing it commits to
+ * nothing, even when the pop-up's form makes it a submit button. Only inside a pop-up (a dialog or a pinned banner),
+ * never on a checkout. A cookie banner's choices count when the label or the text around speaks of the site's cookies.
  */
 const DISMISSES =
-  /^\s*(?:[×✕✖x]|close(?: (?:dialog|popup|pop-up|banner|window|this))?|dismiss|no,? thanks?|no thank you|not now|maybe later|later|skip|got it|ok,? got it|continue without (?:signing up|subscribing|an account))\s*$/i;
+  /^\s*(?:[×✕✖]|close (?:dialog|popup|pop-up|banner|window)|no,? thanks?|no thank you|not now|maybe later|got it|ok,? got it)\s*$/i;
+/** Plain words a confirming dialog may also use ("Close this position?"): only on a button that submits nothing, or in an offer's form. */
+const BARE_DISMISSES = /^\s*(?:x|close|dismiss|skip|later)\s*$/i;
 const COOKIE_CHOICE =
   /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
+const COOKIE_BANNER =
+  /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:use|uses|accept|allow|reject)\b[^.]{0,40}\bcookies?\b/i;
 export function dismissesPopup(info: ElementInfo): boolean {
-  return DISMISSES.test(info.name) || (COOKIE_CHOICE.test(info.name) && /\bcookies?\b|\bconsent\b/i.test(info.context ?? ""));
+  if (!info.overlay || isPurchase(info) || info.checkout) return false;
+  if (BARE_DISMISSES.test(info.name)) return !info.submits || (info.fills ?? 0) > 0;
+  return (
+    DISMISSES.test(info.name) ||
+    (COOKIE_CHOICE.test(info.name) && (/\bcookies?\b/i.test(info.name) || COOKIE_BANNER.test(info.context ?? "")))
+  );
 }
 
 /** Why a click needs the user's approval, or undefined when it doesn't. */

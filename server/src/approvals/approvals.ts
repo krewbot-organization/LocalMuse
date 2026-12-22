@@ -530,6 +530,14 @@ export class Approvals {
    * key), in one chat or all, e.g. those for a browser page that closed: the card says why, and so is
    * the agent.
    */
+  /** A page handed to another chat takes its open approvals along: that chat acts on them (and its close expires them). */
+  moveOpen(from: string, to: string, applies: (tool: string, inputKey: string) => boolean): Approval[] {
+    const rows = (
+      this.db.query("SELECT * FROM approvals WHERE chat_id = ? AND status IN ('pending', 'approved')").all(from) as Row[]
+    ).filter((r) => applies(r.tool, r.input_key));
+    return rows.map((r) => this.publish(this.db.query("UPDATE approvals SET chat_id = ? WHERE id = ? RETURNING *").get(to, r.id) as Row));
+  }
+
   expire(reason: string, applies: (tool: string, inputKey: string) => boolean, chatId?: string): Approval[] {
     const pending = (
       chatId

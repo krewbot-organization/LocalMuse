@@ -91,8 +91,16 @@ const site = {
             <script>document.querySelector('textarea').addEventListener('keydown', (e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fetch('/send', { method: 'POST', body: e.target.value }); }
             });</script>`);
+        case "/offer":
+          // A sign-up offer pinned over the page: its buttons submit its form by default.
+          return html(`<h1>Articles</h1><div style="position:fixed;bottom:0;left:0;right:0;background:#fff">
+            <form method="post" action="/offer"><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label><button>Sign up</button><button>Close</button></form></div>`);
         case "/addresses":
           // Deleting asks: a worker's click on it waits on the user's approval.
+          if (req.method === "POST") {
+            site.deleted.push("12 Example Street");
+            return html("<h1>Address deleted</h1>");
+          }
           return html(
             `<h1>Saved addresses</h1><p>12 Example Street</p><form method="post" action="/addresses"><button>Delete</button></form>`,
           );
@@ -226,6 +234,31 @@ describe("browser", () => {
     expect(text).toContain("Selected “20:00”");
     expect(text).toContain("Time: 20:00");
   }, 90_000);
+
+  test("closing a pop-up's offer doesn't ask; signing up in it does", async () => {
+    let id = "";
+    let snap = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/offer") })] },
+      (req) => {
+        snap = lastResult(req);
+        id = browserIn(snap);
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(snap, "button", "Close") })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toStartWith("Clicked “Close”");
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Sign up") })] };
+      },
+      (req) => {
+        expect(lastResult(req)).toContain("queued as #");
+        return { text: "done" };
+      },
+    );
+    await t.ask(t.mainChatId, "read the articles");
+    const said = t.fake.mainRequests.at(-1)!.toolResults.at(-1)!.text;
+    const card = Number(/queued as #(\d+)/.exec(said)![1]);
+    await t.host.call("approvals.decide", { id: card, decision: "reject" });
+  }, 60_000);
 
   test("a click's card names what it acts on and the site, never a bare loopback address", async () => {
     t.fake.enqueue(
@@ -1298,7 +1331,7 @@ describe("browsers for workers", () => {
 
 describe("scheduled runs' browsers", () => {
   test("a scheduled run's page left waiting on an approval goes to the schedule's chat, which can use it", async () => {
-    const { browsers, chats, schedules } = t.app.services;
+    const { browsers, chats, schedules, approvals } = t.app.services;
     const chat = (await t.host.call("chats.create", { title: "Old addresses" })).chat.id;
     const s = schedules.create({
       kind: "task",
@@ -1310,11 +1343,13 @@ describe("scheduled runs' browsers", () => {
     });
     t.fake.fallback = () => ({ text: "Done." });
     let id = "";
+    let ref = "";
     t.fake.enqueueWorker(
       { tools: [tool("browser_open", { url: at("/addresses") })] },
       (req) => {
         id = browserIn(lastResult(req));
-        return { tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Delete") })] };
+        ref = refOf(lastResult(req), "button", "Delete");
+        return { tools: [tool("browser_click", { browser: id, ref })] };
       },
       (req) => {
         expect(lastResult(req)).toContain("queued as #");
@@ -1326,5 +1361,17 @@ describe("scheduled runs' browsers", () => {
     await until("the page handed over", () => browsers.get(id)?.chatId === chat, 10_000);
     expect(await snapshot(browsers.forAgent(id, chat))).toContain("Saved addresses");
     expect(browsers.list().filter((b) => b.chatId !== chat && chats.parentOf(b.chatId))).toEqual([]);
+
+    // The user approves: the schedule's chat does it on that page, without asking again.
+    const card = approvals.list(true).find((a) => a.tool === "browser_click" && a.action.includes("Delete"))!;
+    expect(card.chatId).toBe(chat);
+    await t.app.services.turns.idle(chat);
+    const before = site.deleted.length;
+    t.fake.enqueue({ tools: [tool("browser_click", { browser: id, ref })] }, (req) => ({ text: lastResult(req).split("\n")[0]! }));
+    await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+    await until("the delete", () => site.deleted.length > before, 30_000);
+    await t.app.services.turns.idle(chat);
+    expect(approvals.get(card.id).status).toBe("used");
+    expect(approvals.list(true).filter((a) => a.tool === "browser_click")).toEqual([]);
   }, 90_000);
 });

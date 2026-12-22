@@ -63,6 +63,26 @@ const CHECKOUT_WAIT_MS = 45_000;
 /** A worker told "all in use" this many times in a row stops and reports itself blocked. */
 const BLOCKED_AFTER = 3;
 
+/** Workers' "no browser free" answers in a row, per worker; one more than 5 minutes after the last starts again. */
+export class Refusals {
+  private readonly last = new Map<string, { n: number; at: number }>();
+  constructor(private readonly now = () => Date.now()) {}
+  /** One more refusal: how many in a row now. Old entries go (a worker that stopped never comes back for its own). */
+  add(chatId: string): number {
+    const now = this.now();
+    for (const [k, v] of this.last) if (now - v.at > 5 * 60_000) this.last.delete(k);
+    const n = (this.last.get(chatId)?.n ?? 0) + 1;
+    this.last.set(chatId, { n, at: now });
+    return n;
+  }
+  delete(chatId: string): void {
+    this.last.delete(chatId);
+  }
+  get size(): number {
+    return this.last.size;
+  }
+}
+
 /**
  * A worker's answer when no browser is free: what holds them, and to wait by asking again; from the
  * BLOCKED_AFTER-th time in a row, to stop and report itself blocked, naming the approvals waiting on the user.
@@ -263,17 +283,28 @@ export function browserTools(
   };
 
   /** Workers' "all in use" answers in a row, to stop the asking after BLOCKED_AFTER. */
-  const refused = new Map<string, number>();
-  /** What holds the browsers: each one's chat, and the approvals waiting on the user there. */
-  const holders = (): { browsers: string; approvals: string } => {
+  const refused = new Refusals();
+  /**
+   * What holds the browsers: each one's chat, and the approvals waiting on the user there. Another person's chats
+   * (a hosted assistant's owner and guests) are named only as that, with nothing of what they wait on.
+   */
+  const holders = (chatId: string): { browsers: string; approvals: string } => {
+    const who = chats.askerOf(chatId);
     const waiting = approvals.list(true);
+    const own = (c: string) => chats.exists(c) && chats.askerOf(c) === who;
     const lines = browsers.list().map((b) => {
-      const chat = chats.exists(b.chatId) ? chats.get(b.chatId).title : "a closed chat";
+      if (!chats.exists(b.chatId)) return `${b.id} in a closed chat`;
+      if (!own(b.chatId)) return `${b.id} in another person's chat`;
       const asks = waiting.filter((a) => a.chatId === b.chatId).map((a) => `#${a.id}`);
       const why = b.takenOver ? ", the user is using it" : asks.length ? `, waiting on the user's answer to ${asks.join(", ")}` : "";
-      return `${b.id} in "${chat}"${why}`;
+      return `${b.id} in "${chats.get(b.chatId).title}"${why}`;
     });
-    const held = new Set(browsers.list().map((b) => b.chatId));
+    const held = new Set(
+      browsers
+        .list()
+        .filter((b) => own(b.chatId))
+        .map((b) => b.chatId),
+    );
     const asks = waiting.filter((a) => held.has(a.chatId)).map((a) => `#${a.id} ${a.action}`);
     return { browsers: lines.join("; "), approvals: asks.join("; ") };
   };
@@ -302,9 +333,7 @@ export function browserTools(
         while (!free() && Date.now() < end) await Bun.sleep(500);
         // Still none: its row keeps saying so across its next wait, not "Running" between two.
         if (!free()) {
-          const n = (refused.get(chatId) ?? 0) + 1;
-          refused.set(chatId, n);
-          return noBrowserFree(browsers.list().length >= browsers.max, holders(), n);
+          return noBrowserFree(browsers.list().length >= browsers.max, holders(chatId), refused.add(chatId));
         }
       }
       refused.delete(chatId);
