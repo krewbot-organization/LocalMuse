@@ -913,7 +913,7 @@ export class OpenCodeEngine implements ModelRuntime {
       providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast], this.opts.localContext?.()),
       // A model the person runs reads one call at a time: OpenCode's background summary (sent beside a step as a chat
       // nears compaction, without KrewBot's prompt) would make the step wait while the whole chat is read again.
-      // On a window under 64K, a summary keeps less of the latest chat word for word (keptTokens).
+      // At a 48K window, a summary keeps less of the latest chat word for word (keptTokens).
       ...(provider.local ? { compaction: { background: false, ...keptTokens(this.opts.localContext?.()) } } : {}),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
@@ -1793,11 +1793,6 @@ interface ModelLimit {
   output: number;
 }
 
-/**
- * OpenCode's overflow point (2.3.2, read from its build): the usable window (the input limit, capped by the
- * context; or the context) less 15% of it, and at least 16k once the window is 32k or more. A model with no
- * limits never compacts.
- */
 /** What OpenCode 2.3.2 keeps of the latest chat word for word at a summary, by default (its own token estimate). */
 export const OPENCODE_KEEP_TOKENS = 15_000;
 /** About what a chat starts with on a local model (instructions, tools, memory): a summary can't shorten it. */
@@ -1815,6 +1810,11 @@ export function keptTokens(context: number | undefined): { keep?: { tokens: numb
   return { keep: { tokens: Math.min(OPENCODE_KEEP_TOKENS, Math.max(1_000, Math.round(room / 3))) } };
 }
 
+/**
+ * OpenCode's overflow point (2.3.2, read from its build): the usable window (the input limit, capped by the
+ * context; or the context) less 15% of it, and at least 16k once the window is 32k or more. A model with no
+ * limits never compacts.
+ */
 export function opencodeCompactPoint(l: ModelLimit): number | undefined {
   const usable = l.input && l.context ? Math.min(l.input, l.context) : l.input || l.context;
   if (!usable) return undefined;

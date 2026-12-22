@@ -108,7 +108,7 @@ KREWBOT_TEST_RESUME=1 KREWBOT_TEST_SLOTS=2 KREWBOT_TEST_CONTEXT=65536 bun test t
 KREWBOT_TEST_FAILURE=1 KREWBOT_TEST_SLOTS=2 bun test test/e2e/omlx-app.test.ts
 ```
 
-The resume mode measures a fresh chat, a long history across slot switches and a server restart, then evicts the recent request metadata by visiting nine other chats. It changes memory, advances only the idle checker clock, and verifies a single real summary, updated memory in the read-ahead request and reuse beyond the shared instructions on the next turn.
+The resume mode measures a fresh chat, a long history across slot switches and a server restart, then evicts the recent request metadata by visiting nine other chats. It ends with the evicted metadata checks.
 
 The preload mode restarts the server in a temporary home and waits for automatic readiness before sending a message. It also checks preparation after chat deletion and sends a message immediately on another restart. With the runtime tree pin it adds an unexpected Python file to the disposable installation and checks that KrewBot replaces the runtime without replacing the weights. The failure mode stops the disposable engine during two concurrent prompt reads. Both chats must finish and accept a follow-up. Run only on an isolated test machine.
 

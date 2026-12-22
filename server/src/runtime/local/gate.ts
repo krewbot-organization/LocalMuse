@@ -143,7 +143,7 @@ export class LocalGate {
   private held = false;
   /** The read of the shared start waiting for its call: the one whose last message is `marker`. */
   private reading?: { marker: string; background: boolean; abort: AbortController; done(ok: boolean): void };
-  /** Background reads (the shared start re-read, a chat's start after its summary): a person's turn stops them. */
+  /** Background reads (the shared start re-read, a chat's start read ahead by prefill()): a person's turn stops them. */
   private yielding = new Map<AbortController, string | undefined>();
   /** A conversation's start being read ahead: its next call waits for it, and goes on from there. */
   private prefilling = new Map<string, Promise<unknown>>();
@@ -873,7 +873,7 @@ export class LocalGate {
         const tokens = await this.common(target, (v) => ({ ...body, messages: [...messages, { role: "user", content: v }] }));
         await this.prefillTokens(target, slot, tokens, abort.signal);
         const saved = await this.slotAction(target, slot, "save", fileOf(session));
-        if (saved) this.checkReuse.set(session, { why: "read ahead after its summary", expected: tokens.length });
+        if (saved) this.checkReuse.set(session, { why: "read ahead", expected: tokens.length });
         return saved;
       } finally {
         this.release(slot);

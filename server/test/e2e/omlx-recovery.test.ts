@@ -480,15 +480,12 @@ exercise("a truncated summary never replaces the checkpoint", async (t, side, ma
   const { turns, chats } = t.app.services;
   await t.ask(side, "before compaction");
   const before = chats.latestCheckpoint(side);
-  const cancelled = turns.compact(side).then(
-    () => false,
-    () => false,
-  );
+  const cancelled = turns.compact(side);
   expect(turns.cancel(side)).toBe(true);
-  expect(await cancelled).toBe(false);
+  await expect(cancelled).rejects.toThrow();
   expect(existsSync(marker("summary-request"))).toBe(false);
   writeFileSync(marker("truncate"), "");
-  await turns.compact(side).catch(() => {});
+  await expect(turns.compact(side)).rejects.toThrow();
   expect(existsSync(marker("summary-request"))).toBe(true);
   expect(existsSync(marker("truncate"))).toBe(false);
   expect(chats.latestCheckpoint(side)).toEqual(before);

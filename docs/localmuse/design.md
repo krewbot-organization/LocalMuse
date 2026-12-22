@@ -1764,7 +1764,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   refusal's later time is put on the chat's earlier free-limit cards too. Refused again within a day after the
   time given had passed (seen 2026-12-22: refused for hours, each time "about an hour"), the reply and the
   chat's cards give no time and say they may not be back until tomorrow. Until that time nothing of KrewBot's own
-  calls the free models (titles, idle summaries, memory, Feed, check-in and ideas passes wait, as for any provider's
+  calls the free models (titles, memory, Feed, check-in and ideas passes wait, as for any provider's
   limit); the person's messages still try. Scheduled runs and watches aren't held back. "Busy" is not used: an overload
   is a `model_limit` rate limit. A hosted assistant also flags its next heartbeat. (Updated 2026-12-22.)
 - **Any other provider's limit (2026-11-29):** a ChatGPT or Claude plan's usage
