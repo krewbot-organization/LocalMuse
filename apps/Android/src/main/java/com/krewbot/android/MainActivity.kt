@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
     private var activeWork by mutableStateOf(emptyList<JSONObject>())
     private val questions = mutableStateMapOf<String, JSONObject>()
     private var requests by mutableStateOf(emptyList<JSONObject>())
+    private var receipts by mutableStateOf(emptyMap<Int, JSONObject>())
     private var history = emptyList<JSONObject>()
     private var info by mutableStateOf(obj())
     private var popup by mutableStateOf<(@Composable () -> Unit)?>(null)
@@ -261,6 +262,7 @@ class MainActivity : ComponentActivity() {
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
+        receipts = emptyMap()
         history = emptyList()
         info = obj()
         space = null
@@ -501,6 +503,7 @@ class MainActivity : ComponentActivity() {
         activeWork = emptyList()
         questions.clear()
         requests = emptyList()
+        receipts = emptyMap()
         history = emptyList()
         older = false
         if (watched.isNotEmpty()) {
@@ -651,6 +654,28 @@ class MainActivity : ComponentActivity() {
                     else -> it.rows(page.key)
                 }
                 loading = false
+                if (page == Page.Thread && !worker) loadReceipts(ticket)
+            }
+        }
+    }
+
+    // The history RPC covers only the newest 500 approvals. Never use it for
+    // deciding which actions are pending or whether a voice call should pause.
+    private fun loadReceipts(ticket: Int) {
+        val ids = rows.asSequence().flatMap { it.rows("parts") }
+            .filter { it.optString("type") == "tool" && !it.isNull("approvalId") }
+            .map { it.getInt("approvalId") }.toSet()
+        if (ids.isEmpty()) {
+            receipts = emptyMap()
+            return
+        }
+        if (ids.all { receipts[it]?.optString("status") in setOf("used", "rejected", "expired") }) return
+        connection?.call("approvals.list", failure = { /* History is optional. */ }) { result ->
+            if (revision == ticket) {
+                receipts = result.rows("approvals").filter {
+                    it.optString("chatId") == chat && it.optInt("id") in ids &&
+                        it.optString("status") in setOf("approved", "used", "rejected", "expired")
+                }.associateBy { it.getInt("id") }
             }
         }
     }
@@ -820,7 +845,7 @@ class MainActivity : ComponentActivity() {
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val recovery=fileDraft?.takeIf { it.server==activeServer }
         var systemFiles by remember(page,connection) { mutableStateOf(recovery!=null) }
-        val sheet = (page == Page.Settings || (page==Page.Library && systemFiles)) && status == "Ready" && setupStep == 0
+        val sheet = page == Page.Settings && status == "Ready" && setupStep == 0
         Column(Modifier.fillMaxSize().testTag("phone").pointerInput(status) {
             if (status == "Ready") {
                 var drag = 0f
@@ -833,7 +858,12 @@ class MainActivity : ComponentActivity() {
             listOf(Color(0xfff5b562).copy(alpha=.17f),scheme.tertiary.copy(alpha=.12f),scheme.primary.copy(alpha=.10f)))) else Modifier)
             .then(if(sheet) Modifier.background(Color.Black.copy(alpha=.20f)).safeDrawingPadding()
                 .padding(top=21.dp).background(scheme.background,RoundedCornerShape(topStart=42.dp,topEnd=42.dp)).padding(top=6.dp)
-                else Modifier.safeDrawingPadding().padding(top=if(status=="Ready" && setupStep==0) 18.dp else 0.dp)).imePadding().padding(horizontal=if(space!=null) 0.dp else if(sheet || page==Page.Thread && status=="Ready") 18.dp else 16.dp,vertical=6.dp),
+                else Modifier.safeDrawingPadding().padding(top=when {
+                    status != "Ready" || setupStep != 0 -> 0.dp
+                    systemFiles -> 25.dp
+                    page == Page.Library || space != null || page == Page.Requests -> 18.dp
+                    else -> 9.dp
+                })).imePadding().padding(horizontal=if(space!=null) 0.dp else if(sheet || page==Page.Thread && status=="Ready") 18.dp else 16.dp,vertical=6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (status != "Ready" && status != "Locked" && status != "Pair") Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -938,6 +968,18 @@ class MainActivity : ComponentActivity() {
                             if (callChat.isNotEmpty()) prompt("End the voice call to open the assistant panel?") { openPanel() }
                             else openPanel()
                         })
+                        if (page == Page.Thread && !worker && feature("voiceCalls") && callChat.isEmpty()) {
+                            Box(Modifier.align(Alignment.CenterEnd)) {
+                                val canCall = !busy && draft.isEmpty() && chat !in attachments && !speech.listening
+                                IconAction("Waveform", "Voice", enabled = canCall) {
+                                    prompt("Start voice call? Speech sends automatically and replies play aloud until you end the call.") {
+                                        callChat = chat
+                                        callState = "Starting call"
+                                        microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            }
+                        }
                         if(page==Page.Library) Box(Modifier.align(Alignment.CenterEnd)) {
                             LibraryOptions(byTitle,{byTitle=it},{systemFiles=true})
                         }
@@ -1110,21 +1152,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (page == Page.Thread) {
                         BackHandler { show(Page.Chats) }
-                        Row {
-                            if (worker) Text("Read-only work log")
-                            if (!worker && feature("voiceCalls"))
-                                TextButton(enabled = callChat == chat || (!busy && draft.isEmpty() && chat !in attachments && !speech.listening),
-                                    onClick = {
-                                        if (callChat == chat) endSpeech()
-                                        else prompt("Start voice call? Speech sends automatically and replies play aloud until you end the call.") {
-                                            callChat = chat
-                                            callState = "Starting call"
-                                            microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }) {
-                                    Text(if (callChat == chat) "End voice" else "Voice")
-                                }
-                        }
+                        if (worker) Text("Read-only work log")
                     } else if(page!=Page.Chats) BackHandler { if(origin!=null) closePanel() else show(Page.Chats) }
                     if (page == Page.Browsers && !loading && (origin==null || rows.isNotEmpty())) Text(when (rows.size) {
                         0 -> "Nothing open"
@@ -1229,7 +1257,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             if (page == Page.Thread) items(requests.filterNot { req -> rows.any { row -> row.rows("parts").any { it.optInt("approvalId",-1)==req.optInt("id") } } }, key = { "request-" + it.getInt("id") }) {
-                                ApprovalCard(it)
+                                ApprovalCard(it, compact = false)
                             }
                             if (page == Page.Thread) items(activeWork, key = { "work-" + it.getString("id") }) { work ->
                                 Card(Modifier.fillMaxWidth()) {
@@ -1338,6 +1366,13 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    // Keep chat navigation above the IME when there is room for the thread too.
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val imeHeight = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+                    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                    val remaining = with(density) { window.height.toDp() } - imeHeight
+                    val roomForTabs = !WindowInsets.isImeVisible ||
+                        (page == Page.Thread && remaining >= 480.dp * density.fontScale.coerceAtLeast(1f))
                     if (page == Page.Thread && !worker) {
                         // As in ChatView.trayShows, only the last message at the end of the
                         // conversation can replace the shortcut. A partially visible row cannot.
@@ -1345,12 +1380,13 @@ class MainActivity : ComponentActivity() {
                         val onLastMessage=atEnd && pending!=null && rows.lastOrNull()?.rows("parts")?.any {
                             it.optInt("approvalId",-1)==pending
                         }==true
-                        if(requests.isNotEmpty() && !onLastMessage && !WindowInsets.isImeVisible) {
+                        if(requests.isNotEmpty() && !onLastMessage && roomForTabs) {
                             Row(Modifier.fillMaxWidth().raised(capsule).clickable { panelOrigin=page; show(Page.Requests) }.clearAndSetSemantics { contentDescription="Review pending approval"; onClick { panelOrigin=page; show(Page.Requests); true } }.padding(10.dp,6.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 MuseFace(palette,30)
+                                Glyph("Approval", scheme.tertiary, 19)
                                 Column(Modifier.weight(1f)) {
-                                    Text("Need your okay",color=scheme.tertiary,style=MaterialTheme.typography.labelSmall)
+                                    Text("I need you",color=scheme.tertiary,style=MaterialTheme.typography.labelSmall)
                                     Text(requests.first().optString("action").replace('\n',' '),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                                 Text("Review",Modifier.background(scheme.primary,capsule).padding(14.dp,8.dp),color=scheme.onPrimary)
@@ -1365,7 +1401,7 @@ class MainActivity : ComponentActivity() {
                             { if(speech.listening) speech.close() else microphone.launch(android.Manifest.permission.RECORD_AUDIO) },
                             { send() })
                     }
-                    if(primary && callChat.isBlank() && !WindowInsets.isImeVisible) PhoneTabs(page,counts) { target ->
+                    if(primary && callChat.isBlank() && roomForTabs) PhoneTabs(page,counts) { target ->
                         if(target==Page.Thread) {
                             if(chat.isNotBlank() && !worker) openChat(chat)
                             else connection?.call("chats.list") { result -> result.rows("chats").find { it.optString("kind")=="main" }?.let { openChat(it.getString("id")) } }
@@ -1405,9 +1441,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Setup() {
         val center = androidx.compose.ui.text.style.TextAlign.Center
-        Column(Modifier.fillMaxSize().verticalScroll(key(setupStep.coerceAtMost(3)) { rememberScrollState() }).padding(horizontal=20.dp,vertical=8.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(key(setupStep.coerceAtMost(3)) { rememberScrollState() }).padding(horizontal=20.dp,vertical=12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 17.dp else 13.dp, Alignment.CenterVertically)) {
+            verticalArrangement = Arrangement.spacedBy(if(setupStep==1) 18.dp else 13.dp, Alignment.CenterVertically)) {
             if (setupStep == 1) {
                 val original = info.getString("assistantName")
                 var suggestion by remember(original) { mutableStateOf(original) }
@@ -1441,7 +1477,7 @@ class MainActivity : ComponentActivity() {
                     Button(enabled = name.isNotBlank() && !busy, onClick = { keepName(name.trim()) }) { Text("Continue") }
                 }
             } else if(setupStep==2) {
-                Text("Choose your AI",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
+                Text("Choose your AI",fontSize=35.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
                 Text("Choose the AI it thinks with. You can change it any time in Settings.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 SetupCard {
@@ -1462,7 +1498,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 fun back() { setupStep-- }
                 BackHandler { back() }
-                Text("Choose a provider",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
+                Text("Choose a provider",fontSize=35.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,textAlign=center)
                 Text("Sign in with a plan or enter an API key.",
                     color=scheme.onSurfaceVariant,textAlign=center)
                 ProviderChoices(info.optJSONObject("model") ?: obj(),true)
@@ -1515,11 +1551,13 @@ class MainActivity : ComponentActivity() {
     private fun DirectPair(cancel: () -> Unit) {
         fun exitPairing() { link = ""; warning = ""; cancel() }
         BackHandler { exitPairing() }
-        TextButton(onClick=::exitPairing,modifier=Modifier.raised(capsule),contentPadding=PaddingValues(horizontal=16.dp)) { Text("Cancel",color=scheme.onSurface,style=MaterialTheme.typography.bodyLarge) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+            IconAction("Back", "Cancel", round = true) { exitPairing() }
+        }
         Text(if(addingAssistant) "Add an assistant" else "KrewBot",Modifier.padding(top=14.dp,bottom=10.dp),fontWeight=FontWeight.Bold,fontSize=34.sp)
         if(!addingAssistant) for ((id, name) in assistants) TextButton(onClick = { switch(id) }) { Text("Use $name · " + id.takeLast(6)) }
-        Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            MuseFace(sizeDp=72,smiling=true)
+        Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            MuseFace(sizeDp=74,smiling=true)
             Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
             Text("Scan a pairing code: from KrewBot on a Mac (Devices → Add device), or the one your server printed.",
                 color=scheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
@@ -1531,7 +1569,7 @@ class MainActivity : ComponentActivity() {
                 style=MaterialTheme.typography.bodyMedium, color=scheme.onSurfaceVariant,
                 textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         }
-        Text("Or paste the pairing link",Modifier.padding(start=20.dp,top=42.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
+        Text("Or paste the pairing link",Modifier.padding(start=20.dp,top=56.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
         Column(Modifier.fillMaxWidth().background(scheme.surface,RoundedCornerShape(24.dp)).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             androidx.compose.foundation.text.BasicTextField(link,{link=it},Modifier.fillMaxWidth().heightIn(min=32.dp)
@@ -1583,13 +1621,13 @@ class MainActivity : ComponentActivity() {
         fun back() { if (category.isEmpty()) close() else category="" }
         BackHandler { back() }
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            if (category.isNotEmpty()) IconAction("Back","Settings categories",true,::back)
+            if (category.isNotEmpty()) IconAction("Back","Settings categories",true,action=::back)
             Spacer(Modifier.weight(1f))
             if(category.isNotEmpty()) {
                 Text(category,style=MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
             }
-            if(category.isEmpty()) IconAction("Close","Close settings",true,::close) else Spacer(Modifier.width(44.dp))
+            if(category.isEmpty()) IconAction("Close","Close settings",true,action=::close) else Spacer(Modifier.width(44.dp))
         }
         if (category.isEmpty()) Text("Settings",Modifier.padding(top=6.dp,bottom=9.dp),fontSize=35.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
@@ -1630,7 +1668,7 @@ class MainActivity : ComponentActivity() {
             }
         } else if (row == null) LinearProgressIndicator() else key(category) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement=Arrangement.spacedBy(15.dp)) { More(row) }
+                verticalArrangement=Arrangement.spacedBy(14.dp)) { More(row) }
         }
     }
 
@@ -1652,8 +1690,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp)) {
                 Column(Modifier.fillMaxWidth().raised().padding(16.dp),
                     verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    RequestActions(row)
-                    if(row.has("expiresAt")) ApprovalExpiry(row.getLong("expiresAt"))
+                    RequestActions(row, compact = false)
                 }
                 if (panelOrigin!=null && row.has("chatId")) TextButton(modifier=Modifier.align(Alignment.End),
                     onClick={openChat(row.optString("parentChatId",row.getString("chatId")))}) { Text("Open chat") }
@@ -1687,14 +1724,14 @@ class MainActivity : ComponentActivity() {
                         if(time>0 && (previousTime==null || time-previousTime>=30*60*1000L)) {
                             Text(messageTime(time),Modifier.fillMaxWidth().padding(top=3.dp,bottom=7.dp),
                                 textAlign=androidx.compose.ui.text.style.TextAlign.Center,
-                                style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                                style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
                         val steps=parts.filter { it.optString("type")=="tool" && it.isNull("approvalId") &&
                             it.optString("status")=="done" && !it.optBoolean("changes") }
                         val hasText=parts.any { it.optString("type")=="text" && it.optString("text").isNotBlank() }
                         var showSteps by remember(id) { mutableStateOf(false) }
                         if(steps.isNotEmpty() && !hasText) {
-                            ToolChip("How I did this  ›",steps.last().optString("status")) { showSteps=true }
+                            ToolChip("How I did this",steps.last().optString("status")) { showSteps=true }
                         }
                         if(showSteps) AlertDialog(onDismissRequest={showSteps=false},title={Text("How I did this")},text={
                             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1708,10 +1745,26 @@ class MainActivity : ComponentActivity() {
                             if (part.optString("type")=="tool") {
                                 if (part !in steps) {
                                     var detail by remember(part) { mutableStateOf(false) }
-                                    ToolChip(part.optString("name")+"  ›",part.optString("status"),!part.has("approvalId")) { detail=!detail }
-                                    if(detail) Text(part.optString("summary"))
+                                    val status = part.optString("status")
+                                    val plain = part.optString("summary").ifBlank { part.optString("name") }
+                                    val line = when (status) {
+                                        "running" -> part.optString("doing").ifBlank { plain }
+                                        "done" -> part.optString("did").ifBlank { plain }
+                                        else -> plain
+                                    }
+                                    val input = part.optString("input")
+                                    val output = part.optString("output")
+                                    val expandable = input.isNotBlank() || output.isNotBlank()
+                                    ToolChip(line, status, !part.has("approvalId"), expandable, detail) { detail = !detail }
+                                    if (detail) {
+                                        if (input.isNotBlank()) ToolDetail("What it asked for", input)
+                                        if (output.isNotBlank()) ToolDetail("What came back", output)
+                                    }
                                 }
-                                requests.find { it.optInt("id")==part.optInt("approvalId",-1) }?.let { ApprovalCard(it) }
+                                val approvalId = part.optInt("approvalId", -1)
+                                val pending = requests.find { it.optInt("id") == approvalId }
+                                if (pending != null) ApprovalCard(pending, compact = true)
+                                else receipts[approvalId]?.let { ApprovalReceipt(it) }
                             }
                             val text = when(part.optString("type")) {
                                 "text" -> part.optString("text")
@@ -1725,10 +1778,10 @@ class MainActivity : ComponentActivity() {
                                     ChatNotice(text,notice.optString("level")=="warning")
                                 }
                             } else if(text.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=if(mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 354.dp else 372.dp)
+                                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.widthIn(max=if(mine) 350.dp else 372.dp)
                                     .then(if(steps.isNotEmpty()) Modifier.clickable(onClickLabel="How I did this") { showSteps=true } else Modifier)
                                     .background(if(mine) scheme.primary else scheme.surfaceVariant,RoundedCornerShape(topStart=18.dp,topEnd=if(mine) 6.dp else 18.dp,bottomEnd=18.dp,bottomStart=18.dp)).padding(15.dp,12.dp)) {
-                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,fontSize=17.5.sp,lineHeight=23.sp,letterSpacing=(-.32).sp)
+                                    Text(text,color=if(mine) scheme.onPrimary else scheme.onSurface,style=MaterialTheme.typography.bodyLarge,fontSize=18.sp,lineHeight=23.sp,letterSpacing=(-.28).sp)
                                 }
                             }
                         }
@@ -1922,42 +1975,93 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ApprovalCard(row: JSONObject) {
-        Column(Modifier.fillMaxWidth().raised().padding(start=16.dp,top=16.dp,end=16.dp,bottom=28.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) { RequestActions(row) }
+    private fun ApprovalReceipt(approval: JSONObject) {
+        val status = approval.getString("status")
+        val verdict = when (status) {
+            "approved" -> "Approved"
+            "used" -> "Approval used"
+            "rejected" -> "Rejected"
+            "expired" -> "Expired"
+            else -> return
+        }
+        val reason = approval.optString("expiredReason").takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        val message = "$verdict$reason: ${approval.getString("action")}"
+        var expanded by remember(approval.getInt("id")) { mutableStateOf(false) }
+        ToolChip(message.replace('\n', ' '), if (status == "used" || status == "approved") "done" else "denied",
+            expanded = expanded) { expanded = !expanded }
+        if (expanded) ToolDetail(verdict + reason, approval.getString("action"))
     }
 
     @Composable
-    private fun RequestActions(row: JSONObject) {
+    private fun ToolDetail(title: String, value: String) {
+        Column(Modifier.fillMaxWidth().background(scheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(value, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+
+    @Composable
+    private fun ApprovalCard(row: JSONObject, compact: Boolean) {
+        Column(Modifier.fillMaxWidth().raised().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RequestActions(row, compact)
+            if (compact && !row.optBoolean("offersAlways")) Spacer(Modifier.height(2.dp))
+        }
+    }
+
+    @Composable
+    @OptIn(ExperimentalLayoutApi::class)
+    private fun RequestActions(row: JSONObject, compact: Boolean) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Box(Modifier.background(scheme.tertiary.copy(alpha=.14f),RoundedCornerShape(10.dp)).padding(8.dp)) { Glyph("Approval",scheme.tertiary,18) }
             Text(if(row.isNull("draft")) "Okay to go ahead?" else "Send this answer?",style=MaterialTheme.typography.titleMedium)
         }
         Text(row.getString("action"),Modifier.fillMaxWidth().background(scheme.background,RoundedCornerShape(10.dp)).padding(10.dp))
         // Assistant-provided explanations must remain plain text, separate from the page action.
-        if(!row.isNull("says")) Text("KrewBot says: "+row.getString("says"),
-            style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
+        if (!row.isNull("says")) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Glyph("Chat", dp = 18)
+            Text("KrewBot says: " + row.getString("says"), style = MaterialTheme.typography.bodyMedium)
+        }
         var edit by remember(row.optInt("id")) { mutableStateOf(row.optString("draft")) }
         if (row.has("draft")) OutlinedTextField(edit, { edit = it }, label = { Text("Draft") })
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            for (choice in listOf("approve", "reject")) {
-                Button(colors=if(choice=="approve") ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(containerColor=scheme.primaryContainer,contentColor=scheme.primary),
-                    contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),enabled = !busy && (choice == "reject" || !row.has("draft") || edit.isNotBlank()), onClick = {
-                    val answer = obj("id" to row.getInt("id"), "decision" to choice)
-                    if (choice == "approve" && row.has("draft")) answer.put("text", edit)
-                    act("approvals.decide", answer)
-                }) { Text(if (choice == "reject") "Don't allow" else "Allow once",fontSize=17.sp) }
+        row.optString("kindLabel").takeIf { it.isNotBlank() }?.let { label ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Glyph(if (row.optBoolean("critical")) "Shield" else "Tag", scheme.onSurfaceVariant, 14)
+                Text(label, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
         }
-        if (row.optBoolean("offersAlways") && !row.has("draft")) {
-            val label = row.optString("alwaysLabel", "Always allow")
-            val scope = row.optString("kindLabel", row.getString("action"))
-            val warning = row.optString("alwaysWarning")
-            TextButton(enabled = !busy, onClick = {
-                prompt("$label? $scope. $warning") {
+        val always = row.optBoolean("offersAlways") && !row.has("draft")
+        val alwaysLabel = row.optString("alwaysLabel", "Always allow")
+        val warning = row.optString("alwaysWarning")
+        @Composable fun decision(approve: Boolean) {
+            Button(colors = if (approve) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(contentColor = scheme.primary),
+                contentPadding = PaddingValues(horizontal = 17.dp, vertical = 12.dp),
+                enabled = !busy && (!approve || !row.has("draft") || edit.isNotBlank()), onClick = {
+                    val answer = obj("id" to row.getInt("id"), "decision" to if (approve) "approve" else "reject")
+                    if (approve && row.has("draft")) answer.put("text", edit)
+                    act("approvals.decide", answer)
+                }) { Text(if (approve) "Allow once" else "Don't allow", fontSize = 17.sp) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            maxItemsInEachRow = if (always) 1 else 2) {
+            decision(true)
+            if (always) FilledTonalButton(enabled = !busy, colors = ButtonDefaults.filledTonalButtonColors(contentColor = scheme.primary), onClick = {
+                val scope = row.optString("kindLabel", row.getString("action"))
+                prompt("$alwaysLabel? $scope. $warning") {
                     act("approvals.decide", obj("id" to row.getInt("id"), "decision" to "approve", "always" to true))
                 }
-            }) { Text(label) }
+            }) { Text(alwaysLabel, fontSize = 17.sp) }
+            decision(false)
+        }
+        if (!compact && row.has("expiresAt")) ApprovalExpiry(row.getLong("expiresAt"))
+        if (always) {
+            if (warning.isNotBlank()) Text("Always allow: $warning", style = MaterialTheme.typography.labelSmall, color = scheme.error)
+            Text(if (row.optString("kind") == "connection")
+                "Always allow sets this to Always in Settings → Connections, where you can put it back to Ask."
+                else "$alwaysLabel stops asking for this. You can put it back to Ask in Settings → Privacy & Security.",
+                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
     }
 
@@ -2075,7 +2179,7 @@ class MainActivity : ComponentActivity() {
     private fun ConnectionPage(title:String, body:@Composable ColumnScope.()->Unit) {
         androidx.compose.ui.window.Dialog(onDismissRequest={ popup=null },
             properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
-            val background=if (scheme.background.luminance()>.5f) Color(0xfff2f2f7) else scheme.background
+            val background=if (scheme.background.luminance()>.5f) Color(0xfff2f2f7) else Color(0xff1c1c1e)
             val view=androidx.compose.ui.platform.LocalView.current
             SideEffect {
                 (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->

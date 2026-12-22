@@ -202,6 +202,24 @@ val capsule = RoundedCornerShape(50)
                     drawArc(color,207f,126f,false,Offset(1f,8f),Size(22f,24f),style=stroke)
                     line(3,14,6,15);line(6,15,7,10);line(21,14,18,15);line(18,15,17,10)
                 }
+                "Sort" -> {
+                    line(7,4,7,20);line(2,9,7,4);line(7,4,12,9)
+                    line(17,4,17,20);line(12,15,17,20);line(17,20,22,15)
+                }
+                "Waveform" -> for ((i, h) in listOf(3, 7, 10, 5, 8, 3).withIndex()) {
+                    line(2 + 4 * i, 12 - h, 2 + 4 * i, 12 + h)
+                }
+                "Tag" -> {
+                    drawPath(Path().apply {
+                        moveTo(3f,3f);lineTo(12f,3f);lineTo(22f,13f);lineTo(13f,22f);lineTo(3f,12f);close()
+                    }, color, style=stroke)
+                    drawCircle(color,1.7f,Offset(8f,8f))
+                }
+                "Folder" -> drawPath(Path().apply {
+                    moveTo(1f,6f);quadraticTo(1f,4f,3f,4f);lineTo(9f,4f);lineTo(12f,7f)
+                    lineTo(21f,7f);quadraticTo(23f,7f,23f,9f);lineTo(23f,18f)
+                    quadraticTo(23f,20f,21f,20f);lineTo(3f,20f);quadraticTo(1f,20f,1f,18f);close()
+                },color)
                 "Dictate" -> {rect(8,1,8,14,4f);drawArc(color,0f,180f,false,Offset(4f,5f),Size(16f,14f),style=stroke);line(12,19,12,23);line(9,23,15,23)}
                 "Back" -> {line(15,4,7,12);line(7,12,15,20)}
                 "Done" -> {line(4,13,10,19);line(10,19,21,5)}
@@ -236,10 +254,10 @@ val capsule = RoundedCornerShape(50)
     }
 }
 
-@Composable fun IconAction(icon:String, label:String=icon, round:Boolean=false, action:()->Unit) {
+@Composable fun IconAction(icon:String, label:String=icon, round:Boolean=false, enabled:Boolean=true, action:()->Unit) {
     Box(Modifier.size(44.dp).then(if(round) Modifier.shadow(8.dp,CircleShape).background(scheme.surface,CircleShape) else Modifier)
-        .clip(CircleShape).clickable(onClick=action).semantics { contentDescription=label },contentAlignment=Alignment.Center) {
-        Glyph(icon,if(round) scheme.primary else scheme.onSurface)
+        .clip(CircleShape).clickable(enabled=enabled,onClick=action).semantics { contentDescription=label },contentAlignment=Alignment.Center) {
+        Glyph(icon,if(!enabled) scheme.onSurfaceVariant else if(round) scheme.primary else scheme.onSurface)
     }
 }
 
@@ -264,14 +282,14 @@ val capsule = RoundedCornerShape(50)
 }
 
 @Composable fun PhoneTabs(page:Page,counts:Map<Page,Int>,select:(Page)->Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom=9.dp).raised(capsule,scheme.surfaceContainerHighest.copy(alpha=.8f)).padding(6.dp),
+    Row(Modifier.fillMaxWidth().padding(top=6.dp,bottom=9.dp).raised(capsule,scheme.surfaceContainerHighest.copy(alpha=.8f)).padding(6.dp),
         horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         for(target in listOf(Page.Thread, Page.Feed, Page.Ideas, Page.Tasks, Page.Library)) {
             val label=if(target==Page.Thread) "Chat" else target.label
             val active=target==page || (target==Page.Thread && page==Page.Chats)
             Box(Modifier.weight(1f).height(46.dp).clip(capsule).background(if(active) scheme.primaryContainer else Color.Transparent)
                 .clickable { select(target) }.semantics { contentDescription=label; selected=active },contentAlignment=Alignment.Center) {
-                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,21,bold=active)
+                Glyph(label,if(active) scheme.onSurface else scheme.onSurfaceVariant,23,bold=active)
                 BadgeNumber(counts[target]?:0,Modifier.align(Alignment.TopEnd).offset((-5).dp,1.dp))
             }
         }
@@ -501,11 +519,11 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
 }
 
 @Composable
-fun ToolChip(label:String,status:String,indent:Boolean=false,onClick:()->Unit) {
+fun ToolChip(label:String,status:String,indent:Boolean=false,expandable:Boolean=true,expanded:Boolean=false,onClick:()->Unit) {
     val dark=scheme.background.luminance()<.5f
     Row(Modifier.padding(start=if(indent)14.dp else 0.dp)
         .background(scheme.primaryContainer.copy(alpha=.45f),capsule)
-        .clickable(onClick=onClick).padding(10.dp,5.dp),
+        .then(if (expandable) Modifier.clickable(onClick=onClick) else Modifier).padding(10.dp,6.dp),
         horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
         when(status) {
             "done" -> Text("✓",color=if(dark) Color(0xff8cc7a6) else Color(0xff4f8a6b))
@@ -514,7 +532,9 @@ fun ToolChip(label:String,status:String,indent:Boolean=false,onClick:()->Unit) {
             "error" -> Text("⚠",color=scheme.error)
             "denied" -> Text("⊘",color=scheme.error)
         }
-        Text(label,color=scheme.onSurfaceVariant)
+        Text(label, Modifier.weight(1f, fill=false), color=scheme.onSurfaceVariant, maxLines=1,
+            overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.bodyMedium)
+        if (expandable) Glyph(if (expanded) "Down" else "Forward", scheme.onSurface.copy(alpha=.35f), 13, true)
     }
 }
 

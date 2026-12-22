@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +36,7 @@ fun LibraryOptions(byTitle:Boolean, sort:(Boolean)->Unit, open:()->Unit) {
                     onClick={sort(value);showing=false})
             }
             HorizontalDivider()
-            DropdownMenuItem(text={Text("System files")},leadingIcon={Glyph("Library")},
+            DropdownMenuItem(text={Text("System files")},leadingIcon={Glyph("Folder")},
                 onClick={showing=false;open()})
         }
     }
@@ -144,11 +145,13 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
         Column(Modifier.weight(1f).padding(horizontal=if(folder) 12.dp else 2.dp,vertical=if(folder) 0.dp else 10.dp)) {
             // Allow a break at a hyphen before splitting a long filename mid-word.
             Text(if (folder) name.ifBlank { "System files" } else name.replace("-", "-\u200B"),
-                Modifier.widthIn(max=if(folder) 240.dp else 154.dp),
+                if (folder) Modifier.fillMaxWidth() else Modifier.widthIn(max=154.dp),
+                textAlign=if (folder) TextAlign.Center else TextAlign.Start,
                 style=if(folder) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 maxLines=2,overflow=TextOverflow.Ellipsis)
             if(!folder) Text(path,Modifier.widthIn(max=146.dp),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
+        if (folder) Spacer(Modifier.width(44.dp))
         if(!folder && file!=null) {
             var menu by remember(path) { mutableStateOf(false) }
             Box {
@@ -191,8 +194,9 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
     }
     if(folder) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("Name",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            TextButton(onClick={byName=!byName}) { Text(if(byName) "Sort by last modified" else "Sort by name") }
+            Text(if (byName) "Name" else "Last modified", Modifier.weight(1f),
+                style=MaterialTheme.typography.titleMedium, color=scheme.onSurfaceVariant)
+            IconAction("Sort", if (byName) "Sort by last modified" else "Sort by name") { byName = !byName }
         }
         val sorted=remember(files,byName) {
             val order=if(byName) compareBy<JSONObject> { it.getString("name").lowercase() }
@@ -205,9 +209,9 @@ fun SystemFiles(client:Connection, server:String, draft:FileDraft?, update:(File
                 val directory=item.getBoolean("folder")
                 Row(Modifier.fillMaxWidth().clickable { navigate(item.getString("path"),directory) }.padding(vertical=14.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Glyph(if(directory) "Library" else "Files",scheme.primary)
+                    Glyph(if(directory) "Folder" else "Files",scheme.primary.copy(alpha=.86f),30)
                     Column(Modifier.weight(1f)) {
-                        Text(item.getString("name"),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(item.getString("name"),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(if(directory) "Folder" else "${item.optLong("size")} bytes",
                             style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                     }

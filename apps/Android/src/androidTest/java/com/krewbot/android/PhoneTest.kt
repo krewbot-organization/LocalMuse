@@ -1417,12 +1417,19 @@ class PhoneTest {
         check(ui.activity.speech.listening)
         find("End voice").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("Don't allow").fetchSemanticsNodes().isEmpty() }
+        // The iPhone Mac tools flow runs in the main chat, separate from the purchase worker.
+        menu("Chats")
+        find("Main chat").performClick()
         find("Message").performTextInput("usetool:recipes__search_recipes")
         find("Send").performClick()
         find("Allow once")
         captureSetup("MacApproval")
         find("Allow once").performClick()
         ui.waitUntil(30000) { ui.onAllNodesWithText("which isn't connected now",substring=true).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) {
+            ui.onAllNodesWithText("Approval used: Recipes: Search recipes", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Allow once").assertDoesNotExist()
         captureSetup("MacAway")
         menu("Forget device")
         find("Forget").performClick()

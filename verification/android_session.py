@@ -112,3 +112,28 @@ def model_removal(guard):
 
 assert model_removal(True)
 assert not model_removal(False)
+
+
+def approval_history(guard):
+    # One chat switch, two revisions, one approval ID reused on another server.
+    # Every refresh or reply is atomic on the UI thread. A late history response
+    # must neither replace a current pending action nor resurrect an old receipt.
+    for trace in product(("switch", "pending", "history0", "history1"), repeat=4):
+        revision, receipt, pending = 0, None, False
+        for event in trace:
+            if event == "switch":
+                revision, receipt, pending = 1, None, False
+            elif event == "pending":
+                pending = True
+            else:
+                origin = int(event[-1])
+                if origin <= revision and (not guard or origin == revision):
+                    receipt = origin
+            visible = None if pending else receipt
+            if visible is not None and visible != revision:
+                return False
+    return True
+
+
+assert approval_history(True)
+assert not approval_history(False)

@@ -68,7 +68,6 @@ private val keywords = mapOf(
 @Composable
 fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notifications: () -> Unit, assistant:@Composable ()->Unit, forget:@Composable ()->Unit, select: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val groupSurface = if (scheme.background.luminance() < .5f) Color(0xFF2C2C2E) else scheme.surface
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
@@ -78,7 +77,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
             HelpText("Reach your assistants from all your devices.")
         }
         if (notificationsOff && "notifications alerts".contains(needle,true)) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupSurface)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedSurface)
                 .clickable(onClick=notifications).padding(20.dp), verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                 Glyph("Muted",scheme.error,22)
@@ -91,7 +90,7 @@ fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notific
                     Text(if("KrewBot" in group) "Assistant" else "Account",Modifier.padding(start=18.dp).clearAndSetSemantics { },
                         style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
                 }
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupSurface)) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedSurface)) {
                     if (needle.isEmpty() && "KrewBot" in group) assistant()
                     for ((i,title) in group.withIndex()) {
                         if (i>0) HorizontalDivider(Modifier.padding(start=60.dp,end=18.dp),color=scheme.outlineVariant)

@@ -81,13 +81,13 @@ fun IdeaList(modifier: Modifier, ideas: List<JSONObject>, name: String, loading:
                                 if(index>0) HorizontalDivider(Modifier.padding(start=70.dp),color=scheme.outlineVariant)
                                 Box {
                                     Row(Modifier.fillMaxWidth().combinedClickable(onClick={preview=idea},onLongClick={menu=true})
-                                        .padding(14.dp,12.dp),verticalAlignment=Alignment.CenterVertically,
+                                        .padding(14.dp,10.dp),verticalAlignment=Alignment.CenterVertically,
                                         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                         Box(Modifier.size(44.dp).background(scheme.primaryContainer.copy(alpha=.5f),RoundedCornerShape(12.dp)),
                                             contentAlignment=Alignment.Center) { Text(idea.getString("emoji"),fontSize=28.sp) }
                                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                            Text(idea.getString("title"),style=MaterialTheme.typography.titleMedium)
-                                            Text(idea.getString("summary"),color=scheme.onSurfaceVariant,maxLines=5,overflow=TextOverflow.Ellipsis)
+                                            Text(idea.getString("title"),style=MaterialTheme.typography.titleMedium,fontSize=18.sp,lineHeight=23.sp)
+                                            Text(idea.getString("summary"),color=scheme.onSurfaceVariant,fontSize=18.sp,lineHeight=23.sp,maxLines=5,overflow=TextOverflow.Ellipsis)
                                         }
                                         if(idea.optString("state")=="started") Box(Modifier.semantics { contentDescription="Started" }) {
                                             val sage=if(scheme.background.luminance()<.5f) Color(0xff8CC7A6) else Color(0xff4F8A6B)

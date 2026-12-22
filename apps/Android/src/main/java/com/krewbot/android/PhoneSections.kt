@@ -25,23 +25,26 @@ import org.json.JSONObject
 
 @Composable
 fun GroupTitle(label: String) {
-    Text(label,Modifier.padding(start=16.dp,top=16.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
+    Text(label,Modifier.padding(start=20.dp,top=12.dp),style=MaterialTheme.typography.titleMedium,color=scheme.onSurfaceVariant)
 }
+
+internal val groupedSurface: Color
+    @Composable get() = if (scheme.background.luminance() < .5f) Color(0xFF2C2C2E) else scheme.surface
 
 @Composable
 fun FormGroup(content: @Composable ColumnScope.()->Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface).padding(16.dp,10.dp),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedSurface).padding(18.dp,12.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
 }
 
 @Composable
 fun HelpText(label: String) {
-    Text(label,Modifier.padding(horizontal=16.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+    Text(label,Modifier.padding(horizontal=20.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,fontSize=13.sp,lineHeight=17.sp)
 }
 
 @Composable
 fun SectionIntro(title: String, detail: String) {
-    Column(Modifier.padding(start=16.dp,end=16.dp,top=8.dp,bottom=15.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+    Column(Modifier.padding(start=20.dp,end=20.dp,top=12.dp,bottom=15.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Glyph(title,scheme.onSurfaceVariant,23)
             Text(title,style=MaterialTheme.typography.titleLarge,color=scheme.onSurfaceVariant)

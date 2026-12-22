@@ -98,9 +98,13 @@ try {
     title: "Test conversation",
   });
   chats.addMessage(chat.id, "agent", [{ type: "text", text: "Test history" }]);
-  approvals.queue(t.mainChatId, "Bash", "{}", "Review synthetic change", {
-    kind: "push-code",
-  });
+  // This synthetic request belongs to pairedJourney. The isolated Mac flow has
+  // its own approval and must never tap a different request in the main chat.
+  if (!isolatedMac) {
+    approvals.queue(t.mainChatId, "Bash", "{}", "Review synthetic change", {
+      kind: "push-code",
+    });
+  }
   t.app.services.schedules.create({
     kind: "task",
     title: "Weekly report",

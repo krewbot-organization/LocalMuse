@@ -65,6 +65,12 @@ Production server settings are unchanged.
 
 ## Phone parity status
 
+The chat displays a read-only receipt for a completed approval when the server still
+includes it in recent history. History is capped at 500 entries, so pending cards and
+voice pauses continue to use the separate pending query. A missing receipt cannot
+create or dismiss a request. Switching chats clears the receipts and invalidates late
+replies. The Mac tools journey checks the used receipt after Allow once.
+
 Review [all iPhone UI scenarios](PARITY.md) when either client changes. Link the Android
 test to the visible outcome and check durable effects on the server. The inventory check
 catches missing rows and unscheduled Android journeys. It cannot prove equivalent behavior.
