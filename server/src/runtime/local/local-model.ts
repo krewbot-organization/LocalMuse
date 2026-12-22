@@ -997,6 +997,9 @@ export class LocalModel {
         ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
+        // Only an entry that turns thinking on: a model left to its engine's default may not reason at all, and its replies
+        // would be held to the end.
+        ...(m.settings?.reasoning === "on" ? { thinks: true as const } : {}),
       };
       this.loaded = { spec: m, context, stable, llama, target };
       this.lastUsed = this.now();
