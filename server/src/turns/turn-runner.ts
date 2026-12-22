@@ -71,6 +71,9 @@ const PERSIST_EVERY_MS = 750;
 
 /** Everything a turn needs from the environment, resolved fresh for each turn. */
 export interface TurnEnvironment {
+  /** When things happen (AppOptions.clock): the time the agent is told, deadlines and a message's age. Durations stay
+   *  on the real time. */
+  now?(): number;
   desktopEnd?(chatId: string, signal: AbortSignal): void;
   runtime(): ModelRuntime | undefined;
   /** The chat's instructions (a chat on the stable context gets its own kind). */
@@ -638,7 +641,7 @@ export class TurnRunner {
    * Queued at once, so a message sent meanwhile runs with them, after them. Again after another restart, until a reply
    * answers it.
    */
-  async resumeQueued(now = Date.now()): Promise<void> {
+  async resumeQueued(now = this.now()): Promise<void> {
     const since = now - RESUME_WITHIN_MS;
     const guests = this.env.guests?.() ?? [];
     const waiting: string[] = [];
@@ -864,6 +867,11 @@ export class TurnRunner {
       t.signal?.removeEventListener("abort", onAbort);
       this.mcp.revokeToken(mcpToken);
     }
+  }
+
+  /** When things happen (TurnEnvironment.now). */
+  private now(): number {
+    return this.env.now?.() ?? Date.now();
   }
 
   private get stuckAfterMs(): number {
@@ -1421,7 +1429,7 @@ export class TurnRunner {
     const previous = this.deadlines.get(w.id);
     if (previous?.at === at) return;
     clearTimeout(previous?.timer);
-    const timer = setTimeout(() => this.expireWorker(w.id), Math.max(0, at - Date.now()));
+    const timer = setTimeout(() => this.expireWorker(w.id), Math.max(0, at - this.now()));
     this.deadlines.set(w.id, { at, timer });
   }
 
@@ -1445,7 +1453,7 @@ export class TurnRunner {
     if (!message && !approval && !page) return false;
     const questionId = message?.id ?? (approval ? `approval-${approval.id}` : `page-${page}`);
     const expiresAt = Math.min(
-      (message?.createdAt ?? approval?.createdAt ?? Date.now()) + INPUT_WAIT,
+      (message?.createdAt ?? approval?.createdAt ?? this.now()) + INPUT_WAIT,
       w.startedAt + WORKER_LIFETIME,
       approval?.expiresAt ?? Infinity,
     );
@@ -1456,7 +1464,7 @@ export class TurnRunner {
 
   private expireWorker(id: string): boolean {
     const deadline = this.deadlines.get(id);
-    if (!deadline || Date.now() < deadline.at) return false;
+    if (!deadline || this.now() < deadline.at) return false;
     void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
     return true;
   }
@@ -2205,7 +2213,7 @@ export class TurnRunner {
     // The free models' quota: worded here, with when it comes back in the assistant's time zone.
     if (!o.ok && o.code === "free_limit") {
       // Refused again after the time Zen gave had passed (within a day): its time isn't when they come back.
-      const now = Date.now();
+      const now = this.now();
       const before = this.env.limitedUntil?.();
       const overdue = before !== undefined && before <= now && now - before < 24 * 3_600_000;
       const limit = o.limit && overdue ? { ...o.limit, overdue } : o.limit;
@@ -2217,7 +2225,7 @@ export class TurnRunner {
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
     this.env.modelLimit?.(o.limit);
-    return { ...o, error: limitMessage(this.providerLabel(), o.limit, Date.now(), this.env.timeZone?.()) };
+    return { ...o, error: limitMessage(this.providerLabel(), o.limit, this.now(), this.env.timeZone?.()) };
   }
 
   private limitCard(limit: ModelLimit) {
@@ -2406,7 +2414,7 @@ export class TurnRunner {
     const chat = this.chats.get(chatId);
     const images: ImageInput[] = [];
     const context: string[] = [];
-    context.push(`Current time: ${formatNow(tz)}`);
+    context.push(`Current time: ${formatNow(tz, this.now())}`);
     if (items.some((i) => i.kind === "user" && i.via === "call")) context.push(VOICE_CALL_NOTE);
     if (chat.kind === "main") {
       const side = this.chats.list().filter((c) => c.kind === "side");
@@ -2464,7 +2472,7 @@ export class TurnRunner {
       }
       if (item.kind === "system" && item.note) lines.push(item.note);
       // Resumed after a restart from longer ago: it reads as old, not as said now ("tonight" was then).
-      if (item.resumed && item.message.createdAt < Date.now() - RESUME_WITHIN_MS)
+      if (item.resumed && item.message.createdAt < this.now() - RESUME_WITHIN_MS)
         lines.unshift(`(sent ${formatNow(tz, item.message.createdAt)}, before a restart)`);
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }

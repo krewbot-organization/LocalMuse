@@ -1031,7 +1031,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     idleMs: opts.idleMs ?? seconds(test?.idleSeconds),
     heartbeatMs: opts.heartbeatMs ?? seconds(test?.heartbeatSeconds),
   });
-  const chats = new ChatStore(db, events);
+  // When things happen: the real time, unless a test moves it (AppOptions.clock).
+  const now = opts.clock ?? Date.now;
+  const chats = new ChatStore(db, events, opts.clock);
   const transcripts = new Transcripts((id) => chats.parentOf(id));
   const approvals = new Approvals(db, events);
   approvals.forAgent = (text) => (vaultValues.length ? maskNamed(text, vaultValues) : text);
@@ -1268,6 +1270,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const cert: LanCertificate = await ensureLanCertificate(paths.certs);
   const mcp = new McpEndpoint();
   mcp.resultsDir = join(paths.workspace, ".tool-results");
+  if (opts.clock) mcp.now = opts.clock;
   mcp.useReveals(new Reveals(db));
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
@@ -1544,6 +1547,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     fastModel: () => settings.model.fastModel,
     localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     coreOnly,
+    // On a clock of its own (tests), OpenCode's date lines show that date, in the person's time zone, as OpenCode writes it.
+    ...(opts.clock ? { today: () => opencodeDate(opts.clock!(), userTimeZone()) } : {}),
     mcpCatalogToken: mcp.issueCatalogToken(),
     extraEnv: opts.opencode?.extraEnv,
     guardReadyMs: opts.opencode?.guardReadyMs,
@@ -1795,7 +1800,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   /** While the current provider's limit holds: when it lifts. */
   function modelLimitedUntil(): number | undefined {
     const [provider, until] = (kvGet(db, MODEL_LIMITED_UNTIL) ?? "").split(" ");
-    return provider === (settings.model.provider ?? "") && Number(until ?? 0) > Date.now() ? Number(until) : undefined;
+    return provider === (settings.model.provider ?? "") && Number(until ?? 0) > now() ? Number(until) : undefined;
   }
   /** The platform of the device the user last wrote from: the setup steps follow the device they're on. */
   const LAST_PLATFORM = "user.lastPlatform";
@@ -1857,7 +1862,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const internalBase = `http://127.0.0.1:${ports.internal}`;
   late.internalBase = internalBase;
 
-  const usage = new Usage(db, userTimeZone);
+  const usage = new Usage(db, userTimeZone, opts.clock);
   services.usage = usage;
   const metrics = new Metrics(usage, {
     assistant: identity.id,
@@ -1911,7 +1916,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const at = local() ? undefined : usage.context(chatId)?.updatedAt;
     const provider = settings.model.provider;
     const coldAfter = provider && PROVIDERS[provider].engine === "claude" ? CLAUDE_CACHE_IDLE_MS : CACHE_IDLE_MS;
-    return at !== undefined && Date.now() - at > coldAfter ? "idle" : undefined;
+    return at !== undefined && now() - at > coldAfter ? "idle" : undefined;
   };
   /**
    * A chat on the stable context (its snapshot taken again when its cache is gone); one starting while it's on joins
@@ -1925,7 +1930,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         log.info("chat memory snapshot retaken", {
           chatId,
           why: gone,
-          idleS: Math.round((Date.now() - (usage.context(chatId)?.updatedAt ?? 0)) / 1000),
+          idleS: Math.round((now() - (usage.context(chatId)?.updatedAt ?? 0)) / 1000),
         });
         chatSnapshots.take(chatId);
       }
@@ -2014,6 +2019,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(useSandbox && fullAccess() ? { fullAccessClosed: fullAccessClosedEdits(home) } : {}),
   });
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
+    now,
     runtime,
     usage,
     desktopEnd: (chat, signal) => cua.end(chat, signal),
@@ -2187,7 +2193,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // A hosted assistant tells the cloud with its next heartbeat (nothing when not hosted).
     freeLimit: () => gateway.freeLimit(),
     // Background passes (check-ins, the news pass, titles) wait until the limit lifts.
-    modelLimit: (limit) => kvSet(db, MODEL_LIMITED_UNTIL, `${settings.model.provider ?? ""} ${limitLiftsAt(limit, Date.now())}`),
+    modelLimit: (limit) => kvSet(db, MODEL_LIMITED_UNTIL, `${settings.model.provider ?? ""} ${limitLiftsAt(limit, now())}`),
     limitedUntil: () => {
       const [provider, until] = (kvGet(db, MODEL_LIMITED_UNTIL) ?? "").split(" ");
       return provider === (settings.model.provider ?? "") && Number(until) > 0 ? Number(until) : undefined;
@@ -3264,4 +3270,18 @@ function batches(texts: string[], chars: number): string[][] {
     size += t.length;
   }
   return out.filter((b) => b.length);
+}
+
+/** A date as OpenCode writes it (Date.toDateString: "Mon Dec 21 2026"), in the given time zone. */
+export function opencodeDate(at: number, timeZone: string): string {
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "2-digit", year: "numeric" })
+        .formatToParts(new Date(at))
+        .map((x) => [x.type, x.value]),
+    );
+    return `${p.weekday} ${p.month} ${p.day} ${p.year}`;
+  } catch {
+    return new Date(at).toDateString();
+  }
 }

@@ -114,6 +114,11 @@ export interface OpenCodeEngineOptions {
   localContext?(): number;
   /** Only the core tools (a small context): OpenCode's own coding and shell tools and workers are left out too. */
   coreOnly?(): boolean;
+  /**
+   * Today's date as OpenCode writes it ("Mon Dec 21 2026"), when the app runs on a clock of its own (AppOptions.clock,
+   * tests): OpenCode's date lines then show it, not the machine's date. Absent: OpenCode's own date.
+   */
+  today?(): string;
   /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
   mcpCatalogToken: string;
   /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
@@ -1488,8 +1493,10 @@ export class OpenCodeEngine implements ModelRuntime {
         const memory = this.memoryOf(body.sessionID);
         // The summary note, where the bridge adds the memory message (a provider the model proxy doesn't see).
         const note = summary && memory ? { note: SUMMARY_NOTE } : {};
-        if (!turn) return Response.json(memory ? { memory, ...note } : {});
+        const today = this.opts.today ? { today: this.opts.today() } : {};
+        if (!turn) return Response.json(memory ? { memory, ...note, ...today } : today);
         return Response.json({
+          ...today,
           ...(memory ? { memory, ...note } : {}),
           ...(!summary && !turn.req.signal.aborted && turn.desktopImages?.length ? { desktopImages: turn.desktopImages } : {}),
           // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
