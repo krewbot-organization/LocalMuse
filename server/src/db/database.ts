@@ -656,6 +656,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN quiet_since INTEGER;
   `,
+  // A task run put off while the model provider's limit held (its first such time): run once the limit lifts.
+  `
+  ALTER TABLE schedules ADD COLUMN limit_owed_at INTEGER;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

@@ -13,6 +13,8 @@ import { shortReport } from "./run-lines.ts";
 const log = logger("schedules");
 /** A run cut off (the server stopped or crashed during it) is run again at start this many times at most. */
 const RESUME_TRIES = 2;
+/** A run put off for the model provider's limit isn't caught up when the task's next time is this close. */
+const CATCH_UP_SOON_MS = 60 * 60_000;
 /** How many future fire times a reminder carries for clients to schedule as local notifications. */
 const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
@@ -71,6 +73,8 @@ interface Row {
   last_result: string | null;
   created_at: number;
   owed_at: number | null;
+  /** The run it owes from while the model provider's limit held (its first such time); run once the limit lifts. */
+  limit_owed_at: number | null;
   /** How many times its cut-off run was run again (resumeOwed). */
   owed_tries: number;
   agent_change: "created" | "changed" | null;
@@ -159,6 +163,8 @@ export class Schedules {
     private readonly afterRun: () => void = () => {},
     /** The shortest a recurring schedule may repeat (hosted: 15 minutes); undefined: no limit. */
     private readonly minIntervalMs: () => number | undefined = () => undefined,
+    /** While the model provider's known limit holds: when it lifts. Task runs due meanwhile wait for it. */
+    private readonly limitLiftsAt: () => number | undefined = () => undefined,
   ) {}
 
   /**
@@ -334,7 +340,7 @@ export class Schedules {
     this.db
       .query(
         `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?, ends_at = ?
-        ${rerun ? ", first_run = 1" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
+        ${rerun ? ", first_run = 1" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0, limit_owed_at = NULL" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
@@ -437,7 +443,7 @@ export class Schedules {
   runNow(id: string): void {
     const s = this.get(id);
     if (s.kind !== "task") throw new RpcError(ErrorCodes.InvalidParams, "Only scheduled tasks can run now");
-    void this.runTask(s);
+    void this.runTask(s, { now: true });
   }
 
   /** When a schedule next fires (WakeClock). A task run that hasn't finished is due since it came due. */
@@ -445,7 +451,16 @@ export class Schedules {
     const r = this.db
       .query("SELECT MIN(t) AS t FROM (SELECT next_run_at AS t FROM schedules WHERE paused = 0 UNION ALL SELECT owed_at FROM schedules)")
       .get() as { t: number | null };
-    return r.t ?? undefined;
+    const lifts = this.limitOwed() ? (this.limitLiftsAt() ?? this.now()) : undefined;
+    return [r.t ?? undefined, lifts].reduce<number | undefined>(
+      (a, b) => (b === undefined ? a : a === undefined ? b : Math.min(a, b)),
+      undefined,
+    );
+  }
+
+  /** A task owes a run from while the model provider's limit held. */
+  private limitOwed(): boolean {
+    return !!this.db.query("SELECT 1 FROM schedules WHERE limit_owed_at IS NOT NULL AND paused = 0 LIMIT 1").get();
   }
 
   /** Fires everything due; then sets a timer for the next one (at most a minute away). */
@@ -459,6 +474,9 @@ export class Schedules {
     // has passed, then runs (delayed, not skipped, decided 2026-11-13): it covers schedules made before the
     // limit, carried over from self-hosting, or two tasks close together. Nothing is lost, only shifted.
     const min = this.minIntervalMs();
+    // The model provider's limit holds (decided 2026-12-22): a task run due now waits until it lifts and then runs
+    // once, however many of its times passed meanwhile; reminders don't use the model and come on time.
+    const lifts = this.limitLiftsAt();
     let lastRun = (this.db.query("SELECT MAX(last_slot_at) AS t FROM schedules WHERE kind = 'task'").get() as { t: number | null }).t;
     for (const row of due) {
       const s = this.toSchedule(row);
@@ -470,6 +488,14 @@ export class Schedules {
         continue;
       }
       const task = s.kind === "task";
+      if (task && lifts !== undefined && !this.running.has(s.id)) {
+        log.info("putting off a scheduled run: the model provider's limit holds", { id: s.id, until: lifts });
+        this.db
+          .query("UPDATE schedules SET next_run_at = ?, limit_owed_at = COALESCE(limit_owed_at, ?) WHERE id = ?")
+          .run(nextRun(s.when, s.timeZone, now) ?? null, row.next_run_at, s.id);
+        this.publish(s.id);
+        continue;
+      }
       if (task) lastRun = now;
       // Advance first, past any missed runs, so a schedule missed many times fires once. A task is
       // marked owed until its run finishes; a finished one-time task is removed then (finishRun).
@@ -482,23 +508,60 @@ export class Schedules {
         this.db
           // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count.
           .query(
-            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END WHERE id = ?",
+            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END, limit_owed_at = CASE WHEN kind = 'task' THEN NULL ELSE limit_owed_at END WHERE id = ?",
           )
           .run(next ?? null, now, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
       if (task) runs.push(this.runTask(s));
     }
+    if (lifts === undefined) runs.push(...this.catchUp(now, min, lastRun));
     this.reschedule();
     await Promise.all(runs);
     if (due.length && !this.stopped) this.afterRun();
+  }
+
+  /** Its run waits for the model provider's limit to lift (from its first such time). */
+  private oweForLimit(id: string) {
+    log.info("a scheduled run waits for the model provider's limit", { id });
+    this.db.query("UPDATE schedules SET limit_owed_at = COALESCE(limit_owed_at, owed_at, ?) WHERE id = ?").run(this.now(), id);
+  }
+
+  /**
+   * The limit lifted: each task that owes a run from while it held runs once now, unless its next time is within the
+   * hour (that run comes soon anyway). Run as any due run: owed until it finishes.
+   */
+  private catchUp(now: number, min: number | undefined, lastRun: number | null): Promise<void>[] {
+    const runs: Promise<void>[] = [];
+    for (const row of this.db.query("SELECT * FROM schedules WHERE limit_owed_at IS NOT NULL AND paused = 0").all() as Row[]) {
+      if (this.running.has(row.id)) continue;
+      const soon = row.next_run_at !== null && row.next_run_at - now <= CATCH_UP_SOON_MS;
+      if (soon) {
+        log.info("not catching up a scheduled run put off for a limit: its next time is soon", { id: row.id });
+        this.db.query("UPDATE schedules SET limit_owed_at = NULL WHERE id = ?").run(row.id);
+        continue;
+      }
+      // Hosted: no closer than the minimum to the previous run; the rest wait for the next ticks.
+      if (min !== undefined && lastRun !== null && now - lastRun < min) continue;
+      lastRun = now;
+      log.info("catching up a scheduled run put off for a limit", { id: row.id });
+      this.db
+        .query("UPDATE schedules SET limit_owed_at = NULL, owed_at = ?, owed_tries = 0, last_slot_at = ? WHERE id = ?")
+        .run(row.limit_owed_at, now, row.id);
+      this.publish(row.id);
+      runs.push(this.runTask(this.toSchedule(this.row(row.id))));
+    }
+    return runs;
   }
 
   private reschedule() {
     clearTimeout(this.timer);
     if (this.stopped) return;
     const row = this.db.query("SELECT MIN(next_run_at) AS t FROM schedules WHERE paused = 0").get() as { t: number | null };
-    const wait = row.t === null ? MAX_TIMER_MS : Math.max(0, Math.min(MAX_TIMER_MS, row.t - this.now()));
+    // Owed runs wait for the limit to lift.
+    const lifts = this.limitOwed() ? this.limitLiftsAt() : undefined;
+    const at = lifts === undefined ? row.t : row.t === null ? lifts : Math.min(row.t, lifts);
+    const wait = at === null ? MAX_TIMER_MS : Math.max(0, Math.min(MAX_TIMER_MS, at - this.now()));
     this.timer = setTimeout(() => void this.tick(), wait);
   }
 
@@ -506,7 +569,8 @@ export class Schedules {
     for (const run of this.running.values()) if (run.started && run.asker === asker) return run.chatId;
   }
 
-  private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
+  /** `now`: "Run now", the person's: it runs whatever the limit. */
+  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
     const run: Run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
@@ -519,6 +583,12 @@ export class Schedules {
         if (!current() || this.ended(this.row(s.id))) return;
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
+        // The limit became known while it waited (behind another of the chat's tasks, or resumed at start): it waits
+        // for the limit too, and isn't removed meanwhile.
+        if (!opts.now && this.limitLiftsAt() !== undefined) {
+          this.oweForLimit(s.id);
+          return;
+        }
         run.chatId = chat();
         run.started = true;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
@@ -543,6 +613,9 @@ export class Schedules {
           ends,
         );
         if (this.stopped) return;
+        // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
+        if (!opts.now && this.limitLiftsAt() !== undefined && result.startsWith("failed") && !run.ownDelete && current())
+          this.oweForLimit(s.id);
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.
         if (run.ownDelete || run.ownEdit) {
@@ -615,7 +688,10 @@ export class Schedules {
     const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
     if (!r || r.owed_at === null) return;
     const over =
-      r.next_run_at === null && r.paused === 0 && nextRun(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, this.now()) === undefined;
+      r.limit_owed_at === null &&
+      r.next_run_at === null &&
+      r.paused === 0 &&
+      nextRun(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, this.now()) === undefined;
     if (over || this.ended(r)) {
       this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
       this.events.publish({ type: "schedule.deleted", scheduleId: id });
