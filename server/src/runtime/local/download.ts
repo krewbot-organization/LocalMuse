@@ -57,6 +57,17 @@ export async function download(
 ): Promise<void> {
   const part = `${dest}.part`;
   let have = existsSync(part) ? statSync(part).size : 0;
+  // A part already the whole size (the last run stopped before checking it): checked here, never asked for again (a
+  // range past the end isn't answered the same by every server). One that doesn't match, or is longer, starts over.
+  if (o.size && have >= o.size) {
+    if (have === o.size && (await sha256File(part, o.signal)) === o.sha256.toLowerCase()) {
+      o.onProgress(have, have);
+      renameSync(part, dest);
+      return;
+    }
+    rmSync(part, { force: true });
+    have = 0;
+  }
   if (o.size && (o.free ?? freeBytes)(dirname(dest)) < o.size - have + DISK_HEADROOM) throw new LowDiskError(o.size - have + DISK_HEADROOM);
   const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: o.signal });
   if (res.status === 416 && have) {
