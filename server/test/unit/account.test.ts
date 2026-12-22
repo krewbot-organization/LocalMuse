@@ -92,6 +92,22 @@ describe("Apple's identity token", () => {
     expect(() => tokens.use(again, "join")).toThrow("used already");
   });
 
+  test("a used token spelled another way (its signature decodes the same) is still used", async () => {
+    const other = (t: string) => {
+      const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      return t.slice(0, -1) + abc[abc.indexOf(t.at(-1)!) ^ 1]!;
+    };
+    for (const [provider, jwt] of [
+      ["apple", await apple.token({ sub: SUB, nonce: "n", iat: nowS })],
+      ["google", await google.token({ sub: SUB, nonce: "n", iat: nowS })],
+    ] as const) {
+      const want = { provider, nonce: "n", purpose: "invite" };
+      expect(await refusal(tokens.check(other(jwt), want))).toBe("admitted"); // the same signature
+      tokens.use(await tokens.check(jwt, want), "invite");
+      for (const again of [jwt, other(jwt), `${jwt}==`, `${jwt}\n`]) expect(await refusal(tokens.check(again, want))).toBe("bad_token");
+    }
+  });
+
   test("a token taken stays taken across a restart (the same database), until it'd be too old anyway", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
@@ -756,6 +772,7 @@ describe("the account at an assistant", () => {
     for (const idToken of ["", "nonsense", null, 7, {}, await googleToken(phone, SUB, { iss: "https://evil.example" })])
       expect(await refusal(joinWith(phone, { idToken }))).toBe("bad_token");
     expect(await refusal(account.checkInvite(phone.publicJwk, { idToken: "nonsense" }))).toBe("bad_token");
+    expect(await refusal(account.checkInvite(phone.publicJwk, { idToken: null }))).toBe("sign_in_needed");
   });
 
   test("Google: a guest redeems an invite; the cloud is given its token; only a verified email is shown", async () => {

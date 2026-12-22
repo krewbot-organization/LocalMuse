@@ -752,7 +752,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   Apple ID's or a Google Account's, never both, and the two are separate even with the same email: there is no linking.
   The alternative, linking by email, would let whoever controls an address at one provider into the other's account.
   Everything below holds for either; only the token differs (`server/src/account/identity-tokens.ts`):
-  - A hello's `join` or `grant` carries it in `idToken`; Apple's apps keep sending `apple`, which takes Apple's only.
+  - A hello's `join` or `grant` carries it in `idToken`; Apple's apps keep sending `apple`, which takes Apple's only and is read
+    only without an `idToken` (a null one counts as none).
     For `idToken` the token's own `iss` picks the provider, and it's then checked wholly as that provider's.
   - Google's is checked with Google's keys (`account.googleKeysUrl`), its `aud` being KrewBot's web client ID
     (`account.googleAudiences`) and its `azp` one of the Android app's (`account.googleAndroidClients`). KrewBot has no

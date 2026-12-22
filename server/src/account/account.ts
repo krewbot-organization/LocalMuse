@@ -114,7 +114,7 @@ export interface Trust {
 
 /**
  * What a device hello asks to join with, or redeems an invite with (`grant`, its token only): `idToken`, or Apple's in
- * `apple` (the iPhone and Mac apps).
+ * `apple` (the iPhone and Mac apps), read only without an `idToken`.
  */
 export interface JoinProof {
   apple?: unknown;
@@ -124,7 +124,7 @@ export interface JoinProof {
 
 /** The proof's identity token and whose it's to be checked as; undefined without one. */
 function identityTokenOf(p: JoinProof): { token: unknown; provider: Provider } | undefined {
-  if (p.idToken === undefined) return p.apple === undefined ? undefined : { token: p.apple, provider: "apple" };
+  if (p.idToken === undefined || p.idToken === null) return p.apple === undefined ? undefined : { token: p.apple, provider: "apple" };
   const provider = claimedProvider(p.idToken);
   if (!provider) throw new AccountRefusal("bad_token", "neither Apple's nor Google's");
   return { token: p.idToken, provider };

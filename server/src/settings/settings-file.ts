@@ -568,7 +568,7 @@ export const SettingsSchema = Type.Object(
         {
           additionalProperties: false,
           description:
-            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account; for staging and tests. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
+            "The KrewBot account (Sign in with Apple or Google): how this assistant checks the devices that join it through their account; for staging and tests. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
         },
       ),
     ),

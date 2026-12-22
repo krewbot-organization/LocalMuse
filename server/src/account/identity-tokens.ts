@@ -158,7 +158,7 @@ export interface CheckedToken {
   sub: string;
   oh: string;
   iat: number;
-  /** SHA-256 of the token: how a pending join recognizes it again. */
+  /** SHA-256 of the token's signed part: how a pending join recognizes it again. */
   hash: string;
   /** The email in the token, when the person shared one (Google's: only a verified one), and whether it's Apple's private relay address. */
   email?: string;
@@ -258,7 +258,8 @@ export class IdentityTokens {
       throw new AccountRefusal("bad_token", "nonce");
     const oh = await accountHash(sub, want.provider);
     if (want.oh !== undefined && oh !== want.oh) throw new AccountRefusal("wrong_account");
-    const hash = b64url(await sha256(Buffer.from(token)));
+    // What was signed, without the signature: its base64url decodes from several spellings, each "another" token.
+    const hash = b64url(await sha256(Buffer.from(token.slice(0, token.lastIndexOf(".")))));
     const by = spentBy(this.o.db, `${want.provider}:${want.purpose}:${hash}`, now);
     if (by !== undefined && (want.spender === undefined || by !== want.spender)) throw new AccountRefusal("bad_token", "used already");
     const google = want.provider === "google";
