@@ -1090,16 +1090,6 @@ export class LocalModel {
     if (!ok && !background) log.info("the shared start wasn't read ahead; chats read it themselves");
   }
 
-  /**
-   * After a chat's summary (when idle): its new start (the request its next turn sends, without that turn's message)
-   * read ahead into its own saved cache. False when it wasn't (not Run on this Mac with the shared start, or it gave way).
-   */
-  prefill(session: string, body: Record<string, unknown>): Promise<boolean> {
-    // DeepSeek streams its experts with the prompt cache disabled.
-    if (this.loaded && deepSeekOffload(this.loaded.spec)) return Promise.resolve(false);
-    return this.loaded?.target.start || this.loaded?.target.omlx ? this.gate.prefill(session, body) : Promise.resolve(false);
-  }
-
   /** The list's chat template, in the models folder (named by its hash, so a new one is a new file and start). */
   private templateFile(text: string) {
     const file = join(this.dir, `template-${sha16(text)}.jinja`);

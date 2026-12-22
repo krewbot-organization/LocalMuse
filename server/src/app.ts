@@ -54,7 +54,6 @@ import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
-import { IdleCompaction, macPowerOk } from "./turns/idle-compaction.ts";
 import { summarize } from "./runtime/local/summary.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
@@ -105,7 +104,7 @@ import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-e
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
-import { CONTEXT_EXCEEDED, startAfterSummary } from "./runtime/local/gate.ts";
+import { CONTEXT_EXCEEDED } from "./runtime/local/gate.ts";
 import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
 import { localOmlx, pinnedOmlx, type OmlxRuntime } from "./runtime/local/omlx.ts";
 import { localLamq, pinnedRuntime, type LamqRuntime } from "./runtime/local/lamq.ts";
@@ -522,8 +521,6 @@ export interface Services {
   memoryPass?: MemoryPass;
   /** The nightly memory pass (design §7). */
   nightPass?: NightPass;
-  /** Idle compaction (the stable context): its onCompacted is where a model the person runs reads the new start ahead. */
-  idleCompaction?: IdleCompaction;
   /** The guided setup's steps that apply here (krewbot_status lists them). */
   setupSteps(): string[];
   checkIn: CheckIn;
@@ -2236,39 +2233,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Cards that the rules allow since they were asked (an update): approved, so a run still on one carries on.
   services.turns.recheckWaiting();
 
-  services.idleCompaction = new IdleCompaction({
-    contexts: () => usage.contexts({ withWorkers: true }),
-    stable: (id) => onStable(id) || (settings.model.provider === "mac-local" && localModel.current()?.engine === "omlx"),
-    engine: () => (settings.model.provider ? PROVIDERS[settings.model.provider].engine : undefined),
-    local,
-    limited: modelLimited,
-    power: async () => (onMac ? macPowerOk() : true),
-    compact: async (chatId) => {
-      // Run on this Mac: the chat's request from before its summary, for reading its new start ahead after it.
-      const session = settings.model.provider === "mac-local" ? chats.engineSession(chatId, "opencode") : undefined;
-      const last = session ? localModel.gate.lastRequest(session, onStable(chatId) && !chats.parentOf(chatId)) : undefined;
-      // Never wake an unloaded model or contend with a foreground prefill.
-      if (settings.model.provider === "mac-local" && (localModel.info().state !== "ready" || localModel.gate.busy)) return false;
-      const done = await services.turns.compactIdle(chatId);
-      if (done && session && last) beforeSummary.set(chatId, { session, last });
-      return done;
-    },
-  });
-  const beforeSummary = new Map<string, { session: string; last: Record<string, unknown> }>();
-  // Its new start (instructions, memory, summary) read ahead into its own cache, so its next message doesn't wait.
-  services.idleCompaction.onCompacted((chatId) => {
-    const before = beforeSummary.get(chatId);
-    beforeSummary.delete(chatId);
-    const summary = chats.latestCheckpoint(chatId)?.summary;
-    // The memory message of the snapshot its compaction took (compacted), as its next call will have it.
-    const memory = stableMemoryOf(chatId);
-    if (before && summary && !services.turns.personWaits(before.session) && chats.engineSession(chatId, "opencode") === before.session)
-      void localModel.prefill(
-        before.session,
-        startAfterSummary(before.last, summary, memory === undefined ? undefined : memoryText(memory)),
-      );
-  });
-  if (!opts.standby) services.idleCompaction.start();
   reach.start();
   // Not while standing by for a migration: the source still holds the link for this aid. Nor once this server
   // has handed off to another (design §17): that one holds it now.
@@ -3137,7 +3101,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("news pass", () => services.newsPass.stop());
       await step("ideas pass", () => services.ideasPass.stop());
       services.memoryPass?.stop();
-      services.idleCompaction?.stop();
       if (nightTimer) clearInterval(nightTimer);
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());

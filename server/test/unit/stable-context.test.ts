@@ -1,5 +1,5 @@
 // The stable context (settings.json model.stableContext): each chat's memory snapshot on disk, the message layout and
-// its escaping, the memory message the model proxy adds, the instructions, idle compaction's guards, and the
+// its escaping, the memory message the model proxy adds, the instructions and the
 // plugin's trimmed start.
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -11,11 +11,8 @@ import { MEMORY, NOW, USER, Wiki } from "../../src/memory/wiki.ts";
 import { GUARD_PLUGIN_SOURCE } from "../../src/runtime/opencode/guard-plugin.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import { memoryText, stableBody, SUMMARY_NOTE, LOCAL_SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
-import { startAfterSummary } from "../../src/runtime/local/gate.ts";
 import { WORKERS_HOW_TO, workerBrief } from "../../src/memory/instructions.ts";
-import { IDLE_AFTER_MS, IdleCompaction, type IdleCompactionDeps } from "../../src/turns/idle-compaction.ts";
 import { escapeNote, stableLayout } from "../../src/turns/turn-runner.ts";
-import type { ChatContext } from "../../src/telemetry/usage.ts";
 
 async function memory() {
   const root = mkdtempSync(join(tmpdir(), "lm-stable-"));
@@ -255,54 +252,6 @@ test("the stable instructions: no memory, no device of the moment, a capability 
   expect(buildSystemInstructions({ ...base, writingFrom: "iphone" })).toContain("USER-MARKER");
 });
 
-const ctx = (over: Partial<ChatContext> = {}): ChatContext => ({
-  chatId: "c1",
-  title: "t",
-  engine: "opencode",
-  model: "m",
-  tokens: 60_000,
-  compactions: 0,
-  compactAt: 100_000,
-  updatedAt: 0,
-  ...over,
-});
-
-function idle(over: Partial<IdleCompactionDeps> = {}, contexts = [ctx()]) {
-  const compacted: string[] = [];
-  const deps: IdleCompactionDeps = {
-    contexts: () => contexts,
-    stable: () => true,
-    engine: () => "opencode",
-    local: () => true,
-    limited: () => false,
-    power: async () => true,
-    compact: async (id) => (compacted.push(id), true),
-    now: () => IDLE_AFTER_MS,
-    ...over,
-  };
-  return { ic: new IdleCompaction(deps), compacted };
-}
-
-test("idle compaction: an idle stable chat over its share is compacted, and only then", async () => {
-  const ok = idle();
-  expect(await ok.ic.check()).toEqual(["c1"]);
-  // A model the person runs at half its compaction point, a cloud one at 80%.
-  expect(idle({ local: () => false }).ic.due()).toEqual([]);
-  expect(idle({ local: () => false }, [ctx({ tokens: 85_000 })]).ic.due()).toHaveLength(1);
-  // Not idle for 30 minutes yet; not on the stable context; the Claude engine; the model's limit holds.
-  expect(idle({ now: () => IDLE_AFTER_MS - 1 }).ic.due()).toEqual([]);
-  expect(idle({ stable: () => false }).ic.due()).toEqual([]);
-  expect(idle({ engine: () => "claude" }).ic.due()).toEqual([]);
-  expect(idle({ limited: () => true }).ic.due()).toEqual([]);
-  // A Mac on battery at half or less: nothing runs.
-  const low = idle({ power: async () => false });
-  expect(await low.ic.check()).toEqual([]);
-  expect(low.compacted).toEqual([]);
-  // Busy (a reply or worker running, or a person's message stopped it): tried again at a later check.
-  const busy = idle({ compact: async () => false });
-  expect(await busy.ic.check()).toEqual([]);
-});
-
 // The free models' gateway refuses a request with no environment block ("Free models work in OpenCode"): the date
 // goes, the block stays. A provider OpenCode reaches itself gets the memory message from the plugin.
 test("the plugin leaves OpenCode's date out of a stable chat's start, keeps its environment, adds the memory, and gives its tools their how-tos", async () => {
@@ -419,30 +368,6 @@ test("a worker's brief: the worker note, the memory changes since its chat's sna
   expect(b).toContain("Memory changes since this chat's memory:\n- Memory updated:");
   expect(b.indexOf("moved to Rome")).toBeLessThan(b.indexOf("Find flights"));
   expect(WORKERS_HOW_TO).toContain("worker_correct");
-});
-
-test("a chat's start after its summary: its instructions and memory message, then the summary as OpenCode sends it", () => {
-  const last = {
-    model: "m",
-    tools: [{ type: "function" }],
-    messages: [
-      { role: "system", content: "SYS" },
-      { role: "user", content: "[KrewBot] Your memory, as this chat started (changes since come at the end of messages):\n\nMEM" },
-      { role: "user", content: "hi" },
-      { role: "assistant", content: "hello" },
-    ],
-  };
-  const body = startAfterSummary(last, "## Objective\n- x", memoryText("NEW MEM")) as {
-    model: string;
-    tools: unknown[];
-    messages: Array<{ role: string; content: string }>;
-  };
-  expect([body.model, body.tools]).toEqual(["m", last.tools]);
-  // The memory message of the snapshot its compaction took, not the one before.
-  expect(body.messages.slice(0, 2)).toEqual([last.messages[0]!, { role: "user", content: memoryText("NEW MEM") }]);
-  expect(body.messages.length).toBe(3);
-  expect(body.messages[2]!.content).toStartWith("<conversation-checkpoint>\n");
-  expect(body.messages[2]!.content).toContain("<summary>\n## Objective\n- x\n</summary>");
 });
 
 // The memory message and summary note are added in two places: the model proxy (stableBody) and, for a provider the

@@ -55,7 +55,7 @@ test("the compaction summary isn't shown, and becomes the checkpoint", () => {
 });
 
 test("a model the person runs gets no background summary beside a step; a provider's model keeps it", () => {
-  const configFor = (provider: string) => {
+  const configFor = (provider: string, context?: number) => {
     const dir = mkdtempSync(join(tmpdir(), "lm-oc-"));
     const engine = new OpenCodeEngine({
       stateDir: join(dir, "state"),
@@ -66,6 +66,7 @@ test("a model the person runs gets no background summary beside a step; a provid
       provider: () => provider,
       fastModel: () => undefined,
       mcpCatalogToken: "t",
+      ...(context ? { localContext: () => context } : {}),
     } as never);
     (engine as any).bridge = { port: 1 };
     return (engine as any).config({ model: "m", modelEndpoint: { baseUrl: "http://127.0.0.1:1/model", token: "t" } });
@@ -74,6 +75,12 @@ test("a model the person runs gets no background summary beside a step; a provid
   expect(configFor("mac-local").compaction).toEqual({ background: false });
   expect(configFor("model-server").compaction).toEqual({ background: false });
   expect(configFor("anthropic").compaction).toBeUndefined();
+  // At 48K a summary keeps a third of the chat's room word for word (OpenCode's 15,000 left it at its compaction
+  // point, so the next reply was summarized again); at 32K and from 64K, OpenCode's own.
+  expect(configFor("mac-local", 49_152).compaction).toEqual({ background: false, keep: { tokens: 6_051 } });
+  expect(configFor("model-server", 49_152).compaction).toEqual({ background: false, keep: { tokens: 6_051 } });
+  for (const context of [32_768, 65_536, 131_072]) expect(configFor("mac-local", context).compaction).toEqual({ background: false });
+  expect(configFor("anthropic", 49_152).compaction).toBeUndefined();
 });
 
 test("an interrupted automatic summary cannot replace the checkpoint", () => {
@@ -84,7 +91,7 @@ test("an interrupted automatic summary cannot replace the checkpoint", () => {
   expect(checkpoints).toEqual([]);
 });
 
-test("an interrupted idle summary stays failed even if OpenCode emits an end event", async () => {
+test("an interrupted requested summary stays failed even if OpenCode emits an end event", async () => {
   const { engine, send, checkpoints } = engineWithTurn();
   (engine as any).turns.clear();
   (engine as any).ensureRunning = async () => ({
