@@ -228,8 +228,7 @@ export function macTools(
     const account = asker(ctx);
     const r = await bridge.call(tool, macTimes(args, ctx.timeZone), CHANGES.has(tool), undefined, account);
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
-    if (r.needs)
-      return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
+    if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     const mac = bridge.nameOf(account);
     // The Mac app matches the words as written; how to widen an empty search is said here (no Mac update needed).
     const query = typeof args.query === "string" ? args.query : "";

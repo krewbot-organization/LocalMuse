@@ -6,7 +6,10 @@ import { keyWord } from "../../src/search/search-words.ts";
 const ctx: McpCallContext = { chatId: "c1", timeZone: "America/New_York", turnId: "t1" };
 
 /** Our tools as search_everywhere sees them: each answers by name, or isn't there (undefined). */
-function fake(answers: Record<string, (args: Record<string, unknown>) => ToolResult | Promise<ToolResult> | undefined>, places: Record<string, string> = {}) {
+function fake(
+  answers: Record<string, (args: Record<string, unknown>) => ToolResult | Promise<ToolResult> | undefined>,
+  places: Record<string, string> = {},
+) {
   const calls: { name: string; args: Record<string, unknown>; quiet?: boolean }[] = [];
   const own: OwnTools = {
     runOwn: async (c, name, args) => {
@@ -25,7 +28,8 @@ const run = async (own: OwnTools, query: string, timeoutMs?: number) => {
 
 test("every source is asked at once; hits name their source; nothing found and not connected are said", async () => {
   const { own, calls } = fake({
-    mail_search: (a) => (a.query === "boiler service" ? { text: "- [Inbox] Dec 2 from Ray: Boiler service on the 9th" } : { text: "No matching email." }),
+    mail_search: (a) =>
+      a.query === "boiler service" ? { text: "- [Inbox] Dec 2 from Ray: Boiler service on the 9th" } : { text: "No matching email." },
     mac_notes_search: () => ({ text: "No notes match “boiler”." }),
     memory_search: () => ({ text: "No facts match.", empty: true }),
     search_chats: () => ({ text: "No matches.", empty: true }),
@@ -45,7 +49,9 @@ test("every source is asked at once; hits name their source; nothing found and n
 test("no mail or text matches: the newest come instead, marked as such", async () => {
   const { own } = fake({
     mail_search: (a) =>
-      String(a.query).includes("newer_than:14d") ? { text: "- [Inbox] Dec 20 from Ana: The roofer comes Thursday" } : { text: "No matching email." },
+      String(a.query).includes("newer_than:14d")
+        ? { text: "- [Inbox] Dec 20 from Ana: The roofer comes Thursday" }
+        : { text: "No matching email." },
     mac_messages_search: (a) => (a.query ? { text: "No messages found." } : { text: "- Dec 21 Ana: ladder is in the garage" }),
   });
   const r = await run(own, "roof repair");
@@ -65,7 +71,9 @@ test("a source that doesn't answer in time is named; the others come back", asyn
 });
 
 test("a read that needs the person's OK isn't asked: it's named", async () => {
-  const { own } = fake({ calendar_list: () => ({ text: "needs the person's OK to read it (a card when asked for directly)", isError: true }) });
+  const { own } = fake({
+    calendar_list: () => ({ text: "needs the person's OK to read it (a card when asked for directly)", isError: true }),
+  });
   const r = await run(own, "dentist");
   expect(r.text).toContain("Not searched: Calendar (needs the person's OK");
   expect(r.empty).toBe(true);

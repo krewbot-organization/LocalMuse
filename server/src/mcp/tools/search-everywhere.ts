@@ -28,7 +28,10 @@ interface Source {
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const span = () => ({ from: `${day(Date.now() - PAST_DAYS * 86_400_000)}T00:00`, to: `${day(Date.now() + AHEAD_DAYS * 86_400_000)}T23:59` });
+const span = () => ({
+  from: `${day(Date.now() - PAST_DAYS * 86_400_000)}T00:00`,
+  to: `${day(Date.now() + AHEAD_DAYS * 86_400_000)}T23:59`,
+});
 
 /** In the order they're shown. Mac searches match their words as written: they get the query's key word. */
 const SOURCES: Source[] = [
@@ -36,7 +39,10 @@ const SOURCES: Source[] = [
     label: "Mail",
     tool: "mail_search",
     args: (q) => ({ query: q, max: PER_SOURCE }),
-    recent: { args: { query: `in:inbox newer_than:${RECENT_DAYS}d`, max: RECENT }, label: `the newest inbox mail of the last ${RECENT_DAYS} days` },
+    recent: {
+      args: { query: `in:inbox newer_than:${RECENT_DAYS}d`, max: RECENT },
+      label: `the newest inbox mail of the last ${RECENT_DAYS} days`,
+    },
   },
   {
     label: "Messages",
@@ -52,15 +58,12 @@ const SOURCES: Source[] = [
 ];
 
 /** A source's answer that means it found nothing (its own words for it). */
-const NONE = /^(No matching email|Nothing in the folders searched|No messages found|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
+const NONE =
+  /^(No matching email|Nothing in the folders searched|No messages found|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
 
-type Outcome =
-  | { kind: "found"; text: string }
-  | { kind: "none" }
-  | { kind: "off" }
-  | { kind: "failed"; why: string };
+type Outcome = { kind: "found"; text: string } | { kind: "none" } | { kind: "off" } | { kind: "failed"; why: string };
 
-const withTimeout = <T,>(p: Promise<T>, ms: number) =>
+const withTimeout = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), ms).unref?.())]);
 
 /** The first lines of a source's answer, without the Mac's "(Ran on …)" or a search's hints. */
@@ -123,7 +126,8 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
         // Mail and calendars connected as apps (Gmail, Google Calendar, Outlook): searched with their own tools.
         const apps = new Set<string>();
         for (const tool of ["mail_search", "calendar_list"])
-          for (const p of (await own.placeOf(ctx, tool))?.split(", ") ?? []) if (p.endsWith("(find_tools)")) apps.add(p.replace(/ \(find_tools\)$/, ""));
+          for (const p of (await own.placeOf(ctx, tool))?.split(", ") ?? [])
+            if (p.endsWith("(find_tools)")) apps.add(p.replace(/ \(find_tools\)$/, ""));
         if (apps.size) unsearched.push(`${[...apps].join(", ")} (connected apps: search them with their own tools, find_tools)`);
         const lines = [
           ...found,
