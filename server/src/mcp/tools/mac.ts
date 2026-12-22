@@ -55,6 +55,7 @@ const CHANGES = new Set([
   "mac_message_send",
   "mac_contact_create",
   "mac_contact_update",
+  "mac_contact_add",
 ]);
 
 /** Tools that could show the screen, the clipboard or what any file holds: a card first, with Always (kinds.ts). */
@@ -79,6 +80,7 @@ const APPLE: Record<string, [ConnectionId, string]> = {
   mac_contacts_search: ["apple_contacts", "read_contacts"],
   mac_contact_create: ["apple_contacts", "change_contacts"],
   mac_contact_update: ["apple_contacts", "change_contacts"],
+  mac_contact_add: ["apple_contacts", "change_contacts"],
 };
 
 /** The macOS permission each tool needs, checked before its approval card (decisions of 2026-11-15). */
@@ -95,6 +97,7 @@ const NEEDS: Record<string, MacAccessKind> = {
   mac_window_screenshot: "screen-recording",
   mac_contact_create: "contacts",
   mac_contact_update: "contacts",
+  mac_contact_add: "contacts",
   mac_message_send: "automation-messages",
 };
 
@@ -121,7 +124,6 @@ function contactCard(tool: string, args: Record<string, unknown>): string | unde
     phone?: string;
     email?: string;
     address?: Postal;
-    keep_old?: boolean;
   };
   const details = [
     ...(a.phones ?? []),
@@ -129,11 +131,11 @@ function contactCard(tool: string, args: Record<string, unknown>): string | unde
     a.organization,
     a.phone && `phone → ${a.phone}`,
     a.email && `email → ${a.email}`,
-    a.address && `${tool === "mac_contact_update" ? "address → " : ""}${oneLine(a.address)}`,
+    a.address && `${tool === "mac_contact_create" ? "" : "address → "}${oneLine(a.address)}`,
   ].filter(Boolean);
   if (tool === "mac_contact_create") return `Add contact “${a.name}”: ${details.join(" · ")}`;
-  if (tool === "mac_contact_update")
-    return `Edit contact “${a.name}” (id ${a.id}): ${details.join(" · ")}${a.keep_old ? " (the old one stays, marked old)" : ""}`;
+  if (tool === "mac_contact_update") return `Edit contact “${a.name}” (id ${a.id}): ${details.join(" · ")}`;
+  if (tool === "mac_contact_add") return `Add to contact “${a.name}” (id ${a.id}): ${details.join(" · ")} (the old one stays, marked old)`;
   return undefined;
 }
 
@@ -465,14 +467,27 @@ export function macTools(
       core: true,
       title: "Edit a contact",
       description:
-        "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; with `keep_old` the new one becomes the main one and the old one stays, labelled old. Give only what changes.",
+        "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; give only what changes.",
       input: {
         id: z.string().min(1).max(200),
         name: z.string().min(1).max(200).describe("Its name as mac_contacts_search shows it"),
         phone: z.string().min(3).max(50).optional(),
         email: z.string().email().optional(),
         address: postal.optional(),
-        keep_old: z.boolean().optional().describe("Add the new phone, email or address as the main one and keep the old one, labelled old"),
+      },
+    }),
+    mac({
+      name: "mac_contact_add",
+      core: true,
+      title: "Add a new number or address to a contact",
+      description:
+        "A contact's new phone, email or address, from mac_contacts_search's id and name: it becomes the main one, and the one it takes over from stays on the card, labelled old. Give only what's new.",
+      input: {
+        id: z.string().min(1).max(200),
+        name: z.string().min(1).max(200).describe("Its name as mac_contacts_search shows it"),
+        phone: z.string().min(3).max(50).optional(),
+        email: z.string().email().optional(),
+        address: postal.optional(),
       },
     }),
     mac({

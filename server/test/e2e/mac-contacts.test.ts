@@ -11,7 +11,7 @@ test("adding and editing a contact waits for approval of the exact details, then
         void t.host.call("mac.result", { callId: e.callId, text: "Saved contact C1." });
       }
     });
-    await t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_contact_create", "mac_contact_update"] });
+    await t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_contact_add"] });
     await t.host.call("connections.setEnabled", { id: "apple_contacts", enabled: true });
     const create = {
       name: "Westside Aquatic Center",
@@ -20,11 +20,11 @@ test("adding and editing a contact waits for approval of the exact details, then
     };
     const update = { id: "C7", name: "Rosa Diaz", phone: "+1 917 555 0398", address: { street: "12 Elm St", city: "Queens" } };
     // A new number someone sent: added, the old one kept (and the card says so).
-    const added = { id: "C7", name: "Rosa Diaz", phone: "+1 917 555 0411", keep_old: true };
+    const added = { id: "C7", name: "Rosa Diaz", phone: "+1 917 555 0411" };
     for (const [tool, input, shown] of [
       ["mac_contact_create", create, "Add contact “Westside Aquatic Center”"],
       ["mac_contact_update", update, "Edit contact “Rosa Diaz” (id C7)"],
-      ["mac_contact_update", added, "phone → +1 917 555 0411 (the old one stays, marked old)"],
+      ["mac_contact_add", added, "Add to contact “Rosa Diaz” (id C7): phone → +1 917 555 0411 (the old one stays, marked old)"],
     ] as const) {
       const tools = [{ name: `mcp__krewbot__${tool}`, input }];
       const before = calls.filter((c) => c.tool === tool).length;

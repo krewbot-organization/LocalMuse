@@ -689,13 +689,14 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX follows_open ON follows (closed_at, next_check);
   `,
   // A dated fact (an expiry, a deadline, a birthday): its day (YYYY-MM-DD; each year when yearly), the day it was last
-  // mentioned for (the check-in brings it up once, about two weeks ahead), and whether the person asked not to hear
-  // about it again.
+  // mentioned for (the check-in brings it up once, about two weeks ahead), whether the person asked not to hear
+  // about it again, and whose it is (the account that said it; "" the owner's).
   `
   ALTER TABLE facts ADD COLUMN on_day TEXT;
   ALTER TABLE facts ADD COLUMN yearly INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE facts ADD COLUMN told_for TEXT;
   ALTER TABLE facts ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE facts ADD COLUMN asker TEXT;
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */

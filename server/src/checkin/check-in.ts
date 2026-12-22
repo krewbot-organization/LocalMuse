@@ -81,11 +81,9 @@ export interface CheckInDeps {
    * chat it was learned in; `told` marks one mentioned for its day.
    */
   dates?: {
-    comingUp(today: string): Array<{ id: string; text: string; day: string; chat_id: string | null }>;
+    comingUp(today: string): Coming[];
     told(id: string, day: string): void;
   };
-  /** Whose chat it is: "" the owner's, else a guest's account (their dates go to that chat, not the main one). */
-  askerOf?(chatId: string): string;
   /** A message the person should be told about now (a notification). */
   alert?(chatId: string, messageId: string, body: string): void;
 }
@@ -267,7 +265,10 @@ export class CheckIn {
     }
 
     const mainChatId = this.d.chats.mainChatId();
-    const coming = this.d.dates?.comingUp(dayOf(this.now(), tz)) ?? [];
+    // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
+    const coming = morning ? (this.d.dates?.comingUp(dayOf(this.now(), tz)) ?? []) : [];
+    // The owner's dates are checked against the owner's calendar; a guest's are only told to that guest.
+    const owners = coming.filter((c) => !c.asker);
     const urgent: TrackingItem[] = [];
     const off = this.d.tracking.onUrgent((item) => urgent.push(item));
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
@@ -277,7 +278,7 @@ export class CheckIn {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(morning, accounts.length > 0, changes, tz, coming),
+        prompt: this.prompt(morning, accounts.length > 0, changes, tz, owners),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -308,19 +309,16 @@ export class CheckIn {
 
   /**
    * Remembered dates coming up, said once: one message per chat, the owner's in the main chat, a guest's in
-   * the chat they came from; one already on the calendar or in a reminder (`covered`) is marked but not said.
+   * the chat they came from (never anywhere else: gone with that chat); one already on the calendar or in a reminder
+   * (`covered`) is marked but not said.
    */
-  private tellDates(
-    coming: Array<{ id: string; text: string; day: string; chat_id: string | null }>,
-    covered: Set<string>,
-    mainChatId: string,
-  ) {
+  private tellDates(coming: Coming[], covered: Set<string>, mainChatId: string) {
     const byChat = new Map<string, string[]>();
     for (const c of coming) {
       this.d.dates!.told(c.id, c.day);
       if (covered.has(c.id)) continue;
-      const guest = c.chat_id && this.d.chats.exists(c.chat_id) && (this.d.askerOf?.(c.chat_id) ?? "") !== "";
-      const chat = guest ? c.chat_id! : mainChatId;
+      const chat = !c.asker ? mainChatId : c.chat_id && this.d.chats.exists(c.chat_id) ? c.chat_id : undefined;
+      if (!chat) continue;
       byChat.set(chat, [...(byChat.get(chat) ?? []), `${dayLabel(c.day)}: ${c.text}`]);
     }
     for (const [chatId, lines] of byChat) {
@@ -430,13 +428,7 @@ export class CheckIn {
     return out;
   }
 
-  private prompt(
-    morning: boolean,
-    hasAccounts: boolean,
-    changes: AccountChanges[],
-    tz: string,
-    coming: Array<{ id: string; text: string; day: string }> = [],
-  ): string {
+  private prompt(morning: boolean, hasAccounts: boolean, changes: AccountChanges[], tz: string, coming: Coming[] = []): string {
     const now = this.now();
     const last = this.lastRunAt;
     const sinceHours = last ? Math.max(1, Math.ceil((now - last) / HOUR)) : this.d.settings().everyHours;
@@ -523,9 +515,6 @@ export const CHECK_IN_TOOLS = new Set([
   "mail_read",
   "mail_draft",
   "calendar_list",
-  // Reads only: whether a remembered date is already on the Mac's calendar or in a reminder.
-  "mac_calendar_events",
-  "mac_reminders_list",
   "list_tracking",
   "track",
   "update_tracking",
@@ -561,13 +550,16 @@ function postLine(p: FeedPost): string {
   return `${p.id}: “${p.title}” [${p.sourceRef}]${state}`;
 }
 
+/** A remembered date the morning check-in brings up (Facts.comingUp). */
+type Coming = { id: string; text: string; day: string; chat_id: string | null; asker: string | null };
+
 /** The model's closing message without its `Covered: <ids>` line, and those ids. */
 export function coveredDates(text: string): { text: string; covered: Set<string> } {
   const covered = new Set<string>();
   const kept = text
     .split("\n")
     .filter((l) => {
-      const m = /^\s*`?Covered:\s*(.*?)`?\s*$/i.exec(l);
+      const m = /^[\s*_`>-]*Covered:?[\s*_`]*(.*?)[\s*_`.]*$/i.exec(l);
       if (!m) return true;
       for (const id of m[1]!.split(/[\s,]+/)) if (id) covered.add(id);
       return false;

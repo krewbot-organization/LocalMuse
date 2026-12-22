@@ -1093,6 +1093,16 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
       remembered), and a pass that was running throws its result away.
     - The agent writes memory itself only when asked to remember or correcting; in a live run a free model wrote
       what the user said about themselves anyway until the instruction said so outright.
+  - **Current facts and dates (2026-12-22):** the after-chat pass is given today's date and each message's date, so a
+    date said as "this year" keeps its year; an end date or day before the day it was said is dropped. It's also
+    shown the pages the conversation names (by name, other name, slug or a word of the name; at most 3), so a new
+    value replaces the old line there, and it can only replace a line on a page it was shown. A first line that
+    starts with the page's own slug names the same page. A struck-through bullet ends its fact and never becomes
+    one. The nightly pass gets the facts that stopped being true since its last run (`<no_longer_true>`), so NOW.md
+    drops them. A dated fact (an expiry, a deadline, an appointment, a birthday, an event; yearly for birthdays and
+    anniversaries) keeps its day (`on_day`, `yearly`), whose it is (`asker`), the day it was last mentioned for
+    (`told_for`) and whether the person asked not to hear about it again (`quiet`); a reworded line keeps them. The
+    morning check-in (§11) mentions each once, 14 days ahead.
 - **Identity:**
   - **The assistant's name:** one name per assistant, its own: settings.json `assistantName`,
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it
@@ -1575,6 +1585,12 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
 - **Alerts:** it messages the main chat and sends an alert only when something is urgent.
+- **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
+  days before its day, in one message with an alert: only the current version, never one the person asked not to
+  hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a
+  `Covered: <ids>` line, taken out of its message). A guest's dates go only to the chat they came from (gone with
+  it), and the owner's check-in isn't given them. Learned with less than 14 days to go: the next morning pass.
+  Check-in off: never.
 - **Cheap skip:** if no **new** email arrived and the calendar didn't change, there's no model call. The
   morning pass never skips.
 - **Tools: an allow-list** (2026-11-08). It reads mail, calendars, Tracking, the Feed, past chats and

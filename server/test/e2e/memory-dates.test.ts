@@ -282,7 +282,7 @@ describe("the check-in's remembered dates", () => {
       expect(r.lastUser).not.toContain("Dentist on 12 March");
       expect(r.lastUser).not.toContain("Gym membership");
       expect(r.lastUser).not.toContain("Lease renewal");
-      return { text: `Nothing urgent.\nCovered: ${onCalendar}` };
+      return { text: `Nothing urgent.\n**Covered:** ${onCalendar}` };
     });
     await tick("2032-03-01T07:05");
     const said = agentTexts(t.mainChatId).filter((m) => m.startsWith("Coming up"));
@@ -295,15 +295,53 @@ describe("the check-in's remembered dates", () => {
     expect(t.app.services.facts.comingUp("2033-03-01").map((f) => f.day)).toContain("2033-03-13");
   }, 60_000);
 
-  test("a guest's date goes to that guest's chat, not the main one", async () => {
+  test("a guest's date goes to that guest's chat only, never the main one, not even once that chat is gone", async () => {
     now = at("2032-05-01T06:00");
     const { chat } = await t.host.call("chats.create", { title: "Guest's chat" });
-    t.app.services.db.query("UPDATE chats SET asker = 'guest-account' WHERE id = ?").run(chat.id);
-    add("Passport photo appointment on 9 May", "2032-05-09", { chat_id: chat.id });
-    t.fake.enqueue({ text: "Nothing urgent." });
+    const { chat: gone } = await t.host.call("chats.create", { title: "Guest's old chat" });
+    add("Passport photo appointment on 9 May", "2032-05-09", { chat_id: chat.id, asker: "guest-account" });
+    add("Vet appointment on 10 May", "2032-05-10", { chat_id: gone.id, asker: "guest-account" });
+    await t.host.call("chats.delete", { chatId: gone.id });
+    t.fake.enqueue((r) => {
+      // The owner's check-in isn't given a guest's dates.
+      expect(r.lastUser).not.toContain("Passport photo");
+      return { text: "Nothing urgent." };
+    });
     await tick("2032-05-01T07:05");
     expect(agentTexts(chat.id)).toContain("Coming up, Sunday 9 May: Passport photo appointment on 9 May");
-    expect(agentTexts(t.mainChatId).some((m) => m.includes("Passport photo"))).toBe(false);
+    expect(agentTexts(t.mainChatId).some((m) => /Passport photo|Vet appointment/.test(m))).toBe(false);
+  }, 60_000);
+
+  test("only the morning pass brings a date up; a reworded dated line keeps its day; a bad day never breaks the check-in", async () => {
+    now = at("2032-07-01T06:00");
+    t.fake.enqueue({ text: "Nothing urgent." });
+    await tick("2032-07-01T07:05");
+    add("Broken day", "2032-13-01");
+    add("Another broken day", "1990-00-10", { yearly: true });
+    // A dated line a reply rewrote: the new line keeps the day.
+    writeFileSync(join(memory, "MEMORY.md"), `${read("MEMORY.md").trimEnd()}\n- Window cleaner on 9 July\n`);
+    let hash = await t.app.services.wiki.commitIfChanged('Reply in "Test"');
+    t.app.services.facts.track("MEMORY.md", await t.app.services.wiki.pageChange(hash!, "MEMORY.md"));
+    t.app.services.db.query("UPDATE facts SET on_day = '2032-07-09' WHERE text = 'Window cleaner on 9 July'").run();
+    writeFileSync(
+      join(memory, "MEMORY.md"),
+      read("MEMORY.md").replace("- Window cleaner on 9 July", "- Window cleaner comes on 9 July, 8am"),
+    );
+    hash = await t.app.services.wiki.commitIfChanged('Reply in "Test"');
+    t.app.services.facts.track("MEMORY.md", await t.app.services.wiki.pageChange(hash!, "MEMORY.md"));
+    expect(fact("Window cleaner comes on 9 July, 8am").on_day).toBe("2032-07-09");
+
+    // An afternoon check-in (new mail) doesn't bring it up; the next morning's does.
+    const cfg = t.app.services.checkIn as unknown as { run(morning: boolean, tz: string): Promise<unknown> };
+    t.fake.enqueue({ text: "Nothing urgent." });
+    now = at("2032-07-01T15:05");
+    await cfg.run(false, tz);
+    expect(agentTexts(t.mainChatId).some((m) => m.includes("Window cleaner"))).toBe(false);
+    t.fake.enqueue({ text: "Nothing urgent." });
+    expect(await tick("2032-07-02T07:05")).toMatchObject({ ran: true, morning: true, ok: true });
+    expect(agentTexts(t.mainChatId).filter((m) => m.includes("Window cleaner"))).toEqual([
+      "Coming up, Friday 9 July: Window cleaner comes on 9 July, 8am",
+    ]);
   }, 60_000);
 
   test("with the check-in off, nothing is mentioned", async () => {

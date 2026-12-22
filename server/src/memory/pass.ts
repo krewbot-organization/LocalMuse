@@ -133,10 +133,11 @@ export class MemoryPass {
     if (!this.d.chats.exists(chatId)) return "done";
     const messages = said(this.readSince(chatId, after, upTo));
     if (!messages.some((m) => m.author === "user")) return "done";
+    const named = namedPages(this.d.wiki.pages(), messages);
     const result = await this.d.runHidden({
       chatId,
       passId: `memory ${chatId}`,
-      prompt: this.prompt(messages, namedPages(this.d.wiki.pages(), messages)),
+      prompt: this.prompt(messages, named),
       model: this.d.model(),
       timeZone: this.d.timeZone(),
       refuse: () => "Keeping memory: answer with the JSON only, no tools.",
@@ -154,7 +155,7 @@ export class MemoryPass {
     let busy = false;
     await this.d.wiki.update((read) => {
       if (this.d.wiki.forgets !== forgets || (busy = this.d.busy())) return;
-      return this.apply(chatId, facts, read);
+      return this.apply(chatId, facts, read, [USER, MEMORY, ...named]);
     }, `Memory from "${title}"`);
     return busy ? "busy" : "done";
   }
@@ -218,11 +219,13 @@ export class MemoryPass {
   }
 
   /** Rows and bullets for one chat; the pages it changed, or undefined for none. Runs under the wiki's lock. */
-  private apply(chatId: string, facts: Proposed[], read: (page: string) => string): Record<string, string> | undefined {
+  private apply(chatId: string, facts: Proposed[], read: (page: string) => string, shown: string[]): Record<string, string> | undefined {
+    /** The active fact with this exact text on a page the pass was shown (it can only name a line it saw). */
+    const seen = (text: string) => shown.map((p) => this.d.facts.onPage(p, [text])[0]).find(Boolean);
     const pages = new Map<string, string>();
     const text = (page: string) => pages.get(page) ?? read(page);
     for (const f of facts) {
-      const hushed = f.hush ? this.d.facts.activeWithText(f.hush) : undefined;
+      const hushed = f.hush ? seen(f.hush) : undefined;
       if (hushed) this.d.facts.hush(hushed.id);
       const page = f.line1 && PAGE_PATH.test(f.page) ? freePage(f.page, f.line1, text) : f.page;
       const same = this.d.facts.active(f.text, page);
@@ -232,8 +235,8 @@ export class MemoryPass {
       }
       if (PAGE_PATH.test(page) && !text(page).trim()) pages.set(page, `${f.line1 || page.slice(6, -3)}\n`);
       // The line it replaces: on its own page, or on another page the pass was shown (it goes from there).
-      const old = f.replaces ? (this.d.facts.onPage(page, [f.replaces])[0] ?? this.d.facts.activeWithText(f.replaces)) : undefined;
-      this.d.facts.add({
+      const old = f.replaces ? (this.d.facts.onPage(page, [f.replaces])[0] ?? seen(f.replaces)) : undefined;
+      const id = this.d.facts.add({
         ...f,
         page,
         chat_id: chatId,
@@ -242,7 +245,10 @@ export class MemoryPass {
         on_day: f.on ?? null,
         // The same day, said again in other words: not mentioned a second time.
         told_for: old?.on_day && old.on_day === f.on ? old.told_for : null,
+        asker: this.d.chats.askerOf(chatId),
       });
+      // Asked not to hear about it again: a reworded version stays quiet too.
+      if (old?.quiet && old.on_day) this.d.facts.hush(id);
       if (old) this.d.facts.setStatus([old.id], "superseded");
       if (old && old.page !== page) {
         const without = removeBullet(text(old.page), old.text);
@@ -255,25 +261,27 @@ export class MemoryPass {
 }
 
 /**
- * A page's name, from its first line: `# Anna` or `Anna: the user's sister…` → `anna`. A first line that starts with
- * the page's own slug (`club-news: Club news: …`, as a model wrote it) is named after what follows; dashes are spaces.
+ * The names a page's first line gives it: `# Anna` or `Anna: the user's sister…` → `anna`. A line that starts with the
+ * page's own slug (`club-news: Club news: …`, as a model wrote it) also gives what follows it. Dashes count as spaces.
  */
-const pageName = (text: string, slug: string) => {
+const pageNames = (text: string, slug: string): string[] => {
   const parts = (text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").split(":");
   const name = (s: string) =>
     s
       .trim()
       .toLowerCase()
       .replace(/[-_\s]+/g, " ");
-  return parts.length > 2 && name(parts[0]!) === name(slug) ? name(parts[1]!) : name(parts[0]!);
+  const first = name(parts[0]!);
+  return parts.length > 2 && parts[0]!.trim().toLowerCase() === slug ? [first, name(parts[1]!)] : [first];
 };
 
 /** A new page whose slug is taken by someone else (another Marco): `marco-2`, `marco-3`… The same name is the same page. */
 export function freePage(page: string, line1: string, text: (p: string) => string): string {
   const slug = page.slice(page.lastIndexOf("/") + 1, -3);
-  const wanted = pageName(line1, slug);
+  const wanted = pageNames(line1, slug);
+  const same = (p: string) => pageNames(text(p), slug).some((n) => wanted.includes(n));
   let candidate = page;
-  for (let n = 2; text(candidate).trim() && pageName(text(candidate), slug) !== wanted; n++) candidate = page.replace(/\.md$/, `-${n}.md`);
+  for (let n = 2; text(candidate).trim() && !same(candidate); n++) candidate = page.replace(/\.md$/, `-${n}.md`);
   return candidate;
 }
 
@@ -342,8 +350,8 @@ export function checkFacts(
       page: str("page"),
       ...(str("replaces") ? { replaces: str("replaces") } : {}),
       ...(line1 ? { line1 } : {}),
-      ...(/^\d{4}-\d{2}-\d{2}$/.test(str("until")) ? { until: str("until") } : {}),
-      ...(/^\d{4}-\d{2}-\d{2}$/.test(str("on")) ? { on: str("on") } : {}),
+      ...(realDay(str("until")) ? { until: str("until") } : {}),
+      ...(realDay(str("on")) ? { on: str("on") } : {}),
       ...(f.yearly === true ? { yearly: true } : {}),
       ...(str("hush") ? { hush: str("hush") } : {}),
     };
@@ -392,6 +400,12 @@ export const untilDay = (ms: number, tz: string) => withOffset(ms, tz).slice(0, 
 export const dayName = (ms: number, tz: string) =>
   new Date(ms).toLocaleDateString("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
+/** A real calendar day written YYYY-MM-DD (not 2031-13-01 or 2031-04-31). */
+export const realDay = (s: string) => {
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : NaN;
+  return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(s);
+};
+
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /** A bullet added to a page: before a Feed heading when there is one (the Feed's interests stay together), else at the end. */
@@ -437,7 +451,7 @@ export function namedPages(pages: Array<{ page: string; slug: string; title: str
       const names = [...new Set([name, slug, ...also.split(",")].map(words).filter((n) => n.length >= 3))];
       // A word of a longer name counts too ("the club" for "Community garden club"), less than the whole name.
       const parts = [...new Set(names.flatMap((n) => n.split(" ")).filter((w) => w.length >= 4 && !names.includes(w)))];
-      const count = (w: string) => said.split(` ${w} `).length - 1;
+      const count = (w: string) => said.match(new RegExp(`(?<= )${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?= )`, "g"))?.length ?? 0;
       const hits = names.reduce((n, w) => n + 3 * count(w), 0) + parts.reduce((n, w) => n + count(w), 0);
       return { page, hits };
     })

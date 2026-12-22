@@ -2755,7 +2755,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parked: () => parking.parked(),
     now: opts.clock,
     dates: facts,
-    askerOf: (chatId) => chats.askerOf(chatId),
     alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
   });
   services.checkIn.onRun(() => publishInfo());

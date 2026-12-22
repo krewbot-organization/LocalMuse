@@ -139,6 +139,22 @@ describe("dates, replaced lines and the pages a conversation names", () => {
     expect(endOf("2031-02-30", "UTC")).toBeNull();
   });
 
+  test("a day that isn't a real one is dropped", () => {
+    const messages = [{ id: "m1", author: "user", text: "It's on the thirty-first" }];
+    const f = { type: "event", confidence: "high", text: "Something", quote: "the thirty-first", message_id: "m1", page: "MEMORY.md" };
+    const out = checkFacts(
+      [
+        { ...f, on: "2031-04-31", until: "2031-13-01" },
+        { ...f, on: "2031-05-31" },
+      ],
+      messages,
+    );
+    expect(out.map((x) => [x.on, x.until])).toEqual([
+      [undefined, undefined],
+      ["2031-05-31", undefined],
+    ]);
+  });
+
   test("a struck-through line is never a fact of its own", () => {
     expect(struckText("~~Lives in Oldtown~~ (moved in May)")).toBe("Lives in Oldtown");
     expect(struckText("Lives in Newtown")).toBeUndefined();
@@ -161,6 +177,9 @@ describe("dates, replaced lines and the pages a conversation names", () => {
     expect(freePage("pages/chess-club.md", "chess-club: Chess club: the user is its treasurer", text)).toBe("pages/chess-club.md");
     expect(freePage("pages/chess-club.md", "Chess-Club: a team the user coaches", text)).toBe("pages/chess-club.md");
     expect(freePage("pages/chess-club.md", "Chess club B: another club", text)).toBe("pages/chess-club-2.md");
+    // The usual first line, "<Name>: <summary>. Also: <names>", is still the same page.
+    const marco = (p: string) => (p === "pages/marco.md" ? "Marco: a colleague from work. Also: Marc\n" : "");
+    expect(freePage("pages/marco.md", "Marco: colleague at the office. Also: Marc", marco)).toBe("pages/marco.md");
   });
 
   test("the pages a conversation names: by name, other name, slug or a word of a longer name; most named first", () => {

@@ -32,10 +32,12 @@ export interface Fact {
   told_for: string | null;
   /** The person asked not to hear about it again. */
   quiet: number;
+  /** Whose it is: the account that said it ("" the owner's); null from before this was kept. */
+  asker: string | null;
 }
 
 export type NewFact = Pick<Fact, "type" | "confidence" | "text" | "quote" | "page"> &
-  Partial<Pick<Fact, "chat_id" | "message_id" | "replaces" | "valid_until" | "on_day" | "told_for">> & { yearly?: boolean };
+  Partial<Pick<Fact, "chat_id" | "message_id" | "replaces" | "valid_until" | "on_day" | "told_for" | "asker">> & { yearly?: boolean };
 
 /** How far ahead a remembered date is mentioned. */
 export const MENTION_DAYS = 14;
@@ -50,7 +52,7 @@ export class Facts {
     const id = newId();
     this.db
       .query(
-        "INSERT INTO facts (id, at, type, confidence, text, quote, chat_id, message_id, page, replaces, valid_until, on_day, yearly, told_for) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO facts (id, at, type, confidence, text, quote, chat_id, message_id, page, replaces, valid_until, on_day, yearly, told_for, asker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -67,6 +69,7 @@ export class Facts {
         f.on_day ?? null,
         f.yearly ? 1 : 0,
         f.told_for ?? null,
+        f.asker ?? null,
       );
     this.db.query("INSERT INTO facts_fts (text, fact_id) VALUES (?, ?)").run(f.text, id);
     return id;
@@ -84,11 +87,6 @@ export class Facts {
     );
   }
 
-  /** An active fact with exactly this text, on any page. */
-  activeWithText(text: string): Fact | undefined {
-    return (this.db.query("SELECT * FROM facts WHERE text = ? AND status = 'active' LIMIT 1").get(text) as Fact | null) ?? undefined;
-  }
-
   /**
    * Active dated facts whose next day is from `today` to MENTION_DAYS after it, not yet mentioned for that day, and
    * not hushed: the check-in's "coming up". Days are the person's (YYYY-MM-DD).
@@ -96,10 +94,11 @@ export class Facts {
   comingUp(today: string): Array<Fact & { day: string }> {
     const last = addDays(today, MENTION_DAYS);
     return (
-      this.db.query("SELECT * FROM facts WHERE status = 'active' AND on_day IS NOT NULL AND quiet = 0 ORDER BY on_day").all() as Fact[]
-    )
-      .map((f) => ({ ...f, day: nextDay(f.on_day!, !!f.yearly, today) }))
-      .filter((f) => f.day >= today && f.day <= last && f.told_for !== f.day);
+      (this.db.query("SELECT * FROM facts WHERE status = 'active' AND on_day IS NOT NULL AND quiet = 0 ORDER BY on_day").all() as Fact[])
+        .map((f) => ({ ...f, day: nextDay(f.on_day!, !!f.yearly, today) }))
+        // A day that isn't a real one (written some other way) is never brought up.
+        .filter((f) => addDays(f.day, 0) === f.day && f.day >= today && f.day <= last && f.told_for !== f.day)
+    );
   }
 
   /** Mentioned ahead of that day. */
@@ -204,15 +203,19 @@ export class Facts {
     );
     for (const [i, text] of added.entries()) {
       if (this.active(text, page)) continue;
-      this.add({
+      const old = i === 0 ? gone[0] : undefined;
+      const id = this.add({
         type: "fact",
         confidence: "high",
         text,
         quote: "",
         page,
         ...from,
-        ...(i === 0 && gone[0] ? { replaces: gone[0].id } : {}),
+        ...(old ? { replaces: old.id } : {}),
+        // A dated line reworded (a reply, the nightly condense) keeps its day, and whether it was said or hushed.
+        ...(old?.on_day ? { on_day: old.on_day, yearly: !!old.yearly, told_for: old.told_for, asker: old.asker } : {}),
       });
+      if (old?.quiet) this.hush(id);
     }
   }
 }
@@ -220,6 +223,7 @@ export class Facts {
 /** A day (YYYY-MM-DD) moved by whole days. */
 export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
@@ -228,10 +232,8 @@ export function addDays(day: string, n: number): string {
 export function nextDay(on: string, yearly: boolean, today: string): string {
   if (!yearly) return on;
   const md = on.slice(5);
-  const inYear = (y: number) => {
-    const day = `${y}-${md}`;
-    return addDays(day, 0) === day ? day : `${y}-02-28`;
-  };
+  // 29 February in a year without one: the 28th.
+  const inYear = (y: number) => (md === "02-29" && addDays(`${y}-02-29`, 0) !== `${y}-02-29` ? `${y}-02-28` : `${y}-${md}`);
   const y = Number(today.slice(0, 4));
   return inYear(y) >= today ? inYear(y) : inYear(y + 1);
 }
