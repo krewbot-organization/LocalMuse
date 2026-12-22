@@ -429,12 +429,15 @@ final class MacToolsHost: MacHost {
         let found: [EKReminder] = await withCheckedContinuation { c in
             events.fetchReminders(matching: predicate) { c.resume(returning: $0 ?? []) }
         }
-        if found.isEmpty { return "No reminders." }
-        return found.prefix(300).map { r in
+        let lines = found.prefix(300).map { r in
             var line = "- [\(r.isCompleted ? "x" : " ")] \(r.title ?? "") (id \(r.calendarItemIdentifier), \(r.calendar.title))"
             if let due = r.dueDateComponents?.date ?? r.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }) { line += " due \(Format.time(due))" }
             return line
-        }.joined(separator: "\n")
+        }
+        let body = lines.isEmpty ? "No reminders." : lines.joined(separator: "\n")
+        // Every list is named, empty ones too: a list with nothing in it must not look missing.
+        if lists != nil { return body }
+        return body + "\n" + ReminderLists.line(events.calendars(for: .reminder).map(\.title), counts: found.map(\.calendar.title))
     }
 
     private func reminderCreate(_ a: Args) async throws -> String {

@@ -305,7 +305,8 @@ export function howTo(name: string): string | undefined {
  * Look everywhere before asking or saying something is missing; with two matches, ask which; never guess an address.
  */
 export const ASK_NOT_GUESS =
-  "Before asking the user for a fact, or saying someone hasn't answered or a plan still stands, look in every place it could be: mail, messages, calendar, notes, files, past chats. If a name or request matches more than one person or event, ask which. Never guess an email address or phone number.";
+  "Before asking the user for a fact, or saying someone hasn't answered or a plan still stands, look in every place it could be: mail, messages, calendar, notes, files, past chats. The same before acting on a date or fact you weren't given; if a search finds nothing, try other words, and ask rather than assume. If a name or request matches more than one person or event, ask which. Never guess an email address or phone number.\n" +
+  "A yes to something you already did changes nothing: don't do more. When a message gives several dates, say which one you used and why.";
 
 /**
  * Where a list item or a note goes when the user names no app: where the user will see it, not a workspace file. KrewBot's
