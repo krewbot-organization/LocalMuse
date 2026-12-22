@@ -3,6 +3,7 @@
 // iframes) attached. No Playwright, nothing injected into the page's own JavaScript world.
 import { type Cdp, CdpError } from "./cdp.ts";
 import { logger } from "../core/log.ts";
+import { DATE_TYPES, dateFieldValue, type DateType } from "./date-fields.ts";
 
 const log = logger("browser");
 
@@ -1158,6 +1159,13 @@ export class Tab {
    * real keystrokes); long text goes in at once.
    */
   async fill(ref: string, text: string): Promise<void> {
+    // A date field, or one of its day/month/year parts: its value is set whole (date-fields.ts).
+    const dated = await this.callOn(ref, (el: any): string | undefined => {
+      const input = el.tagName === "INPUT" ? el : el.getRootNode?.()?.host;
+      if (!input || input.tagName !== "INPUT" || input.disabled || input.readOnly) return undefined;
+      return String(input.type || "").toLowerCase();
+    });
+    if (dated && (DATE_TYPES as readonly string[]).includes(dated)) return this.setDate(ref, dated as DateType, text);
     // Only a field takes typing. Checked before anything happens: the click below would otherwise
     // press a button or follow a link without the approval a click needs.
     const field = await this.callOn(ref, (el: any): "multiline" | "line" | undefined => {
@@ -1191,6 +1199,26 @@ export class Tab {
     });
     if (had) await this.press("Backspace");
     await this.type(text);
+  }
+
+  /** A date field's value set whole, as the field keeps it, with the input and change events typing fires. */
+  private async setDate(ref: string, type: DateType, text: string): Promise<void> {
+    const v = dateFieldValue(type, text);
+    if ("error" in v) throw new TabError(v.error);
+    const set = await this.callOn(
+      ref,
+      (el: any, value: string) => {
+        const input = el.tagName === "INPUT" ? el : el.getRootNode().host;
+        input.focus();
+        // The prototype's setter, as typing sets it (a framework's own setter on the element would be bypassed).
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return String(input.value);
+      },
+      v.value,
+    );
+    if (set !== v.value) throw new TabError(`The field didn't take ${v.value}${set ? ` (it holds ${set})` : ""}: check its limits.`);
   }
 
   /**

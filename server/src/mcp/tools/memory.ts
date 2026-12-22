@@ -7,6 +7,7 @@ import { MEMORY, NOW, SOUL, USER, subjectMatcher, type Wiki } from "../../memory
 import { withOffset } from "../../schedules/recurrence.ts";
 import { withApproval } from "../approval.ts";
 import { defineTool } from "../endpoint.ts";
+import { widen } from "../../search/search-words.ts";
 
 /** Memory's tools (design §7): search over facts, and forget. */
 /** `forgotten`: after a forget, the after-chat pass skips what it hasn't read yet (it could hold the words again). */
@@ -18,11 +19,15 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
       title: "Search memory",
       description:
         "Full-text search over the facts memory keeps, after the index and the pages didn't have it. Each hit shows its page, whether it's still true (active) or was superseded or expired, when, the message it came from (read_chat) and what it replaced. Bullets from before facts were kept aren't here: grep the memory folder.",
-      input: { query: z.string().min(1).describe("Words to search for"), limit: z.number().int().min(1).max(50).optional() },
+      input: {
+        query: z.string().min(1).describe("Words to search for (each must appear; a OR b for either)"),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
       readOnly: true,
+      place: () => "memory_search",
       handler: (ctx, { query, limit }) => {
         const hits = facts.search(query, limit ?? 15);
-        if (!hits.length) return { text: "No facts match. Try other words, the memory folder, or search_chats." };
+        if (!hits.length) return { text: `No facts match.${widen(query) || " Try other words."} Or the memory folder.`, empty: true };
         return { text: hits.map((f) => describeFact(f, facts, ctx.timeZone)).join("\n") };
       },
     }),

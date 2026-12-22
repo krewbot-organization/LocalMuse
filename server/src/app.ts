@@ -167,7 +167,8 @@ import { SkillSource } from "./skills/skill-source.ts";
 import { Skills } from "./skills/skills.ts";
 import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
-import { Vault } from "./vault/vault.ts";
+import { maskNamed, Vault } from "./vault/vault.ts";
+import { evaluate as evaluateGuard, type GuardContext } from "./permissions/guard.ts";
 import { Connectors } from "./connectors/connectors.ts";
 import { Browsers, HOLD_MS, VIEWPORT, type BrowsersOptions } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
@@ -201,7 +202,7 @@ import { setupTools, watchSetupCards } from "./mcp/tools/setup.ts";
 import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
-import { AccountsApi } from "./mail/accounts-api.ts";
+import { AccountsApi, hasCalendar } from "./mail/accounts-api.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
 import { Connections } from "./connections/connections.ts";
 import { MailAccounts } from "./mail/mail-accounts.ts";
@@ -241,6 +242,8 @@ export interface Interfaces {
     memoryFor?: (req: Request) => StableFor | undefined | Promise<StableFor | undefined>;
     /** A conversation summary on your model server: the model's context in tokens (its summary is checked), else undefined. */
     summaryContext?: (req: Request) => number | undefined;
+    /** Whether KrewBot has a tool by this name: a call to one the model wasn't offered goes through run_tool. */
+    hasTool?: (name: string) => boolean;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -273,8 +276,8 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext),
+  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -788,6 +791,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   // The agent's `~` (below): a plain send's ~/ is its home, not the server's.
   const vault = new Vault(db, secrets, events, opts.clock, opts.home ?? (opts.engineUser ? engineHome(paths) : homedir()));
+  // Card text the agent reads names a vault entry in place of its value (approvals.forAgent): the values are kept
+  // here, read again whenever the vault changes.
+  let vaultValues: Array<{ name: string; value: string }> = [];
+  const readVault = () =>
+    void vault
+      .namedValues()
+      .then((v) => (vaultValues = v))
+      .catch(() => undefined);
+  readVault();
+  events.subscribe((e) => {
+    if (e.type === "vault.changed") readVault();
+  });
   const devices = new DeviceRegistry(db, events);
   // A new device is a security signal (design §4): said in the main chat, with Remove in case it wasn't the user.
   // Not during first-run setup, when the user is pairing their own devices.
@@ -1008,6 +1023,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const chats = new ChatStore(db, events);
   const transcripts = new Transcripts((id) => chats.parentOf(id));
   const approvals = new Approvals(db, events);
+  approvals.forAgent = (text) => (vaultValues.length ? maskNamed(text, vaultValues) : text);
   // Retire interactive work before browser expiry or queue recovery can prompt a retry.
   if (!opts.standby && !hasMoved(db)) {
     for (const w of [...chats.unendedWorkers(), ...chats.waitingWorkers()]) {
@@ -1323,6 +1339,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return session && opencode.isCompacting(session) ? localModel.info().context : undefined;
     },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
+    hasTool: (name) => mcp.hasTool(name),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
     // no memory message. A compaction keeps its turns' start (its cache is read) and gets the summary note at its end.
@@ -1955,6 +1972,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
             .map((f) => f.name),
       allListed: !mcp.stableCore(),
     });
+  /** What the agent's own tools may touch: the sandbox, the forbidden list (also what mail may attach). */
+  const guardContext = (): GuardContext => ({
+    policy,
+    cwd: paths.workspace,
+    sandboxRoots: fullAccess()
+      ? undefined
+      : [
+          paths.workspace,
+          paths.memory,
+          paths.skills,
+          real(paths.workspace),
+          real(paths.memory),
+          real(paths.skills),
+          skills.exposedDir,
+          ...storage,
+          ...storage.map(real),
+        ],
+    readOnlyRoots: claudeCodeSkillDirs(),
+    // The engine starts without KrewBot.app's macOS permissions (krewbot-disclaim): apps are driven from here.
+    ...(useSandbox ? { appsViaServer: true } : {}),
+    ...(useSandbox && fullAccess() ? { fullAccessClosed: fullAccessClosedEdits(home) } : {}),
+  });
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     runtime,
     usage,
@@ -2013,27 +2052,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     model: () => settings.model.model,
     voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
     cwd: paths.workspace,
-    guardContext: () => ({
-      policy,
-      cwd: paths.workspace,
-      sandboxRoots: fullAccess()
-        ? undefined
-        : [
-            paths.workspace,
-            paths.memory,
-            paths.skills,
-            real(paths.workspace),
-            real(paths.memory),
-            real(paths.skills),
-            skills.exposedDir,
-            ...storage,
-            ...storage.map(real),
-          ],
-      readOnlyRoots: claudeCodeSkillDirs(),
-      // The engine starts without KrewBot.app's macOS permissions (krewbot-disclaim): apps are driven from here.
-      ...(useSandbox ? { appsViaServer: true } : {}),
-      ...(useSandbox && fullAccess() ? { fullAccessClosed: fullAccessClosedEdits(home) } : {}),
-    }),
+    guardContext,
     sandboxProfile: () => (useSandbox ? (fullAccess() ? fullAccessProfile(sandboxPaths) : sandboxedProfile(sandboxPaths)) : undefined),
     mcpUrl: `${internalBase}${MCP_PATH}`,
     keepOpenMs: () => opts.keepOpenMs ?? settings.keepOpenMinutes * 60_000,
@@ -2475,11 +2494,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
       available: () => friendsOn() && (t.available?.() ?? true),
       alpha: friendsOn,
     })),
-    ...mailCalendarTools(services.accountsApi, approvals, services.connections, (urls) =>
-      connectors
-        .list()
-        .filter((c) => c.enabled && c.status === "ok" && urls.includes(c.url))
-        .map((c) => c.name),
+    ...mailCalendarTools(
+      services.accountsApi,
+      approvals,
+      services.connections,
+      (urls) =>
+        connectors
+          .list()
+          .filter((c) => c.enabled && c.status === "ok" && urls.includes(c.url))
+          .map((c) => c.name),
+      paths.workspace,
+      (path) => {
+        const v = evaluateGuard({ kind: "read", path }, guardContext());
+        return v.tier === "allow"
+          ? undefined
+          : v.block === "sandbox"
+            ? `${path} is outside your sandbox`
+            : `${path} can't be attached (${v.reason})`;
+      },
     ),
     ...bugReportTools(services.bugReports),
     ...feedTools(
@@ -2517,7 +2549,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
         () => !opts.chatsBrowse && !coreOnly(),
       ),
     ),
-    ...forModel(macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName)),
+    ...forModel(
+      macTools(
+        mac,
+        approvals,
+        chats,
+        services.connections,
+        macAccess,
+        macAround,
+        () => settings.assistantName,
+        () => services.accountsApi.list().some(hasCalendar) && services.connections.usable(["imap"], "create_events"),
+      ),
+    ),
     ...setupTools(chats, () => setupDone(services), services),
     ...configureTools(services, { restart: opts.restart }),
     // Only a sandboxed Mac has anything to step outside of.

@@ -1,6 +1,7 @@
 // IMAP/SMTP and CalDAV accounts end to end (decisions of 2026-11-08): connecting with an app password, the
 // same mail and calendar tools as Google, the approval rules, and the cursors the check-in and Feed use.
 // Real servers: GreenMail (IMAP + SMTP) and Radicale (CalDAV) in Docker; skipped without Docker.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { CalDavCalendar } from "../../src/mail/caldav-calendar.ts";
@@ -249,10 +250,77 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(await inbox()).toBe(1);
   }, 90_000);
 
+  // KrewBot's mail tools sent text only, so files couldn't go.
+  test("a file from the workspace goes as an attachment, named on the card; one outside it is refused", async () => {
+    const ws = join(t.dirs.userDir, "workspace");
+    mkdirSync(join(ws, "files"), { recursive: true });
+    writeFileSync(join(ws, "files", "Hive-plan.pdf"), "%PDF-1.4 hive plan");
+    writeFileSync(join(t.dirs.userDir, "secret.txt"), "not for mail");
+    const outside = { to: [anna.email], subject: "Plan", body: "Attached.", attachments: ["../secret.txt"] };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: outside }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    expect(textOf(await t.ask(t.mainChatId, "send it"))).toContain("is outside your sandbox: bring it in with use_file");
+
+    const send = { to: [anna.email], subject: "Hive plan", body: "Here is the hive plan.", attachments: ["files/Hive-plan.pdf"] };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const reply = await t.ask(t.mainChatId, "send the plan to Anna");
+    const id = Number(textOf(reply).match(/#(\d+)/)![1]);
+    const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
+    expect(card.action).toContain("Attached: Hive-plan.pdf (1 KB)");
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const done = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("Sent from"),
+      60_000,
+    );
+    await t.host.call("approvals.decide", { id, decision: "approve" });
+    await done;
+    await t.app.services.turns.idle(t.mainChatId);
+    const got = await servers.imap(anna, async (c) => {
+      const lock = await c.getMailboxLock("INBOX");
+      try {
+        const m = (await c.fetchAll("1:*", { envelope: true, bodyStructure: true })).find((x) => x.envelope?.subject === "Hive plan");
+        return JSON.stringify(m?.bodyStructure ?? {});
+      } finally {
+        lock.release();
+      }
+    });
+    expect(got).toContain("Hive-plan.pdf");
+  }, 90_000);
+
+  // Three words were searched as one phrase, and OR wasn't understood, so the mail was never found.
+  test("search: every word must appear, not as one phrase; a OR b finds either; an empty search says how to widen it", async () => {
+    await servers.deliver(anna, {
+      to: me.email,
+      subject: "Violin repair ZL40",
+      text: "Your violin is on shelf 4 of the Winterfold workroom",
+    });
+    const api = t.app.services.accountsApi;
+    const id = await accountId();
+    const subjects = async (q: string) => (await api.searchMail(id, q, 10)).messages.map((m) => m.subject);
+    expect(await subjects("workroom violin")).toEqual(["Violin repair ZL40"]);
+    expect(await subjects("workroom violin repair")).toEqual(["Violin repair ZL40"]);
+    expect(await subjects("violin estimate workroom")).toEqual([]);
+    expect(await subjects("cello OR Winterfold")).toEqual(["Violin repair ZL40"]);
+    expect(await subjects("cello OR mandolin")).toEqual([]);
+    expect(await subjects('"shelf 4" OR cellar violin')).toEqual(["Violin repair ZL40"]);
+    // Between operators too: it was sent as the word "OR".
+    expect(await subjects(`from:nobody@example.com OR to:${me.email} subject:ZL40`)).toEqual(["Violin repair ZL40"]);
+
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_search", input: { query: "violin estimate workroom" } }] }, (req) => ({
+      text: req.toolResults[0]!.text,
+    }));
+    // With no email found, it also looked inside attachments (said on the next line), and found nothing there either.
+    const said = textOf(await t.ask(t.mainChatId, "find my violin mail"));
+    expect(said).toStartWith(
+      "No matching email. Every word must appear (or one of a OR b): try one or two key words, such as “estimate” or “workroom”.\n",
+    );
+    expect(said).toEndWith(" It could also be in: search_chats, memory_search, calendar_list.");
+  }, 60_000);
+
   test("calendar: own events change freely; changes that notify others ask", async () => {
     const before = t.fake.mainRequests.length;
     t.fake.enqueue(
-      { tools: [{ name: "mcp__krewbot__calendar_list", input: { from: "2026-11-09T00:00:00-05:00", to: "2026-11-10T00:00:00-05:00" } }] },
+      // Local times are the user's (New York), not the server's.
+      { tools: [{ name: "mcp__krewbot__calendar_list", input: { from: "2026-11-09T09:00", to: "2026-11-09T09:30" } }] },
       {
         tools: [
           { name: "mcp__krewbot__calendar_create", input: { summary: "Focus time", start: "2026-11-09T14:00", end: "2026-11-09T16:00" } },

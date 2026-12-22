@@ -110,7 +110,7 @@ test("the Israeli payment companies' own pages and card fields, by exact host", 
 test("a card field in their frame is as free to click and type in as in one already listed", () => {
   const field = (url: string): ElementInfo => ({
     ...{ name: "Card number", tag: "input", context: "", submits: false, fields: [], search: false, loginStep: false },
-    ...{ button: false, composer: true, editable: false, presses: "" },
+    ...{ button: false, composer: true, editable: false, textInput: true, presses: "" },
     payment: { cardField: true, savedCard: false, goesTo: [url], place: "", words: "" },
   });
   const page = { url: () => "https://shop.example/pay" } as never;

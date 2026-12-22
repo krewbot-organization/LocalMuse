@@ -79,6 +79,13 @@ export const CATALOG: Record<ConnectionId, Definition> = {
     capabilities: [
       { id: "read_events", title: "Read events", kind: "read", default: "allow" },
       { id: "create_events", title: "Add events", kind: "write", default: "allow", note: "Events without guests." },
+      {
+        id: "change_events",
+        title: "Change and delete events",
+        kind: "write",
+        default: "allow",
+        note: "Always: events with other people still ask.",
+      },
     ],
   },
   apple_reminders: {
@@ -87,7 +94,7 @@ export const CATALOG: Record<ConnectionId, Definition> = {
     summary: "Reminders lists on the Mac.",
     capabilities: [
       { id: "read_reminders", title: "Read reminders", kind: "read", default: "allow" },
-      { id: "change_reminders", title: "Add and complete reminders", kind: "write", default: "allow" },
+      { id: "change_reminders", title: "Add, change and complete reminders", kind: "write", default: "allow" },
     ],
   },
   apple_contacts: {

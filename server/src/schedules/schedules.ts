@@ -8,6 +8,7 @@ import type { Db } from "../db/database.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { Schedule, ScheduleWhen } from "../protocol/models.ts";
 import { nextRun, shortestGapMs, upcoming, validateWhen } from "./recurrence.ts";
+import { shortReport } from "./run-lines.ts";
 
 const log = logger("schedules");
 /** A run cut off (the server stopped or crashed during it) is run again at start this many times at most. */
@@ -19,10 +20,10 @@ const MAX_TIMER_MS = 60_000;
 const LATE_MS = 5 * 60_000;
 /** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
 const LOOK_AHEAD_MS = 8 * 86_400_000;
-/** An ongoing watch's runs see its last this many reports, each cut to REPORTED_LINES lines and REPORTED_CHARS. */
+/** An ongoing watch's runs see its last this many reports, each shortened (shortReport). */
 const REPORTED = 5;
-const REPORTED_LINES = 3;
-const REPORTED_CHARS = 300;
+/** An ongoing watch quiet this long asks once whether to keep going (and again after as long). */
+export const KEEP_ASK_MS = 30 * 24 * 3600_000;
 /**
  * The shortest a repeating task the agent sets up may repeat, on every host and engine, unless the user gave that
  * exact cadence (`exact` on its tools). Each run is a worker: a watch every few minutes wakes it hundreds of times.
@@ -77,15 +78,20 @@ interface Row {
   first_run: number;
   /** A watch ("tell me only if …"): its first run may be quiet too when nothing matches. */
   watch: number;
-  /** A watch that ends (is removed) once a run reports what it waits for; else ongoing ("tell me whenever …"). */
+  /** A watch that ends (is removed) once a run reports what it waits for; else ongoing, as watches are by default. */
   watch_ends: number;
   /** An ongoing watch's last reports (JSON list, newest last). */
   reported: string | null;
+  /** The last instant a watch may run (endInstant): once it passes, the watch is removed. Null: no end. */
+  ends_at: number | null;
+  quiet_since: number | null;
 }
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
   resumeReports?(): Promise<void>;
+  /** A repeating task's last runs and what the user approved in them, for its next run's brief ("" with none). */
+  earlierRuns?(scheduleId: string, timeZone: string): string;
   /** Return the report without delivering it. The scheduler first checks that this run still owns the task. */
   runScheduled(
     chatId: string,
@@ -110,13 +116,23 @@ export interface NewSchedule {
   timeZone: string;
   when: ScheduleWhen;
   watch?: boolean;
-  /** A watch that keeps running after it reports; otherwise a watch ends after its report. */
-  ongoing?: boolean;
+  /** A one-time watch ("tell me when X"): it ends once a run reports it. Otherwise a watch runs until it's stopped. */
+  endsWhenFound?: boolean;
+  /** The last instant a repeating watch may run (endInstant); it's removed once that passes. */
+  endsAt?: number;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "ongoing">> & {
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "endsWhenFound">> & {
   paused?: boolean;
+  /** Null: no end any more. */
+  endsAt?: number | null;
 };
+
+/**
+ * A schedule's run going now. `ownDelete` / `ownEdit`: it deleted or changed its own schedule, which ends it as a run
+ * of that schedule; its report still goes to the chat.
+ */
+type Run = { started: boolean; chatId: string; asker: string; ownDelete?: boolean; ownEdit?: boolean };
 
 /**
  * Schedules and reminders (design §12). Reminders never run the agent: the server keeps their next fire
@@ -128,7 +144,7 @@ export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "whe
 export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
-  private running = new Map<string, { started: boolean; chatId: string; asker: string }>();
+  private running = new Map<string, Run>();
   private stopped = false;
 
   constructor(
@@ -187,6 +203,7 @@ export class Schedules {
    * crashes the server would otherwise run at every start. Then it waits for its next time, and the chat says so.
    */
   resumeOwed(): Promise<void> {
+    this.endPast();
     const owed: Row[] = [];
     for (const r of this.db.query("SELECT * FROM schedules WHERE owed_at IS NOT NULL").all() as Row[]) {
       if (r.owed_tries >= RESUME_TRIES) {
@@ -233,6 +250,11 @@ export class Schedules {
     return r.watch === 1 && r.watch_ends === 1;
   }
 
+  /** The last instant a watch may run, or undefined when it has no end. */
+  endsAt(id: string): number | undefined {
+    return this.row(id).ends_at ?? undefined;
+  }
+
   /** Why a repeating task the agent sets up runs too often (AGENT_MIN_REPEAT_MS), or undefined when it doesn't. */
   tooFrequent(when: ScheduleWhen, timeZone: string): string | undefined {
     const gap = shortestGapMs(when, timeZone, this.now());
@@ -248,11 +270,15 @@ export class Schedules {
     validatePrompt(s.kind, s.prompt);
     const next = nextRun(s.when, s.timeZone, this.now());
     if (next === undefined) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
+    if (s.endsAt !== undefined) {
+      this.checkEnd(s.endsAt, s.kind === "task" && !!s.watch && "cron" in s.when);
+      if (s.endsAt < next) throw new RpcError(ErrorCodes.InvalidParams, "It would end before its first run");
+    }
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch, watch_ends)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run, watch, watch_ends, ends_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -269,18 +295,29 @@ export class Schedules {
         this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
         s.kind === "task" ? 1 : 0,
         s.kind === "task" && s.watch ? 1 : 0,
-        s.kind === "task" && s.watch && !s.ongoing ? 1 : 0,
+        s.kind === "task" && s.watch && s.endsWhenFound ? 1 : 0,
+        s.endsAt ?? null,
       );
     return this.publish(id);
   }
 
-  update(id: string, change: ScheduleChange): Schedule {
+  private checkEnd(endsAt: number, repeatingWatch: boolean) {
+    if (!repeatingWatch) throw new RpcError(ErrorCodes.InvalidParams, "Only a repeating watch (`watch` with `cron`) has an end");
+    if (endsAt < this.now()) throw new RpcError(ErrorCodes.InvalidParams, "That end has already passed");
+  }
+
+  /** `byChat`: the chat that changes it. A change by its own run keeps that run's report; the user's drops it. */
+  update(id: string, change: ScheduleChange, byChat?: string): Schedule {
     const current = this.get(id);
     const wasWatch = this.isWatch(id);
     const when = change.when ?? current.when;
     const timeZone = change.timeZone ?? current.timeZone;
     const error = validateWhen(when, timeZone);
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
+    // An end belongs to a repeating watch: one made anything else has none.
+    const canEnd = current.kind === "task" && (change.watch ?? wasWatch) && "cron" in when;
+    if (typeof change.endsAt === "number") this.checkEnd(change.endsAt, canEnd);
+    const endsAt = canEnd ? (change.endsAt === undefined ? (this.endsAt(id) ?? null) : change.endsAt) : null;
     const paused = change.paused ?? current.paused;
     if (!paused && (change.when || change.timeZone || current.paused)) this.checkInterval(when, timeZone, id);
     let next = current.nextRunAt ?? null;
@@ -289,23 +326,27 @@ export class Schedules {
     const prompt = current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null;
     validatePrompt(current.kind, prompt);
     // New instructions or timing: its next run is a first run again (never quiet, #21).
-    const rerun = current.kind === "task" && (prompt !== (current.prompt ?? null) || !!change.when || !!change.timeZone);
+    const reworded = prompt !== (current.prompt ?? null);
+    const rerun = current.kind === "task" && (reworded || !!change.when || !!change.timeZone);
     // Pause cancels queued work. A worker already executing can finish and report what it did.
     const run = this.running.get(id);
     const cancel = rerun || (paused && !current.paused && run && !run.started);
     this.db
       .query(
-        `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?
-        ${rerun ? ", first_run = 1, reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
+        `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?, ends_at = ?
+        ${rerun ? ", first_run = 1" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
       )
-      .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
+      .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
-    // Made a watch now, it ends after its report unless ongoing; a watch kept keeps its kind unless told.
-    const ends = change.ongoing !== undefined ? !change.ongoing : change.watch && !wasWatch ? true : undefined;
+    // Made a watch now, it's ongoing unless told; a watch kept keeps its kind unless told.
+    const ends = change.endsWhenFound ?? (change.watch && !wasWatch ? false : undefined);
     if (ends !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch_ends = ? WHERE id = ?").run(ends ? 1 : 0, id);
-    if (cancel) this.running.delete(id);
+    if (cancel) {
+      if (run && byChat && this.isOwnRun(id, byChat)) run.ownEdit = true;
+      this.running.delete(id);
+    }
     const s = this.publish(id);
     this.reschedule();
     return s;
@@ -321,7 +362,9 @@ export class Schedules {
     // Still unopened since it was created: it stays "new".
     this.db.query("UPDATE schedules SET agent_change = ? WHERE id = ?").run(r.agent_change === "created" ? "created" : change, id);
     const s = this.publish(id);
-    const runs = s.nextRunAt === undefined ? [] : [s.nextRunAt, ...("cron" in s.when ? upcoming(s.when, s.timeZone, s.nextRunAt, 2) : [])];
+    const runs = (
+      s.nextRunAt === undefined ? [] : [s.nextRunAt, ...("cron" in s.when ? upcoming(s.when, s.timeZone, s.nextRunAt, 2) : [])]
+    ).filter((at) => r.ends_at === null || at <= r.ends_at);
     // A worker's schedule shows in the chat the worker belongs to, where the user is.
     const chat = this.chats.exists(chatId) ? (this.chats.parentOf(chatId) ?? chatId) : this.chats.mainChatId();
     this.chats.addMessage(chat, "system", [
@@ -354,11 +397,32 @@ export class Schedules {
     return this.publish(id);
   }
 
-  delete(id: string): void {
+  /** Whether this chat is the schedule's run going now (its worker), not the user or another chat. */
+  isOwnRun(id: string, chatId: string): boolean {
+    return !!this.running.get(id)?.started && this.chats.scheduleOf(chatId) === id;
+  }
+
+  /** `byChat`: the chat that deletes it. Its own run's report is still delivered; a user's delete or stop drops it. */
+  delete(id: string, byChat?: string): void {
     this.row(id);
+    const run = this.running.get(id);
+    if (run && byChat && this.isOwnRun(id, byChat)) run.ownDelete = true;
     this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
     this.running.delete(id);
     this.events.publish({ type: "schedule.deleted", scheduleId: id });
+  }
+
+  private ended(r: Pick<Row, "ends_at">): boolean {
+    return r.ends_at !== null && r.ends_at < this.now();
+  }
+
+  /**
+   * Removes the watches whose end has passed, paused or cut off ones too, without another run. Quietly, as a run with
+   * nothing to tell: the user gave the end. One whose run is going reports first (finishRun).
+   */
+  private endPast() {
+    for (const r of this.db.query("SELECT * FROM schedules WHERE ends_at < ?").all(this.now()) as Row[])
+      if (!this.running.has(r.id)) this.delete(r.id);
   }
 
   /** Keep the row and its Open chat action aligned with the delivery fallback. */
@@ -387,6 +451,7 @@ export class Schedules {
   /** Fires everything due; then sets a timer for the next one (at most a minute away). */
   async tick(): Promise<void> {
     clearTimeout(this.timer);
+    this.endPast();
     const now = this.now();
     const due = this.db.query("SELECT * FROM schedules WHERE paused = 0 AND next_run_at <= ?").all(now) as Row[];
     const runs: Promise<void>[] = [];
@@ -443,14 +508,15 @@ export class Schedules {
 
   private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
-    const run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
+    const run: Run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
     const current = () => this.running.get(s.id) === run;
     const chat = () => (this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId());
     // Only the worker occupies the chat's slot. Reports can batch while the next worker runs.
     const delivery = await serial(`schedule:${chat()}`, async () => {
       try {
-        if (!current()) return;
+        // Its end passed while it waited for the chat's other tasks.
+        if (!current() || this.ended(this.row(s.id))) return;
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
         run.chatId = chat();
@@ -464,37 +530,39 @@ export class Schedules {
         // An ongoing watch's run can't see earlier runs: it's shown what they reported, not to report it again.
         const before = this.isWatch(s.id) && !ends ? (JSON.parse(this.row(s.id).reported ?? "[]") as string[]) : [];
         const already = before.length
-          ? `\n\nAlready reported by this watch (don't repeat):\n${before.map((r) => `- ${r}`).join("\n")}`
+          ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
+        const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
         const { result, accept, found, reported } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
-          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${already}`,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${already}${earlier}`,
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,
         );
-        if (!current()) return;
         if (this.stopped) return;
+        // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
+        // instructions, shown what this one reported): its report goes to the chat.
+        if (run.ownDelete || run.ownEdit) {
+          if (run.ownEdit && reported && !ends) this.keepReported(s.id, reported);
+          return { told: accept?.() };
+        }
+        if (!current()) return;
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
-          if (reported && !ends) {
-            const short = reported
-              .split("\n")
-              .filter((l) => l.trim())
-              .slice(0, REPORTED_LINES)
-              .join(" ")
-              .slice(0, REPORTED_CHARS);
-            const list = [...(JSON.parse(this.row(s.id).reported ?? "[]") as string[]), short].slice(-REPORTED);
-            this.db.query("UPDATE schedules SET reported = ? WHERE id = ?").run(JSON.stringify(list), s.id);
-          }
+          if (reported && !ends) this.keepReported(s.id, reported);
+          if (reported) this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), s.id);
           const told = accept?.();
           this.publish(s.id);
           // A watch for one thing ends once it reported it ("tell me when they answer").
           if (ends && found) this.delete(s.id);
-          else this.finishRun(s.id);
+          else {
+            this.finishRun(s.id);
+            this.askKeep(s.id);
+          }
           return { told };
         })();
         this.running.delete(s.id);
@@ -511,11 +579,44 @@ export class Schedules {
     await delivery?.told;
   }
 
+  /**
+   * An ongoing watch (repeating, no end, not one that ends once found) that has told the user nothing for 30 days says
+   * so once, in its chat with a notification: it goes on unless they say stop. Asked again only after as long.
+   */
+  private askKeep(id: string) {
+    const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
+    if (!r || r.kind !== "task" || r.watch !== 1 || r.watch_ends === 1 || r.ends_at !== null || r.paused === 1) return;
+    if (!("cron" in (JSON.parse(r.spec) as ScheduleWhen))) return;
+    if (this.now() - (r.quiet_since ?? r.created_at) < KEEP_ASK_MS) return;
+    this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), id);
+    const text = `Still watching “${r.title}”: nothing to report in 30 days. It keeps checking until you say stop (or remove it in Schedules).`;
+    const chat = this.chats.exists(r.chat_id) ? (this.chats.parentOf(r.chat_id) ?? r.chat_id) : this.chats.mainChatId();
+    this.chats.addMessage(
+      chat,
+      "system",
+      [{ type: "card", card: "notice", notice: { text, level: "info" } }],
+      "complete",
+      undefined,
+      this.chats.creatorOf(id),
+    );
+    this.events.publish({ type: "alert", chatId: chat, title: "Still watching", body: text });
+  }
+
+  /** An ongoing watch's report that reached the chat, for its next runs' briefs. */
+  private keepReported(id: string, report: string) {
+    const r = this.db.query("SELECT reported FROM schedules WHERE id = ?").get(id) as Pick<Row, "reported"> | null;
+    if (!r) return;
+    const list = [...(JSON.parse(r.reported ?? "[]") as string[]), shortReport(report)].slice(-REPORTED);
+    this.db.query("UPDATE schedules SET reported = ? WHERE id = ?").run(JSON.stringify(list), id);
+  }
+
   /** A run ended (even in error: it isn't retried): no longer owed; a one-time task with no run left goes. */
   private finishRun(id: string) {
     const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
     if (!r || r.owed_at === null) return;
-    if (r.next_run_at === null && r.paused === 0 && nextRun(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, this.now()) === undefined) {
+    const over =
+      r.next_run_at === null && r.paused === 0 && nextRun(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, this.now()) === undefined;
+    if (over || this.ended(r)) {
       this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
       this.events.publish({ type: "schedule.deleted", scheduleId: id });
     } else {

@@ -5,6 +5,7 @@ import type { ModelAccess, ModelEndpoint } from "./model-access.ts";
 import { CREDENTIAL_HEADERS, isLocal, PROVIDERS } from "./providers.ts";
 import { stableRequest } from "./stable-request.ts";
 import { summarize } from "./local/summary.ts";
+import { offeredTools, rerouteUnlisted } from "./unlisted-tools.ts";
 
 /** What the stable context adds to a model call: the chat's memory snapshot, and whether the call is its summary. */
 export type StableFor = { memory: string; summary?: boolean };
@@ -43,6 +44,11 @@ export class ModelProxy implements ModelAccess {
      * undefined. Such a call goes through the summary check that Run on this Mac's calls get (local/summary.ts).
      */
     private readonly summaryContext?: (req: Request) => number | undefined,
+    /**
+     * Whether KrewBot has a tool by this name (bare, as run_tool takes it): a model offered run_tool that calls one it
+     * wasn't offered has its call run through run_tool (unlisted-tools.ts).
+     */
+    private readonly hasTool?: (name: string) => boolean,
   ) {}
 
   endpoint(): ModelEndpoint {
@@ -57,12 +63,15 @@ export class ModelProxy implements ModelAccess {
     const stable = req.method === "POST" ? await this.memoryFor?.(req) : undefined;
     if (stable) req = await stableRequest(req, stable.memory, isLocal(provider), stable.summary);
     const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
+    // A call to a tool the model wasn't offered, that KrewBot has, goes through run_tool (when run_tool is offered).
+    const offered = this.hasTool && req.method === "POST" && path.endsWith("/chat/completions") ? await offeredTools(req) : undefined;
+    const answer = (res: Response): Response | Promise<Response> => (offered ? rerouteUnlisted(res, offered, this.hasTool!) : res);
     // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
     if (provider === "mac-local") {
       if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
       const res = await this.local(req, path);
       if (req.method === "POST" && res.ok) this.settings.setModelStatus("ok");
-      return res;
+      return answer(res);
     }
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
@@ -70,7 +79,7 @@ export class ModelProxy implements ModelAccess {
     // of the template's headings) is asked again, then replaced by the latest turns.
     const context = server && req.method === "POST" && path === "/v1/chat/completions" ? this.summaryContext?.(req) : undefined;
     if (context) return summarize(req, path, (r) => this.forward(r, url, path, provider!, server), context);
-    return this.forward(req, url, path, provider, server);
+    return answer(await this.forward(req, url, path, provider, server));
   }
 
   /** A call sent on to the provider or your model server, with the real credential. */

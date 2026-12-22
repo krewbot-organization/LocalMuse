@@ -16,6 +16,7 @@ import {
   inspect,
   keyNeedsApproval,
   pressKey,
+  pageLinks,
   snapshot,
 } from "../../browser/actions.ts";
 import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
@@ -28,7 +29,7 @@ import { askForChromeAccess, type ChromeSetup } from "../../browser/chrome-acces
 import { ChromeAccessError } from "../../browser/user-chrome.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { EventHub } from "../../core/events.ts";
-import { maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
+import { compactValue, maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
 import { privateQuery } from "../../permissions/search.ts";
 import { withApproval } from "../approval.ts";
 import { challengeOn } from "../../browser/challenge.ts";
@@ -190,12 +191,16 @@ export function browserTools(
       text: `Stopped: ${vendor} is still showing a bot check in browser ${id} at ${p.url()}. Don't try again or get around it. The user has been asked to solve it and the browser is paused until then. Stop here; you'll be told when to carry on.`,
     };
   };
-  const after = async (ctx: McpCallContext, id: string, p: Tab, done: string): Promise<ToolResult> => {
+  /** `submitted`: the action sent something, so the page it led to comes with its links' addresses. */
+  const after = async (ctx: McpCallContext, id: string, p: Tab, done: string, submitted = false): Promise<ToolResult> => {
     await p.waitForLoad("domcontentloaded", 10_000).catch(() => {});
     // What the action changed in place (a cart count, a panel) shows a moment later.
     await p.waitForQuiet().catch(() => {});
     const said = [done, ...p.takeDialogs()].join("\n");
-    return (await botCheck(ctx, id, p)) ?? { text: `${said}\n\n${await snapshot(p, ACTION_SNAPSHOT_MAX)}` };
+    const blocked = await botCheck(ctx, id, p);
+    if (blocked) return blocked;
+    const links = submitted ? await pageLinks(p) : "";
+    return { text: [said, await snapshot(p, ACTION_SNAPSHOT_MAX), ...(links ? [links] : [])].join("\n\n") };
   };
   /** A queued approval keeps its page open until the agent uses the browser again (design §14). */
   const held = async (chatId: string, id: string, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
@@ -361,8 +366,9 @@ export function browserTools(
   /**
    * Typed text with its {{vault:name}} placeholders filled in (decisions of 2026-11-18; both paths), or
    * the text for the agent: a login (browser_login types those), or a secret going to another site, which asks.
+   * `compact`: each value with only its letters and digits (the agent never sees a value, so can't strip it itself).
    */
-  const fillVault = async (chatId: string, p: Tab, text: string): Promise<{ text: string } | string> => {
+  const fillVault = async (chatId: string, p: Tab, text: string, compact = false): Promise<{ text: string } | string> => {
     const host = hostOf(p.url());
     let out = text;
     for (const [whole, name] of [...text.matchAll(PLACEHOLDER)]) {
@@ -381,7 +387,7 @@ export function browserTools(
         );
         if (!ran) return r.text;
       }
-      out = out.split(whole).join(value);
+      out = out.split(whole).join(compact ? compactValue(value) : value);
     }
     if (out !== text) {
       masks = undefined;
@@ -554,13 +560,14 @@ export function browserTools(
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const info = await inspect(p, args.ref);
-          const click = async () => {
-            await p.click(byRef(args.ref));
-            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`);
-          };
           const wait = buttons.check(ctx, args.browser, p, info, "click");
           if (wait) return { text: wait };
-          if (!clickNeedsApproval(info)) return click();
+          const asks = !!clickNeedsApproval(info);
+          const click = async () => {
+            await p.click(byRef(args.ref));
+            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`, asks);
+          };
+          if (!asks) return click();
           // An option of a closed drop-down isn't drawn: nothing to uncover, the click chooses it once approved.
           await p.ensureUncovered(byRef(args.ref)).catch((e) => {
             if (!(e instanceof NotShown && e.where === "select")) throw e;
@@ -584,8 +591,18 @@ export function browserTools(
       untrusted: true,
       title: "Type into a field",
       description:
-        "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault: type {{vault:name}} and KrewBot fills it in; you never see the value.",
-      input: { browser, intent, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
+        "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault: type {{vault:name}} and KrewBot fills it in; you never see the value. When the field wants it without spaces or dashes (an IBAN, a card or phone number), add vaultCompact: true.",
+      input: {
+        browser,
+        intent,
+        ref,
+        text: z.string().max(10_000),
+        submit: z.boolean().optional(),
+        vaultCompact: z
+          .boolean()
+          .optional()
+          .describe("Type each {{vault:name}} value with only its letters and digits (no spaces, dashes or dots)"),
+      },
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
@@ -596,19 +613,20 @@ export function browserTools(
               isError: true,
             };
           }
-          const filled = await fillVault(ctx.chatId, p, args.text);
+          const filled = await fillVault(ctx.chatId, p, args.text, args.vaultCompact);
           if (typeof filled !== "object") return held(ctx.chatId, args.browser, async () => ({ text: filled }));
           await p.fill(ref, filled.text);
           if (!args.submit) return after(ctx, args.browser, p, "Typed.");
-          const press = async () => {
-            await p.focus(ref);
-            await p.press("Enter");
-            return after(ctx, args.browser, p, "Typed and pressed Enter.");
-          };
           const info = await focused(p, ref);
           const wait = info && buttons.check(ctx, args.browser, p, info, "Enter");
           if (wait) return { text: wait };
-          if (!info || !keyNeedsApproval("Enter", info)) return press();
+          const asks = !!info && !!keyNeedsApproval("Enter", info);
+          const press = async () => {
+            await p.focus(ref);
+            await p.press("Enter");
+            return after(ctx, args.browser, p, "Typed and pressed Enter.", asks);
+          };
+          if (!asks) return press();
           return held(ctx.chatId, args.browser, () =>
             withApproval(
               approvals,
@@ -647,15 +665,16 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
-          const press = async () => {
-            await p.press(args.key);
-            return after(ctx, args.browser, p, `Pressed ${args.key}.`);
-          };
           const info = await focused(p);
           const key = pressKey(args.key);
           const wait = info && key && buttons.check(ctx, args.browser, p, info, key);
           if (wait) return { text: wait };
-          if (!keyNeedsApproval(args.key, info)) return press();
+          const asks = !!keyNeedsApproval(args.key, info);
+          const press = async () => {
+            await p.press(args.key);
+            return after(ctx, args.browser, p, `Pressed ${args.key}.`, asks);
+          };
+          if (!asks) return press();
           return held(ctx.chatId, args.browser, () =>
             withApproval(
               approvals,

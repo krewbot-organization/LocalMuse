@@ -32,6 +32,10 @@ export async function systemOf(req: Request): Promise<string> {
 /** The words that open Claude Code's request to summarize a chat (its compaction). */
 const CLAUDE_SUMMARY = "create a detailed summary of the conversation so far";
 
+/** In both summary notes: with only what a rule came to, nothing could work it out again once its inputs changed. */
+const RELATIVE_RULES =
+  'Keep a rule that sets a time or an amount ("one bottle for every four people") as the rule itself, not only what it works out to now.';
+
 /**
  * Added at the end of a chat's summary request (its compaction), which starts as each of its turns does (instructions,
  * tools, memory message: its cache is read, not the whole chat again). Without it, a model took the memory message for
@@ -40,12 +44,14 @@ const CLAUDE_SUMMARY = "create a detailed summary of the conversation so far";
 export const SUMMARY_NOTE =
   "[KrewBot] For this summary: the first message (KrewBot's memory) is added by KrewBot to every request; leave it out. " +
   "Keep what the user told you in this chat as they wrote it, codes, numbers and names included: it's theirs, and the " +
-  "summary stays in this chat.";
+  "summary stays in this chat. " +
+  RELATIVE_RULES;
 
 export const LOCAL_SUMMARY_NOTE =
   "[KrewBot] For this summary, omit the first message (KrewBot's memory is supplied separately). " +
   "In the requested format, prioritize facts the user asked you to remember. Copy their names, identifiers and values exactly, including those in the previous summary. " +
-  "Preserve decisions, constraints, progress and unfinished requests. Keep it concise. Describe bulk data and repeated text briefly instead of reproducing them.";
+  "Preserve decisions, constraints, progress and unfinished requests. Keep it concise. Describe bulk data and repeated text briefly instead of reproducing them. " +
+  RELATIVE_RULES;
 
 /** Whether the request is Claude Code's compaction: its last message asks for the summary. */
 export async function isClaudeSummary(req: Request): Promise<boolean> {

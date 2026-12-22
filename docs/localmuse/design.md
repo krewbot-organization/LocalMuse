@@ -1437,7 +1437,8 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.
   The card ("Decline “Design review” (Fri 18 Dec, 10:00) as … (notifies …)") shows whatever the connection's
   level, as it reaches the organizer; its Always (kind `calendar-reply`) covers one account and one answer.
-  `calendar_list` marks invites from others with their answer (`[invite: needs-action]`). Apple Calendar on the
+  `calendar_list` marks invites from others with their answer (`[invite: needs-action]`) and shows the start of an
+  event's notes. Apple Calendar on the
   Mac can't answer: EventKit can't set the user's own participation status, so invites there are answered
   through the CalDAV account.
   The account is recognised under all its addresses: an iCloud address's aliases at icloud.com, me.com and
@@ -1658,13 +1659,21 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   watch, a task the user asked to hear about only if or when something happens (`watch` on `create_schedule` and
   `update_schedule`): its first run that finished and found nothing matching stays quiet like any later one, since
   the user already saw the task when it was made. A failed first run is still told.
-- **Watches end after their report; how often agent tasks repeat:** a watch waits for one thing by default ("tell
-  me when they answer"): its runs are asked to end their report with `Found: yes` once they found it, and a run
-  that finished, was told (not quiet) and says so removes the watch, as a one-time task is removed once run. The
-  chat's agent is told the watch ended. `ongoing` (on `create_schedule` and `update_schedule`) keeps a watch for
-  repeating news ("tell me whenever …"); its runs can't see earlier runs, so each brief lists the watch's last 5
-  told reports (3 lines, 300 characters each, kept with the schedule and cleared when its instructions or timing
-  change) as already reported. Watches made before this are ongoing, so none stops on its own. A run whose
+- **Watches run until stopped; how often agent tasks repeat:** "keep an eye on X" or "watch X" sets up a watch, not a
+  To-do (that is for things the user needs to do). A watch keeps running after it reports, until the user
+  or the agent stops it, or its `until` passes (a local date, that whole day included, or a date-time; kept as an
+  instant, `ends_at`). Then it's removed without another run and without a message, as a quiet run: the user gave the
+  end, and its row leaves Schedules. That holds for a paused one, and for a start after the end, which doesn't resume a
+  cut-off run either; a run going when it passes finishes and reports. `endsWhenFound` (on `create_schedule` and
+  `update_schedule`) makes a one-time watch ("tell me when it ships"): its runs are asked to end their report with
+  `Found: yes` once they found it, and a run that finished, was told (not quiet) and says so removes the watch, as a
+  one-time task is removed once run. The chat's agent is told the watch ended. Watches keep the kind they were made
+  with. An ongoing watch's brief lists its last 5 told reports (the start of each line, 800 characters each at most, kept with the schedule,
+  a report by a run that changed its own task included, and cleared when its instructions change) as already reported.
+  Every repeating task's brief also lists its last few runs (at most 5, about 1,500 characters together): each one's
+  Result line and the actions the user approved in it, so a run doesn't ask again for what an earlier one did. A
+  run can't delete its own repeating task: it's told to report that the task should end, and the chat decides.
+  A run whose
   task changed meanwhile can't end it (its result isn't accepted). A repeating task the agent creates, or whose
   timing it changes, may repeat at most every 15 minutes (`AGENT_MIN_REPEAT_MS`), on every host and engine; a faster
   one is refused with that hint rather than changed to fit, since a cron can't always be stretched to the minimum
@@ -2352,6 +2361,9 @@ from the default Mac browser.
     select and press act by ref; open, back, tabs, screenshot and close round it out.
     `browser_wait` (approved 2026-11-09) waits up to 60 s for text to appear, or without text for the
     page to stop loading, then returns the snapshot, so the agent doesn't sleep in the shell.
+    After a submit, the reply also lists the addresses of the page's own links (menus, header and footer aside;
+    at most 10): a confirmation's link to change or cancel is often shown nowhere else, and the browser closes
+    with the turn. Other pages show links without addresses.
   - **Browsers:** one persistent Chromium profile in KrewBot's data holds the cookies; each "browser" is
     a page in it, tied to the chat that opened it; at most 5 (hosted: 2); idle pages close after 15 minutes, except ones waiting on the user (an approval, a login card, "show it to me"), which are kept for 3 days.
   - **First round:** the tools and approvals, the live view with take-over and hand-back (a screencast
@@ -2416,8 +2428,8 @@ from the default Mac browser.
   written into the engines' skills folder next to the user's own, and isn't listed in Settings. The user
   can ask for it again any time ("help me set things up"). Outside it, asking first doesn't apply: when a
   request needs a connection that isn't there (Drive, say), the card shows in that same reply. After the setup steps it shows what it can do
-  (approved 2026-11-08): one concrete offer at a time, done on a yes: a weekday briefing schedule, a
-  goal to track, a browser task, a Space.
+  (approved 2026-11-08): one concrete offer at a time, done on a yes: a weekday briefing schedule,
+  something to keep an eye on (a watch), a browser task, a Space.
 - **Container first run and pairing (approved 2026-11-07):** the container prints its pairing QR as text
   in the terminal (`docker logs`, compose or SSH) with the `krewbot://pair` link under it; a Mac clicks
   or pastes the link, a phone scans or pastes it. The first device to pair, iPhone or Mac, gets the

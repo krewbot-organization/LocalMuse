@@ -97,6 +97,7 @@ export const KINDS = {
   "mac-screenshot": { name: "See a window on your Mac", scope: "none" },
   "mac-clipboard": { name: "Read your Mac's clipboard", scope: "none" },
   "mac-spotlight": { name: "Search your Mac with Spotlight", scope: "none" },
+  "mac-note-edit": { name: "Change your Apple Notes", scope: "none" },
   // The person's attachments: each deletion is asked, never Always (decided 2026-11-25).
   "delete-attachments": { name: "Delete attachments", noAlways: true, scope: "none" },
   "manage-krewbot": { name: "Manage KrewBot", noAlways: true, scope: "none" },

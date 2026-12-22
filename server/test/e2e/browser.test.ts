@@ -69,7 +69,8 @@ const site = {
             <script>setTimeout(() => { document.getElementById('s').textContent = 'Tables available at 7:30'; }, 1500);</script>`);
         case "/buy":
           site.orders.push(new URLSearchParams(await req.text()).get("qty") ?? "");
-          return html(`<h1>Order placed</h1>`);
+          return html(`<nav><a href="/shop">Shop</a></nav><h1>Order placed</h1>
+            <p><a href="/orders/7?key=k1">Change this order</a> <a href="#top">Top</a></p>`);
         case "/login":
           if (req.method === "POST") {
             const f = new URLSearchParams(await req.text());
@@ -366,6 +367,9 @@ describe("browser", () => {
         const snap = lastResult(req);
         id = /Opened browser (b\d+)/.exec(snap)![1]!;
         orderRef = refOf(snap, "button", "Place order");
+        // An ordinary page's links come without their address.
+        expect(snap).toContain('link "Buy now"');
+        expect(snap).not.toContain("/checkout");
         return {
           tools: [
             tool("browser_type", { browser: id, ref: refOf(snap, "textbox", "Quantity"), text: "2" }),
@@ -407,7 +411,9 @@ describe("browser", () => {
       60_000,
     );
     await t.host.call("approvals.decide", { id: queued[0]!, decision: "approve" });
-    await done;
+    // The page the submit led to: the address of its own link, gone with the browser otherwise; not the menu's.
+    const placed = textOf(((await done) as { message: Parameters<typeof textOf>[0] }).message);
+    expect(placed.split("Its links")[1]?.trim().split("\n").slice(1)).toEqual([`- Change this order: ${at("/orders/7?key=k1")}`]);
     await t.app.services.turns.idle(t.mainChatId);
     expect(site.orders).toEqual(["2"]);
     await t.app.services.browsers.closeFinished(t.mainChatId);
@@ -1109,6 +1115,27 @@ describe("vault secrets in pages", () => {
     await until("the page to get the value", () => site.typed.includes("X9-PASSPORT-777"), 10_000);
     expect(JSON.stringify(t.fake.mainRequests.map((r) => r.body))).not.toContain("X9-PASSPORT");
     expect(JSON.stringify((await t.host.call("messages.list", { chatId: t.mainChatId })).messages)).not.toContain("X9-PASSPORT");
+  }, 90_000);
+
+  // An IBAN saved with spaces, into a field that wants none: the agent never sees the value, so it can't strip it.
+  test("browser_type with vaultCompact types only the value's letters and digits; that form is masked too", async () => {
+    await t.host.call("vault.set", { name: "iban", kind: "secret", site: "127.0.0.1", value: "GB82 WEST 1234 5698 7654 32" });
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/passport") })] },
+      (req) => {
+        const snap = lastResult(req);
+        const id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        const ref = refOf(snap, "textbox", "Passport number");
+        return { tools: [tool("browser_type", { browser: id, ref, text: "{{vault:iban}}", vaultCompact: true })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "fill in my IBAN"));
+    expect(text).toContain("You entered ••••");
+    await until("the page to get the IBAN without spaces", () => site.typed.includes("GB82WEST12345698765432"), 10_000);
+    const seen = JSON.stringify(t.fake.mainRequests.map((r) => r.body));
+    expect(seen).not.toContain("GB82WEST");
+    expect(seen).not.toContain("GB82 WEST");
   }, 90_000);
 });
 

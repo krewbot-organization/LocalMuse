@@ -15,8 +15,9 @@ export function trackingTools(
     defineTool({
       name: "track",
       title: "Add to To-do",
+      findAs: "todo to-do",
       description:
-        "Add an open loop to the user's To-do list: something that goes wrong if not acted on, something they asked to be reminded about, or an action you propose to do for them. Keep the list short and curated. If an open item already has this source_ref, it is updated instead. Mark urgent only when it needs attention today; urgent items alert the user.",
+        "Add an open loop to the user's To-do list in KrewBot (not Apple Reminders; to watch for something, use create_schedule with watch): something that goes wrong if not acted on, something they asked to be reminded about or to add to a list no Apple app has, or an action you propose to do for them. Keep the list short and curated. If an open item already has this source_ref, it is updated instead. Mark urgent only when it needs attention today; urgent items alert the user.",
       input: {
         title: z.string().min(1).max(120),
         status: z.string().min(1).max(200).describe("One line: where it stands / what's needed"),
@@ -55,6 +56,7 @@ export function trackingTools(
     defineTool({
       name: "list_tracking",
       title: "List To-do",
+      findAs: "list todo to-do",
       description: "List the open To-do items with their ids.",
       input: {},
       readOnly: true,
@@ -66,6 +68,7 @@ export function trackingTools(
     defineTool({
       name: "update_tracking",
       title: "Update To-do",
+      findAs: "update todo to-do",
       description:
         "Update a To-do item's title, status line, due date or urgency, or close it: state 'done' when it's resolved, 'dismissed' when it no longer matters.",
       input: {

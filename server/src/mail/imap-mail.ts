@@ -340,7 +340,9 @@ export class ImapMail {
 
   /** Looks inside the files of the mails that fit the query's sender, dates and so on, newest first, one at a time. */
   async searchFiles(query: string, max: number, share = 1): Promise<FileSearch | undefined> {
-    const { q: search, words } = parseQuery(query);
+    const { q: search, words: groups } = parseQuery(query, Date.now());
+    // Files are matched by plain words, all of them; "a OR b" alternatives don't narrow which files (any may hold one).
+    const words = groups.flatMap((g) => (g.length === 1 && "text" in g[0]! ? [String(g[0]!.text)] : []));
     if (!words.length) return undefined;
     const limits = this.fileLimits;
     const most = { files: Math.max(1, Math.floor(limits.files / share)), bytes: limits.bytes / share };
@@ -558,6 +560,7 @@ export class ImapMail {
       cc: mail.cc,
       subject,
       text: mail.body,
+      ...(mail.attachments?.length ? { attachments: mail.attachments.map((a) => ({ filename: a.filename, content: a.content })) } : {}),
       ...(inReplyTo ? { inReplyTo, references: mail.threadId === inReplyTo ? [inReplyTo] : [mail.threadId!, inReplyTo] } : {}),
     })
       .compile()
@@ -758,64 +761,97 @@ function decoded(raw: Buffer, encoding?: string): Buffer {
 /**
  * The mail tools take Gmail's search syntax; over IMAP the common parts work: from:, to:, cc:, subject:,
  * is:unread / is:read / is:starred, newer_than:Nd, older_than:Nd, after:YYYY/MM/DD, before:YYYY/MM/DD,
- * and plain words (searched in the whole message).
+ * and plain words (searched in the whole message). "a OR b" matches either, between words and operators alike
+ * ("from:anna OR to:anna"); brackets only group words for the reader.
  */
 export function toImapSearch(query: string, now = Date.now()): SearchObject {
   const { q, words } = parseQuery(query, now);
-  if (words.length) q.text = words.join(" ");
-  if (!Object.keys(q).length) q.all = true;
-  return q;
+  if (!words.length) return Object.keys(q).length ? q : { all: true };
+  // One search holds one value of each key, but takes its keys in any case: "text" and "TEXT" are two words that must both
+  // match. An `or` of one would do it too, but puts brackets around them, which not every server reads. More words than
+  // spellings (16) aren't asked for.
+  const search: Record<string, unknown> = { ...q };
+  for (const word of words) {
+    const [key, value] = word.length > 1 ? ["or", word] : Object.entries(word[0]!)[0]!;
+    const spelled = Array.from({ length: 2 ** key.length }, (_, i) =>
+      [...key].map((c, at) => ((i >> at) & 1 ? c.toUpperCase() : c)).join(""),
+    );
+    const free = spelled.find((k) => !(k in search));
+    if (free) search[free] = value;
+  }
+  return search;
 }
 
-/** The search without its plain words, and those: a quoted phrase is one. */
-function parseQuery(query: string, now = Date.now()): { q: SearchObject; words: string[] } {
-  const q: SearchObject = {};
-  const words: string[] = [];
-  const days = (n: string, unit: string) => new Date(now - Number(n) * ({ d: 1, m: 30, y: 365 }[unit] ?? 1) * 86_400_000);
-  for (const token of query.match(/(?:[^\s"]+:)?"[^"]*"|\S+/g) ?? []) {
-    const m = token.match(/^([a-z_]+):(.+)$/i);
-    const value = m?.[2]?.replace(/^"|"$/g, "");
-    switch (m?.[1]?.toLowerCase()) {
-      case "from":
-        q.from = value;
-        break;
-      case "to":
-        q.to = value;
-        break;
-      case "cc":
-        q.cc = value;
-        break;
-      case "subject":
-        q.subject = value;
-        break;
-      case "is":
-        if (value === "unread") q.seen = false;
-        else if (value === "read") q.seen = true;
-        else if (value === "starred") q.flagged = true;
-        break;
-      case "newer_than": {
-        const d = value!.match(/^(\d+)([dmy])$/);
-        if (d) q.since = days(d[1]!, d[2]!);
-        break;
-      }
-      case "older_than": {
-        const d = value!.match(/^(\d+)([dmy])$/);
-        if (d) q.before = days(d[1]!, d[2]!);
-        break;
-      }
-      case "after":
-        q.since = new Date(value!.replace(/\//g, "-"));
-        break;
-      case "before":
-        q.before = new Date(value!.replace(/\//g, "-"));
-        break;
-      case "in":
-      case "label":
-      case "category":
-        break; // Gmail labels: no IMAP equivalent here (every folder is searched; in:inbox, searchMail)
-      default:
-        words.push(token.replace(/^"|"$/g, ""));
+/** The search without its plain words, and those: each with its "a OR b" alternatives; a quoted phrase is one, and so is an operator given twice. */
+function parseQuery(query: string, now: number): { q: SearchObject; words: SearchObject[][] } {
+  const groups: SearchObject[][] = [];
+  let or = false;
+  /** What an OR would add to: the term just before it; none at the start, or after one left out. */
+  let last: SearchObject[] | undefined;
+  for (const token of query.match(/(?:[^\s"()]+:)?"[^"]*"|[^\s()]+/g) ?? []) {
+    if (token === "OR") {
+      or = !!last;
+      continue;
     }
+    const term = searchTerm(token, now);
+    if (!or) last = undefined;
+    if (term) {
+      if (or) last!.push(term);
+      else groups.push((last = [term]));
+    }
+    or = false;
   }
-  return { q, words: words.filter(Boolean) };
+  const q: SearchObject = {};
+  const words = groups.filter((g) => {
+    const [key] = Object.keys(g[0]!);
+    if (g.length > 1 || key === "text" || key! in q) return true;
+    Object.assign(q, g[0]);
+    return false;
+  });
+  return { q, words };
+}
+
+/** One word, phrase or operator as an IMAP search; undefined for one that says nothing here (a Gmail label, "from:" alone). */
+function searchTerm(token: string, now: number): SearchObject | undefined {
+  const m = token.match(/^(from|to|cc|subject|is|newer_than|older_than|after|before|in|label|category):(.*)$/i);
+  const value = (m ? m[2]! : token).replace(/^"|"$/g, "");
+  if (!value) return undefined;
+  const ago = () => {
+    const d = value.match(/^(\d+)([dmy])$/);
+    return d ? new Date(now - Number(d[1]) * { d: 1, m: 30, y: 365 }[d[2] as "d" | "m" | "y"] * 86_400_000) : undefined;
+  };
+  const date = new Date(value.replace(/\//g, "-"));
+  const day = Number.isNaN(date.getTime()) ? undefined : date;
+  switch (m?.[1]?.toLowerCase()) {
+    case "from":
+      return { from: value };
+    case "to":
+      return { to: value };
+    case "cc":
+      return { cc: value };
+    case "subject":
+      return { subject: value };
+    case "is":
+      if (value === "unread") return { seen: false };
+      if (value === "read") return { seen: true };
+      return value === "starred" ? { flagged: true } : undefined;
+    case "newer_than": {
+      const since = ago();
+      return since && { since };
+    }
+    case "older_than": {
+      const before = ago();
+      return before && { before };
+    }
+    case "after":
+      return day && { since: day };
+    case "before":
+      return day && { before: day };
+    case "in":
+    case "label":
+    case "category":
+      return undefined; // Gmail labels: no IMAP equivalent here (every folder is searched; in:inbox, searchMail)
+    default:
+      return { text: value };
+  }
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { widen } from "../../search/search-words.ts";
 import type { Approvals } from "../../approvals/approvals.ts";
 import { describeCall } from "../../apps/describe-call.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
@@ -8,24 +9,47 @@ import type { MacBridge } from "../../mac/mac-bridge.ts";
 import type { ConnectionId, MacAccessKind } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
 import { sensitiveKinds } from "../../telemetry/mask.ts";
-import { withSeconds } from "../../schedules/recurrence.ts";
+import { localToInstant, withSeconds } from "../../schedules/recurrence.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 
-const iso = z.string().max(40).describe("ISO 8601 date-time, e.g. 2026-11-07T15:00:00-05:00");
+const iso = z.string().max(40).describe("Local date-time in the user's time zone, like 2026-11-07T15:00");
 
-/** The call's times as every Mac app version reads them: one copied from another tool may have no seconds. */
-function times(args: Record<string, unknown>): Record<string, unknown> {
+/** The arguments that are times. */
+const TIMES = ["from", "to", "start", "end", "due"];
+/**
+ * Local times ("2026-11-07T15:00") as the instants they are in the user's time zone, whatever the Mac's. One with an
+ * offset stays that instant; so does an all-day event's date, which has no time zone.
+ */
+export function macTimes(args: Record<string, unknown>, timeZone: string): Record<string, unknown> {
   const out = { ...args };
-  for (const k of ["from", "to", "start", "end", "due"]) if (typeof out[k] === "string") out[k] = withSeconds(out[k]);
+  for (const key of TIMES) {
+    const m =
+      typeof args[key] === "string" ? /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec(args[key].trim()) : null;
+    if (!m) {
+      // Copied from another tool, it may have no seconds, which older Mac apps can't read.
+      if (typeof args[key] === "string") out[key] = withSeconds(args[key].trim());
+      continue;
+    }
+    const event = key === "start" || key === "end";
+    if (event && (args.allDay === true || !m[2])) out[key] = m[1];
+    else out[key] = new Date(localToInstant(`${m[1]}T${m[2] ?? "00:00"}`, timeZone)).toISOString().replace(".000Z", "Z");
+  }
   return out;
 }
+
+const eventId = z.string().min(1).max(300);
+const future = z.boolean().optional().describe("A repeating event: true changes this one and every later one; otherwise only this one");
 
 /** Tools that do something on the Mac (rather than read). */
 const CHANGES = new Set([
   "mac_calendar_create",
+  "mac_calendar_update",
+  "mac_calendar_delete",
   "mac_reminder_create",
   "mac_reminder_complete",
+  "mac_reminder_update",
   "mac_note_create",
+  "mac_note_edit",
   "mac_clipboard_write",
   "mac_message_send",
   "mac_contact_create",
@@ -37,15 +61,20 @@ const ASKS: Record<string, string> = {
   mac_window_screenshot: "mac-screenshot",
   mac_clipboard_read: "mac-clipboard",
   mac_spotlight: "mac-spotlight",
+  // Changing a note the person wrote can lose what was there: a card first, with Always.
+  mac_note_edit: "mac-note-edit",
 };
 
 /** The Apple apps' tools and what each needs in Settings → Connections. */
 const APPLE: Record<string, [ConnectionId, string]> = {
   mac_calendar_events: ["apple_calendar", "read_events"],
   mac_calendar_create: ["apple_calendar", "create_events"],
+  mac_calendar_update: ["apple_calendar", "change_events"],
+  mac_calendar_delete: ["apple_calendar", "change_events"],
   mac_reminders_list: ["apple_reminders", "read_reminders"],
   mac_reminder_create: ["apple_reminders", "change_reminders"],
   mac_reminder_complete: ["apple_reminders", "change_reminders"],
+  mac_reminder_update: ["apple_reminders", "change_reminders"],
   mac_contacts_search: ["apple_contacts", "read_contacts"],
   mac_contact_create: ["apple_contacts", "change_contacts"],
   mac_contact_update: ["apple_contacts", "change_contacts"],
@@ -55,9 +84,12 @@ const APPLE: Record<string, [ConnectionId, string]> = {
 const NEEDS: Record<string, MacAccessKind> = {
   mac_calendar_events: "calendars",
   mac_calendar_create: "calendars",
+  mac_calendar_update: "calendars",
+  mac_calendar_delete: "calendars",
   mac_reminders_list: "reminders",
   mac_reminder_create: "reminders",
   mac_reminder_complete: "reminders",
+  mac_reminder_update: "reminders",
   mac_contacts_search: "contacts",
   mac_window_screenshot: "screen-recording",
   mac_contact_create: "contacts",
@@ -102,7 +134,59 @@ function contactCard(tool: string, args: Record<string, unknown>): string | unde
   return undefined;
 }
 
+/** An Apple Calendar event as the Mac describes one by its id (MacTools.swift eventDetails). */
+interface MacEvent {
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  calendar: string;
+  repeats: boolean;
+  /** The other people in it, by address or name. */
+  guests: string[];
+}
+
+/** A changed or deleted event's card: which event, what changes, and who hears of it (as calendar_move's). */
+function eventCard(tool: string, args: Record<string, unknown>, ev: MacEvent): string {
+  const a = args as {
+    title?: string;
+    start?: string;
+    end?: string;
+    calendar?: string;
+    location?: string;
+    notes?: string;
+    future?: boolean;
+  };
+  const which = ev.repeats ? (a.future ? ", this one and every later one" : ", this one only") : "";
+  const told = ev.guests.length ? ` (notifies ${ev.guests.join(", ")})` : "";
+  if (tool === "mac_calendar_delete") return `Delete “${ev.title}” on ${ev.start} from ${ev.calendar}${which}${told}`;
+  const changes = [
+    (a.start || a.end) && `time → ${a.start ?? ev.start}${a.end ? ` – ${a.end}` : ""}`,
+    a.title !== undefined && `title → ${a.title}`,
+    a.calendar !== undefined && `calendar → ${a.calendar}`,
+    a.location !== undefined && `location → ${a.location}`,
+    a.notes !== undefined && `notes → ${a.notes}`,
+  ].filter(Boolean);
+  return `Change “${ev.title}” on ${ev.start} in ${ev.calendar}${which}${told}: ${changes.join(" · ")}`;
+}
+
+/** Mac tools added after the first Mac apps (an older app doesn't list them). */
+const LATER = ["mac_note_edit", "mac_reminder_update", "mac_calendar_update", "mac_calendar_delete"];
+
 /** Messages is on when the Mac lists these: every Mac app version has them (the chat tools came later). */
+/** The Mac's searches, and what it answers when one finds nothing (MacTools.swift). */
+const SEARCHES = new Set(["mac_notes_search", "mac_messages_search", "mac_spotlight", "mac_contacts_search"]);
+const EMPTY = /^(No notes match|No messages found|Nothing found|No contacts match)\b/;
+/** The Mac's places an empty search elsewhere names, each with the macOS permission it needs. */
+const PLACES: Record<string, MacAccessKind | undefined> = {
+  mac_messages_search: undefined,
+  mac_calendar_events: "calendars",
+  mac_notes_search: "automation-notes",
+  mac_spotlight: undefined,
+};
+/** How long an empty search waits for the Mac to say whether a permission is on. */
+const PLACE_WAIT_MS = 2_000;
+
 export const MESSAGES_ON = ["mac_messages_search", "mac_message_send"];
 /** Mac tools that need Messages (off by default; Full Disk Access). */
 export const MESSAGES_TOOLS = [
@@ -128,6 +212,8 @@ export function macTools(
   hasMac: () => boolean = () => true,
   /** The assistant's name, for "This Mac hasn't allowed <name> to use it". */
   name: () => string = () => "KrewBot",
+  /** Whether calendar_create can be used now: the one that invites guests. */
+  invites: () => boolean = () => false,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
@@ -137,12 +223,25 @@ export function macTools(
    */
   const call = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const account = asker(ctx);
-    const r = await bridge.call(tool, times(args), CHANGES.has(tool), undefined, account);
+    const r = await bridge.call(tool, macTimes(args, ctx.timeZone), CHANGES.has(tool), undefined, account);
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs)
       return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     const mac = bridge.nameOf(account);
-    return mac ? { ...r, text: `${r.text}\n(Ran on ${mac}.)` } : r;
+    // The Mac app matches the words as written; how to widen an empty search is said here (no Mac update needed).
+    const query = typeof args.query === "string" ? args.query : "";
+    const empty = SEARCHES.has(tool) && EMPTY.test(r.text);
+    // An older Mac app looks for `query` in the text only.
+    const byName =
+      empty && tool === "mac_messages_search" && query && !args.contact ? " For a person's messages, give their name as `contact`." : "";
+    const text = empty && query ? `${r.text}${widen(query, true)}${byName}` : r.text;
+    return { ...r, text: mac ? `${text}\n(Ran on ${mac}.)` : text, ...(empty && tool !== "mac_contacts_search" ? { empty } : {}) };
+  };
+  /** A new event, and where to invite guests to one while that can be used. */
+  const createEvent = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
+    const r = await call(ctx, tool, title, args);
+    if (r.isError || !invites()) return r;
+    return { ...r, text: `${r.text}\nIt has no guests: calendar_create makes one that invites people.` };
   };
   /** The asker's Mac is there but hasn't let this assistant use it (security #27): a card asks for its switch. */
   const notAllowed = (ctx: McpCallContext): ToolResult | undefined =>
@@ -169,6 +268,19 @@ export function macTools(
         return { text: "KrewBot on the user's Mac is too old for this: ask them to update it.", isError: true };
       return { text: "Messages is off. Ask the user to turn it on with mac_request_access.", isError: true };
     }
+    // Tools newer than some Mac apps: an older app doesn't list them.
+    if (LATER.includes(tool) && bridge.connectedFor(account) && !bridge.has(tool, account))
+      return { text: "KrewBot on the user's Mac is too old for this: ask them to update it.", isError: true };
+    if (tool === "mac_calendar_update" && !Object.entries(args).some(([k, v]) => k !== "id" && k !== "future" && v !== undefined))
+      return { text: "Nothing to change: give what's new (start, end, title, calendar, location or notes).", isError: true };
+    // Unknown keys (`done`, `completed`) are dropped before here: a change of nothing would still say "Changed".
+    if (tool === "mac_reminder_update" && !Object.entries(args).some(([k, v]) => k !== "id" && v !== undefined))
+      return {
+        text: "Nothing to change: give what's new (title, due, notes or list). To mark it done, use mac_reminder_complete.",
+        isError: true,
+      };
+    if (tool === "mac_note_edit" && (args.append === undefined) === (args.body === undefined))
+      return { text: "Give exactly one of `append` (added at the end) or `body` (replaces the text).", isError: true };
     const missing = await first(ctx, tool, title);
     if (missing) return missing;
     const apple = APPLE[tool];
@@ -177,14 +289,44 @@ export function macTools(
     const kind = ASKS[tool];
     if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
     if (!apple) return call(ctx, tool, title, args);
+    if (tool === "mac_calendar_update" || tool === "mac_calendar_delete") {
+      const refused = connections.refusal(apple[0], apple[1]);
+      if (refused) return refused;
+      const r = await bridge.call("mac_calendar_events", { id: args.id, json: true }, false, undefined, account);
+      if (r.isError) return r;
+      const ev = JSON.parse(r.text) as MacEvent;
+      // An all-day event given a time of day is no longer all day.
+      const timed = ev.allDay && args.allDay === undefined && [args.start, args.end].some((x) => typeof x === "string" && x.length > 10);
+      return connections.gate(
+        ctx,
+        apple[0],
+        apple[1],
+        { tool, args, action: eventCard(tool, args, ev), askAnyway: ev.guests.length > 0 },
+        () => call(ctx, tool, title, timed ? { ...args, allDay: false } : args),
+      );
+    }
     return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action }, () =>
-      call(ctx, tool, title, args),
+      tool === "mac_calendar_create" ? createEvent(ctx, tool, title, args) : call(ctx, tool, title, args),
     );
+  };
+  /**
+   * A place to look on the asker's Mac: while the Mac is there with the tool, and neither Settings → Connections nor
+   * macOS keeps it closed (a Mac that doesn't say which in time isn't named).
+   */
+  const place = async (ctx: McpCallContext, tool: string): Promise<string | undefined> => {
+    if (!hasMac() || !bridge.has(tool, asker(ctx))) return undefined;
+    const apple = APPLE[tool];
+    if (apple && !connections.usable([apple[0]], apple[1])) return undefined;
+    const kind = PLACES[tool];
+    const state =
+      kind && (await Promise.race([access.state(kind, asker(ctx)).catch(() => "off"), Bun.sleep(PLACE_WAIT_MS).then(() => "off")]));
+    return state === "off" || state === "not-asked" ? undefined : tool;
   };
   const mac = <S extends z.ZodRawShape>(t: Omit<McpTool<S>, "handler">) => {
     const apple = APPLE[t.name];
     return defineTool<S>({
       ...t,
+      ...(t.name in PLACES ? { place: (ctx: McpCallContext) => place(ctx, t.name) } : {}),
       available: apple ? () => hasMac() && connections.usable([apple[0]], apple[1]) : hasMac,
       handler: run(t.name, t.title) as McpTool<S>["handler"],
     });
@@ -197,7 +339,7 @@ export function macTools(
       untrusted: true,
       title: "Read Apple Calendar",
       description:
-        "Events in the user's Apple Calendar (every calendar set up on the Mac, including iCloud and Exchange) between two times.",
+        "Events in the user's Apple Calendar (every calendar set up on the Mac, including iCloud and Exchange) between two times, with their ids. To change or delete one: mac_calendar_update, mac_calendar_delete.",
       input: {
         from: iso,
         to: iso,
@@ -209,7 +351,8 @@ export function macTools(
       name: "mac_calendar_create",
       core: true,
       title: "Add to Apple Calendar",
-      description: "Add an event with no guests to Apple Calendar (the default calendar unless one is named).",
+      description:
+        "A new event in Apple Calendar, on the calendar named (Work, Home…; the default one unless named). It doesn't invite guests. An all-day event takes dates, its end the day after its last day (a trip on the 13th to the 16th: start the 13th, end the 17th). To change one already there, use mac_calendar_update.",
       input: {
         title: z.string().min(1).max(500),
         start: iso,
@@ -219,6 +362,29 @@ export function macTools(
         location: z.string().max(500).optional(),
         notes: z.string().max(5000).optional(),
       },
+    }),
+    mac({
+      name: "mac_calendar_update",
+      title: "Change an Apple Calendar event",
+      description:
+        "Move or edit an Apple Calendar event by its id from mac_calendar_events: give only what changes (`start` alone keeps its length; `calendar` moves it to another calendar). Never copy it and delete the old one. Events with other people need the user's approval.",
+      input: {
+        id: eventId,
+        title: z.string().min(1).max(500).optional(),
+        start: iso.optional(),
+        end: iso.optional(),
+        allDay: z.boolean().optional(),
+        calendar: z.string().max(200).optional(),
+        location: z.string().max(500).optional(),
+        notes: z.string().max(5000).optional(),
+        future,
+      },
+    }),
+    mac({
+      name: "mac_calendar_delete",
+      title: "Delete an Apple Calendar event",
+      description: "Delete an Apple Calendar event by its id from mac_calendar_events. Events with other people need the user's approval.",
+      input: { id: eventId, future },
     }),
     mac({
       name: "mac_reminders_list",
@@ -249,11 +415,25 @@ export function macTools(
       input: { id: z.string().min(1).max(200), done: z.boolean().default(true) },
     }),
     mac({
+      name: "mac_reminder_update",
+      core: true,
+      title: "Change a reminder",
+      description:
+        "Reschedule or edit an Apple Reminder by its id from mac_reminders_list: give only what changes (`due` moves it; `list` moves it to another list).",
+      input: {
+        id: z.string().min(1).max(200),
+        title: z.string().min(1).max(500).optional(),
+        due: iso.optional(),
+        notes: z.string().max(5000).optional(),
+        list: z.string().max(200).optional(),
+      },
+    }),
+    mac({
       name: "mac_contacts_search",
       core: true,
       title: "Search Contacts",
       description:
-        "Look people up in the user's Contacts by name, email, phone or company; each comes with its id, phones, emails and postal addresses.",
+        "Look people up in the user's Contacts by name, email, phone or company; each comes with its id, phones, emails and postal addresses. Look here before saying someone's address, email or phone is missing.",
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
     }),
@@ -310,6 +490,18 @@ export function macTools(
       input: { title: z.string().min(1).max(500), body: z.string().max(100_000), folder: z.string().max(200).optional() },
     }),
     mac({
+      name: "mac_note_edit",
+      core: true,
+      title: "Edit a note",
+      description:
+        "Change an Apple Note by its id (from mac_notes_search): `append` adds text at its end (to add to a list or a log); `body` replaces all its text below the title. Give exactly one; read the note first when replacing.",
+      input: {
+        id: z.string().min(1).max(500),
+        append: z.string().min(1).max(100_000).optional(),
+        body: z.string().max(100_000).optional(),
+      },
+    }),
+    mac({
       name: "mac_spotlight",
       title: "Spotlight search",
       description: "Search the Mac with Spotlight (files, documents, apps by name and content). Returns paths.",
@@ -342,7 +534,7 @@ export function macTools(
       untrusted: true,
       title: "Read Messages",
       description:
-        "Recent iMessage/SMS messages on the Mac, optionally from one contact (name, number or email) or containing some text, each with the chat it's in and that chat's id. Needs Messages turned on.",
+        "Recent iMessage/SMS messages on the Mac, optionally from one contact (name, number or email) or with `query` in the text or the contact's name, each with the chat it's in and that chat's id. Needs Messages turned on.",
       input: {
         contact: z.string().max(200).optional(),
         query: z.string().max(200).optional(),

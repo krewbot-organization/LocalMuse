@@ -199,6 +199,8 @@ export interface ElementInfo {
   composer: boolean;
   /** A textarea or rich editor: a box that holds a message. */
   editable: boolean;
+  /** An input one types into (text, email, search…; not a checkbox, radio, file or button). */
+  textInput?: boolean;
   /** For a button or a box that may send: the text in the page's message boxes (textareas, rich editors). */
   boxes?: string;
   /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
@@ -256,6 +258,45 @@ export async function snapshot(page: Tab, max = SNAPSHOT_MAX): Promise<string> {
   const cut = tree.lastIndexOf("\n", max);
   const more = max < SNAPSHOT_MAX ? "call browser_snapshot for more of the page" : "scroll or open a more specific page";
   return `${head}${tree.slice(0, cut > 0 ? cut : max)}\n… (page cut; ${more})`;
+}
+
+/** The links the page after a submit shows with their address: at most this many, and characters in all. */
+const LINKS_MAX = 10;
+const LINKS_CHARS = 2_000;
+
+/**
+ * The addresses of the page's own links, menus, header and footer aside: for the page a submit led to (a confirmation),
+ * whose link to change or cancel is often shown nowhere else, and whose browser closes with the turn. "" with none.
+ * Shown as the page's own address is, with no sign-in in it and nothing from a password field; opening one later goes
+ * through the same checks as any link.
+ */
+export async function pageLinks(page: Tab): Promise<string> {
+  const links = await page
+    .evaluate(() => {
+      const chrome = "nav, header, footer, aside, [role=navigation], [role=banner], [role=contentinfo]";
+      const here = location.href.replace(/#.*$/, "");
+      const out = new Map<string, string>();
+      for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+        const name = (a.getAttribute("aria-label") || a.innerText || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        if (!name || a.closest(chrome) || !a.getClientRects().length || !/^https?:$/.test(a.protocol)) continue;
+        const url = new URL(a.href);
+        url.username = url.password = "";
+        if (url.href.replace(/#.*$/, "") !== here && !out.has(url.href)) out.set(url.href, name);
+      }
+      return [...out].map(([href, name]) => ({ href, name }));
+    })
+    .catch(() => []);
+  const secrets = links.length ? await passwordValues(page) : [];
+  const lines: string[] = [];
+  let length = 0;
+  for (const { href, name } of links) {
+    const line = `- ${name}: ${href}`;
+    if (secrets.some((s) => line.includes(s) || line.includes(encodeURIComponent(s))) || length + line.length > LINKS_CHARS) continue;
+    lines.push(line);
+    length += line.length;
+    if (lines.length === LINKS_MAX) break;
+  }
+  return lines.length ? `Its links (this browser closes when you answer: keep any that's needed later):\n${lines.join("\n")}` : "";
 }
 
 /**
@@ -596,6 +637,7 @@ function describeElement(el: Element): ElementInfo {
     button: activates,
     composer,
     editable,
+    ...(isTextInput ? { textInput: true } : {}),
     checkout,
     ...(overlay ? { overlay } : {}),
     ...(form && form.querySelector("input[type=email]") && !form.querySelector("textarea") ? { emailForm: true } : {}),
@@ -617,6 +659,15 @@ export function commitsAtCheckout(info: ElementInfo): boolean {
   if (!info.checkout || !info.button || info.editable) return false;
   if (/\b(edit|change|add|remove|delete|apply|select|choose|show|see|view|details|back|cancel|close)\b/i.test(info.name)) return false;
   return info.submits || /^(continue|confirm|submit|complete|finish|next|proceed|done|ok|place|order|pay|buy)\b/i.test(info.name);
+}
+
+/**
+ * A text box: clicking into one commits nothing, whatever it's called ("Message #general", "Add a comment…") and
+ * whatever its form holds. Enter there may submit (keyNeedsApproval); the click doesn't.
+ */
+export function isTextBox(info: ElementInfo): boolean {
+  // A checkbox or radio ("Delete my account", "Pay with saved card") is no text box: it keeps its checks.
+  return !info.button && (info.editable || info.textInput === true || info.tag === "textarea");
 }
 
 /**
@@ -646,13 +697,12 @@ export function dismissesPopup(info: ElementInfo): boolean {
 
 /** Why a click needs the user's approval, or undefined when it doesn't. */
 export function clickNeedsApproval(info: ElementInfo): string | undefined {
+  if (isTextBox(info)) return undefined;
   if (info.pays) return "pays";
   if (sendsSensitive(info)) return "sends a sensitive detail";
   if (dismissesPopup(info)) return undefined;
-  // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
-  const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
   if (commitsAtCheckout(info)) return "may place the order";
-  if (!textBox && commits(info)) return "looks like it commits to something";
+  if (commits(info)) return "looks like it commits to something";
   if (info.submits && !info.search && !info.loginStep && !reversibleStep(info)) return "submits a form";
   return undefined;
 }

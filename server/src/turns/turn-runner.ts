@@ -1,11 +1,13 @@
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
+import { EARLIER_APPROVED, EARLIER_RUNS, earlierRunsText } from "../schedules/earlier-runs.ts";
+import { runLines } from "../schedules/run-lines.ts";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
-import { AFTER_APPROVED, type Approvals } from "../approvals/approvals.ts";
+import { AFTER_APPROVED, REJECTED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -939,8 +941,8 @@ export class TurnRunner {
     const parent = a.parentChatId;
     const text =
       a.status === "approved"
-        ? `#${a.id} approved, do it now: ${a.action}${a.says ? ` (you said: ${a.says})` : ""}. Only perform the exact action once if still needed. Check the original page for browser actions.`
-        : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
+        ? `#${a.id} approved, do it now: ${this.approvals.forAgent(a.action)}${a.says ? ` (you said: ${a.says})` : ""}. Only perform the exact action once if still needed. Check the original page for browser actions.`
+        : `#${a.id} ${REJECTED} Continue independent work.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.
       if (!waiting) this.replyToWorker(a.chatId, text);
@@ -1575,6 +1577,15 @@ export class TurnRunner {
     return true;
   }
 
+  earlierRuns(scheduleId: string, timeZone: string): string {
+    const runs = this.chats.runsOf(scheduleId, EARLIER_RUNS).map((w) => ({
+      startedAt: w.startedAt,
+      result: w.result ?? "done",
+      approved: this.approvals.approvedIn(w.id, EARLIER_APPROVED),
+    }));
+    return earlierRunsText(runs, timeZone);
+  }
+
   /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
   async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false, ends = false) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
@@ -1589,13 +1600,15 @@ export class TurnRunner {
     this.env.finishWorkerPages?.(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const text = reply ? textOf(reply) || reply.error || "" : "";
-    const report = text.replace(/^\s*(result|tell the user|found):.*$/gim, "").trim();
+    const lines = runLines(text);
+    const report = lines.report;
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
-    // asked to hear only when something matches, and saw the task when it was made. A failure always reports.
-    const quiet = (!first || watch) && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
+    // tell stays quiet too. A failure always reports.
+    const quiet = (!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined));
     // It ends only once its finding is told, never on a quiet run or a failure.
-    const found = ends && !quiet && ended.state === "done" && /^\s*found:\s*yes\b/im.test(text);
+    const found = ends && !quiet && ended.state === "done" && lines.found;
     const note =
       ended.state === "done"
         ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}. Its result:\n${report}`

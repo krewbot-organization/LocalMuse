@@ -272,6 +272,14 @@ export class ChatStore {
     this.db.query("UPDATE chats SET asker = ? WHERE id = ?").run(asker, chatId);
   }
 
+  /** The schedule a worker chat is a run of, if it is one. */
+  scheduleOf(chatId: string): string | undefined {
+    return (
+      (this.db.query("SELECT schedule_id FROM chats WHERE id = ?").get(chatId) as { schedule_id: string | null } | null)?.schedule_id ??
+      undefined
+    );
+  }
+
   creatorOf(scheduleId: string): string {
     return (
       (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
@@ -825,6 +833,14 @@ export class ChatStore {
     if (this.exists(id)) this.publishWorker(id);
   }
 
+  /** A schedule's finished runs, newest first. */
+  runsOf(scheduleId: string, limit: number): Worker[] {
+    const rows = this.db
+      .query("SELECT * FROM chats WHERE schedule_id = ? AND ended_at IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(scheduleId, limit) as ChatRow[];
+    return rows.map((r) => this.toWorker(r));
+  }
+
   private publishWorker(id: string): Worker {
     const worker = this.worker(id);
     this.events.publish({ type: "worker.upserted", worker });
@@ -980,6 +996,20 @@ export function runResult(state: Worker["state"], last: { error: string | null; 
 
 /** Turn free text into a safe FTS5 query: each word becomes a quoted prefix term. */
 export function toFtsQuery(q: string): string {
-  const words = q.match(/[\p{L}\p{N}_]+/gu) ?? [];
-  return words.map((w) => `"${w}"*`).join(" ");
+  // Every word must appear; "a OR b" for either (search-words.ts). Only quoted words and our own OR and brackets.
+  const groups: string[][] = [];
+  let or = false;
+  for (const token of q.split(/\s+/)) {
+    if (token === "OR" && groups.length) {
+      or = true;
+      continue;
+    }
+    const words = (token.match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => `"${w}"*`);
+    if (!words.length) continue;
+    if (or) groups.at(-1)!.push(words.shift()!);
+    for (const w of words) groups.push([w]);
+    or = false;
+  }
+  // Joined with AND: FTS5 takes no implicit AND next to brackets.
+  return groups.map((g) => (g.length === 1 ? g[0]! : `(${g.join(" OR ")})`)).join(" AND ");
 }
