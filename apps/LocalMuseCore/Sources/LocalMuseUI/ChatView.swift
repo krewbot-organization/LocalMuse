@@ -1541,7 +1541,7 @@ struct PartView: View {
             case .notice: NoticeCard(session: session, card: card)
             case .stuck: StuckCard(session: session, messageId: messageId, card: card)
             case .bugReport: BugReportCard(session: session, messageId: messageId, card: card)
-            case .freeLimit: FreeLimitCard(session: session, messageId: messageId)
+            case .freeLimit: FreeLimitCard(session: session, messageId: messageId, card: card)
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
             case .startedFresh: StartedFreshDivider(date: message.createdAt.date)
@@ -2375,31 +2375,68 @@ struct BugReportCard: View {
 
 }
 
-/// The free models refused a turn (OpenCode Zen's free usage limit). The reply above says they're busy; this
-/// card starts the same Claude and ChatGPT sign-ins as Settings → Model (SignInPanel). Done once the model is one
-/// of those plans.
+/// The free models' messages are used up (OpenCode Zen's free usage limit, not an overload). Says when they come back
+/// (in this device's time, when Zen said), that the person's message is kept (the next turn gets it too), and what works
+/// right away: the same Claude and ChatGPT sign-ins as Settings → Model (SignInPanel) and, on a Mac that can, Run on this
+/// Mac. Done once the model is one of those.
 struct FreeLimitCard: View {
     let session: Session
     var messageId: String?
+    var card: CardPart?
+    @State private var localError: String?
 
-    static let title = "Free models are busy"
+    static let title = "Free messages used up"
     static let symbol = "hourglass"
-    static let note = "Sign in with your Claude or ChatGPT plan to keep going."
+    static let kept = "Your message is kept: send it again then."
+    static let later = "Try again later. Your message is kept."
+    static let note = "Or keep going now with your Claude or ChatGPT plan:"
+    static let localNote = "Or run a model on this Mac, private and free:"
     /// The sign-ins it offers, in order.
     static let providers: [ModelProvider] = [.claudeSubscription, .chatgptSubscription]
 
-    /// The plan the assistant uses now, when it's one the card offers: the card is done.
+    /// What the assistant uses now, when it's one the card offers: the card is done.
     static func signedIn(provider: String?) -> ModelProvider? {
-        provider.flatMap(ModelProvider.init(rawValue:)).flatMap { providers.contains($0) ? $0 : nil }
+        provider.flatMap(ModelProvider.init(rawValue:)).flatMap { providers.contains($0) || $0 == .macLocal ? $0 : nil }
+    }
+
+    /// When they come back, if Zen said and it's still ahead.
+    static func back(_ card: CardPart?, now: Date = Date()) -> Date? {
+        guard let ms = card?.limit?.resetsAt else { return nil }
+        let at = Date(timeIntervalSince1970: ms / 1000)
+        return at > now ? at : nil
+    }
+
+    /// Run on this Mac, offered when this assistant's Mac can run a model (not hosted, not an Intel Mac or too little memory).
+    static func offersLocal(_ info: ServerInfo?) -> Bool {
+        LocalModelInfo.offers(.macLocal, in: info) && info?.localModel?.available == true
     }
 
     var body: some View {
         let plan = Self.signedIn(provider: session.info?.model.provider)
         MuseChatCard(title: Self.title, symbol: Self.symbol, done: plan != nil,
-                     receipt: plan.map { "Using your \($0.label)" }) {
+                     receipt: plan.map { $0 == .macLocal ? "Using \($0.label)" : "Using your \($0.label)" }) {
+            Group {
+                if let at = Self.back(card) {
+                    Text("They come back at ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative) + Text("). ")
+                        + Text(Self.kept)
+                } else {
+                    Text(Self.later)
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(Self.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(Self.providers, id: \.self) { p in
                 SignInPanel(session: session, provider: p, chatMessageId: messageId)
+            }
+            if Self.offersLocal(session.info) {
+                Text(Self.localNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Use \(ModelProvider.macLocal.label)") {
+                    localError = nil
+                    Task {
+                        do { try await session.setModel(.macLocal, token: nil, model: nil) } catch { localError = error.localizedDescription }
+                    }
+                }
+                if let localError { Text(localError).font(.caption).foregroundStyle(MuseTheme.danger) }
             }
         }
     }

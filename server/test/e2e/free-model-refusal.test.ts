@@ -1,12 +1,12 @@
-// OpenCode Zen refuses the free models (HTTP 429 FreeUsageLimitError). The reply says the free models are
-// busy, a card under it offers Sign in with Claude / ChatGPT, and a hosted assistant's next heartbeat says so
+// OpenCode Zen refuses the free models (HTTP 429 FreeUsageLimitError). The reply says their messages are used up and
+// when they come back, a card under it shows that time and offers Sign in with Claude / ChatGPT, and a hosted assistant's next heartbeat says so
 // (`freeLimit: true`, once per refusal) so the cloud warns the owner. The engine's mapping of OpenCode's error is
 // test/unit/opencode-free-limit.test.ts; here OpenCode's turn is stood in for, the rest runs for real.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FREE_MODELS_BUSY, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+import { freeLimitOutcome, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { TurnOutcome } from "../../src/runtime/types.ts";
 import { generateIdentity } from "../../src/relay/signed.ts";
 import { startFakeGateway, type FakeGateway } from "../support/fake-gateway.ts";
@@ -19,7 +19,7 @@ const dirs: string[] = [];
 
 beforeAll(() => {
   OpenCodeEngine.prototype.runTurn = async function (): Promise<TurnOutcome> {
-    return refuse ? { ok: false, cancelled: false, error: FREE_MODELS_BUSY, code: "free_limit" } : { ok: true };
+    return refuse ? freeLimitOutcome({ retryAfterMs: 3_600_000 }) : { ok: true };
   };
 });
 afterAll(() => {
@@ -94,13 +94,18 @@ describe("on the Mac (not hosted)", () => {
     }
   });
 
-  test("the reply says the free models are busy, with no OpenCode Go upsell, and a card offers the sign-ins", async () => {
+  test("the reply says the free messages are used up and when they come back, with no upsell; the card has the time", async () => {
+    const before = Date.now();
     const { reply, card } = await refusedTurn(t);
     expect(reply?.status).toBe("error");
-    expect(reply?.error).toBe("Free models are busy right now. Sign in with Claude or ChatGPT to keep going.");
-    expect(reply?.error).not.toMatch(/OpenCode Go|subscribe/i);
+    expect(reply?.error).toMatch(
+      /^The free models' messages are used up for now, so I can't answer\. They come back at .+ \(in about 1 hour\)\. Your message is kept/,
+    );
+    expect(reply?.error).not.toMatch(/OpenCode Go|subscribe|busy/i);
     expect(card.author).toBe("system");
-    expect(card.parts).toEqual([{ type: "card", card: "free_limit" }]);
+    const part = card.parts[0] as { card: string; limit?: { resetsAt?: number } };
+    expect(part.card).toBe("free_limit");
+    expect(part.limit!.resetsAt! - before).toBeGreaterThanOrEqual(3_590_000);
   }, 60_000);
 });
 
@@ -132,7 +137,7 @@ describe("hosted", () => {
   test("a refusal: the same message and card, and the next heartbeat says freeLimit once", async () => {
     const before = gw.of("lm-heartbeat").length;
     const { reply } = await refusedTurn(t);
-    expect(reply?.error).toBe(FREE_MODELS_BUSY);
+    expect(reply?.error).toContain("The free models' messages are used up for now");
     await until("a heartbeat with freeLimit", () =>
       gw
         .of("lm-heartbeat")

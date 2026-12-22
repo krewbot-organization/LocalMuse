@@ -5,7 +5,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FREE_MODELS_BUSY, isFreeLimit, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+import { freeLimitMessage } from "../../src/runtime/model-limit.ts";
+import { FREE_MODELS_USED_UP, isFreeLimit, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { TurnOutcome } from "../../src/runtime/types.ts";
 import { Gateway } from "../../src/relay/gateway.ts";
 import { generateIdentity, verify } from "../../src/relay/signed.ts";
@@ -38,8 +39,35 @@ function failTurn(error: object): TurnOutcome | undefined {
 
 describe("the engine", () => {
   test("Zen's free limit ends the turn with our words and the free_limit code", () => {
-    expect(failTurn(ZEN_429)).toEqual({ ok: false, cancelled: false, error: FREE_MODELS_BUSY, code: "free_limit" });
-    expect(FREE_MODELS_BUSY).not.toMatch(/OpenCode Go|subscri/i);
+    expect(failTurn(ZEN_429)).toEqual({
+      ok: false,
+      cancelled: false,
+      error: FREE_MODELS_USED_UP,
+      code: "free_limit",
+      limit: { kind: "usage" },
+    });
+    expect(FREE_MODELS_USED_UP).not.toMatch(/OpenCode Go|subscri|busy/i);
+  });
+
+  test("with Zen's retry-after (OpenCode's retryAfterMs): when the quota comes back", () => {
+    const before = Date.now();
+    const o = failTurn({ ...ZEN_429, retryAfterMs: 3_736_000 }) as Extract<TurnOutcome, { ok: false }>;
+    expect(o.code).toBe("free_limit");
+    expect(o.limit!.resetsAt! - before).toBeGreaterThanOrEqual(3_736_000);
+    expect(o.limit!.resetsAt! - Date.now()).toBeLessThanOrEqual(3_736_000);
+  });
+
+  test("the words: used up (not busy), when it comes back in the assistant's time zone, the message kept", () => {
+    const now = Date.UTC(2026, 11, 22, 14, 3);
+    const text = freeLimitMessage(now + 3_736_000, now, "America/New_York");
+    expect(text).toBe(
+      "The free models' messages are used up for now, so I can't answer. They come back at 10:05 AM (in about 1 hour). Your message is kept: send it again then, or keep going now with one of the options below.",
+    );
+    expect(freeLimitMessage(undefined, now)).toBe(
+      "The free models' messages are used up for now, so I can't answer. Try again later: your message is kept, or keep going now with one of the options below.",
+    );
+    // A time already past: no time to give.
+    expect(freeLimitMessage(now - 1, now)).toContain("Try again later");
   });
 
   test("told by type: OpenCode's own, or Zen's in the body when OpenCode didn't classify it; not by the text", () => {

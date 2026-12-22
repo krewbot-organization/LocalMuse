@@ -49,7 +49,7 @@ import {
 } from "./stuck.ts";
 import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
-import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
+import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { neutralise } from "../runtime/stable-request.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
@@ -1785,7 +1785,11 @@ export class TurnRunner {
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
     stream.finish("error", outcome.error);
     if (outcome.code === "free_limit") {
-      this.chats.addMessage(chatId, "system", [{ type: "card", card: "free_limit" }]);
+      // When the quota comes back, when Zen said: the card shows it in the device's own time.
+      const resetsAt = outcome.limit?.resetsAt;
+      this.chats.addMessage(chatId, "system", [
+        { type: "card", card: "free_limit", ...(resetsAt ? { limit: { provider: "Free models", kind: "usage", resetsAt } } : {}) },
+      ]);
       this.env.freeLimit?.();
     } else if (outcome.code === "model_limit" && outcome.limit) {
       this.chats.addMessage(chatId, "system", [{ type: "card", card: "model_limit", limit: this.limitCard(outcome.limit) }]);
@@ -2145,6 +2149,8 @@ export class TurnRunner {
    * the provider's own text; background passes are told to wait.
    */
   private limited<T extends TurnOutcome>(o: T): T {
+    // The free models' quota: worded here, with when it comes back in the assistant's time zone.
+    if (!o.ok && o.code === "free_limit") return { ...o, error: freeLimitMessage(o.limit?.resetsAt, Date.now(), this.env.timeZone?.()) };
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
     this.env.modelLimit?.(o.limit);
