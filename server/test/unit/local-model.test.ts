@@ -226,6 +226,23 @@ describe("download", () => {
     expect(existsSync(`${dest}.part`)).toBe(false);
   });
 
+  // A part already whole, from a run that stopped before checking it: the update worker answered its range past the end
+  // with an error, so the download failed every time.
+  test("a part already whole is checked and finished without asking again; a whole one that doesn't match starts over", async () => {
+    const dest = join(dir, "w.gguf");
+    writeFileSync(`${dest}.part`, data);
+    const asked = seen.length;
+    await download(url(), dest, opts());
+    expect(seen.length).toBe(asked);
+    expect(readFileSync(dest)).toEqual(data);
+    expect(existsSync(`${dest}.part`)).toBe(false);
+    const bad = join(dir, "x.gguf");
+    writeFileSync(`${bad}.part`, Buffer.alloc(data.length, "z"));
+    await download(url(), bad, opts());
+    expect(seen.at(-1)).toBe("");
+    expect(readFileSync(bad)).toEqual(data);
+  });
+
   test("a file that doesn't match is deleted", async () => {
     const dest = join(dir, "b.gguf");
     await expect(download(url(), dest, opts("00".repeat(32)))).rejects.toThrow("checksum");
