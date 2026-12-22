@@ -528,9 +528,11 @@ final class MacToolsHost: MacHost {
             let name = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
             var parts = [name.isEmpty ? c.organizationName : name]
             if !name.isEmpty, !c.organizationName.isEmpty { parts.append("(\(c.organizationName))") }
-            parts += c.emailAddresses.map { "\($0.value)" }
-            parts += c.phoneNumbers.map { $0.value.stringValue }
-            parts += c.postalAddresses.map { Self.oneLine($0.value) }
+            // A detail kept when a newer one was added says so, so a lookup gives the current one.
+            func old(_ label: String?) -> String { label == Self.oldLabel ? " (old)" : "" }
+            parts += c.emailAddresses.map { "\($0.value)" + old($0.label) }
+            parts += c.phoneNumbers.map { $0.value.stringValue + old($0.label) }
+            parts += c.postalAddresses.map { Self.oneLine($0.value) + old($0.label) }
             parts.append("id: \(c.identifier)")
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
@@ -602,8 +604,11 @@ final class MacToolsHost: MacHost {
             throw ToolError("Contact missing or renamed. Search Contacts again.")
         }
         let label = c.contactType == .organization ? CNLabelWork : CNLabelHome
+        let keepOld = a.bool("keep_old") == true
+        // keep_old: the new one first with the old one's label, the old one kept, labelled old (nothing is lost).
         func replaceFirst<T>(_ list: [CNLabeledValue<T>], _ value: T, _ fallback: String) -> [CNLabeledValue<T>] {
             guard let first = list.first else { return [CNLabeledValue(label: fallback, value: value)] }
+            if keepOld { return [CNLabeledValue(label: first.label ?? fallback, value: value), first.settingLabel(Self.oldLabel)] + list.dropFirst() }
             return [first.settingValue(value)] + list.dropFirst()
         }
         if let phone = a.optional("phone") { c.phoneNumbers = replaceFirst(c.phoneNumbers, CNPhoneNumber(stringValue: phone), CNLabelPhoneNumberMain) }
@@ -619,6 +624,9 @@ final class MacToolsHost: MacHost {
                      saved.postalAddresses.first.map { Self.oneLine($0.value) }].compactMap { $0 }
         return "Updated “\(name)” (id: \(id)): " + shown.joined(separator: " · ")
     }
+
+    /// The label of a contact detail kept when a newer one was added.
+    static let oldLabel = "old"
 
     private var contactNamesCache: (at: Date, names: [String])?
 

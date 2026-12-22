@@ -121,6 +121,7 @@ function contactCard(tool: string, args: Record<string, unknown>): string | unde
     phone?: string;
     email?: string;
     address?: Postal;
+    keep_old?: boolean;
   };
   const details = [
     ...(a.phones ?? []),
@@ -131,7 +132,8 @@ function contactCard(tool: string, args: Record<string, unknown>): string | unde
     a.address && `${tool === "mac_contact_update" ? "address → " : ""}${oneLine(a.address)}`,
   ].filter(Boolean);
   if (tool === "mac_contact_create") return `Add contact “${a.name}”: ${details.join(" · ")}`;
-  if (tool === "mac_contact_update") return `Edit contact “${a.name}” (id ${a.id}): ${details.join(" · ")}`;
+  if (tool === "mac_contact_update")
+    return `Edit contact “${a.name}” (id ${a.id}): ${details.join(" · ")}${a.keep_old ? " (the old one stays, marked old)" : ""}`;
   return undefined;
 }
 
@@ -463,13 +465,14 @@ export function macTools(
       core: true,
       title: "Edit a contact",
       description:
-        "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; give only what changes.",
+        "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; with `keep_old` the new one becomes the main one and the old one stays, labelled old. Give only what changes.",
       input: {
         id: z.string().min(1).max(200),
         name: z.string().min(1).max(200).describe("Its name as mac_contacts_search shows it"),
         phone: z.string().min(3).max(50).optional(),
         email: z.string().email().optional(),
         address: postal.optional(),
+        keep_old: z.boolean().optional().describe("Add the new phone, email or address as the main one and keep the old one, labelled old"),
       },
     }),
     mac({

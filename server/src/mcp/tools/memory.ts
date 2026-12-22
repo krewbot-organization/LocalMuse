@@ -92,7 +92,7 @@ function describeFact(f: Fact, facts: Facts, tz: string): string {
   const day = withOffset(f.at, tz).slice(0, 10);
   const parts = [`- [${f.status}] ${f.text}`, `${f.page}, ${day}`];
   if (f.message_id) parts.push(`from message ${f.message_id}`);
-  if (f.valid_until) parts.push(`until ${untilDay(f.valid_until)}`);
+  if (f.valid_until) parts.push(`until ${untilDay(f.valid_until, tz)}`);
   const old = f.replaces ? facts.get(f.replaces) : undefined;
   if (old) parts.push(`replaced “${old.text}”`);
   const next = f.status === "superseded" ? facts.replacedBy(f.id) : undefined;

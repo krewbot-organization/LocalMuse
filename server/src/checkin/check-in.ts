@@ -76,6 +76,18 @@ export interface CheckInDeps {
    */
   parked?: () => boolean;
   now?: () => number;
+  /**
+   * Remembered dates: the dated facts due within two weeks of `today` and not yet mentioned, each with the
+   * chat it was learned in; `told` marks one mentioned for its day.
+   */
+  dates?: {
+    comingUp(today: string): Array<{ id: string; text: string; day: string; chat_id: string | null }>;
+    told(id: string, day: string): void;
+  };
+  /** Whose chat it is: "" the owner's, else a guest's account (their dates go to that chat, not the main one). */
+  askerOf?(chatId: string): string;
+  /** A message the person should be told about now (a notification). */
+  alert?(chatId: string, messageId: string, body: string): void;
 }
 
 /** What one account's mail and calendar did since the last check-in. */
@@ -255,6 +267,7 @@ export class CheckIn {
     }
 
     const mainChatId = this.d.chats.mainChatId();
+    const coming = this.d.dates?.comingUp(dayOf(this.now(), tz)) ?? [];
     const urgent: TrackingItem[] = [];
     const off = this.d.tracking.onUrgent((item) => urgent.push(item));
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
@@ -264,7 +277,7 @@ export class CheckIn {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(morning, accounts.length > 0, changes, tz),
+        prompt: this.prompt(morning, accounts.length > 0, changes, tz, coming),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -284,11 +297,37 @@ export class CheckIn {
     }
     this.saveCursors(changes);
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
+    const { text, covered } = coveredDates(result.text);
     // The chat hears from the check-in only when something is urgent (the alert comes from Tracking).
-    const posted = urgent.length > 0 && !!result.text;
-    if (posted) this.d.chats.addMessage(mainChatId, "agent", [{ type: "text", text: result.text }]);
+    const posted = urgent.length > 0 && !!text;
+    if (posted) this.d.chats.addMessage(mainChatId, "agent", [{ type: "text", text }]);
+    this.tellDates(coming, covered, mainChatId);
     log.info("check-in done", { morning, urgent: urgent.length, tools: result.toolCalls.length });
     return { ran: true, morning, ok: true, urgent: urgent.length, posted };
+  }
+
+  /**
+   * Remembered dates coming up, said once: one message per chat, the owner's in the main chat, a guest's in
+   * the chat they came from; one already on the calendar or in a reminder (`covered`) is marked but not said.
+   */
+  private tellDates(
+    coming: Array<{ id: string; text: string; day: string; chat_id: string | null }>,
+    covered: Set<string>,
+    mainChatId: string,
+  ) {
+    const byChat = new Map<string, string[]>();
+    for (const c of coming) {
+      this.d.dates!.told(c.id, c.day);
+      if (covered.has(c.id)) continue;
+      const guest = c.chat_id && this.d.chats.exists(c.chat_id) && (this.d.askerOf?.(c.chat_id) ?? "") !== "";
+      const chat = guest ? c.chat_id! : mainChatId;
+      byChat.set(chat, [...(byChat.get(chat) ?? []), `${dayLabel(c.day)}: ${c.text}`]);
+    }
+    for (const [chatId, lines] of byChat) {
+      const text = lines.length === 1 ? `Coming up, ${lines[0]}` : `Coming up:\n${lines.map((l) => `- ${l}`).join("\n")}`;
+      const message = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text }]);
+      this.d.alert?.(chatId, message.id, text);
+    }
   }
 
   /**
@@ -391,7 +430,13 @@ export class CheckIn {
     return out;
   }
 
-  private prompt(morning: boolean, hasAccounts: boolean, changes: AccountChanges[], tz: string): string {
+  private prompt(
+    morning: boolean,
+    hasAccounts: boolean,
+    changes: AccountChanges[],
+    tz: string,
+    coming: Array<{ id: string; text: string; day: string }> = [],
+  ): string {
     const now = this.now();
     const last = this.lastRunAt;
     const sinceHours = last ? Math.max(1, Math.ceil((now - last) / HOUR)) : this.d.settings().everyHours;
@@ -451,6 +496,11 @@ export class CheckIn {
         `Apps you may read for the To-do list and the Feed (their read tools only, at most ${MAX_APP_CALLS} reads; an app's actions that aren't in your list are found with find_tools and run with run_tool; link a post to an item with app:<the item's own url field>): ${apps.map((a) => a.name).join(", ")}.`,
       );
     context.push(...this.feedContext(changes));
+    if (coming.length)
+      context.push(
+        `Remembered dates the user is told about after this check-in:\n${coming.map((c) => `- ${c.id}: ${c.text} (${c.day})`).join("\n")}\n` +
+          "If one is already on their calendar, in a reminder or a scheduled task, end your message with a line `Covered: <ids>`.",
+      );
     const morningText = hasAccounts || mailApps.length ? MORNING : MORNING_TRACKING_ONLY;
     return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}`;
   }
@@ -473,6 +523,9 @@ export const CHECK_IN_TOOLS = new Set([
   "mail_read",
   "mail_draft",
   "calendar_list",
+  // Reads only: whether a remembered date is already on the Mac's calendar or in a reminder.
+  "mac_calendar_events",
+  "mac_reminders_list",
   "list_tracking",
   "track",
   "update_tracking",
@@ -506,6 +559,27 @@ function postLine(p: FeedPost): string {
   const state =
     p.status === "tracked" ? " (moved to To-do)" : p.status === "hidden" ? (p.feedback ? " (hidden: less like this)" : " (hidden)") : "";
   return `${p.id}: “${p.title}” [${p.sourceRef}]${state}`;
+}
+
+/** The model's closing message without its `Covered: <ids>` line, and those ids. */
+export function coveredDates(text: string): { text: string; covered: Set<string> } {
+  const covered = new Set<string>();
+  const kept = text
+    .split("\n")
+    .filter((l) => {
+      const m = /^\s*`?Covered:\s*(.*?)`?\s*$/i.exec(l);
+      if (!m) return true;
+      for (const id of m[1]!.split(/[\s,]+/)) if (id) covered.add(id);
+      return false;
+    })
+    .join("\n")
+    .trim();
+  return { text: kept, covered };
+}
+
+/** "Friday 3 December" for a day (YYYY-MM-DD). */
+function dayLabel(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" });
 }
 
 function pad(n: number): string {

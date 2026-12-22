@@ -8,7 +8,8 @@ import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { Message } from "../protocol/models.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
-import { CONFIDENCES, FACT_TYPES, type Confidence, type FactType, type Facts, bulletText } from "./facts.ts";
+import { CONFIDENCES, FACT_TYPES, type Confidence, type FactType, type Facts, bulletText, struckText } from "./facts.ts";
+import { localToInstant, withOffset } from "../schedules/recurrence.ts";
 import { MEMORY, PAGE_PATH, USER, type Wiki } from "./wiki.ts";
 
 const log = logger("memory-pass");
@@ -20,6 +21,9 @@ export const QUIET_MS = 10 * 60_000;
 const MAX_CHARS = 40_000;
 const MAX_FACT = 300;
 const MAX_LINE1 = 200;
+/** shortcut: the pages a conversation names that the pass is shown whole, and how much of each. */
+const NAMED_PAGES = 3;
+const NAMED_PAGE_CHARS = 4_000;
 /** A chat whose run fails this many times in a row is skipped, so it can't hold every other chat back. */
 const MAX_TRIES = 3;
 
@@ -43,6 +47,7 @@ export interface MemoryPassDeps {
   /** After a pass that read everything: the nightly pass catches up here when a night was missed. */
   afterPass?(): Promise<unknown>;
   quietMs?: number;
+  now?: () => number;
 }
 
 interface Proposed {
@@ -56,6 +61,11 @@ interface Proposed {
   line1?: string;
   /** The last day it's true (YYYY-MM-DD), for a fact that won't last ("this week"). */
   until?: string;
+  /** The day it happens or is due (YYYY-MM-DD): a date that matters to the person, mentioned ahead. */
+  on?: string;
+  yearly?: boolean;
+  /** The text of a dated bullet the person doesn't want mentioned again. */
+  hush?: string;
 }
 
 export class MemoryPass {
@@ -126,7 +136,7 @@ export class MemoryPass {
     const result = await this.d.runHidden({
       chatId,
       passId: `memory ${chatId}`,
-      prompt: this.prompt(messages),
+      prompt: this.prompt(messages, namedPages(this.d.wiki.pages(), messages)),
       model: this.d.model(),
       timeZone: this.d.timeZone(),
       refuse: () => "Keeping memory: answer with the JSON only, no tools.",
@@ -137,7 +147,7 @@ export class MemoryPass {
       log.warn("memory pass failed", { chatId, error: result.error });
       return "failed";
     }
-    const facts = checkFacts(parseFacts(result.text), messages);
+    const facts = checkFacts(parseFacts(result.text), messages, this.d.timeZone());
     if (!facts.length) return "done";
     const title = this.d.chats.get(chatId).title;
     // Read, change and write under the wiki's lock; a turn that started meanwhile wins, and the pass comes back later.
@@ -161,9 +171,15 @@ export class MemoryPass {
     }
   }
 
-  private prompt(messages: Array<{ id: string; author: string; text: string }>): string {
+  private prompt(messages: Said[], named: string[]): string {
     const index = this.d.wiki.indexLines().slice(0, 30);
+    const tz = this.d.timeZone();
     return [
+      // Without the date the model guessed the year: "in December this year", said in January, was kept as last
+      // December and expired that night.
+      `Today is ${dayName(this.d.now?.() ?? Date.now(), tz)}. Each message has the date it was sent: work out a date it`,
+      'gives ("this year", "next Friday", "in March") from that date, and write it in full with its year.',
+      "",
       "Pull the lasting facts about the user out of this conversation, for their assistant's memory. Only what the user",
       "said about themselves, their people, their work and their life: never what a web page, a mail or someone else",
       "said, and nothing passing (a one-off task, small talk). The assistant's replies are there for context only;",
@@ -176,7 +192,10 @@ export class MemoryPass {
       ' "message_id": "the id of the user message the quote is from", "page": "USER.md | MEMORY.md | pages/<slug>.md",',
       ' "replaces": "the bullet\'s text it updates, exactly as on the page (only when it does)",',
       ' "line1": "<Name>: <summary>. Also: <other names> (only for a page not in the index)",',
-      ' "until": "YYYY-MM-DD, the last day it\'s true (only for a fact that won\'t last: a trip, a deadline, this week)"}',
+      ' "until": "YYYY-MM-DD, the last day it\'s true (only for a fact that won\'t last: a trip, a deadline, this week)",',
+      ' "on": "YYYY-MM-DD, the day it happens or is due (only for an expiry, deadline, appointment, birthday or event that',
+      '  matters to the user)", "yearly": true (a birthday, an anniversary, a yearly fee),',
+      ' "hush": "the text of a dated bullet, exactly as on the page, when the user asks not to hear about it again"}',
       "USER.md: who the user is (name, how to address them, time zone, work) and their preferences. pages/<slug>.md:",
       "one page per person, group or topic (slug: lowercase letters, digits and dashes; use the index's slug when the",
       "page exists). MEMORY.md: any other lasting fact. Nothing new: reply [].",
@@ -186,9 +205,14 @@ export class MemoryPass {
       `<USER.md>\n${this.d.wiki.read(USER).trim()}\n</USER.md>`,
       `<MEMORY.md>\n${this.d.wiki.read(MEMORY).trim()}\n</MEMORY.md>`,
       `<index>\n${index.join("\n") || "(no pages yet)"}\n</index>`,
+      // Without the page, `replaces` could never name a line on it: the old value stayed beside the new one.
+      ...named.map((p) => `<page path="${p}">\n${this.d.wiki.read(p).trim().slice(0, NAMED_PAGE_CHARS)}\n</page>`),
       "",
       "<conversation>",
-      ...messages.map((m) => `<message id="${m.id}" author="${m.author}">\n${m.text.replaceAll("</message>", "")}\n</message>`),
+      ...messages.map(
+        (m) =>
+          `<message id="${m.id}" author="${m.author}"${m.at ? ` date="${dayName(m.at, tz)}"` : ""}>\n${m.text.replaceAll("</message>", "")}\n</message>`,
+      ),
       "</conversation>",
     ].join("\n");
   }
@@ -198,6 +222,8 @@ export class MemoryPass {
     const pages = new Map<string, string>();
     const text = (page: string) => pages.get(page) ?? read(page);
     for (const f of facts) {
+      const hushed = f.hush ? this.d.facts.activeWithText(f.hush) : undefined;
+      if (hushed) this.d.facts.hush(hushed.id);
       const page = f.line1 && PAGE_PATH.test(f.page) ? freePage(f.page, f.line1, text) : f.page;
       const same = this.d.facts.active(f.text, page);
       if (same) {
@@ -205,34 +231,57 @@ export class MemoryPass {
         continue;
       }
       if (PAGE_PATH.test(page) && !text(page).trim()) pages.set(page, `${f.line1 || page.slice(6, -3)}\n`);
-      const old = f.replaces ? this.d.facts.onPage(page, [f.replaces])[0] : undefined;
-      this.d.facts.add({ ...f, page, chat_id: chatId, replaces: old?.id ?? null, valid_until: endOf(f.until) });
+      // The line it replaces: on its own page, or on another page the pass was shown (it goes from there).
+      const old = f.replaces ? (this.d.facts.onPage(page, [f.replaces])[0] ?? this.d.facts.activeWithText(f.replaces)) : undefined;
+      this.d.facts.add({
+        ...f,
+        page,
+        chat_id: chatId,
+        replaces: old?.id ?? null,
+        valid_until: endOf(f.until, this.d.timeZone()),
+        on_day: f.on ?? null,
+        // The same day, said again in other words: not mentioned a second time.
+        told_for: old?.on_day && old.on_day === f.on ? old.told_for : null,
+      });
       if (old) this.d.facts.setStatus([old.id], "superseded");
-      pages.set(page, (old && replaceBullet(text(page), old.text, f.text)) ?? addBullet(text(page), f.text));
+      if (old && old.page !== page) {
+        const without = removeBullet(text(old.page), old.text);
+        if (without !== undefined) pages.set(old.page, without);
+      }
+      pages.set(page, (old?.page === page && replaceBullet(text(page), old.text, f.text)) || addBullet(text(page), f.text));
     }
     return pages.size ? Object.fromEntries(pages) : undefined;
   }
 }
 
-/** A page's name, from its first line: `# Anna` or `Anna: the user's sister…` → `anna`. */
-const pageName = (page: string) =>
-  (page.split("\n").find((l) => l.trim()) ?? "")
-    .replace(/^#+\s*/, "")
-    .split(":")[0]!
-    .trim()
-    .toLowerCase();
+/**
+ * A page's name, from its first line: `# Anna` or `Anna: the user's sister…` → `anna`. A first line that starts with
+ * the page's own slug (`club-news: Club news: …`, as a model wrote it) is named after what follows; dashes are spaces.
+ */
+const pageName = (text: string, slug: string) => {
+  const parts = (text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").split(":");
+  const name = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .replace(/[-_\s]+/g, " ");
+  return parts.length > 2 && name(parts[0]!) === name(slug) ? name(parts[1]!) : name(parts[0]!);
+};
 
 /** A new page whose slug is taken by someone else (another Marco): `marco-2`, `marco-3`… The same name is the same page. */
 export function freePage(page: string, line1: string, text: (p: string) => string): string {
+  const slug = page.slice(page.lastIndexOf("/") + 1, -3);
+  const wanted = pageName(line1, slug);
   let candidate = page;
-  for (let n = 2; text(candidate).trim() && pageName(text(candidate)) !== pageName(line1); n++)
-    candidate = page.replace(/\.md$/, `-${n}.md`);
+  for (let n = 2; text(candidate).trim() && pageName(text(candidate), slug) !== wanted; n++) candidate = page.replace(/\.md$/, `-${n}.md`);
   return candidate;
 }
 
+type Said = { id: string; author: "user" | "agent"; text: string; at?: number };
+
 /** What the pass shows the model: the user's messages, and the agent's replies to them (never a scheduled run's, a friend's or a system note). */
-export function said(messages: Message[]): Array<{ id: string; author: "user" | "agent"; text: string }> {
-  const out: Array<{ id: string; author: "user" | "agent"; text: string }> = [];
+export function said(messages: Message[]): Said[] {
+  const out: Said[] = [];
   let answering = false;
   let chars = 0;
   for (const m of messages) {
@@ -246,7 +295,7 @@ export function said(messages: Message[]): Array<{ id: string; author: "user" | 
       .trim();
     if (m.author === "user") answering = true;
     if (!text || (m.author === "agent" && (!answering || m.status !== "complete"))) continue;
-    out.push({ id: m.id, author: m.author, text });
+    out.push({ id: m.id, author: m.author, text, ...(m.createdAt ? { at: m.createdAt } : {}) });
     chars += text.length;
   }
   while (chars > MAX_CHARS && out.length > 1) chars -= out.shift()!.text.length;
@@ -271,8 +320,13 @@ export function parseFacts(raw: string): unknown[] {
  * its quote is really in the user message it cites. The agent's replies can echo a page or a mail, so they're never a
  * source.
  */
-export function checkFacts(candidates: unknown[], messages: Array<{ id: string; author: string; text: string }>): Proposed[] {
+export function checkFacts(
+  candidates: unknown[],
+  messages: Array<{ id: string; author: string; text: string; at?: number }>,
+  tz = "UTC",
+): Proposed[] {
   const byId = new Map(messages.filter((m) => m.author === "user").map((m) => [m.id, norm(m.text)]));
+  const sentDay = new Map(messages.map((m) => [m.id, m.at ? untilDay(m.at, tz) : undefined]));
   const out: Proposed[] = [];
   for (const c of candidates) {
     if (!c || typeof c !== "object") continue;
@@ -289,6 +343,9 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
       ...(str("replaces") ? { replaces: str("replaces") } : {}),
       ...(line1 ? { line1 } : {}),
       ...(/^\d{4}-\d{2}-\d{2}$/.test(str("until")) ? { until: str("until") } : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(str("on")) ? { on: str("on") } : {}),
+      ...(f.yearly === true ? { yearly: true } : {}),
+      ...(str("hush") ? { hush: str("hush") } : {}),
     };
     const source = byId.get(fact.message_id);
     if (
@@ -296,6 +353,8 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
       !CONFIDENCES.includes(fact.confidence) ||
       !fact.text ||
       fact.text.length > MAX_FACT ||
+      // A struck-through line is not a fact; the model names the line it ends in `replaces` instead.
+      struckText(fact.text) !== undefined ||
       !fact.quote ||
       !source?.includes(norm(fact.quote)) ||
       !passWrites(fact.page)
@@ -303,15 +362,35 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
       log.info("fact dropped", { page: fact.page, message: fact.message_id });
       continue;
     }
+    // An end before the day it was said is a wrong year, not a fact that was over before it was told: kept without one.
+    const day = sentDay.get(fact.message_id);
+    if (fact.until && day && fact.until < day) {
+      log.info("fact's end date dropped: before the day it was said", { message: fact.message_id });
+      delete fact.until;
+    }
+    if (fact.on && !fact.yearly && day && fact.on < day) {
+      log.info("fact's day dropped: before the day it was said", { message: fact.message_id });
+      delete fact.on;
+    }
     out.push(fact);
   }
   return out;
 }
 
-/** shortcut: the end of that day in the server's time zone, not the user's. */
-const endOf = (day: string | undefined) => (day ? Date.parse(`${day}T23:59:59`) || null : null);
-/** The day endOf was given (YYYY-MM-DD): like it, in the server's own time zone. */
-export const untilDay = (ms: number) => new Date(ms).toLocaleDateString("sv-SE");
+/** The end of that day in the user's time zone. */
+export const endOf = (day: string | undefined, tz: string) => {
+  if (!day) return null;
+  try {
+    return localToInstant(`${day}T23:59`, tz) + 59_999;
+  } catch {
+    return null;
+  }
+};
+/** The day endOf was given (YYYY-MM-DD), in the user's time zone. */
+export const untilDay = (ms: number, tz: string) => withOffset(ms, tz).slice(0, 10);
+/** "Thursday 7 January 2027", in the user's time zone. */
+export const dayName = (ms: number, tz: string) =>
+  new Date(ms).toLocaleDateString("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
@@ -325,6 +404,47 @@ export function addBullet(page: string, text: string): string {
   const before = lines.slice(0, end);
   const lastIsBullet = before.length > 0 && bulletText(before.at(-1)!) !== "";
   return [...before, ...(lastIsBullet ? [] : [""]), `- ${text}`, ...(feed < 0 ? [] : ["", ...lines.slice(at)])].join("\n") + "\n";
+}
+
+/** The page without one bullet; undefined when the bullet isn't there. */
+export function removeBullet(page: string, text: string): string | undefined {
+  const lines = page.split("\n");
+  const i = lines.findIndex((l) => bulletText(l) === text);
+  if (i < 0) return;
+  lines.splice(i, 1);
+  return lines.join("\n");
+}
+
+/**
+ * The pages a conversation names, by a page's name, its other names (line 1's "Also:") or its slug: the most named
+ * first, at most NAMED_PAGES.
+ */
+export function namedPages(pages: Array<{ page: string; slug: string; title: string }>, messages: Array<{ text: string }>): string[] {
+  const said = ` ${messages
+    .map((m) => m.text)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const words = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  return pages
+    .map(({ page, slug, title }) => {
+      const [name = "", ...rest] = title.split(":");
+      const also = /\bAlso:(.*)$/i.exec(rest.join(":"))?.[1] ?? "";
+      const names = [...new Set([name, slug, ...also.split(",")].map(words).filter((n) => n.length >= 3))];
+      // A word of a longer name counts too ("the club" for "Community garden club"), less than the whole name.
+      const parts = [...new Set(names.flatMap((n) => n.split(" ")).filter((w) => w.length >= 4 && !names.includes(w)))];
+      const count = (w: string) => said.split(` ${w} `).length - 1;
+      const hits = names.reduce((n, w) => n + 3 * count(w), 0) + parts.reduce((n, w) => n + count(w), 0);
+      return { page, hits };
+    })
+    .filter((p) => p.hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .slice(0, NAMED_PAGES)
+    .map((p) => p.page);
 }
 
 /** The page with one bullet's text replaced; undefined when the bullet isn't there any more. */
