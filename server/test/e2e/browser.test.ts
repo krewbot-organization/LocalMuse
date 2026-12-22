@@ -1456,5 +1456,6 @@ describe("scheduled runs' browsers", () => {
     await until("the card to expire", () => approvals.get(card).status === "expired", 10_000);
     await t.app.services.turns.idle(chat);
     expect(t.fake.mainRequests.some((r) => r.lastUser.includes(`#${card} approved, do it now`))).toBe(false);
+    expect(approvals.get(card).expiredReason).toBe("the page was closed, after the user approved it");
   }, 90_000);
 });

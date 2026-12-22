@@ -5,7 +5,7 @@ import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
-import type { Approvals } from "../approvals/approvals.ts";
+import { AFTER_APPROVED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -954,7 +954,8 @@ export class TurnRunner {
   /** A closed page never authorizes its replacement. Retry requests a new review. */
   retryApproval(a: Approval, asker: string) {
     const parent = a.parentChatId;
-    const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
+    const when = a.expiredReason?.endsWith(AFTER_APPROVED) ? "after they approved it, before it was done" : "before they decided";
+    const text = `The user asked to try this again: ${a.action}. #${a.id} expired ${when}, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       this.checkWorkerAnswer(a.chatId, undefined, asker);
       this.replyToWorker(a.chatId, text, `approval-${a.id}`);

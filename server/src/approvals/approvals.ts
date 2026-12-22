@@ -40,6 +40,8 @@ export interface Asks {
 export const APPROVAL_TTL_MS = 3 * 24 * 3600_000;
 /** Why an approval for a browser page expired when the page closed: its card offers Try again (approvals.retry). */
 export const PAGE_CLOSED = "the page was closed";
+/** Added to an expiry's reason when the user had approved it (its grant unused): the notes say so. */
+export const AFTER_APPROVED = ", after the user approved it";
 /** Try again is offered on such a card this long after it expired: an old one's step is long past. */
 export const RETRY_WINDOW_MS = 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
@@ -519,9 +521,11 @@ export class Approvals {
         ? `#${r.id} (${r.action}) was rejected by the user. Don't retry it.`
         : r.expired_reason === GRANT_LAPSED
           ? `#${r.id} (${r.action}) was approved, but it lapsed before your turn got to it. It wasn't done. If the task still needs it, do it again: that asks the user again.`
-          : r.expired_reason
-            ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
-            : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
+          : r.expired_reason?.endsWith(AFTER_APPROVED)
+            ? `#${r.id} (${r.action}) was approved, but ${r.expired_reason.slice(0, -AFTER_APPROVED.length)} before it was done. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+            : r.expired_reason
+              ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+              : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
     );
   }
 
@@ -561,7 +565,7 @@ export class Approvals {
       this.publish(
         this.db
           .query("UPDATE approvals SET status = 'expired', decided_at = ?, expired_reason = ? WHERE id = ? RETURNING *")
-          .get(this.now(), reason, r.id) as Row,
+          .get(this.now(), r.status === "approved" ? `${reason}${AFTER_APPROVED}` : reason, r.id) as Row,
       ),
     );
   }
