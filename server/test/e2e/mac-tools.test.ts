@@ -22,7 +22,7 @@ let off: (() => void) | undefined;
 /** The event the Mac has, as it describes one by its id. */
 let macEvent: Record<string, unknown> = {};
 /** The Mac's next call of this tool stops for a macOS permission (`needs`). */
-let needsOnce: { tool: string; needs: "screen-recording" } | undefined;
+let needsOnce: { tool: string; needs: "screen-recording" | "calendars" } | undefined;
 
 beforeAll(async () => {
   // The import journey opens a real local page, using the test browser.
@@ -300,6 +300,20 @@ describe("Mac tools", () => {
     await t.host.call("mac.register", { tools: ["mac_calendar_events"] });
     expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("too old for this");
   }, 120_000);
+
+  test("search_everywhere asks for no macOS permission: a source that needs one is named as not searched", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_notes_search", "mac_calendar_events"] });
+    const chatId = (await t.host.call("chats.create", { title: "everywhere" })).chat.id;
+    needsOnce = { tool: "mac_calendar_events", needs: "calendars" };
+    t.fake.enqueue({ tools: [tool("search_everywhere", { query: "boiler service" })] }, (req) => ({ text: lastResult(req) }));
+    const text = textOf(await t.ask(chatId, "when is the boiler service?"));
+    expect(text).toContain("## Notes\nran mac_notes_search");
+    expect(text).toContain("Apple Calendar (Read Apple Calendar: macOS needs your OK on your Mac first. (not asked");
+    expect(calls.filter((c) => c.tool === "mac_notes_search").at(-1)!.args.query).toBe("service");
+    const cards = (await t.host.call("messages.list", { chatId })).messages.flatMap((m) => m.parts.filter((p) => p.type === "card"));
+    expect(cards).toEqual([]);
+  }, 60_000);
 
   test("a Mac app too old for a newer tool says to update it", async () => {
     actAsMac();

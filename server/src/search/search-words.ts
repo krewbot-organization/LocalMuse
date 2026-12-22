@@ -28,6 +28,14 @@ export function searchWords(query: string): string[][] {
   return words;
 }
 
+/** A query's most telling word (the longest that isn't filler), for a search that matches its words as written. */
+export function keyWord(query: string): string {
+  const all = searchWords(query).flat();
+  const plain = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const keys = all.filter((w) => plain(w).length >= 3 && !FILLER.has(plain(w)));
+  return [...(keys.length ? keys : all)].sort((a, b) => b.length - a.length)[0] ?? query.trim();
+}
+
 /**
  * For a search that found nothing: on more than one word (or an "a OR b"), how to widen it, naming one or two of its
  * words to try (the longest that aren't filler); undefined on one word, where there's nothing to drop. `asWritten`: a

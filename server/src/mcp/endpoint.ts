@@ -39,6 +39,8 @@ export interface McpCallContext {
   background?: boolean;
   /** A chat turn on the stable context (settings.json model.stableContext): the same tool list for the whole chat. */
   stable?: boolean;
+  /** A read made for search_everywhere: it asks nothing (no card, no permission prompt) and says what it would need. */
+  quiet?: boolean;
 }
 
 export interface ToolResult {
@@ -251,6 +253,26 @@ export class McpEndpoint {
 
   toolNames(): string[] {
     return this.tools.map((t) => t.name);
+  }
+
+  /**
+   * One of our tools run from another (search_everywhere): only one this call could make itself (offered, allowed in
+   * this run), asking nothing, and its content marks the chat as having read untrusted data, as a direct call does.
+   * Undefined when it can't be called here.
+   */
+  async runOwn(ctx: McpCallContext, name: string, args: Record<string, unknown>): Promise<ToolResult | undefined> {
+    const tool = this.tools.find((t) => t.name === name && (t.available?.() ?? true));
+    if (!tool || tool.passOnly || (ctx.only && !ctx.only.includes(name)) || (ctx.krewbotTools && !ctx.krewbotTools.has(name))) return;
+    const parsed = z.object(tool.input).safeParse(args);
+    if (!parsed.success) return { text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`, isError: true };
+    const r = await tool.handler({ ...ctx, quiet: true }, parsed.data);
+    if (tool.untrusted && !r.isError) this.readUntrusted?.(ctx.chatId);
+    return r;
+  }
+
+  /** Where else a tool says its kind of data is: its `place` (connected apps there end in "(find_tools)"). */
+  async placeOf(ctx: McpCallContext, name: string): Promise<string | undefined> {
+    return this.tools.find((t) => t.name === name)?.place?.(ctx);
   }
 
   /** Our tools the agent is offered right now (the user can deny every use of some). */
