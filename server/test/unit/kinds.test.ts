@@ -341,7 +341,7 @@ describe("the second ponytail review", () => {
     expect(actionKind(page, box)).toEqual({ kind: "browser-message", scope: "example.com" });
     // Clicking into a box commits nothing, whatever it's called.
     expect(clickNeedsApproval({ ...box, name: "Message #general" })).toBeUndefined();
-    expect(clickNeedsApproval({ name: "Add a comment…", tag: "input", button: false } as ElementInfo)).toBeUndefined();
+    expect(clickNeedsApproval({ name: "Add a comment…", tag: "input", textInput: true, button: false } as ElementInfo)).toBeUndefined();
     // A plain field outside a form (a quantity) stays an ordinary website action, under the site's Always.
     const field = { name: "Quantity", tag: "input", composer: true, editable: false, button: false } as ElementInfo;
     expect(keyNeedsApproval("Enter", field)).toBeDefined();

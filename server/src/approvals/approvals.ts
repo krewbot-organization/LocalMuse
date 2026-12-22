@@ -96,9 +96,18 @@ interface Row {
 const OF_CHAT =
   "(chat_id = ? OR (substr(tool,1,8) != 'browser_' AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ? AND schedule_id IS NOT NULL)))";
 
+/** What the agent hears of a card the person rejected: not again, and not another way either. */
+export const REJECTED =
+  "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
+
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
   onDecision?: (approval: Approval, waiting: boolean) => void;
+  /**
+   * A card's text as the agent reads it: the person's card shows what a form sends, vault values included, but the
+   * agent never reads a vault value ("Sends: … iban = GB82 …").
+   */
+  forAgent: (text: string) => string = (text) => text;
 
   constructor(
     private readonly db: Db,
@@ -180,6 +189,14 @@ export class Approvals {
     return !!this.db
       .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${MINE} AND ${GRANTED} LIMIT 1`)
       .get(chatId, chatId, inputKey, askerOf(this.db, chatId), ...this.grantCuts());
+  }
+
+  /** What the user approved of what this chat asked, newest first, as the agent may read it. `ran`: the agent then ran it. */
+  approvedIn(chatId: string, limit: number): Array<{ action: string; ran: boolean }> {
+    const rows = this.db
+      .query(`SELECT * FROM approvals WHERE chat_id = ? AND status IN ('approved', 'used') AND ${NOT_FRIENDS} ORDER BY id DESC LIMIT ?`)
+      .all(chatId, limit) as Row[];
+    return rows.map((r) => ({ action: this.forAgent(r.action), ran: r.status === "used" }));
   }
 
   private grantCuts(): [number, number] {
@@ -516,17 +533,19 @@ export class Approvals {
     if (rows.length) {
       this.db.query(`UPDATE approvals SET told_agent = 1 WHERE id IN (${rows.map(() => "?").join(",")})`).run(...rows.map((r) => r.id));
     }
-    return rows.map((r) =>
-      r.status === "rejected"
-        ? `#${r.id} (${r.action}) was rejected by the user. Don't retry it.`
-        : r.expired_reason === GRANT_LAPSED
-          ? `#${r.id} (${r.action}) was approved, but it lapsed before your turn got to it. It wasn't done. If the task still needs it, do it again: that asks the user again.`
-          : r.expired_reason?.endsWith(AFTER_APPROVED)
-            ? `#${r.id} (${r.action}) was approved, but ${r.expired_reason.slice(0, -AFTER_APPROVED.length)} before it was done. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
-            : r.expired_reason
-              ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
-              : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
-    );
+    return rows
+      .map((row) => ({ ...row, action: this.forAgent(row.action) }))
+      .map((r) =>
+        r.status === "rejected"
+          ? `#${r.id} (${r.action}) ${REJECTED}`
+          : r.expired_reason === GRANT_LAPSED
+            ? `#${r.id} (${r.action}) was approved, but it lapsed before your turn got to it. It wasn't done. If the task still needs it, do it again: that asks the user again.`
+            : r.expired_reason?.endsWith(AFTER_APPROVED)
+              ? `#${r.id} (${r.action}) was approved, but ${r.expired_reason.slice(0, -AFTER_APPROVED.length)} before it was done. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+              : r.expired_reason
+                ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+                : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
+      );
   }
 
   /** A page handed to another chat takes its open approvals along: that chat acts on them (and its close expires them). */

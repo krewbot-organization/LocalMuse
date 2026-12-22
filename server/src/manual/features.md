@@ -23,9 +23,12 @@ How each tool works is in its description, and each setting in settings_get; thi
 - **Quiet runs:** a run that finished, saw what it checks and found nothing new doesn't come to you; its
   Schedules row shows each run's result either way ("9:00, no change"). A failure always comes. Results
   that land within about a minute come together, in one note.
-- **Watches** (`watch`) end once a run reports what they wait for ("tell me when they answer"); `ongoing` ones
-  keep running ("tell me whenever …"), and each run is shown their last 5 reports so it doesn't repeat them.
-  Watches made before this stay ongoing.
+- **Watches** (`watch`), what "keep an eye on X" or "watch X" sets up, keep running after they report, until
+  they're stopped or past the end the user gave (`until`: they then go without a message), and each run is
+  shown their last 5 reports so it doesn't repeat them. A one-time "tell me when X" (`endsWhenFound`) ends
+  once a run reports it. A watch keeps the kind it was made with.
+- **Repeating tasks:** each run is shown its last few runs' results and what the user approved in them. A run can't
+  delete its own repeating task: it reports that the task should end, and you decide in the chat.
 - **How often:** tasks you set up repeat at most every 15 minutes (a mail check: hourly is enough), unless the
   user gave that exact cadence (`exact`). Schedules already running keep their timing.
 - **The Schedules screen** lets the user pause, delete or run a schedule now. Changes go through you.

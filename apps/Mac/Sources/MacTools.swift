@@ -27,8 +27,8 @@ final class MacToolsHost: MacHost {
     private let contacts = CNContactStore()
 
     static let baseTools = [
-        "mac_calendar_events", "mac_calendar_create", "mac_reminders_list", "mac_reminder_create", "mac_reminder_complete",
-        "mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_spotlight",
+        "mac_calendar_events", "mac_calendar_create", "mac_calendar_update", "mac_calendar_delete", "mac_reminders_list", "mac_reminder_create", "mac_reminder_complete", "mac_reminder_update",
+        "mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_note_edit", "mac_spotlight",
         "mac_window_screenshot", "mac_clipboard_read", "mac_clipboard_write",
         // Not an agent tool: a server elsewhere brings a site's logins over from this Mac's Chrome.
         "mac_cookies_read",
@@ -58,10 +58,10 @@ final class MacToolsHost: MacHost {
     /// What each tool needs from macOS (a mac_access kind). Checked before it runs: without it the tool
     /// doesn't run and the server asks with a card, rather than macOS prompting mid-task (design §13).
     static let needs: [String: String] = [
-        "mac_calendar_events": "calendars", "mac_calendar_create": "calendars",
-        "mac_reminders_list": "reminders", "mac_reminder_create": "reminders", "mac_reminder_complete": "reminders",
+        "mac_calendar_events": "calendars", "mac_calendar_create": "calendars", "mac_calendar_update": "calendars", "mac_calendar_delete": "calendars",
+        "mac_reminders_list": "reminders", "mac_reminder_create": "reminders", "mac_reminder_complete": "reminders", "mac_reminder_update": "reminders",
         "mac_contacts_search": "contacts", "mac_contact_create": "contacts", "mac_contact_update": "contacts",
-        "mac_notes_search": "automation-notes", "mac_note_read": "automation-notes", "mac_note_create": "automation-notes",
+        "mac_notes_search": "automation-notes", "mac_note_read": "automation-notes", "mac_note_create": "automation-notes", "mac_note_edit": "automation-notes",
         "mac_window_screenshot": "screen-recording",
         "mac_message_send": "automation-messages",
     ]
@@ -180,15 +180,19 @@ final class MacToolsHost: MacHost {
         switch tool {
         case "mac_calendar_events": return MacToolResult(text: try await calendarEvents(a))
         case "mac_calendar_create": return MacToolResult(text: try await calendarCreate(a))
+        case "mac_calendar_update": return MacToolResult(text: try await calendarUpdate(a))
+        case "mac_calendar_delete": return MacToolResult(text: try await calendarDelete(a))
         case "mac_reminders_list": return MacToolResult(text: try await remindersList(a))
         case "mac_reminder_create": return MacToolResult(text: try await reminderCreate(a))
         case "mac_reminder_complete": return MacToolResult(text: try await reminderComplete(a))
+        case "mac_reminder_update": return MacToolResult(text: try await reminderUpdate(a))
         case "mac_contacts_search": return MacToolResult(text: try await contactsSearch(try a.string("query")))
         case "mac_contact_create": return MacToolResult(text: try await contactCreate(a))
         case "mac_contact_update": return MacToolResult(text: try await contactUpdate(a))
         case "mac_notes_search": return MacToolResult(text: try await Notes.search(try a.string("query")))
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
+        case "mac_note_edit": return MacToolResult(text: try await Notes.edit(id: try a.string("id"), append: a.optional("append"), body: a.optional("body")))
         case "mac_spotlight": return MacToolResult(text: try await spotlight(try a.string("query"), limit: a.int("limit") ?? 20))
         case "mac_window_screenshot":
             let (jpeg, title) = try await Screenshot.frontWindow(app: a.optional("app"))
@@ -287,10 +291,16 @@ final class MacToolsHost: MacHost {
 
     private func remindersAccess() async throws {
         guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { throw ToolError("The user hasn't allowed KrewBot to use Reminders (System Settings → Privacy & Security → Reminders).") }
+        // An account without Reminders turned on has no lists, and nothing can be added or read.
+        guard !events.calendars(for: .reminder).isEmpty else {
+            throw ToolError("Reminders isn't set up on this Mac: it has no lists. The user can turn it on in System Settings → Apple Account → iCloud → Reminders (or another account), then try again.")
+        }
     }
 
     private func calendarEvents(_ a: Args) async throws -> String {
         try await calendarAccess()
+        // `id` with `json`: one event, for the server's approval card before it's changed or deleted.
+        if let id = a.optional("id") { return try eventDetails(try event(id)) }
         let from = try a.date("from"), to = try a.date("to")
         let query = a.optional("query")?.lowercased()
         let found = events.events(matching: events.predicateForEvents(withStart: from, end: to, calendars: nil))
@@ -321,7 +331,7 @@ final class MacToolsHost: MacHost {
             var line = "- \(e.title ?? "(no title)"): \(e.isAllDay ? "all day \(Format.day(e.startDate))" : "\(Format.time(e.startDate)) to \(Format.time(e.endDate))") [\(e.calendar.title)]"
             if let l = e.location, !l.isEmpty { line += " at \(l)" }
             if e.hasAttendees { line += " (\(e.attendees?.count ?? 0) guests)" }
-            return line
+            return line + " (id \(Self.eventID(e).text))"
         }.joined(separator: "\n")
     }
 
@@ -336,7 +346,78 @@ final class MacToolsHost: MacHost {
         e.notes = a.optional("notes")
         e.calendar = try calendar(named: a.optional("calendar"), for: .event) ?? events.defaultCalendarForNewEvents
         try events.save(e, span: .thisEvent)
-        return "Added “\(e.title ?? "")” to \(e.calendar.title) on \(Format.time(e.startDate))."
+        return "Added “\(e.title ?? "")” to \(e.calendar.title) on \(Format.time(e.startDate)) (id \(Self.eventID(e).text))."
+    }
+
+    private static func eventID(_ e: EKEvent) -> MacEventID {
+        MacEventID(item: e.calendarItemIdentifier, occurrence: e.hasRecurrenceRules ? e.occurrenceDate : nil)
+    }
+
+    /// The event with that id: for a repeating one, the occurrence the id names.
+    private func event(_ id: String) throws -> EKEvent {
+        let id = MacEventID(id)
+        guard let item = events.calendarItem(withIdentifier: id.item) as? EKEvent else { throw ToolError("No event with that id.") }
+        guard let date = id.occurrence else { return item }
+        // An occurrence is only found by looking through a span of dates; it may have been moved from its own.
+        let year: TimeInterval = 366 * 86_400
+        let near = events.predicateForEvents(withStart: date - year, end: date + year, calendars: [item.calendar])
+        guard let one = events.events(matching: near).first(where: {
+            $0.calendarItemIdentifier == id.item && abs($0.occurrenceDate.timeIntervalSince(date)) < 1
+        }) else { throw ToolError("No event with that id at that date.") }
+        return one
+    }
+
+    private func eventDetails(_ e: EKEvent) throws -> String {
+        let guests = (e.attendees ?? []).filter { !$0.isCurrentUser }.map { g in
+            g.url.scheme == "mailto" ? String(g.url.absoluteString.dropFirst("mailto:".count)) : g.name ?? "a guest"
+        }
+        let row: [String: Any] = [
+            "title": e.title ?? "",
+            "start": e.isAllDay ? Format.day(e.startDate) : Format.time(e.startDate),
+            "end": e.isAllDay ? Format.day(e.endDate) : Format.time(e.endDate),
+            "allDay": e.isAllDay,
+            "calendar": e.calendar.title,
+            "repeats": e.hasRecurrenceRules,
+            "guests": guests,
+        ]
+        return String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self)
+    }
+
+    private func editable(_ e: EKEvent) throws {
+        guard e.calendar.allowsContentModifications else { throw ToolError("The calendar “\(e.calendar.title)” is read-only.") }
+    }
+
+    private func calendarUpdate(_ a: Args) async throws -> String {
+        try await calendarAccess()
+        let e = try event(try a.string("id"))
+        try editable(e)
+        let newStart = a.optional("start") == nil ? nil : try a.date("start")
+        let newEnd = a.optional("end") == nil ? nil : try a.date("end")
+        guard let times = MacEventTimes.changed(start: e.startDate, end: e.endDate, newStart: newStart, newEnd: newEnd) else {
+            throw ToolError("The event would end before it starts.")
+        }
+        if let allDay = a.bool("allDay") { e.isAllDay = allDay }
+        if newStart != nil || newEnd != nil {
+            e.startDate = times.start
+            e.endDate = times.end
+        }
+        if let title = a.optional("title") { e.title = title }
+        if let location = a.optional("location") { e.location = location }
+        if let notes = a.optional("notes") { e.notes = notes }
+        if let calendar = try calendar(named: a.optional("calendar"), for: .event) { e.calendar = calendar }
+        try events.save(e, span: a.bool("future") == true ? .futureEvents : .thisEvent, commit: true)
+        let when = e.isAllDay ? "all day \(Format.day(e.startDate))" : "\(Format.time(e.startDate)) to \(Format.time(e.endDate))"
+        return "Changed “\(e.title ?? "")”: \(when) [\(e.calendar.title)] (id \(Self.eventID(e).text))."
+    }
+
+    private func calendarDelete(_ a: Args) async throws -> String {
+        try await calendarAccess()
+        let e = try event(try a.string("id"))
+        try editable(e)
+        let title = e.title ?? ""
+        let future = a.bool("future") == true
+        try events.remove(e, span: future ? .futureEvents : .thisEvent, commit: true)
+        return "Deleted “\(title)”\(future ? " and every later one" : "")."
     }
 
     private func remindersList(_ a: Args) async throws -> String {
@@ -375,6 +456,25 @@ final class MacToolsHost: MacHost {
         r.isCompleted = a.bool("done") ?? true
         try events.save(r, commit: true)
         return "“\(r.title ?? "")” is \(r.isCompleted ? "done" : "not done")."
+    }
+
+    private func reminderUpdate(_ a: Args) async throws -> String {
+        try await remindersAccess()
+        guard let r = events.calendarItem(withIdentifier: try a.string("id")) as? EKReminder else { throw ToolError("No reminder with that id.") }
+        if let title: String = a.optional("title") { r.title = title }
+        if let notes: String = a.optional("notes") { r.notes = notes }
+        if a.optional("due") != nil {
+            r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: try a.date("due"))
+            // An alarm at the old time would still go off there: it moves with the reminder.
+            if let alarms = r.alarms, !alarms.isEmpty, let due = r.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }) {
+                r.alarms = [EKAlarm(absoluteDate: due)]
+            }
+        }
+        if let list = try calendar(named: a.optional("list"), for: .reminder) { r.calendar = list }
+        try events.save(r, commit: true)
+        var text = "Changed “\(r.title ?? "")” in \(r.calendar.title)"
+        if let due = r.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }) { text += ", due \(Format.time(due))" }
+        return text + "."
     }
 
     private func calendar(named name: String?, for type: EKEntityType) throws -> EKCalendar? {
@@ -576,9 +676,15 @@ enum Notes {
             repeat with x in (notes whose name contains q or plaintext contains q)
               set n to n + 1
               if n > 25 then exit repeat
-              set body to plaintext of x
-              if length of body > 160 then set body to text 1 thru 160 of body
-              set out to out & "- " & name of x & " (id " & id of x & ", in " & name of container of x & "): " & body & linefeed
+              -- Not "body": inside Notes' tell block that names the note's own property.
+              set excerpt to plaintext of x
+              if length of excerpt > 160 then set excerpt to text 1 thru 160 of excerpt
+              -- Some notes' container has no name to read (the error ended the whole search).
+              set place to ""
+              try
+                set place to ", in " & (name of container of x)
+              end try
+              set out to out & "- " & name of x & " (id " & id of x & place & "): " & excerpt & linefeed
             end repeat
           end tell
           return out
@@ -615,6 +721,39 @@ enum Notes {
             """
         let id = try await Script.run(script, [html] + (folder.map { [$0] } ?? []))
         return "Created the note “\(title)” (id \(id.trimmingCharacters(in: .whitespacesAndNewlines)))."
+    }
+
+    /// `append` adds lines at the end; `body` replaces the text below the title (the note keeps its name).
+    static func edit(id: String, append: String?, body: String?) async throws -> String {
+        guard (append == nil) != (body == nil) else { throw ToolError("Give exactly one of append or body.") }
+        let divs = { (text: String) in text.split(separator: "\n", omittingEmptySubsequences: false).map { "<div>\(escape(String($0)))</div>" }.joined() }
+        let name: String
+        if let append {
+            name = try await Script.run("""
+            on run argv
+              tell application "Notes"
+                set x to note id (item 1 of argv)
+                set body of x to (body of x) & (item 2 of argv)
+                return name of x
+              end tell
+            end run
+            """, [id, divs(append)])
+        } else {
+            // The title stays: read it, then write it back as the note's heading above the new text.
+            name = try await Script.run("""
+            on run argv
+              tell application "Notes" to return name of note id (item 1 of argv)
+            end run
+            """, [id])
+            let heading = "<h1>\(escape(name.trimmingCharacters(in: .whitespacesAndNewlines)))</h1>"
+            _ = try await Script.run("""
+            on run argv
+              tell application "Notes" to set body of note id (item 1 of argv) to (item 2 of argv)
+            end run
+            """, [id, heading + divs(body ?? "")])
+        }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return append != nil ? "Added to the note “\(title)”." : "Replaced the text of the note “\(title)”."
     }
 
     private static func escape(_ s: String) -> String {
@@ -825,7 +964,7 @@ enum Messages {
             handles = isHandle(contact) ? [contact] : await contacts(contact)
             if handles.isEmpty { return "No contact named “\(contact)” with a phone number or email." }
         }
-        let rows = try read(limit: limit, handles: handles, query: query)
+        let rows = try read(limit: limit, handles: handles, query: query, names: names)
         if rows.isEmpty { return "No messages found." }
         return rows.map { r in
             let who = r.fromMe ? "me" : (names(r.handle) ?? r.handle)
@@ -836,7 +975,7 @@ enum Messages {
 
     struct Row { let date: Date; let fromMe: Bool; let handle: String; let text: String; let chat: String; let chatName: String; let group: Bool }
 
-    static func read(limit: Int, handles: [String], query: String?) throws -> [Row] {
+    static func read(limit: Int, handles: [String], query: String?, names: Names) throws -> [Row] {
         try withDb { db in
             // The contact's handles are matched in SQL (emails exactly, phone numbers by their last digits), so
             // older conversations are found too; text in attributedBody can only be searched after decoding.
@@ -853,7 +992,8 @@ enum Messages {
                 if !wanted.isEmpty, !wanted.contains(normalize(handle)) { return true }
                 let body = messageText(s, text: 3, body: 4)
                 if body.isEmpty { return true }
-                if let q = query, !body.localizedCaseInsensitiveContains(q) { return true }
+                // The words are in the text, or name the person the message is from or to.
+                if let q = query, !body.localizedCaseInsensitiveContains(q), names(handle)?.localizedCaseInsensitiveContains(q) != true { return true }
                 let group = sqlite3_column_int(s, 8) == 43
                 out.append(Row(date: date(sqlite3_column_int64(s, 0)), fromMe: sqlite3_column_int(s, 1) != 0, handle: handle, text: body,
                                chat: chatId(service: text(s, 5), group: group, identifier: text(s, 6)), chatName: text(s, 7), group: group))

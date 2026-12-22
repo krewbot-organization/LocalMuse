@@ -180,6 +180,8 @@ export class MemoryPass {
       "USER.md: who the user is (name, how to address them, time zone, work) and their preferences. pages/<slug>.md:",
       "one page per person, group or topic (slug: lowercase letters, digits and dashes; use the index's slug when the",
       "page exists). MEMORY.md: any other lasting fact. Nothing new: reply [].",
+      'A rule that sets a time or an amount ("one bottle for every four people") is a fact, even for one occasion: keep the',
+      "rule itself, not only what it works out to now.",
       "",
       `<USER.md>\n${this.d.wiki.read(USER).trim()}\n</USER.md>`,
       `<MEMORY.md>\n${this.d.wiki.read(MEMORY).trim()}\n</MEMORY.md>`,

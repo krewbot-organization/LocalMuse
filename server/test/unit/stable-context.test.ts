@@ -241,6 +241,8 @@ test("the stable instructions: no memory, no device of the moment, a capability 
   expect(stable).toContain("use memory_forget, never an edit");
   // A secret the user typed in the chat is theirs to have back (Haiku refused it after a compaction).
   expect(stable).toContain("One the user typed in this chat themselves is theirs");
+  // Two people with one name, an address found nowhere: ask, don't guess.
+  expect(stable).toContain("matches more than one person or event, ask which. Never guess an email address");
   // The same for every chat and day.
   expect(buildStableInstructions({ ...base, paired: ["mac", "iphone"] })).toBe(stable);
   // Each how-to on one tool of its group.

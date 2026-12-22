@@ -1,0 +1,61 @@
+// The lines a scheduled run ends its report with (turn-runner.ts RUN_ENDING): `Result: …`, `Tell the user: yes|no` and,
+// for a watch that ends, `Found: yes`. A model doesn't always write them as asked ("Notify user: no", "**Tell user:**
+// yes", "Report to the user: …"): close wordings count, in any case, with or without Markdown around them.
+
+/** Before a label: spaces, Markdown (bold, a list dash, a quote, a heading). After it: Markdown, then : or a dash. */
+const LEAD = String.raw`^[\t >*_#-]*`;
+const SEP = String.raw`[*_\t ]*[:\u2013\u2014-][*_\t ]*`;
+const TELL_LABEL = String.raw`(?:tell|notify|report\s+to|inform|alert|message)(?:\s+the)?\s+user`;
+const TELL = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "im");
+const FOUND = new RegExp(`${LEAD}found${SEP}(yes|no)\\b`, "im");
+/**
+ * The Result line, a Found: yes/no line, and a tell line's label (its yes/no goes with it; a sentence in its place
+ * stays). A list item that starts "Found: 2 flats…" is part of the report: only the yes/no line goes.
+ */
+const RESULT_LINE = new RegExp(`(?:^[\\t >*_#]*result${SEP}.*$|${LEAD}found${SEP}(?:yes|no)\\b.*$)`, "gim");
+const TELL_LINE = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "gim");
+
+export interface RunLines {
+  /** yes: tell the user; no: stay quiet; undefined: no such line. A sentence in place of yes/no counts as yes. */
+  tell?: "yes" | "no";
+  found: boolean;
+  /** The report without those lines. */
+  report: string;
+}
+
+/** What a watch's next runs see of a report: this many lines and characters in all, each line's start. */
+const KEPT_LINES = 10;
+const KEPT_CHARS = 800;
+const LINE_MAX = 200;
+
+/**
+ * A watch's report, shortened for its next runs. Every line keeps its start, so an item isn't lost for coming after a
+ * long opening (the runs then told it again as new). Of a report with too many lines the list items stay, and what is
+ * still left out is counted.
+ */
+export function shortReport(report: string): string {
+  let lines = report
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const items = lines.filter((l) => /^([-*•]|\d+[.)]) /.test(l));
+  if (lines.length > KEPT_LINES && items.length) lines = items;
+  const more = lines.length > KEPT_LINES ? ` and ${lines.length - KEPT_LINES} more` : "";
+  lines = lines.slice(0, KEPT_LINES);
+  // A line's share leaves room for the space before the next one.
+  const share = Math.min(LINE_MAX, Math.floor((KEPT_CHARS - more.length) / lines.length) - 1);
+  return lines.map((l) => (l.length > share ? `${l.slice(0, share - 1)}…` : l)).join(" ") + more;
+}
+
+const plain = (s: string) => s.replace(/[*_]+/g, "").trim();
+
+export function runLines(text: string): RunLines {
+  const value = TELL.exec(text)?.[1];
+  const said = value === undefined ? undefined : plain(value);
+  const tell = said === undefined ? undefined : /^no\b/i.test(said) ? "no" : said ? "yes" : undefined;
+  const report = text
+    .replace(RESULT_LINE, "")
+    .replace(TELL_LINE, (_line, rest: string) => (/^(yes|no)\b/i.test(plain(rest)) ? "" : plain(rest)))
+    .trim();
+  return { ...(tell ? { tell } : {}), found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes", report };
+}

@@ -1,3 +1,5 @@
+import { realpathSync, readFileSync, statSync } from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
 import { connectionOf, type Connections } from "../../connections/connections.ts";
@@ -7,7 +9,9 @@ import type { CalendarEvent, FileSearch, MailFile, MailSummary, OpenedFile } fro
 import { notSearched } from "../../mail/imap-mail.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { withApproval as approve } from "../approval.ts";
+import { widen } from "../../search/search-words.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
+import { macTimes } from "./mac.ts";
 
 /**
  * Mail and calendar for the agent (design §10): one tool set over every connected account. Each tool
@@ -20,13 +24,60 @@ import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts
 const APP_MAIL = ["composio:gmail", "composio:outlook"];
 const APP_CALENDAR = ["composio:googlecalendar", "composio:outlook"];
 
+/** How much of an event's notes calendar_list shows. */
+const NOTES_SHOWN = 200;
+
+/** Mail attachments: at most this many files, this many bytes in all (most providers refuse over 25 MB). */
+const MAX_FILES = 10;
+const MAX_BYTES = 20 * 1024 * 1024;
+
 export function mailCalendarTools(
   api: AccountsApi,
   approvals: Approvals,
   connections: Connections,
   /** Names of working apps with these URLs (Gmail through Composio…). */
   appsAt: (urls: string[]) => string[] = () => [],
+  /** The agent's workspace: relative attachment paths are in it. */
+  workspace?: string,
+  /**
+   * Why the agent's own file tools couldn't read this file (the sandbox, the forbidden list), or undefined: a file
+   * goes as an attachment only where they could read it. Without it, only workspace files go.
+   */
+  unreadable?: (path: string) => string | undefined,
 ) {
+  const attachments = z
+    .array(z.string().min(1).max(1000))
+    .max(MAX_FILES)
+    .optional()
+    .describe(
+      "Files to attach, by path (relative: in your workspace, e.g. files/letter.pdf). One your file tools can't read comes in with use_file first.",
+    );
+  /** The files to attach, read from the workspace, or why not. */
+  const attach = (paths: string[] | undefined): { files: Array<{ filename: string; content: Buffer }>; names: string } | ToolResult => {
+    if (!paths?.length) return { files: [], names: "" };
+    if (!workspace) return { text: "Attachments aren't available here.", isError: true };
+    const root = realpathSync(workspace);
+    const files: Array<{ filename: string; content: Buffer }> = [];
+    let total = 0;
+    for (const p of paths) {
+      let real: string;
+      try {
+        real = realpathSync(isAbsolute(p) ? p : join(root, p));
+      } catch {
+        return { text: `No file ${p} in your workspace.`, isError: true };
+      }
+      const why = unreadable ? unreadable(real) : real.startsWith(root + "/") ? undefined : `${p} isn't in your workspace`;
+      if (why) return { text: `${why}: bring it in with use_file first, then attach the copy.`, isError: true };
+      const stat = statSync(real);
+      if (!stat.isFile()) return { text: `${p} isn't a file.`, isError: true };
+      // Sized before it's read: a huge file is refused without being loaded.
+      total += stat.size;
+      if (total > MAX_BYTES) return { text: `Attachments over ${MAX_BYTES / 1024 / 1024} MB in all are too big to send.`, isError: true };
+      files.push({ filename: basename(real), content: readFileSync(real) });
+    }
+    const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+    return { files, names: files.map((f) => `${f.filename} (${size(f.content.length)})`).join(", ") };
+  };
   const account = z.string().optional().describe("Account email; default: all accounts (reads) or the only account (writes)");
   /** The accounts with mail, or with a calendar. */
   const accountsWith = (what: "mail" | "calendar") => api.list().filter((a) => (what === "mail" ? hasMail(a) : hasCalendar(a)));
@@ -91,6 +142,12 @@ export function mailCalendarTools(
   };
   const mailIds: ConnectionId[] = ["imap"];
   const calendarIds: ConnectionId[] = ["imap"];
+  /** Where to look for mail or events: this tool while an account's reads are allowed, and the connected apps. */
+  const place = (tool: string, w: "mail" | "calendar", capability: string): string | undefined => {
+    const own = accountsWith(w).some((a) => !connections.refusal(connectionOf(a, w), capability)) ? [tool] : [];
+    const apps = appsAt(w === "mail" ? APP_MAIL : APP_CALENDAR).map((app) => `${app} (find_tools)`);
+    return [...own, ...apps].join(", ") || undefined;
+  };
 
   return [
     defineTool({
@@ -99,7 +156,7 @@ export function mailCalendarTools(
       untrusted: true,
       title: "Search mail",
       description:
-        "Search the connected IMAP mail accounts (iCloud, Yahoo and others; Gmail and Outlook connect as apps: find their tools with find_tools), in every folder but Trash, Junk and Drafts (each result names its folder; in:inbox for the inbox only), with from:, to:, subject:, is:unread/read/starred, newer_than:, older_than:, after:, before: and plain words (e.g. `from:anna newer_than:7d`). When no email matches, it also looks inside attachments (PDF, Word, Excel, text) of the last 12 months, or of the dates given; set files to do so when the emails found don't have the answer. Returns messages with their thread id and message id; use mail_read for the full thread, and the message ids for mail_move and mail_flag.",
+        "Search the connected IMAP mail accounts (iCloud, Yahoo and others; Gmail and Outlook connect as apps: find their tools with find_tools), in every folder but Trash, Junk and Drafts (each result names its folder; in:inbox for the inbox only), with from:, to:, subject:, is:unread/read/starred, newer_than:, older_than:, after:, before: and plain words, each of which must appear (`a OR b` for either; e.g. `from:anna newer_than:7d`). When no email matches, it also looks inside attachments (PDF, Word, Excel, text) of the last 12 months, or of the dates given; set files to do so when the emails found don't have the answer. Returns messages with their thread id and message id; use mail_read for the full thread, and the message ids for mail_move and mail_flag.",
       input: {
         query: z.string().min(1),
         max: z.number().int().min(1).max(30).optional(),
@@ -109,6 +166,7 @@ export function mailCalendarTools(
       readOnly: true,
       available: () => connections.usable(mailIds, "read_email"),
       inUse: () => accountsWith("mail").length > 0,
+      place: () => place("mail_search", "mail", "read_email"),
       handler: async (ctx, { query, max, files, account: email }) => {
         const list = readAccounts("mail", email);
         if (!Array.isArray(list)) return list;
@@ -131,9 +189,11 @@ export function mailCalendarTools(
           const more = (await Promise.all(results.map(inside))).flat();
           if (lines.length) return { text: [...lines, ...missed, ...more].join("\n") };
           const none = missed.length
-            ? `Nothing in the folders searched, but it may be in one that wasn't. ${missed.join(" ")}`
-            : "No matching email.";
-          return { text: [none, ...more].join("\n") };
+            ? `Nothing in the folders searched, but it may be in one that wasn't. ${missed.join(" ")}${widen(query)}`
+            : `No matching email.${widen(query)}`;
+          // Nothing found in the files either (only notes on what was looked at): still an empty search, with its hints.
+          const empty = !more.some((l) => l.startsWith("- ["));
+          return { text: [none, ...more].join("\n"), ...(empty ? { empty: true } : {}) };
         });
       },
     }),
@@ -213,13 +273,15 @@ export function mailCalendarTools(
       name: "mail_draft",
       core: true,
       title: "Draft an email",
-      description: "Save a draft in the user's mailbox (nothing is sent). Give threadId to draft a reply in that thread.",
+      description:
+        "Save a draft in the user's mailbox (nothing is sent), only when the user asks for a draft: replies and sends use mail_send. Give threadId to draft a reply in that thread.",
       input: {
         to: z.array(z.string().email()).min(1),
         cc: z.array(z.string().email()).optional(),
         subject: z.string().max(300).optional(),
         body: z.string().min(1).max(50_000),
         threadId: z.string().optional(),
+        attachments,
         account,
       },
       available: () => connections.usable(mailIds, "drafts"),
@@ -227,14 +289,16 @@ export function mailCalendarTools(
       handler: async (ctx, { account: email, ...mail }) => {
         const a = writeAccount("mail", email);
         if (!isAccount(a)) return a;
-        const action = `Save a draft in ${a.email} to ${mail.to.join(", ")}${mail.subject ? ` “${mail.subject}”` : ""}`;
+        const files = attach(mail.attachments);
+        if ("text" in files) return files;
+        const action = `Save a draft in ${a.email} to ${mail.to.join(", ")}${mail.subject ? ` “${mail.subject}”` : ""}${files.names ? ` · Attached: ${files.names}` : ""}`;
         return connections.gate(
           ctx,
           connectionOf(a, "mail"),
           "drafts",
           { tool: "mail_draft", args: { ...mail, account: a.email }, action },
           async () => {
-            const d = await api.createDraft(a.id, mail);
+            const d = await api.createDraft(a.id, { ...mail, attachments: files.files });
             return { text: `Draft saved in ${a.email} (draft ${d.id}).` };
           },
         );
@@ -245,13 +309,14 @@ export function mailCalendarTools(
       core: true,
       title: "Send an email",
       description:
-        "Send an email (or a reply, with threadId). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
+        "Send an email (or a reply, with threadId), with files from your workspace if needed. Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
       input: {
         to: z.array(z.string().email()).min(1),
         cc: z.array(z.string().email()).optional(),
         subject: z.string().max(300).optional(),
         body: z.string().min(1).max(50_000),
         threadId: z.string().optional(),
+        attachments,
         account,
       },
       available: () => connections.usable(mailIds, "send"),
@@ -260,7 +325,9 @@ export function mailCalendarTools(
         const a = writeAccount("mail", args.account);
         if (!isAccount(a)) return a;
         const { account: _, ...mail } = args;
-        const action = `Send email from ${a.email} to ${[...mail.to, ...(mail.cc ?? [])].join(", ")}${mail.subject ? ` “${mail.subject}”` : mail.threadId ? " (reply)" : ""}: ${oneLine(mail.body, 200)}`;
+        const files = attach(mail.attachments);
+        if ("text" in files) return files;
+        const action = `Send email from ${a.email} to ${[...mail.to, ...(mail.cc ?? [])].join(", ")}${mail.subject ? ` “${mail.subject}”` : mail.threadId ? " (reply)" : ""}: ${oneLine(mail.body, 200)}${files.names ? ` · Attached: ${files.names}` : ""}`;
         // Like the other writes: the connection's Send level decides (Ask by default; Always if the user set it).
         return connections.gate(
           ctx,
@@ -268,7 +335,7 @@ export function mailCalendarTools(
           "send",
           { tool: "mail_send", args: { ...mail, account: a.email }, action },
           async () => {
-            const sent = await api.send(a.id, mail);
+            const sent = await api.send(a.id, { ...mail, attachments: files.files });
             return { text: `Sent from ${a.email} (message ${sent.id}, thread ${sent.threadId}).` };
           },
         );
@@ -383,11 +450,12 @@ export function mailCalendarTools(
       untrusted: true,
       title: "Read the calendar",
       description:
-        "List events of the connected CalDAV/iCloud calendars between two times (ISO 8601 with offset, e.g. 2026-11-09T00:00:00-05:00), optionally matching text. Google Calendar and Outlook connect as apps: find their tools with find_tools.",
+        "List events of the connected CalDAV/iCloud calendars between two times (local date-times in the user's time zone, like 2026-11-09T00:00), optionally matching text. Google Calendar and Outlook are apps: find_tools.",
       input: { from: z.string().min(10), to: z.string().min(10), query: z.string().optional(), account },
       readOnly: true,
       available: () => connections.usable(calendarIds, "read_events"),
       inUse: () => accountsWith("calendar").length > 0,
+      place: () => place("calendar_list", "calendar", "read_events"),
       handler: async (ctx, { from, to, query, account: email }) => {
         const list = readAccounts("calendar", email);
         if (!Array.isArray(list)) return list;
@@ -397,8 +465,13 @@ export function mailCalendarTools(
           action: `Read the calendar from ${from} to ${to}`,
         };
         return gateRead(ctx, list, "calendar", "read_events", call, async (allowed) => {
-          const results = await Promise.all(allowed.map(async (a) => ({ a, events: await api.listEvents(a.id, { from, to, query }) })));
-          const lines = results.flatMap(({ a, events }) => events.map((e) => eventLine(a, e, ctx.timeZone)));
+          const range = macTimes({ from, to }, ctx.timeZone) as { from: string; to: string };
+          const results = await Promise.all(allowed.map(async (a) => ({ a, events: await api.listEvents(a.id, { ...range, query }) })));
+          const lines = results.flatMap(({ a, events }) =>
+            events.map(
+              (e) => `${eventLine(a, e, ctx.timeZone)}${e.description?.trim() ? ` notes: “${oneLine(e.description, NOTES_SHOWN)}”` : ""}`,
+            ),
+          );
           return { text: lines.length ? lines.join("\n") : "No events in that range." };
         });
       },
@@ -408,7 +481,7 @@ export function mailCalendarTools(
       core: true,
       title: "Create a calendar event",
       description:
-        "Create an event. Times are local date-times like 2026-11-09T15:00 (or dates for all-day events) in the user's time zone. Inviting other people needs the user's approval.",
+        "Create an event on the account's main calendar, and invite people to it. Times are local date-times like 2026-11-09T15:00 (or dates for all-day events) in the user's time zone. Inviting other people needs the user's approval. For a Work or Home event with no guests, use mac_calendar_create.",
       input: {
         summary: z.string().min(1).max(300),
         start: z.string().min(10),
@@ -446,7 +519,7 @@ export function mailCalendarTools(
       core: true,
       title: "Move a calendar event",
       description:
-        "Move an event to new times (local date-times like 2026-11-09T15:00). Events with other attendees need the user's approval.",
+        "Move an existing event to new times (local date-times like 2026-11-09T15:00). Never copy it and delete the old one. Events with other attendees need the user's approval.",
       input: { eventId: z.string().min(1), start: z.string().min(10), end: z.string().min(10), account },
       available: () => connections.usable(calendarIds, "change_events"),
       inUse: () => accountsWith("calendar").length > 0,

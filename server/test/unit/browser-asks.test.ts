@@ -116,6 +116,32 @@ test("a search form still doesn't ask; Enter in a quantity field that submits th
   expect(keyNeedsApproval("Enter", { ...qty, name: "Message" })).toBeDefined();
 });
 
+// A click into a field of a form asked as "submits a form" (or "sends a sensitive detail" when the form held a passport
+// number): the text-box exception was skipped on those paths. A click there sends nothing; Enter still asks.
+test("a click into a text field of a form never asks, whatever the form holds; Enter in it still does", () => {
+  const field = {
+    name: "Surname",
+    tag: "input",
+    textInput: true,
+    button: false,
+    submits: true,
+    editable: false,
+    fields: [{ name: "passport", value: "XK5501234" }],
+  } as unknown as ElementInfo;
+  expect(clickNeedsApproval(field)).toBeUndefined();
+  expect(clickNeedsApproval({ ...field, checkout: true })).toBeUndefined();
+  expect(keyNeedsApproval("Enter", field)).toBeDefined();
+  expect(clickNeedsApproval({ ...field, name: "Apply", tag: "button", button: true })).toBeDefined();
+});
+
+// Any input counted as a text box, so a checkbox that pays or deletes was clicked without its card.
+test("a checkbox or radio is no text box: one that pays or deletes still asks", () => {
+  const box = { tag: "input", button: false, submits: false, editable: false, fields: [] } as unknown as ElementInfo;
+  expect(clickNeedsApproval({ ...box, name: "Pay with my saved card", pays: true })).toBe("pays");
+  expect(clickNeedsApproval({ ...box, name: "Delete my account" })).toBeDefined();
+  expect(clickNeedsApproval({ ...box, name: "Delete my account", textInput: true })).toBeUndefined(); // typing in a box
+});
+
 test("closing a pop-up never asks, though its form makes the button a submit; its own sign-up still does", () => {
   // A sign-up offer over the page, its form holding an email field: every button in it submits by default.
   const offer = {

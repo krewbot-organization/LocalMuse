@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { Message } from "../../protocol/models.ts";
+import { widen } from "../../search/search-words.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 
@@ -13,11 +14,15 @@ export function chatSearchTools(chats: ChatStore) {
       title: "Search chats",
       description:
         "Full-text search over every past chat (main and side chats). Returns matching messages with their message id; use read_chat to see the conversation around a match.",
-      input: { query: z.string().min(1).describe("Words to search for"), limit: z.number().int().min(1).max(50).optional() },
+      input: {
+        query: z.string().min(1).describe("Words to search for (each must appear; a OR b for either)"),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
       readOnly: true,
+      place: () => "search_chats",
       handler: (ctx, { query, limit }) => {
         const hits = chats.search(query, limit ?? 15);
-        if (!hits.length) return { text: "No matches." };
+        if (!hits.length) return { text: `No matches.${widen(query)}`, empty: true };
         return {
           text: hits.map((h) => `- [${h.messageId}] ${withOffset(h.createdAt, ctx.timeZone)} in "${h.chatTitle}": ${h.snippet}`).join("\n"),
         };

@@ -12,6 +12,7 @@ import {
   setupStepsHere,
 } from "../../src/memory/instructions.ts";
 import { MemorySnapshot } from "../../src/memory/snapshot.ts";
+import { trackingTools } from "../../src/mcp/tools/tracking.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
 async function memory() {
@@ -250,11 +251,18 @@ test("a model the person runs gets a memory snapshot and changes as notes; cloud
   expect(snap.notes("chat")).toEqual([]);
 });
 
-test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' means tracking (seen 2026-12-06: local models missed both)", async () => {
+test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' means a scheduled watch, To-do what the user needs to do", async () => {
   const { dir, wiki } = await memory();
   const text = build(wiki, dir, { paired: ["mac"], runsOn: "mac" });
   expect(text).toContain("For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or osascript.");
-  expect(text).toContain('"Keep an eye on X" or "watch X" means tracking it: call track.');
+  expect(text.replace(/\s+/g, " ")).toContain(
+    '"Keep an eye on X" or "watch X" means a scheduled watch: call create_schedule with watch. To-do (track) is for things the user needs to do.',
+  );
+  // The setup skill's own offer too; keeping an eye on mail and calendar stays its first step, which connects them.
+  const setup = BUILTIN_SKILLS["krewbot-setup"]!;
+  expect(setup).toContain("→ `create_schedule` with `watch`");
+  expect(setup).toContain("Connecting is all this step needs: the check-ins read them from then on, so make no watch for it.");
+  expect(setup.indexOf("keep an eye on your mail and calendar?")).toBeLessThan(setup.indexOf("**iPhone.**"));
 });
 
 test("a local model's greeting asks the first setup question itself, with no tool (seen 2026-12-06: gpt-oss pasted the setup skill into it)", () => {
@@ -310,4 +318,29 @@ test("Computer use types into a named field and closes windows with Cmd+W, not t
   const text = build(wiki, dir, { cua: "ready" }).replace(/\s+/g, " ");
   expect(text).toContain("set its text with cua_set_value or click the field first; never send keys without a target");
   expect(text).toContain("Close a window with Cmd+W or its app's menu, never an unnamed title-bar button");
+});
+
+// Lists and notes were left as workspace files the user never opens.
+test("a list item or a note with no app named: the Apple list or note there is, else To-do or a Space; KrewBot's own records in one file", async () => {
+  const { dir, wiki } = await memory();
+  const stable = buildStableInstructions({
+    assistantName: "KrewBot",
+    wiki,
+    memoryDir: dir,
+    workspaceDir: "/w",
+    skillsDir: "/s",
+    sandboxed: false,
+    runsOn: "mac",
+  });
+  for (const text of [build(wiki, dir), stable].map((t) => t.replace(/\s+/g, " "))) {
+    expect(text).toContain("use the Apple Reminders list or Apple Note for it if there is one; else keep it in KrewBot");
+    expect(text).toContain("To-do (track) for things to do, a Space (space_save) for longer notes");
+    expect(text).toContain("No file and no new Apple Note or list unless they ask");
+    expect(text).toContain("Records you keep yourself (totals, logs) go in records.md in your workspace, never a second file");
+    expect(text).toContain("read it before you report");
+    expect(text).toContain("An app they name is always the one used");
+  }
+  const track = trackingTools({} as never).find((t) => t.name === "track")!;
+  expect(track.description).not.toContain("shopping list");
+  expect(track.description).toContain("to add to a list no Apple app has");
 });

@@ -43,9 +43,10 @@ mcp.register(
 );
 let friendsAlpha = false;
 let stableOn = true;
+let coreOn = true;
 mcp.useStable({
   on: () => stableOn,
-  core: () => new Set(["web_search", "mail_read"]),
+  core: () => (coreOn ? new Set(["web_search", "mail_read"]) : undefined),
   howTo: (n) => (n === "web_search" ? "HOWTO-MARKER" : undefined),
 });
 mcp.addSource({
@@ -177,6 +178,28 @@ test("find_tools on a stable chat: KrewBot's first, full descriptions, nothing a
   const slack = await run("find_tools", { query: "slack send message" });
   expect(slack.text.indexOf("slack__send_message")).toBeLessThan(slack.text.indexOf("mac_message_send"));
   expect(mcp.listedNames("chat-f", true)).toBe("web_search\nmail_read\nfind_tools\nrun_tool");
+  await c.close();
+});
+
+// A model searched for a tool it already had listed, found nothing it could see, and used another: the
+// listed one is found too, marked as listed.
+test("find_tools on a stable chat finds listed tools too, marked already listed, without their schema", async () => {
+  const { c, run } = await client({ chatId: "chat-l", timeZone: "UTC", stable: true });
+  const r = await run("find_tools", { query: "web search" });
+  expect(r.text).toContain("- web_search: already listed — call it directly.");
+  expect(r.text).not.toContain("HOWTO-MARKER");
+  expect(mcp.listedNames("chat-l", true)).toBe("web_search\nmail_read\nfind_tools\nrun_tool");
+  await c.close();
+});
+
+// A cloud model lists all of ours: eight that match would fill the results, and the app's tool wouldn't be found.
+test("with all of KrewBot's tools listed, find_tools finds only the apps'", async () => {
+  coreOn = false;
+  const { c, run } = await client({ chatId: "chat-a", timeZone: "UTC", stable: true });
+  const r = await run("find_tools", { query: "send a message" });
+  coreOn = true;
+  expect(r.text).toContain("- slack__send_message:");
+  expect(r.text).not.toContain("already listed");
   await c.close();
 });
 

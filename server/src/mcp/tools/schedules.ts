@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Schedule, ScheduleWhen } from "../../protocol/models.ts";
 import type { Schedules } from "../../schedules/schedules.ts";
-import { withOffset } from "../../schedules/recurrence.ts";
+import { endInstant, withOffset } from "../../schedules/recurrence.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
 
 const timing = {
@@ -24,9 +24,21 @@ const watchInputs = {
     .boolean()
     .optional()
     .describe(
-      'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …"). Its runs, the first too, stay quiet when nothing matches; it ends once it reports. Mail: hourly',
+      'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …", "keep it up to date"). Its runs, the first too, stay quiet when nothing matches; it keeps running after a report, until stopped or past its `until`. Give it a `cron` often enough that the news is still useful (something due today: every hour or two; mail: hourly), every day, not office hours only, unless the user said so',
     ),
-  ongoing: z.boolean().optional().describe('Watches: keep after a report ("tell me whenever …")'),
+  endsWhenFound: z
+    .boolean()
+    .optional()
+    .describe(
+      'Watches: true only for a one-time "tell me when X" (X answers, it ships, the site is back): the watch ends once it reports it. Not when more can follow (news, a price, every reply). Waiting on several replies: it reports once all have answered, whatever they said',
+    ),
+  until: z
+    .string()
+    .max(40)
+    .optional()
+    .describe(
+      "Repeating watches: when it ends by itself, if the user gave an end: a local date (that whole day counts) or date-time in the user's time zone",
+    ),
   exact: z.boolean().optional().describe("Tasks: true only if the user set this exact cadence"),
 };
 
@@ -38,7 +50,7 @@ export function scheduleTools(schedules: Schedules) {
       name: "create_schedule",
       title: "Create a reminder or scheduled task",
       description:
-        "Create a reminder (a notification on the user's devices, also posted in this chat; you don't run) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted). Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
+        "Create a reminder (a notification on the user's devices, also posted in this chat; you don't run) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted), or a watch that tracks something for the user (a price, a parcel, a reply) and tells them when it happens. \"Tell me when X answers\" always makes one: never say you can only check when asked. Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
       input: {
         kind: z.enum(["reminder", "task"]),
         title: z.string().min(1).max(200).describe("Short name shown in notifications and on the Schedules screen"),
@@ -55,6 +67,8 @@ export function scheduleTools(schedules: Schedules) {
         if ("error" in when) return when.error;
         const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
         if (often) return { text: often, isError: true };
+        const end = pickEnd(args.until, ctx.timeZone);
+        if ("error" in end) return end.error;
         const s = schedules.create({
           kind: args.kind,
           title: args.title,
@@ -62,11 +76,17 @@ export function scheduleTools(schedules: Schedules) {
           chatId: ctx.chatId,
           timeZone: ctx.timeZone,
           when: when.when,
-          watch: args.watch,
-          ongoing: args.ongoing,
+          watch: args.watch ?? args.endsWhenFound,
+          endsWhenFound: args.endsWhenFound,
+          endsAt: end.endsAt ?? undefined,
         });
         schedules.announce(s.id, "created", ctx.chatId);
-        return { text: `Created ${describe(s, schedules)}` };
+        // A quiet watch with no end can run for weeks unheard of: the user hears how often, and how to stop it.
+        const ongoing = schedules.isWatch(s.id) && !schedules.watchEnds(s.id) && end.endsAt == null && "cron" in when.when;
+        const tell = ongoing
+          ? "\nTell the user in your reply how often it checks, and that it keeps going until they say stop (or remove it in Schedules)."
+          : "";
+        return { text: `Created ${describe(s, schedules)}${tell}` };
       },
     }),
     defineTool({
@@ -92,6 +112,7 @@ export function scheduleTools(schedules: Schedules) {
         paused: z.boolean().optional(),
         ...timing,
         ...watchInputs,
+        until: watchInputs.until.describe(`${watchInputs.until.description}; "" for no end`),
       },
       handler: (ctx, args) => {
         let when: ScheduleWhen | undefined;
@@ -112,15 +133,22 @@ export function scheduleTools(schedules: Schedules) {
         // New timing is checked; a schedule's timing kept as it is runs on.
         const often = args.cron && !args.exact && schedules.get(args.id).kind === "task" && schedules.tooFrequent(when!, ctx.timeZone);
         if (often) return { text: often, isError: true };
-        const s = schedules.update(args.id, {
-          title: args.title,
-          prompt: args.prompt,
-          paused: args.paused,
-          watch: args.watch,
-          ongoing: args.ongoing,
-          ...(when ? { when } : {}),
-          ...(timeZone ? { timeZone } : {}),
-        });
+        const end = pickEnd(args.until, ctx.timeZone);
+        if ("error" in end) return end.error;
+        const s = schedules.update(
+          args.id,
+          {
+            title: args.title,
+            prompt: args.prompt,
+            paused: args.paused,
+            watch: args.watch ?? (args.endsWhenFound || undefined),
+            endsWhenFound: args.endsWhenFound,
+            endsAt: end.endsAt,
+            ...(when ? { when } : {}),
+            ...(timeZone ? { timeZone } : {}),
+          },
+          ctx.chatId,
+        );
         // Pausing only makes it do less; anything else is shown.
         if (
           args.title !== undefined ||
@@ -128,7 +156,8 @@ export function scheduleTools(schedules: Schedules) {
           when ||
           args.paused === false ||
           args.watch !== undefined ||
-          args.ongoing !== undefined
+          args.endsWhenFound !== undefined ||
+          args.until !== undefined
         )
           schedules.announce(s.id, "changed", ctx.chatId);
         return { text: `Updated ${describe(s, schedules)}` };
@@ -139,33 +168,59 @@ export function scheduleTools(schedules: Schedules) {
       title: "Delete a schedule",
       description: "Delete a reminder or scheduled task by id.",
       input: { id: z.string().min(1) },
-      handler: (_ctx, { id }) => {
+      handler: (ctx, { id }) => {
         const s = schedules.get(id);
-        schedules.delete(id);
+        // A repeating task's own run doesn't end it on its own reading: the chat decides. A watch
+        // that ends once found ends by itself after a "Found: yes" report.
+        if (schedules.isOwnRun(id, ctx.chatId) && "cron" in s.when)
+          return {
+            text: schedules.watchEnds(id)
+              ? `Not deleted: this is "${s.title}"'s own run, and the watch ends by itself once this run reports "Found: yes". Finish with Found: yes and what you found (or Found: no if it hasn't happened yet).`
+              : `Not deleted: this is "${s.title}"'s own run, and a run doesn't end its own repeating task. If it should end, say so and why in your report, with "Tell the user: yes": the chat decides.`,
+          };
+        schedules.delete(id, ctx.chatId);
         return { text: `Deleted ${s.kind} "${s.title}".` };
       },
     }),
   ];
 }
 
+/** A time copied from another tool has its offset: the local time it is. */
+function localOf(time: string, tz: string): string {
+  return /T.*(Z|[+-]\d{2}:\d{2})$/.test(time) ? withOffset(time, tz).slice(0, 16) : time;
+}
+
 function pickWhen(args: { at?: string; cron?: string; skip?: string[] }, tz: string): { when: ScheduleWhen } | { error: ToolResult } {
   if (!!args.at === !!args.cron) return { error: { text: "Give exactly one of `at` (one time) or `cron` (recurring).", isError: true } };
   if (args.at && args.skip?.length) return { error: { text: "Skip dates are for recurring schedules (`cron`).", isError: true } };
-  // A time copied from another tool has its offset: kept as the local time it is.
-  const at = args.at && /T.*(Z|[+-]\d{2}:\d{2})$/.test(args.at) ? withOffset(args.at, tz).slice(0, 16) : args.at;
+  const at = args.at && localOf(args.at, tz);
   return { when: at ? { at } : { cron: args.cron!, ...(args.skip?.length ? { skip: args.skip } : {}) } };
 }
 
+/** `until` as its last instant; "" clears it (null), nothing given leaves it (undefined). */
+function pickEnd(until: string | undefined, timeZone: string): { endsAt?: number | null } | { error: ToolResult } {
+  if (until === undefined) return {};
+  if (!until.trim()) return { endsAt: null };
+  try {
+    return { endsAt: endInstant(localOf(until.trim(), timeZone), timeZone) };
+  } catch {
+    return { error: { text: "`until` is a local date like 2026-11-08 or a date-time like 2026-11-08T09:30.", isError: true } };
+  }
+}
+
 function describe(s: Schedule, schedules: Schedules): string {
+  const end = schedules.endsAt(s.id);
   const watch = schedules.isWatch(s.id)
-    ? `, watch: tells only when something matches${schedules.watchEnds(s.id) ? ", ends after its report" : ", ongoing"}`
+    ? `, watch: tells only when something matches${schedules.watchEnds(s.id) ? ", ends after its report" : end ? "" : ", ongoing"}${end ? `, ends by itself after ${localString(end, s.timeZone)}` : ""}`
     : "";
   const timing =
     "at" in s.when ? `once at ${s.when.at}` : `cron "${s.when.cron}"${s.when.skip?.length ? `, skips ${s.when.skip.join(", ")}` : ""}`;
   const next = s.paused
     ? "paused"
     : s.nextRunAt
-      ? `next ${localString(s.nextRunAt, s.timeZone)}`
+      ? end && s.nextRunAt > end
+        ? "no more runs before its end"
+        : `next ${localString(s.nextRunAt, s.timeZone)}`
       : s.kind === "task"
         ? "queued or running"
         : "done";

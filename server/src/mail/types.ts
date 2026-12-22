@@ -100,6 +100,8 @@ export interface OutgoingMail {
   body: string;
   /** Reply in this thread. */
   threadId?: string;
+  /** Files sent with it (read from the workspace when it goes). */
+  attachments?: Array<{ filename: string; content: Buffer }>;
 }
 
 export interface NewEvent {

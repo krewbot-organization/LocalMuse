@@ -48,6 +48,8 @@ export interface ToolResult {
   images?: Array<{ data: string; mimeType: string }>;
   /** A Mac tool that didn't run because macOS hasn't granted this yet (a MacAccessKind; design §13). */
   needs?: MacAccessKind;
+  /** A search that found nothing: the reply names the other places the user's things can be in (McpTool.place). */
+  empty?: boolean;
 }
 
 /**
@@ -80,10 +82,20 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    */
   core?: boolean;
   /**
+   * What find_tools matches as this tool's name, in place of its name and title: `track` is the To-do list, and a
+   * search for tracking a price or a parcel shouldn't rank it first.
+   */
+  findAs?: string;
+  /**
    * A core tool with nothing to act on right now (no mail account for mail_*): while only the core is listed it
    * waits behind find_tools with the rest, so a small model isn't drawn to it. Listed when absent.
    */
   inUse?: () => boolean;
+  /**
+   * It looks in a place the user's things can be in (mail, messages, notes…): what to call there, or undefined while
+   * that isn't connected. An empty search in another place names it.
+   */
+  place?: (ctx: McpCallContext) => string | undefined | Promise<string | undefined>;
   handler(ctx: McpCallContext, args: z.infer<z.ZodObject<S>>): Promise<ToolResult> | ToolResult;
 }
 
@@ -146,7 +158,7 @@ const SYNONYMS = [
   "vps server cloud migrate transfer hosting host",
   "password secret credential token vault key",
   "restart reboot reload",
-  "reminder remind todo track",
+  "reminder remind todo",
   "screenshot capture",
   "copy paste clipboard",
   "setting preference config configure option",
@@ -724,8 +736,9 @@ export class McpEndpoint {
             if (this.reveals.revealed(callCtx.chatId).has(tool.name)) this.reveals.used(callCtx.chatId, tool.name);
             else this.reveals.reveal(callCtx.chatId, [tool.name]);
           }
-          const r = await tool.handler(callCtx, parsed.data);
+          let r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
+          if (r.empty) r = { ...r, text: r.text + (await this.otherPlaces(callCtx, tool)) };
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
           // An app's through run_tool already did: cut again, its note would name a copy of the cut one.
           return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir) });
@@ -737,6 +750,16 @@ export class McpEndpoint {
       }
     });
     return server;
+  }
+
+  /** After a search that found nothing: the other connected places it could be, those this run can call. */
+  private async otherPlaces(ctx: McpCallContext, searched: McpTool<any>): Promise<string> {
+    const open = this.tools.filter(
+      (t) => t.place && t !== searched && (!ctx.only || ctx.only.includes(t.name)) && (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)),
+    );
+    const places = await Promise.all(open.map(async (t) => t.place!(ctx)));
+    const names = [...new Set(places.filter((p) => p !== undefined))];
+    return names.length ? ` It could also be in: ${names.join(", ")}.` : "";
   }
 
   /** A connector's or app's tool, through its own source (which asks for approval where it must). */
@@ -809,6 +832,16 @@ export class McpEndpoint {
     ];
   }
 
+  /**
+   * Whether a tool by this name is one run_tool can run: one of ours (not a pass-only one, an alpha's only while it's
+   * on) or a connected app's. A model that calls it by name when it isn't listed has the call run through run_tool
+   * (runtime/unlisted-tools.ts), where every check of a direct call still applies.
+   */
+  hasTool(name: string): boolean {
+    if (this.tools.some((t) => t.name === name && !t.passOnly && (t.alpha?.() ?? true))) return true;
+    return this.external().some((t) => t.name === name);
+  }
+
   /** The connected apps' names (the stable context names them in find_tools' results and in a note when they change). */
   connectedApps(chatId: string): string[] {
     const apps = new Set(
@@ -836,9 +869,12 @@ export class McpEndpoint {
    * app, matched with synonyms; full descriptions with how-tos and schemas. Nothing is added to the chat's list.
    */
   private findStable(ctx: McpCallContext, query: string): ToolResult {
+    // While only a core is listed, its tools match too, marked as listed: a model that searched for one learns it has
+    // it. With all of ours listed (a cloud model), they'd take the apps' places in the results.
+    const core = !!this.stable?.core();
     const listed = new Set(this.stableTools().map((t) => t.name));
     const ours = this.tools
-      .filter((t) => !t.passOnly && !listed.has(t.name) && (t.alpha?.() ?? true))
+      .filter((t) => !t.passOnly && (core || !listed.has(t.name)) && (t.alpha?.() ?? true))
       .map((t) => ({
         name: t.name,
         title: t.title,
@@ -846,6 +882,8 @@ export class McpEndpoint {
         readOnly: t.readOnly ?? false,
         inputSchema: z.toJSONSchema(z.object(t.input)),
         app: undefined as string | undefined,
+        findAs: t.findAs,
+        listed: listed.has(t.name),
       }));
     const apps = this.external(ctx.chatId).map((t) => ({ ...t, app: (t.title ?? t.group ?? "").split(":")[0]!.toLowerCase() }));
     const words = query
@@ -857,7 +895,8 @@ export class McpEndpoint {
     const alike = (w: string) => [stem(w), ...(SYNONYMS.find((g) => g.includes(w) || g.includes(stem(w))) ?? [])];
     const scored = exactCuaMatch([...ours, ...apps], query)
       .map((t) => {
-        const name = `${t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ")} ${(t.title ?? "").toLowerCase()}`;
+        const name =
+          "findAs" in t && t.findAs ? t.findAs : `${t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ")} ${(t.title ?? "").toLowerCase()}`;
         const text = t.description.toLowerCase();
         let score = 0;
         for (const w of words) {
@@ -879,8 +918,10 @@ export class McpEndpoint {
     const connected = this.connectedApps(ctx.chatId);
     const appsLine = connected.length ? `\nConnected apps: ${connected.join(", ")}.` : "\nNo apps are connected.";
     if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.${appsLine}` };
-    const lines = scored.map(
-      ({ t }) => `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`,
+    const lines = scored.map(({ t }) =>
+      "listed" in t && t.listed
+        ? `- ${t.name}: already listed — call it directly.`
+        : `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`,
     );
     return { text: `${scored.length} tool${scored.length === 1 ? "" : "s"} found. Run one with run_tool:\n${lines.join("\n")}${appsLine}` };
   }
@@ -895,6 +936,7 @@ export class McpEndpoint {
           description: t.description,
           inputSchema: z.toJSONSchema(z.object(t.input)),
           readOnly: t.readOnly ?? false,
+          findAs: t.findAs,
         })),
       ...this.external(ctx.chatId).filter((t) => t.hidden),
     ];
@@ -904,7 +946,7 @@ export class McpEndpoint {
       .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
     const scored = exactCuaMatch(hidden, query)
       .map((t) => {
-        const name = t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+        const name = "findAs" in t && t.findAs ? t.findAs : t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ");
         const text = `${(t.title ?? "").toLowerCase()} ${t.description.toLowerCase()}`;
         let score = 0;
         for (const w of words) {

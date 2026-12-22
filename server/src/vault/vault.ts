@@ -12,6 +12,17 @@ export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 export const PLACEHOLDER = /\{\{\s*vault:([a-z0-9][a-z0-9_-]{0,63})(?:\.(username|password))?\s*\}\}/gi;
 const MASK = "••••";
 
+/** A value with only its letters and digits (an IBAN saved "GB82 WEST …" typed as "GB82WEST…"): browser_type's compact. */
+export function compactValue(value: string): string {
+  return value.replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** A value and, when it differs, its compact form: both are masked out of what the agent reads. */
+const withCompact = (value: string): string[] => {
+  const compact = compactValue(value);
+  return compact !== value && compact.length >= 4 ? [value, compact] : [value];
+};
+
 type Values = { kind: "secret"; value: string } | { kind: "login"; username: string; password: string };
 
 export type VaultInput =
@@ -165,7 +176,19 @@ export class Vault {
     const out: string[] = [];
     for (const e of this.list()) {
       const v = await this.values(e.name).catch(() => undefined);
-      if (v) out.push(...(v.kind === "secret" ? [v.value] : [v.password, v.username]).filter((x) => x.length >= 4));
+      if (v) out.push(...(v.kind === "secret" ? [v.value] : [v.password, v.username]).filter((x) => x.length >= 4).flatMap(withCompact));
+    }
+    return out;
+  }
+
+  /** Every value with its entry's name: text the agent reads names the entry in place of the value. */
+  async namedValues(): Promise<Array<{ name: string; value: string }>> {
+    const out: Array<{ name: string; value: string }> = [];
+    for (const e of this.list()) {
+      const v = await this.values(e.name).catch(() => undefined);
+      if (!v) continue;
+      for (const value of v.kind === "secret" ? [v.value] : [v.password, v.username])
+        if (value.length >= 4) for (const form of withCompact(value)) out.push({ name: e.name, value: form });
     }
     return out;
   }
@@ -425,6 +448,14 @@ function hostsOf(row: Row): string[] {
 export function maskText(text: string, mask: string[]): string {
   let out = text;
   for (const v of [...mask].sort((a, b) => b.length - a.length)) out = out.split(v).join(MASK);
+  return out;
+}
+
+/** Each value replaced with "(from vault: <name>)", the longest first. */
+export function maskNamed(text: string, values: Array<{ name: string; value: string }>): string {
+  let out = text;
+  for (const { name, value } of [...values].sort((a, b) => b.value.length - a.value.length))
+    out = out.split(value).join(`(from vault: ${name})`);
   return out;
 }
 

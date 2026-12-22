@@ -81,6 +81,14 @@ export function localToInstant(local: string, tz: string): number {
   return asUtc - offsetMs(asUtc - 12 * 3600_000, tz);
 }
 
+/** The last instant of a schedule's end: a local date's whole day counts, a local date-time's whole minute. */
+export function endInstant(until: string, tz: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) return localToInstant(until, tz) + 59_999;
+  localToInstant(`${until}T00:00`, tz); // a date that doesn't exist throws
+  const next = new Date(Date.parse(`${until}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return localToInstant(`${next}T00:00`, tz) - 1;
+}
+
 function sameWall(t: LocalTime, y: number, mo: number, d: number, h: number, mi: number) {
   return t.year === y && t.month === mo && t.day === d && t.hour === h && t.minute === mi;
 }

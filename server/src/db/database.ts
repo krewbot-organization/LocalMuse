@@ -648,6 +648,14 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE messages ADD COLUMN waiting_id TEXT;
   `,
+  // The last instant a watch may run, when the user gave it an end. Watches made before have none.
+  `
+  ALTER TABLE schedules ADD COLUMN ends_at INTEGER;
+  `,
+  // An ongoing watch's last word to the user (a report, or asking whether to keep it). Null: none since it was made.
+  `
+  ALTER TABLE schedules ADD COLUMN quiet_since INTEGER;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

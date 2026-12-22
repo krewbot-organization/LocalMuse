@@ -19,6 +19,8 @@ const site = Bun.serve({
 let t: TestServer;
 const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
 let off: (() => void) | undefined;
+/** The event the Mac has, as it describes one by its id. */
+let macEvent: Record<string, unknown> = {};
 /** The Mac's next call of this tool stops for a macOS permission (`needs`). */
 let needsOnce: { tool: string; needs: "screen-recording" } | undefined;
 
@@ -48,11 +50,13 @@ function actAsMac() {
       return void t.host.call("mac.result", { callId: e.callId, text: "needs it", isError: true, needs });
     }
     const text =
-      e.tool === "mac_contacts_search"
-        ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
-        : e.tool === "mac_messages_chats"
-          ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
-          : `ran ${e.tool}`;
+      e.tool === "mac_calendar_events" && e.args.id
+        ? JSON.stringify(macEvent)
+        : e.tool === "mac_contacts_search"
+          ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
+          : e.tool === "mac_messages_chats"
+            ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
+            : `ran ${e.tool}`;
     void t.host.call("mac.result", { callId: e.callId, text });
   });
 }
@@ -202,6 +206,108 @@ describe("Mac tools", () => {
       expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toStartWith(`ran ${name}`);
     }
   }, 120_000);
+
+  test("a reminder is rescheduled in place; a note edit asks first (Always offered) and needs append or body", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_reminder_update", "mac_note_edit", "mac_notes_search"] });
+    t.fake.enqueue({ tools: [tool("mac_reminder_update", { id: "R1", due: "2027-02-17T10:00:00+01:00" })] }, (req) => ({
+      text: lastResult(req),
+    }));
+    expect(textOf(await t.ask(t.mainChatId, "move the hive reminder to the 17th"))).toStartWith("ran mac_reminder_update");
+    expect(calls.at(-1)).toEqual({ tool: "mac_reminder_update", args: { id: "R1", due: "2027-02-17T10:00:00+01:00" } });
+
+    t.fake.reset();
+    const before = calls.length;
+    t.fake.enqueue({ tools: [tool("mac_note_edit", { id: "N1", append: "x", body: "y" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "fix the note"))).toContain("Give exactly one of `append`");
+    expect(calls.length).toBe(before);
+
+    t.fake.reset();
+    t.fake.enqueue({ tools: [tool("mac_note_edit", { id: "N1", append: "- beeswax" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "add beeswax to the list note"))).toContain("needs the user's approval");
+    expect(calls.length).toBe(before);
+    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_note_edit")!;
+    expect(pending).toMatchObject({ kind: "mac-note-edit", offersAlways: true });
+    // Approved: KrewBot tells the agent to do it now, and the same call runs on the Mac.
+    t.fake.reset();
+    t.fake.enqueue({ tools: [tool("mac_note_edit", { id: "N1", append: "- beeswax" })] }, (req) => ({ text: lastResult(req) }));
+    await t.host.call("approvals.decide", { id: pending.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(calls.at(-1)).toEqual({ tool: "mac_note_edit", args: { id: "N1", append: "- beeswax" } });
+  }, 120_000);
+
+  // Changing an event on a Mac calendar had no tool: runs copied it and couldn't delete the old one.
+  test("a Mac calendar event is changed or deleted by its id; one with other people asks first, saying which and who", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_calendar_events", "mac_calendar_update", "mac_calendar_delete"] });
+    const own = {
+      title: "Violin lesson",
+      start: "2027-02-17T10:00:00-05:00",
+      end: "2027-02-17T11:00:00-05:00",
+      allDay: false,
+      calendar: "Work",
+      repeats: false,
+      guests: [] as string[],
+    };
+    const ask = async (name: string, input: Record<string, unknown>) => {
+      t.fake.reset();
+      t.fake.enqueue({ tools: [tool(name, input)] }, (req) => ({ text: lastResult(req) }));
+      return textOf(await t.ask(t.mainChatId, "please", { timeZone: "America/New_York" }));
+    };
+    macEvent = own;
+    expect(await ask("mac_calendar_update", { id: "E1", start: "2027-02-17T11:00" })).toStartWith("ran mac_calendar_update");
+    // The local time is the user's (winter: five hours behind).
+    expect(calls.at(-1)).toEqual({ tool: "mac_calendar_update", args: { id: "E1", start: "2027-02-17T16:00:00Z" } });
+    expect(await ask("mac_calendar_update", { id: "E1" })).toContain("Nothing to change");
+    // A reminder's change of nothing (here a key the tool doesn't have) never reaches the Mac, which would say "Changed".
+    await t.host.call("mac.register", {
+      tools: ["mac_calendar_events", "mac_calendar_update", "mac_calendar_delete", "mac_reminder_update"],
+    });
+    const sent = calls.length;
+    expect(await ask("mac_reminder_update", { id: "R1", done: "true" })).toContain("To mark it done, use mac_reminder_complete");
+    expect(calls.length).toBe(sent);
+    macEvent = { ...own, start: "2027-02-17", end: "2027-02-17", allDay: true };
+    await ask("mac_calendar_update", { id: "E1", start: "2027-02-17T11:00", end: "2027-02-17T12:00" });
+    expect(calls.at(-1)!.args).toMatchObject({ allDay: false, start: "2027-02-17T16:00:00Z" });
+    macEvent = own;
+    expect(await ask("mac_calendar_delete", { id: "E1" })).toStartWith("ran mac_calendar_delete");
+
+    const pending = async (name: string) =>
+      (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === name)!;
+    const before = calls.filter((c) => c.tool !== "mac_calendar_events").length;
+    macEvent = { ...own, title: "Hive meeting", repeats: true, guests: ["oskar@example.com", "Ida"] };
+    expect(await ask("mac_calendar_update", { id: "E2@1802876400", start: "2027-02-17T11:00", title: "Hive check" })).toContain(
+      "needs the user's approval",
+    );
+    expect(await ask("mac_calendar_delete", { id: "E2@1802876400", future: true })).toContain("needs the user's approval");
+    expect(calls.filter((c) => c.tool !== "mac_calendar_events")).toHaveLength(before);
+    expect(await pending("mac_calendar_update")).toMatchObject({
+      kind: "invite",
+      action:
+        "Change “Hive meeting” on 2027-02-17T10:00:00-05:00 in Work, this one only (notifies oskar@example.com, Ida): time → 2027-02-17T11:00 · title → Hive check",
+    });
+    const del = await pending("mac_calendar_delete");
+    expect(del.action).toBe(
+      "Delete “Hive meeting” on 2027-02-17T10:00:00-05:00 from Work, this one and every later one (notifies oskar@example.com, Ida)",
+    );
+    t.fake.reset();
+    t.fake.enqueue({ tools: [tool("mac_calendar_delete", { id: "E2@1802876400", future: true })] }, (req) => ({ text: lastResult(req) }));
+    await t.host.call("approvals.decide", { id: del.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(calls.at(-1)).toEqual({ tool: "mac_calendar_delete", args: { id: "E2@1802876400", future: true } });
+
+    // An older Mac app doesn't list them.
+    await t.host.call("mac.register", { tools: ["mac_calendar_events"] });
+    expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("too old for this");
+  }, 120_000);
+
+  test("a Mac app too old for a newer tool says to update it", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_reminders_list"] });
+    t.fake.reset();
+    t.fake.enqueue({ tools: [tool("mac_reminder_update", { id: "R1", title: "Hive" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "rename it"))).toContain("too old for this");
+  }, 60_000);
 
   test("an approved call that stops for a macOS permission stays approved: the retry runs without asking again", async () => {
     actAsMac();

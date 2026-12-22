@@ -51,6 +51,10 @@ describe("the nightly pass", () => {
     const condensed = "# MEMORY.md\n\n- Works on many things (40 facts, merged)\n- My own note, keep it\n\n## Feed\n- Climbing\n";
     t.fake.tidying = (req) => {
       expect(req.lastUser).toContain('<page path="MEMORY.md" cap="8000">');
+      // A page lost what was paid and what was still owed one night, and later totals were wrong.
+      expect(req.lastUser.replace(/\s+/g, " ")).toContain(
+        "amounts paid and amounts still owed stay, with their figures, until they're settled or a newer figure replaces them",
+      );
       expect(req.lastUser).toContain('<keep path="MEMORY.md">\n- My own note, keep it');
       return {
         text: JSON.stringify({

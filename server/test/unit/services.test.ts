@@ -249,8 +249,22 @@ describe("chat store", () => {
   });
 
   test("search queries are made safe for FTS", () => {
-    expect(toFtsQuery(`budget "AND" OR (x*`)).toBe(`"budget"* "AND"* "OR"* "x"*`);
+    // OR between two words is the only operator that passes: "a OR b" finds either (search-words.ts).
+    expect(toFtsQuery(`budget "AND" OR (x*`)).toBe(`"budget"* AND ("AND"* OR "x"*)`);
+    expect(toFtsQuery(`OR NEAR(a b) AND`)).toBe(`"OR"* AND "NEAR"* AND "a"* AND "b"* AND "AND"*`);
     expect(toFtsQuery("!!!")).toBe("");
+  });
+
+  test("chat search: every word must appear, a OR b finds either", () => {
+    const { chats } = setup();
+    const { id } = chats.create("c");
+    chats.addMessage(id, "user", [{ type: "text", text: "The Thornbury hive has two frames left" }]);
+    chats.addMessage(id, "user", [{ type: "text", text: "Winterfold answered too" }]);
+    const found = (q: string) => chats.search(q).map((h) => h.snippet.replace(/[[\]]/g, ""));
+    expect(found("hive frames")).toHaveLength(1);
+    expect(found("hive Winterfold")).toHaveLength(0);
+    expect(found("Thornbury OR Winterfold")).toHaveLength(2);
+    expect(found("hive OR answered frames")).toHaveLength(1);
   });
 });
 

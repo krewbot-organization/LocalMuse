@@ -18,6 +18,7 @@ import type { Tab } from "./tab.ts";
 import {
   checkUrl,
   isPurchase,
+  isTextBox,
   keyNeedsApproval,
   describeElementSource,
   PAYMENT_FRAMES,
@@ -428,6 +429,8 @@ export class HarnessGate {
   }
 
   private async decide(c: Client, id: string, page: Tab, verb: string, info: ElementInfo, sendsBox: boolean): Promise<string | undefined> {
+    // A click into a text box sends nothing (the key that may submit is checked on its own).
+    if (verb === "Click" && isTextBox(info)) return undefined;
     if (harnessAsks(info, sendsBox) || sendsSensitive(info)) return this.hooks?.approve(c.chatId, id, page, verb, info);
     return undefined;
   }

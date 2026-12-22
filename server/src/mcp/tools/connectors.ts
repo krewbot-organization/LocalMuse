@@ -18,7 +18,7 @@ export function connectorTools(connectors: Connectors, chats: ChatStore, logos: 
       core: true,
       title: "Ask the user to connect an app",
       description:
-        "Ask the user to connect an app by name (e.g. Linear, GitHub, Gmail), or to sign in again to / turn on one that's added but not working. Shows a card in this chat; the user connects it there. Its tools appear (as <app>__<tool>) from your next turn, or through find_tools. With another_account, adds a second account of an app that's connected (only when the user asks for one). Tested apps (Notion, Linear, Jira and Confluence, Sentry, Stripe, PayPal, Canva, Intercom, monday.com, Zapier, Webflow, Wix, Supabase, Vercel, Cloudflare) connect directly; others through Composio. Only the name: there's no way to add an app by address from here.",
+        "Ask the user to connect an app by name (e.g. Linear, GitHub, Gmail), or to sign in again to / turn on one that's added but not working. Shows a card in this chat; the user connects it there. Its tools appear (as <app>__<tool>) from your next turn, or through find_tools. With another_account, adds a second account of an app that's connected (only when the user asks for one). Only by name, never by address.",
       input: {
         name: z.string().min(1).max(40).describe("The app, e.g. Linear"),
         reason: z.string().max(300).optional().describe("One line on what you'd use it for, shown on the card"),

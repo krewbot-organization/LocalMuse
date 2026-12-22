@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Browsers, VIEWPORT } from "../../src/browser/browsers.ts";
 import { StaleRef, type Tab } from "../../src/browser/tab.ts";
+import { clickNeedsApproval, inspect, keyNeedsApproval } from "../../src/browser/actions.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 import { until } from "../support/wait.ts";
@@ -197,3 +198,32 @@ test("a live view that goes and comes back at once still gets the screencast", a
   await until("the first frame", () => frames.length > 0);
   await browsers.close(b.id);
 }, 30_000);
+
+// A date field took a whole date typed key by key in the browser's locale: "03/08/1974" left a wrong year, and its
+// Day/Month/Year parts (the spinbuttons the snapshot shows) weren't text fields at all. Its value is set whole, with
+// the events typing fires.
+test("typing a date into a date field, or into one of its parts, sets the whole date and fires input and change", async () => {
+  await show(`<div id=log></div><form><label>Start date <input type=date name=start
+    oninput="log.textContent += 'input ' + this.value + ';'" onchange="log.textContent += 'change ' + this.value + ';'"></label></form>`);
+  await page.fill(await refOf('Date "Start date"'), "1974-08-03");
+  expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("1974-08-03");
+  expect(await log()).toBe("input 1974-08-03;change 1974-08-03;");
+  // One of its parts: the same field, the whole date.
+  await page.fill(await refOf("spinbutton"), "21/05/2027");
+  expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("2027-05-21");
+  // Day and month that could be either way round: asked as YYYY-MM-DD, nothing set.
+  await expect(page.fill(await refOf('Date "Start date"'), "03/08/1974")).rejects.toThrow(/YYYY-MM-DD/);
+  expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("2027-05-21");
+});
+
+// Clicking into a field of a form that holds a passport number asked like submitting it: the click sends nothing. The
+// form's button still asks.
+test("a click into a text field never asks, whatever its form holds; the form's submit button does", async () => {
+  await show(`<form action="/apply" method=post><label>Surname <input name=surname value=Thornbury></label>
+    <label>Passport number <input name=passport value=XK5501234></label><button>Apply</button></form>`);
+  const field = await inspect(page, await refOf('textbox "Surname"'));
+  expect(field.submits).toBe(true);
+  expect(clickNeedsApproval(field)).toBeUndefined();
+  expect(keyNeedsApproval("Enter", field)).toBeDefined();
+  expect(clickNeedsApproval(await inspect(page, await refOf('button "Apply"')))).toBeDefined();
+});
