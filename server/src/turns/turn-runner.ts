@@ -275,6 +275,8 @@ type MessageItem = (
       asker?: string;
       /** A background task's result note, answered in a turn of its person's (what it read is from outside). */
       result?: true;
+      /** Replies in followed conversations only (workers D63): the answer is held back unless it has something to tell. */
+      held?: true;
       onReply?: (reply?: Message) => void;
     }
 ) & {
@@ -313,6 +315,8 @@ export const RESTARTED_TOLD_MS = 24 * 60 * 60_000;
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
+/** A followed conversation's wake with nothing for the person (workers D63): its answer is never shown. */
+const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
   "End your report with two lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
@@ -1664,11 +1668,17 @@ export class TurnRunner {
         const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));
         const since = Date.now();
         const reply = await new Promise<Message | undefined>((onReply) =>
-          this.enqueue(chatId, { kind: "system", message: batch.message, asker, onReply }),
+          this.enqueue(chatId, {
+            kind: "system",
+            message: batch.message,
+            asker,
+            onReply,
+            ...(batch.follows ? { held: true as const } : {}),
+          }),
         );
         if (!reply || !this.chats.exists(chatId)) return;
         // A reply in a followed conversation that matters to no one: no notification (workers D63).
-        const nothing = reply.status !== "error" && /^nothing to tell\.?$/i.test(textOf(reply).trim());
+        const nothing = reply.status !== "error" && NOTHING_TO_TELL.test(textOf(reply).trim());
         if (!nothing)
           this.events.publish({
             type: "alert",
@@ -1826,7 +1836,9 @@ export class TurnRunner {
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
-    const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+    // A followed conversation's wake alone (workers D63): its answer shows only if it isn't "Nothing to tell."
+    const held = items.every((i) => i.kind === "system" && i.held);
+    const reply = held ? this.chats.addHeldReply(chatId) : this.chats.addMessage(chatId, "agent", [], "streaming");
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
     // saved again after it.
     for (const i of this.queues.get(chatId) ?? []) {
@@ -1893,7 +1905,7 @@ export class TurnRunner {
       token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone, stable),
       listed: this.mcp.listedNames(chatId, stable),
     });
-    const stream = new ReplyStream(reply, this.chats, this.events, this.mcp);
+    const stream = new ReplyStream(reply, this.chats, this.events, this.mcp, held);
     // The gap since the chat's last model call, beside what this turn's calls read from the provider's cache: whether
     // the cache outlives the gaps people leave (logged per turn, and on its trace).
     const lastCall = this.env.usage?.context(chatId)?.updatedAt;
@@ -2159,6 +2171,7 @@ export class TurnRunner {
       // Only turns the user started count towards hiding revealed tools (a schedule's run doesn't).
       if (items.some((i) => i.kind === "user")) this.mcp.userTurnEnded(chatId);
     }
+    if (held && !NOTHING_TO_TELL.test(textOf(reply).trim())) this.chats.reveal(reply);
     try {
       await this.env.afterTurn(chat.title, chatId);
     } catch (err) {
@@ -2507,6 +2520,8 @@ class ReplyStream {
     private readonly events: EventHub,
     /** Our endpoint's tools: their titles (the names shown on tool rows) and whether they change something. */
     private readonly tools: Pick<McpEndpoint, "title" | "changes">,
+    /** Held back (a followed conversation's wake): stored as it goes, published only if revealed at the end. */
+    private readonly held = false,
   ) {}
 
   hasReplyText() {
@@ -2524,7 +2539,8 @@ class ReplyStream {
     const part = this.message.parts[index] as { text: string };
     const offset = part.text.length;
     part.text += text;
-    this.events.publish({ type: "part.delta", chatId: this.message.chatId, messageId: this.message.id, partIndex: index, offset, text });
+    if (!this.held)
+      this.events.publish({ type: "part.delta", chatId: this.message.chatId, messageId: this.message.id, partIndex: index, offset, text });
     this.persist(false);
   }
 
@@ -2635,7 +2651,7 @@ class ReplyStream {
       }
     this.message.status = status;
     if (note) this.message.error = note;
-    this.chats.updateMessage(this.message);
+    this.chats.updateMessage(this.message, { publish: !this.held });
   }
 
   /** Publish structural changes now; text-only changes at most every PERSIST_EVERY_MS. */
@@ -2644,7 +2660,7 @@ class ReplyStream {
       clearTimeout(this.persistTimer);
       this.persistTimer = undefined;
       this.lastPersist = Date.now();
-      this.chats.updateMessage(this.message, { publish: now });
+      this.chats.updateMessage(this.message, { publish: now && !this.held });
     } else if (!this.persistTimer) {
       this.persistTimer = setTimeout(() => {
         this.persistTimer = undefined;

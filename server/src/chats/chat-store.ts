@@ -515,14 +515,20 @@ export class ChatStore {
   takeReports(chatId: string, asker: string, removed: boolean) {
     return this.db.transaction(() => {
       const rows = this.db
-        .query("SELECT title, note, untrusted FROM scheduled_reports WHERE chat_id = ? AND asker = ? ORDER BY rowid")
-        .all(chatId, asker) as { title: string; note: string; untrusted: number }[];
+        .query("SELECT worker_id, title, note, untrusted FROM scheduled_reports WHERE chat_id = ? AND asker = ? ORDER BY rowid")
+        .all(chatId, asker) as { worker_id: string; title: string; note: string; untrusted: number }[];
       if (!rows.length) return;
       this.db.query("DELETE FROM scheduled_reports WHERE chat_id = ? AND asker = ?").run(chatId, asker);
       if (removed) return;
       const text = rows.map((r) => r.note).join("\n\n") + "\nTell the user what matters, in one reply.";
       const message = this.addHiddenMessage(chatId, "system", [{ type: "text", text }], asker);
-      return { message, titles: rows.map((r) => r.title), untrusted: rows.some((r) => r.untrusted) };
+      return {
+        message,
+        titles: rows.map((r) => r.title),
+        untrusted: rows.some((r) => r.untrusted),
+        // Only replies in followed conversations (workers D63): the answer shows only if it has something to tell.
+        follows: rows.every((r) => r.worker_id.startsWith("follow:")),
+      };
     })();
   }
 
@@ -539,6 +545,28 @@ export class ChatStore {
       )
       .run(id, chatId, author, Date.now(), JSON.stringify(parts), sender ?? null);
     return this.getMessage(id);
+  }
+
+  /**
+   * A reply held back until it's clear it has something to tell (a followed conversation's wake, workers D63): stored
+   * hidden, never resumed as a queued note, shown by reveal().
+   */
+  addHeldReply(chatId: string): Message {
+    this.row(chatId);
+    const id = newId();
+    this.db
+      .query(
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden) VALUES (?, ?, 'agent', ?, 'streaming', '[]', 1)",
+      )
+      .run(id, chatId, Date.now());
+    return this.getMessage(id);
+  }
+
+  /** A held reply that has something to tell: shown in the chat, as any reply. */
+  reveal(message: Message): void {
+    this.db.query("UPDATE messages SET hidden = 0 WHERE id = ?").run(message.id);
+    this.reindex(message.id, message.chatId, message.parts);
+    this.events.publish({ type: "message.upserted", message: structuredClone(message) });
   }
 
   /** Removes a hidden message (one saved again after a reply, so a restart still resumes it). */
