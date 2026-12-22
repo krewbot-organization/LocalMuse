@@ -40,3 +40,22 @@ test("one of our tools' long results comes cut, with where the whole of it is; a
   expect(await text("small_read")).toBe("short");
   await client.close();
 });
+
+test("on the app's clock (tests), the kept result's name carries that time, not the machine's", async () => {
+  mcp.now = () => Date.UTC(2031, 2, 14, 9, 0);
+  try {
+    const token = mcp.issueToken({ chatId: "c2", timeZone: "UTC" });
+    const client = new Client({ name: "engine", version: "1" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }),
+    );
+    const cut = ((await client.callTool({ name: "big_read", arguments: {} })).content as Array<{ text: string }>)[0]!.text;
+    expect(cut).toContain("2031-03-14");
+    expect(cut).not.toContain(String(new Date().getUTCFullYear()) + "-");
+    await client.close();
+  } finally {
+    mcp.now = undefined;
+  }
+});

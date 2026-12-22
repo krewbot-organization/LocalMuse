@@ -1262,6 +1262,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const cert: LanCertificate = await ensureLanCertificate(paths.certs);
   const mcp = new McpEndpoint();
   mcp.resultsDir = join(paths.workspace, ".tool-results");
+  if (opts.clock) mcp.now = opts.clock;
   mcp.useReveals(new Reveals(db));
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
@@ -1533,6 +1534,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     fastModel: () => settings.model.fastModel,
     localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     coreOnly,
+    // On a clock of its own (tests), OpenCode's date lines show that date, in the person's time zone, as OpenCode writes it.
+    ...(opts.clock ? { today: () => opencodeDate(opts.clock!(), userTimeZone()) } : {}),
     mcpCatalogToken: mcp.issueCatalogToken(),
     extraEnv: opts.opencode?.extraEnv,
     guardReadyMs: opts.opencode?.guardReadyMs,
@@ -2232,7 +2235,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     local,
     limited: modelLimited,
     power: async () => (onMac ? macPowerOk() : true),
-    now,
     compact: async (chatId) => {
       // Run on this Mac: the chat's request from before its summary, for reading its new start ahead after it.
       const session = settings.model.provider === "mac-local" ? chats.engineSession(chatId, "opencode") : undefined;
@@ -3189,4 +3191,18 @@ function batches(texts: string[], chars: number): string[][] {
     size += t.length;
   }
   return out.filter((b) => b.length);
+}
+
+/** A date as OpenCode writes it (Date.toDateString: "Mon Dec 21 2026"), in the given time zone. */
+export function opencodeDate(at: number, timeZone: string): string {
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "2-digit", year: "numeric" })
+        .formatToParts(new Date(at))
+        .map((x) => [x.type, x.value]),
+    );
+    return `${p.weekday} ${p.month} ${p.day} ${p.year}`;
+  } catch {
+    return new Date(at).toDateString();
+  }
 }

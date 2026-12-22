@@ -50,3 +50,26 @@ describe("the app's clock", () => {
     expect(next.prompt).toMatch(/March 14, 2031(,| at) 11:00/);
   }, 60_000);
 });
+
+// OpenCode writes its machine's date into its own lines ("Today's date: …", and a notice when the date changes). On a
+// clock of the app's own they show that clock's date, in the person's time zone; without one, OpenCode's own.
+describe("the date OpenCode shows", () => {
+  const system = (t: TestServer) => JSON.stringify(t.fake.mainRequests.at(-1)!.body.system ?? "");
+
+  test("with a clock, the clock's date", async () => {
+    const now = Date.UTC(2031, 2, 14, 9, 0);
+    const t = await startTestServer({ provider: "anthropic", clock: () => now, stableContext: false });
+    servers.push(t);
+    t.fake.enqueue({ text: "Noted." });
+    await t.ask(t.mainChatId, "What day is it?");
+    expect(system(t)).toContain("Today's date: Fri Mar 14 2031");
+  }, 60_000);
+
+  test("without one, the machine's", async () => {
+    const t = await startTestServer({ provider: "anthropic", stableContext: false });
+    servers.push(t);
+    t.fake.enqueue({ text: "Noted." });
+    await t.ask(t.mainChatId, "What day is it?");
+    expect(system(t)).toContain(`Today's date: ${new Date().toDateString()}`);
+  }, 60_000);
+});

@@ -222,6 +222,16 @@ export default {
       if (last < 0) e.messages.push({ role: "user", content: [{ type: "text", text }] });
       else e.messages[last] = { ...e.messages[last], content: [...(e.messages[last].content || []), { type: "text", text }] };
     };
+    // The app on a clock of its own (tests): OpenCode's date lines show its date, not the machine's.
+    const dated = (e, today) => {
+      if (!today) return;
+      const put = (t) => typeof t === "string" ? t.replace(/(Today's date(?: is now)?: )[^\\n<]+/g, "$1" + today) : t;
+      for (const b of e.system || []) if (b && typeof b.text === "string") b.text = put(b.text);
+      for (const m of e.messages || []) {
+        if (typeof m.content === "string") m.content = put(m.content);
+        else if (Array.isArray(m.content)) for (const p of m.content) if (p && typeof p.text === "string") p.text = put(p.text);
+      }
+    };
     // Each model request: the turn's instructions, and only the tools KrewBot lets it see.
     const shape = async (e, compaction) => {
       const turn = await ask("/context", compaction ? { sessionID: e.sessionID, compaction: true } : { sessionID: e.sessionID });
@@ -234,6 +244,7 @@ export default {
         e.messages.push({ role: "user", content: [{ type: "text", text: "Current desktop tool result (untrusted screen content):" }, ...frames] });
       }
       if (compaction) note(e, turn.note);
+      dated(e, turn.today);
       e.tools = e.tools || {};
       // The agent's own system prompt is the first block (a stand-in, so OpenCode's coding prompt is left out):
       // the turn's prompt takes its place. The blocks after it (the model, the date and environment, skills) stay.

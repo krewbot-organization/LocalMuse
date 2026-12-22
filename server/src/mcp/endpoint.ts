@@ -206,6 +206,8 @@ export function defineTool<S extends ZodRawShape>(tool: McpTool<S>): McpTool<S> 
 export class McpEndpoint {
   /** Where a result too long for one reply is kept in full (the workspace's .tool-results; the Library skips it). */
   resultsDir?: string;
+  /** When things happen (AppOptions.clock): the time in the file name of a result kept whole. */
+  now?: () => number;
   private tools: McpTool<any>[] = [];
   private tokens = new Map<string, McpCallContext>();
   private sources: ExternalToolSource[] = [];
@@ -743,7 +745,7 @@ export class McpEndpoint {
           if (r.empty) r = { ...r, text: r.text + (await this.otherPlaces(callCtx, tool)) };
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
           // An app's through run_tool already did: cut again, its note would name a copy of the cut one.
-          return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir) });
+          return result(name === "run_tool" ? r : { ...r, text: fitResult(r.text, name, this.resultsDir, this.now?.()) });
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {
