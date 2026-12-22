@@ -90,6 +90,9 @@ final class FixtureTests: XCTestCase {
         guard case .card(let br) = message.parts[21], br.card == .bugReport else { return XCTFail("expected a bug report card") }
         XCTAssertEqual(br.bugReport, BugReportInfo(problem: "chrome-connect-failed", summary: "Connecting to Chrome failed three times.", reference: "R-7F3K2A9C"))
         guard case .card(let free) = message.parts[22], free.card == .freeLimit else { return XCTFail("expected a free-limit card") }
+        // Refused again after the time given had passed (2026-12-22): no time, "maybe not until tomorrow".
+        XCTAssertEqual(free.limit?.overdue, true)
+        XCTAssertNil(free.limit?.resetsAt)
         guard case .card(let limit) = message.parts[23], limit.card == .modelLimit else { return XCTFail("expected a model-limit card") }
         XCTAssertEqual(limit.limit, ModelLimitInfo(provider: "ChatGPT plan", kind: "usage", resetsAt: 1796011200000))
         guard case .card(let task) = message.parts[25], task.card == .scheduleChanged else { return XCTFail("expected a schedule card (#21)") }
