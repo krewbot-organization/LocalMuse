@@ -27,13 +27,18 @@ export interface ChatContext {
   model: string;
   /** Tokens in the chat's context after its last model call. */
   tokens: number;
+  /**
+   * Its context at the first call of its session or after its last compaction: the instructions, tools, memory and
+   * summary a compaction keeps. Null until that call.
+   */
+  base: number | null;
   compactions: number;
   /** Where its engine compacts it, as the engine last said; null: not known yet. */
   compactAt: number | null;
   updatedAt: number;
 }
 
-const CONTEXTS = `SELECT c.chat_id AS chatId, chats.title AS title, c.engine, c.model, c.tokens, c.compactions,
+const CONTEXTS = `SELECT c.chat_id AS chatId, chats.title AS title, c.engine, c.model, c.tokens, c.base, c.compactions,
   c.compact_at AS compactAt, c.updated_at AS updatedAt FROM chat_context c JOIN chats ON chats.id = c.chat_id`;
 
 /** Settings → Usage lists at most this many chats, the most recently used. */
@@ -115,11 +120,12 @@ export class Usage {
     const context = t.input + t.cacheRead + t.cacheWrite + t.output;
     this.db
       .query(
-        `INSERT INTO chat_context (chat_id, engine, model, tokens, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO chat_context (chat_id, engine, model, tokens, base, updated_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (chat_id) DO UPDATE SET engine = excluded.engine, model = excluded.model, tokens = excluded.tokens,
-           updated_at = excluded.updated_at`,
+           base = MIN(COALESCE(chat_context.base, excluded.tokens), excluded.tokens), updated_at = excluded.updated_at`,
       )
-      .run(chatId, engine, model, context, this.now());
+      // The base is the first call's context, and drops with it (a fresh start, a new session).
+      .run(chatId, engine, model, context, context, this.now());
   }
 
   /** The engine compacted the chat's context. */
@@ -129,7 +135,7 @@ export class Usage {
     this.db
       .query(
         `INSERT INTO chat_context (chat_id, engine, model, tokens, compactions, updated_at) VALUES (?, ?, '', 0, 1, ?)
-         ON CONFLICT (chat_id) DO UPDATE SET compactions = compactions + 1`,
+         ON CONFLICT (chat_id) DO UPDATE SET compactions = compactions + 1, base = NULL`,
       )
       .run(chatId, engine, this.now());
     for (const l of this.listeners) l.compacted(chatId, engine, before);

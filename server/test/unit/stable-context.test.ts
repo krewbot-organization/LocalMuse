@@ -261,6 +261,7 @@ const ctx = (over: Partial<ChatContext> = {}): ChatContext => ({
   engine: "opencode",
   model: "m",
   tokens: 60_000,
+  base: 10_000,
   compactions: 0,
   compactAt: 100_000,
   updatedAt: 0,
@@ -301,6 +302,52 @@ test("idle compaction: an idle stable chat over its share is compacted, and only
   // Busy (a reply or worker running, or a person's message stopped it): tried again at a later check.
   const busy = idle({ compact: async () => false });
   expect(await busy.ic.check()).toEqual([]);
+  // No call since its last compaction (no base yet), or a base at or past the point: nothing a summary would gain.
+  expect(idle({}, [ctx({ base: null })]).ic.due()).toEqual([]);
+  expect(idle({}, [ctx({ base: 100_000 })]).ic.due()).toEqual([]);
+});
+
+/**
+ * A chat the person comes back to 20 times a day, each visit adding 2,000 tokens and then 30 idle minutes, against a
+ * compaction point of 49,600 (64K). A compaction leaves the base a summary can't shorten: 33,000. Only what came since
+ * counts, so it isn't summarized again at every visit (it was: the base alone is over half the point).
+ */
+test("idle compaction: a chat visited 20 times a day is summarized only as its new part fills the room left", async () => {
+  const visits = (local: boolean) => {
+    const POINT = 49_600;
+    const BASE = 33_000;
+    let c = ctx({ compactAt: POINT, tokens: BASE, base: BASE, updatedAt: 0 });
+    let now = 0;
+    let summaries = 0;
+    const ic = new IdleCompaction({
+      contexts: () => [c],
+      stable: () => true,
+      engine: () => "opencode",
+      local: () => local,
+      limited: () => false,
+      power: async () => true,
+      compact: async () => {
+        summaries += 1;
+        // The engine's summary: the base again; the next call takes it as the base (Usage.compacted, then record).
+        c = { ...c, tokens: BASE, base: BASE };
+        return true;
+      },
+      now: () => now,
+    });
+    return (async () => {
+      for (let v = 0; v < 20; v++) {
+        c = { ...c, tokens: c.tokens + 2_000, updatedAt: now };
+        now += IDLE_AFTER_MS;
+        await ic.check();
+        now += 10 * 60_000;
+      }
+      return summaries;
+    })();
+  };
+  // Local: due once 8,300 new (half of 16,600): every 5th visit, 4 times a day, not 20.
+  expect(await visits(true)).toBe(4);
+  // Cloud: due at 80% of the room: every 7th visit.
+  expect(await visits(false)).toBe(2);
 });
 
 // The free models' gateway refuses a request with no environment block ("Free models work in OpenCode"): the date

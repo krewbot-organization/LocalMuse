@@ -56,7 +56,11 @@ export class IdleCompaction {
     this.listeners.push(fn);
   }
 
-  /** The chats due now. */
+  /**
+   * The chats due now. Only what came since the chat's base counts (its context at the first call of its session or
+   * after its last compaction): a summary can't shorten the instructions, tools, memory and summary it keeps, so a
+   * chat is due when its new part fills its share of the room between that base and the compaction point.
+   */
   due(): ChatContext[] {
     if (this.d.engine() !== "opencode" || this.d.limited()) return [];
     const now = (this.d.now ?? Date.now)();
@@ -67,7 +71,9 @@ export class IdleCompaction {
         (c) =>
           c.engine === "opencode" &&
           !!c.compactAt &&
-          c.tokens > share * c.compactAt &&
+          c.base !== null &&
+          c.compactAt > c.base &&
+          c.tokens - c.base > share * (c.compactAt - c.base) &&
           now - c.updatedAt >= IDLE_AFTER_MS &&
           this.d.stable(c.chatId),
       );

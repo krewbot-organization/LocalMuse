@@ -660,6 +660,11 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN limit_owed_at INTEGER;
   `,
+  // A chat's base: its context at the first model call of its session or after its last compaction (what a summary
+  // can't shorten). Null: taken at its next call.
+  `
+  ALTER TABLE chat_context ADD COLUMN base INTEGER;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

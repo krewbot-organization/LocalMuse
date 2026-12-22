@@ -95,6 +95,21 @@ test("a compaction before the chat's first recorded call is still counted", () =
   expect(usage.context("c1")).toMatchObject({ compactions: 1, tokens: 55, model: "m" });
 });
 
+test("a chat's base: its first call's context, taken again after a compaction, lower on a fresh start", () => {
+  const { usage } = setup(["c1"]);
+  usage.generation("opencode", gen({ input: 20_000, output: 100 }), "c1");
+  usage.generation("opencode", gen({ input: 40_000, output: 100 }), "c1");
+  expect(usage.context("c1")).toMatchObject({ tokens: 40_100, base: 20_100 });
+  usage.compacted("c1", "opencode");
+  expect(usage.context("c1")!.base).toBeNull();
+  usage.generation("opencode", gen({ input: 33_000, output: 100 }), "c1");
+  usage.generation("opencode", gen({ input: 36_000, output: 100 }), "c1");
+  expect(usage.context("c1")).toMatchObject({ tokens: 36_100, base: 33_100 });
+  // Started fresh: a smaller context than the base is the new base.
+  usage.generation("opencode", gen({ input: 15_000, output: 100 }), "c1");
+  expect(usage.context("c1")!.base).toBe(15_100);
+});
+
 test("stopping doesn't wait long on a metrics endpoint that never answers", async () => {
   const { usage } = setup([]);
   const hang = ((_u: string, init: RequestInit) =>
