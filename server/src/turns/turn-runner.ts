@@ -318,6 +318,8 @@ const RUN_ENDING =
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
+/** A watch's run tells only what meets the user's bar, which its prompt carries in their words. */
+const WATCH_RUN = " A watch tells only what meets the bar its task sets; something optional or low-stakes is `Tell the user: no`.";
 /** A watch that ends once it reports what it waits for: the run says whether it found it. */
 const WATCH_ENDS = " Last, `Found: yes` only if you found what it waits for: the watch then ends.";
 /** How an engine says the session to resume is gone. */
@@ -1595,9 +1597,9 @@ export class TurnRunner {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
-    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${ends ? WATCH_ENDS : ""}`, { asker }).finally(() =>
-      this.mcp.scheduleRunEnded(worker.id),
-    );
+    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`, {
+      asker,
+    }).finally(() => this.mcp.scheduleRunEnded(worker.id));
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
     // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
@@ -1615,7 +1617,7 @@ export class TurnRunner {
     const found = ends && !quiet && ended.state === "done" && lines.found;
     const note =
       ended.state === "done"
-        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}. Its result:\n${report}`
+        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
         : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     return {
       result,

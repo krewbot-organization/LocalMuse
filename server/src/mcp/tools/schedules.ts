@@ -24,13 +24,13 @@ const watchInputs = {
     .boolean()
     .optional()
     .describe(
-      'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …", "keep it up to date"). Its runs, the first too, stay quiet when nothing matches; it keeps running after a report, until stopped or past its `until`. Give it a `cron` often enough that the news is still useful (something due today: every hour or two; mail: hourly), every day, not office hours only, unless the user said so',
+      'Tasks: true when the user asked to hear only if or when something happens ("tell me only if …", "keep it up to date"). Its runs, the first too, stay quiet when nothing matches; it keeps running after a report, until stopped or past its `until`. Give it a `cron` often enough that the news is still useful (something due today: every hour or two; mail: hourly), every day, not office hours only, unless the user said so. Put in its prompt the user\'s own words for what is worth telling (like "only what I have to act on")',
     ),
   endsWhenFound: z
     .boolean()
     .optional()
     .describe(
-      'Watches: true only for a one-time "tell me when X" (X answers, it ships, the site is back): the watch ends once it reports it. Not when more can follow (news, a price, every reply). Waiting on several replies: it reports once all have answered, whatever they said',
+      'Watches: true only for a one-time "tell me when X" (X answers, it ships, the site is back): the watch ends once it reports it. Not when more can follow (news, a price, every reply), nor for "keep an eye on it until …", which watches until then. Waiting on several replies: it reports once all have answered, whatever they said',
     ),
   until: z
     .string()

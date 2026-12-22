@@ -897,6 +897,8 @@ describe("watches run until stopped, or end once found; agent-made tasks repeat 
     await t.host.call("schedules.runNow", { id: s.id });
     await until("the chat's agent told", () => note !== "", 30_000);
     expect(note).toContain("They answered: delivery Friday.");
+    // A watch's report reaches the chat as news only: no recap of what it told before.
+    expect(note).toContain(`Pass on only what's new in it: no recap of earlier reports`);
     expect(t.app.services.schedules.get(s.id).prompt).toBe(edit.prompt);
     await t.app.services.turns.idle(chat.id);
     // Its next run is shown that report as already made.
@@ -908,6 +910,8 @@ describe("watches run until stopped, or end once found; agent-made tasks repeat 
     await t.host.call("schedules.runNow", { id: s.id });
     await until("the next run", () => t.app.services.schedules.get(s.id).lastResult === "no change", 30_000);
     expect(brief).toContain("Already reported by this watch (don't repeat it, not even as unchanged):\n- They answered: delivery Friday.");
+    // Its run holds to the user's bar: an optional item is not worth telling.
+    expect(brief).toContain("something optional or low-stakes is `Tell the user: no`");
   }, 60_000);
 
   test("the user editing a watch while it runs drops its report", async () => {
