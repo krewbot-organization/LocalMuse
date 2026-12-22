@@ -9,7 +9,7 @@ import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import { AFTER_APPROVED, REJECTED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
-import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
+import { FOLLOWS_END, RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
@@ -688,7 +688,13 @@ export class TurnRunner {
                 resumed: true,
                 ...(ideaBrief ? { notes: { skipped: [], handBacks: [], ideaBrief } } : {}),
               }
-            : { kind: "system", message, ...(typeof asker === "string" ? { asker } : {}), resumed: true },
+            : {
+                kind: "system",
+                message,
+                ...(typeof asker === "string" ? { asker } : {}),
+                resumed: true,
+                ...(textOf(message).endsWith(FOLLOWS_END) ? { held: true as const } : {}),
+              },
         );
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
@@ -1849,7 +1855,8 @@ export class TurnRunner {
     if (!runtime) {
       reply.status = "error";
       reply.error = "No model is set up. Add a model token in Settings → Model.";
-      this.chats.updateMessage(reply);
+      this.chats.updateMessage(reply, { held });
+      if (held) this.chats.reveal(reply);
       return reply;
     }
 
@@ -1882,7 +1889,8 @@ export class TurnRunner {
       reply.error = full
         ? "Couldn't start: the storage is full. Free up some space, then send it again."
         : "Couldn't start: an attachment couldn't be read. Send it again, or attach it again.";
-      this.chats.updateMessage(reply);
+      this.chats.updateMessage(reply, { held });
+      if (held) this.chats.reveal(reply);
       return reply;
     }
     const worker = !!this.chats.parentOf(chatId);
@@ -2171,7 +2179,9 @@ export class TurnRunner {
       // Only turns the user started count towards hiding revealed tools (a schedule's run doesn't).
       if (items.some((i) => i.kind === "user")) this.mcp.userTurnEnded(chatId);
     }
-    if (held && !NOTHING_TO_TELL.test(textOf(reply).trim())) this.chats.reveal(reply);
+    // Shown unless it's "Nothing to tell.", or a stop with nothing said (a restart: its wake runs again).
+    const answer = textOf(reply).trim();
+    if (held && !NOTHING_TO_TELL.test(answer) && (answer || reply.status === "error")) this.chats.reveal(reply);
     try {
       await this.env.afterTurn(chat.title, chatId);
     } catch (err) {
@@ -2651,7 +2661,7 @@ class ReplyStream {
       }
     this.message.status = status;
     if (note) this.message.error = note;
-    this.chats.updateMessage(this.message, { publish: !this.held });
+    this.chats.updateMessage(this.message, { held: this.held });
   }
 
   /** Publish structural changes now; text-only changes at most every PERSIST_EVERY_MS. */
@@ -2660,12 +2670,12 @@ class ReplyStream {
       clearTimeout(this.persistTimer);
       this.persistTimer = undefined;
       this.lastPersist = Date.now();
-      this.chats.updateMessage(this.message, { publish: now && !this.held });
+      this.chats.updateMessage(this.message, { publish: now, held: this.held });
     } else if (!this.persistTimer) {
       this.persistTimer = setTimeout(() => {
         this.persistTimer = undefined;
         this.lastPersist = Date.now();
-        this.chats.updateMessage(this.message, { publish: false });
+        this.chats.updateMessage(this.message, { publish: false, held: this.held });
       }, PERSIST_EVERY_MS);
     }
   }

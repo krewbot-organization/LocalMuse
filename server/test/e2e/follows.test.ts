@@ -26,7 +26,10 @@ test("a followed reply reaches its chat's agent; only one that matters shows and
   const agentTexts = async () =>
     (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent").map((m) => textOf(m));
   try {
-    // Nothing for the person: no message, no delta, no alert, ever.
+    const activity = () => t.app.services.chats.get(chatId).lastActivityAt;
+    const before = activity();
+    await Bun.sleep(5);
+    // Nothing for the person: no message, no delta, no alert, nothing in search, ever.
     t.fake.enqueue(() => ({ text: "Nothing to tell." }));
     await t.app.services.turns.deliverFollow(chatId, asker(), "Reply: Saturday", "New replies … Bo: thanks!");
     await t.app.services.turns.idle(chatId);
@@ -34,6 +37,8 @@ test("a followed reply reaches its chat's agent; only one that matters shows and
     expect(await agentTexts()).toEqual([]);
     expect(shown).toEqual([]);
     expect(alerts).toEqual([]);
+    expect(t.app.services.chats.search("Nothing to tell")).toEqual([]);
+    expect(activity()).toBe(before);
 
     // Something that matters: shown once it's complete, with an alert.
     let seen = "";
@@ -47,6 +52,36 @@ test("a followed reply reaches its chat's agent; only one that matters shows and
     expect(alerts[0]!.title).toBe("Reply: Saturday");
     expect(await agentTexts()).toEqual(["Ana can do Saturday."]);
     expect(shown.some((s) => s.startsWith("delta:"))).toBe(false);
+    // Shown as any reply: searchable, and its chat moves up.
+    expect(t.app.services.chats.search("Ana can do Saturday").map((h) => h.chatId)).toContain(chatId);
+    expect(activity()).toBeGreaterThan(before);
+  } finally {
+    off();
+  }
+}, 60_000);
+
+test("a held reply cut off by a restart is never shown; its wake runs again, still held", async () => {
+  const chats = t.app.services.chats;
+  const chatId = (await t.host.call("chats.create", { title: "Restart" })).chat.id;
+  const asker = chats.askerOf(chatId);
+  chats.queueReport(`follow:${chatId}`, chatId, asker, "Reply: Restart", "New replies … Bo: see you then", true);
+  const batch = chats.takeReports(chatId, asker, false)!;
+  expect(batch.follows).toBe(true);
+  const draft = chats.addHeldReply(chatId);
+  draft.parts.push({ type: "text", text: "Bo con" });
+  chats.updateMessage(draft, { held: true });
+  const seen: EventEnvelope[] = [];
+  const off = t.app.services.events.subscribe((e) => seen.push(e));
+  try {
+    chats.failInterruptedMessages();
+    expect(seen.filter((e) => e.type === "message.upserted" && e.message.id === draft.id)).toEqual([]);
+    expect(chats.unansweredMessages(chatId).map((m) => m.message.id)).toEqual([batch.message.id]);
+    // Resumed: held again, so "Nothing to tell." still shows nothing.
+    t.fake.enqueue(() => ({ text: "Nothing to tell." }));
+    await t.app.services.turns.resumeQueued();
+    await until("the resumed turn", () => chats.unansweredMessages(chatId).length === 0, 30_000);
+    await t.app.services.turns.idle(chatId);
+    expect((await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent")).toEqual([]);
   } finally {
     off();
   }

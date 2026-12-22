@@ -63,6 +63,9 @@ export function askerOf(db: Db, chatId: string): string {
   return "";
 }
 
+/** How a batch of only followed conversations' replies ends (workers D63): its answer is held back unless it tells. */
+export const FOLLOWS_END = '\nTell the user what matters, in one reply, or say only "Nothing to tell."';
+
 export class ChatStore {
   /** Chats with a turn running; owned by the turn runner, reported in Chat.busy. */
   readonly busy = new Set<string>();
@@ -520,15 +523,11 @@ export class ChatStore {
       if (!rows.length) return;
       this.db.query("DELETE FROM scheduled_reports WHERE chat_id = ? AND asker = ?").run(chatId, asker);
       if (removed) return;
-      const text = rows.map((r) => r.note).join("\n\n") + "\nTell the user what matters, in one reply.";
+      // Only replies in followed conversations (workers D63): the answer shows only if it has something to tell.
+      const follows = rows.every((r) => r.worker_id.startsWith("follow:"));
+      const text = rows.map((r) => r.note).join("\n\n") + (follows ? FOLLOWS_END : "\nTell the user what matters, in one reply.");
       const message = this.addHiddenMessage(chatId, "system", [{ type: "text", text }], asker);
-      return {
-        message,
-        titles: rows.map((r) => r.title),
-        untrusted: rows.some((r) => r.untrusted),
-        // Only replies in followed conversations (workers D63): the answer shows only if it has something to tell.
-        follows: rows.every((r) => r.worker_id.startsWith("follow:")),
-      };
+      return { message, titles: rows.map((r) => r.title), untrusted: rows.some((r) => r.untrusted), follows };
     })();
   }
 
@@ -562,11 +561,13 @@ export class ChatStore {
     return this.getMessage(id);
   }
 
-  /** A held reply that has something to tell: shown in the chat, as any reply. */
+  /** A held reply that has something to tell: shown in the chat, as any reply (searchable, the chat moves up). */
   reveal(message: Message): void {
     this.db.query("UPDATE messages SET hidden = 0 WHERE id = ?").run(message.id);
+    this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(Date.now(), message.chatId);
     this.reindex(message.id, message.chatId, message.parts);
     this.events.publish({ type: "message.upserted", message: structuredClone(message) });
+    this.publishChat(message.chatId);
   }
 
   /** Removes a hidden message (one saved again after a reply, so a restart still resumes it). */
@@ -594,17 +595,18 @@ export class ChatStore {
   }
 
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
-  updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
+  /** `held`: a reply held back (addHeldReply): neither published nor searchable until revealed. */
+  updateMessage(message: Message, opts: { publish?: boolean; held?: boolean } = {}): void {
     this.db
       .query("UPDATE messages SET parts = ?, status = ?, error = ? WHERE id = ?")
       .run(JSON.stringify(message.parts), message.status, message.error ?? null, message.id);
     if (message.status === "streaming") this.streaming.set(message.id, message);
     else {
       this.streaming.delete(message.id);
-      this.reindex(message.id, message.chatId, message.parts);
+      if (!opts.held) this.reindex(message.id, message.chatId, message.parts);
       this.events.collapseMessage(message.id);
     }
-    if (opts.publish !== false) this.events.publish({ type: "message.upserted", message: structuredClone(message) });
+    if (opts.publish !== false && !opts.held) this.events.publish({ type: "message.upserted", message: structuredClone(message) });
   }
 
   /** This chat's cards of these kinds that aren't done yet. */
@@ -678,6 +680,8 @@ export class ChatStore {
 
   /** Recover from a crash: anything still marked streaming is finished as an error. */
   failInterruptedMessages(): void {
+    // A held reply (a followed conversation's wake) was never shown: it goes, and its wake is resumed like any note.
+    this.db.query("DELETE FROM messages WHERE status = 'streaming' AND hidden = 1 AND author = 'agent'").run();
     const rows = this.db.query("SELECT * FROM messages WHERE status = 'streaming'").all() as MessageRow[];
     for (const row of rows) {
       const m = toMessage(row);
