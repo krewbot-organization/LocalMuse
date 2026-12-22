@@ -12,6 +12,8 @@ interface NodeRef {
   backendNodeId: number;
   /** As the snapshot showed it (`button "Send"`), when it had a name: to find it again once re-rendered. */
   shown?: string;
+  /** Its role in the snapshot (`option`, `button`…). */
+  role?: string;
 }
 
 /** A cross-site iframe attached to this tab: its own session, inside a frame of its parent session. */
@@ -127,6 +129,20 @@ export const REDUCE_MOTION = process.platform === "linux";
 
 /** Thrown for things the agent should hear about plainly (a stale ref, an element that isn't visible). */
 export class TabError extends Error {}
+
+/** A ref whose element is still on the page but not drawn: hidden, or an option of a closed drop-down. */
+export class NotShown extends TabError {
+  constructor(
+    readonly ref: string,
+    readonly where: "select" | "hidden",
+  ) {
+    super(
+      where === "select"
+        ? `${ref} is an option of a drop-down list: click it to choose it, or use browser_select.`
+        : `${ref} is on the page but not shown (hidden, or inside something closed): open what holds it, or take a fresh snapshot.`,
+    );
+  }
+}
 
 /** A ref whose element is gone: the page re-rendered or removed it. */
 export class StaleRef extends TabError {
@@ -770,6 +786,7 @@ export class Tab {
         session,
         backendNodeId: n.backendDOMNodeId,
         shown: name ? `${n.role?.value ?? ""} ${JSON.stringify(name)}` : undefined,
+        role: String(n.role?.value ?? ""),
       });
     }
     return ` [ref=${ref}]`;
@@ -808,8 +825,14 @@ export class Tab {
   /** The element's center in the tab's viewport (scrolled into view first), through any iframes. */
   async center(ref: string): Promise<{ x: number; y: number }> {
     const node = this.node(ref);
-    await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.session).catch(() => {
-      throw this.stale(ref);
+    await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId }, node.session).catch(async () => {
+      // Still there but not drawn (inside a closed menu, hidden): say so, not that it's gone.
+      // A node the page replaced may still resolve (detached): that's gone, not hidden.
+      const where = await this.callOn(ref, (el: any) => (!el.isConnected ? undefined : el.closest("select") ? "select" : "hidden")).catch(
+        () => undefined,
+      );
+      if (!where) throw this.stale(ref);
+      throw new NotShown(ref, where);
     });
     const { quads } = await this.cdp
       .send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: node.backendNodeId }, node.session)
@@ -851,8 +874,22 @@ export class Tab {
   }
 
   async click(ref: string): Promise<void> {
-    const { x, y } = await this.ensureUncovered(ref);
     const before = this.navigations;
+    // An option of a list that takes several: added to what's chosen (a plain click would choose only it).
+    if (
+      this.refs.get(bare(ref))?.role === "option" &&
+      (await this.callOn(ref, (el: any) => !!el.closest("select")?.multiple).catch(() => false))
+    ) {
+      await this.chooseOption(ref);
+      return this.settle(before);
+    }
+    const at = await this.ensureUncovered(ref).catch(async (e) => {
+      // An option of a drop-down isn't drawn while it's closed: clicking it chooses it, as a person picking it would.
+      if (e instanceof NotShown && e.where === "select") return this.chooseOption(ref);
+      throw e;
+    });
+    if (!at) return this.settle(before);
+    const { x, y } = at;
     // Chrome can lose the press: a mouse move it makes itself (at the system pointer, as the page's window
     // comes up) arriving with the click leaves the page with the move but no mousedown, while the
     // protocol still reports the press sent. If no press reached the element's page, nothing was
@@ -1196,6 +1233,27 @@ export class Tab {
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
     // Named keys (Enter, Space…) may submit or follow a link; typed characters don't.
     if (def) await this.settle(before);
+  }
+
+  /**
+   * Chooses the option (or a list's option inside its group) in its drop-down, with the events a person's choice
+   * fires. In a list that takes several, it's added to what's chosen. Disabled ones can't be chosen.
+   */
+  async chooseOption(ref: string): Promise<undefined> {
+    const said = await this.callOn(ref, (el: any) => {
+      const sel = el.closest("select");
+      const opt = el.tagName === "OPTION" ? el : null;
+      if (!sel || !opt) return "That's a group in a drop-down list, not an option: choose one of its options.";
+      if (sel.disabled || opt.disabled || opt.closest("optgroup")?.disabled) return "That option is disabled: it can't be chosen.";
+      sel.focus();
+      if (!sel.multiple) for (const o of sel.options) o.selected = o === opt;
+      else opt.selected = true;
+      sel.dispatchEvent(new Event("input", { bubbles: true }));
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      return "";
+    });
+    if (said) throw new TabError(said);
+    return undefined;
   }
 
   async select(ref: string, values: string[]): Promise<string[]> {
