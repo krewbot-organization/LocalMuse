@@ -6,7 +6,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../../src/db/database.ts";
-import { cantSeePictures, isPicture, Pictures, type PictureModel } from "../../src/runtime/pictures.ts";
+import { reachesModelAsPicture } from "../../src/attachments/attachment-store.ts";
+import { cantSeePictures, Pictures, type PictureModel, UNLISTED_FOR_MS } from "../../src/runtime/pictures.ts";
 import { ModelCatalog, parseModelsDevProvider, parseOpenCodeFree, parseOpenRouter } from "../../src/runtime/model-catalog.ts";
 
 const path = join(mkdtempSync(join(tmpdir(), "lm-pictures-")), "db.sqlite");
@@ -19,8 +20,18 @@ test("a model whose list says it can't see pictures: refused with its name; one 
   expect(p.refusal()).toBeUndefined();
   now = { provider: "model-server", model: "x", name: "x" };
   expect(p.refusal()).toBeUndefined();
-  expect([isPicture("image/heic"), isPicture("IMAGE/PNG"), isPicture("application/pdf")]).toEqual([true, true, false]);
+  // Only what reaches the model as a picture is refused: an SVG, a HEIC or a PNG over 5 MB is a file for its tools.
+  const MB = 1024 * 1024;
+  expect([
+    reachesModelAsPicture("image/png", MB),
+    reachesModelAsPicture("IMAGE/JPEG", MB),
+    reachesModelAsPicture("image/svg+xml", 1),
+    reachesModelAsPicture("image/heic", 1),
+    reachesModelAsPicture("image/png", 8 * MB),
+  ]).toEqual([true, true, false, false, false]);
+  // Always a sentence (the apps show an upload's words only then).
   expect(cantSeePictures("deepseek")).toStartWith("Deepseek can't see pictures.");
+  expect(cantSeePictures("4o-mini")).toStartWith("The model 4o-mini can't see pictures.");
 });
 
 test("a refusal is learned once (said once), kept across restarts, per service and model, and forgotten when the entry changes", () => {
@@ -44,11 +55,22 @@ test("a refusal is learned once (said once), kept across restarts, per service a
   expect(again.refusal()).toBeUndefined();
   now = { ...now, entry: "v1" };
   expect(again.refusal()).toBeUndefined();
-  // A model the call named (the plugin says which): learned for it.
+  // A call of another model (the fast model's): not the one pictures are added for; nothing learned or said.
   now = { provider: "opencode-free", model: "m1", name: "M1" };
-  expect(again.refused("m2")).toBe(cantSeePictures("m2"));
-  now = { provider: "opencode-free", model: "m2", name: "M2" };
-  expect(again.refusal()).toBe(cantSeePictures("M2"));
+  expect(again.refused("m2")).toBeUndefined();
+  expect(again.refusal()).toBeUndefined();
+  expect(again.refused("m1")).toBe(cantSeePictures("M1"));
+});
+
+test("a model with no list entry (your model server): its learned refusal is forgotten after a week", () => {
+  let at = 1_000;
+  const now: PictureModel = { provider: "model-server", model: "local-gguf", name: "local-gguf" };
+  const p = new Pictures({ db: openDatabase(path), current: () => now, now: () => at });
+  expect(p.refused()).toBe(cantSeePictures("local-gguf"));
+  at += UNLISTED_FOR_MS - 1;
+  expect(p.refusal()).toBe(cantSeePictures("local-gguf"));
+  at += 2;
+  expect(p.refusal()).toBeUndefined();
 });
 
 test("the lists say which models read pictures; the default free model is corrected on our side, fetched or not", () => {

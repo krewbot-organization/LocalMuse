@@ -1521,7 +1521,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // The service refused a picture: remembered, and said in the chat the first time (runtime/pictures.ts).
     imagesRefused: (chatId, model) => {
       const text = pictures.refused(model);
-      if (text) chats.addMessage(chatId, "system", [{ type: "card", card: "notice", notice: { text, level: "info" } }]);
+      if (text && chatId) chats.addMessage(chatId, "system", [{ type: "card", card: "notice", notice: { text, level: "info" } }]);
     },
     plainRuns,
     stateDir: join(paths.engineState, "opencode"),

@@ -864,7 +864,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Images go to the model directly if it supports them. Other files are saved in the workspace for the
     agent's file tools.
   - **A picture the model can't see isn't taken (owner, 2026-12-22):** when the model in use is known not to read
-    pictures, a picture the person adds (attach, drop, paste, camera) is refused as it's added, on the Mac and the
+    pictures, a picture the person adds (attach, drop, paste, camera; one the model would get as a picture: PNG,
+    JPEG, GIF or WebP up to 5 MB, the rest being files for its tools) is refused as it's added, on the Mac and the
     iPhone, before anything is sent: "<model> can't see pictures. Choose another model in Settings → Model to send
     one." What they typed stays; of several files, only the pictures are refused. The server decides (its upload
     answers 415 with that sentence), so older apps show it too.
@@ -872,8 +873,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
       OpenRouter), corrected on our side where it's wrong (DeepSeek V4.1 Flash Free, the default free model, is
       listed as reading pictures and refuses them).
     - Not known, or the list is wrong: the service's first refusal says the same in the chat (a notice card) and is
-      remembered per service and model, across restarts, until the model's list entry changes; from then on its
-      pictures are refused when added.
+      remembered per service and model, across restarts, until the model's list entry changes (a model with no
+      entry, like your model server's: a week); from then on its pictures are refused when added. A refusal of
+      another model's call (the fast model's) isn't remembered.
     - Pictures already in a chat, a switch of model, and tools' screenshots still reach the model as a note (the
       guard plugin and the local gate): the chat never breaks.
     - This replaces the same day's plan to give such a model the text macOS's text recognition finds in a picture

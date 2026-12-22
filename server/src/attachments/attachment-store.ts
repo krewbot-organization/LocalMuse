@@ -11,6 +11,11 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const log = logger("attachments");
 const MODEL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
+/** Whether a file of this type and size reaches the model as a picture (else it's a workspace file for its tools). */
+export function reachesModelAsPicture(mime: string, size: number): boolean {
+  return MODEL_IMAGE_TYPES.has(mime.toLowerCase()) && size <= 5 * 1024 * 1024;
+}
+
 interface Row {
   id: string;
   name: string;
@@ -66,7 +71,7 @@ export class AttachmentStore {
 
   /** Whether the model can take this attachment as an image input. */
   isModelImage(a: Attachment): boolean {
-    return a.kind === "image" && MODEL_IMAGE_TYPES.has(a.mime) && a.size <= 5 * 1024 * 1024;
+    return a.kind === "image" && reachesModelAsPicture(a.mime, a.size);
   }
 
   readBase64(id: string): string {

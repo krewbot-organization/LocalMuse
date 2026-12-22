@@ -8,6 +8,17 @@
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 
 const KV = "pictures.refused";
+/**
+ * A refusal learned for a model with no list entry (your model server, a list never fetched) can't be forgotten when
+ * its entry changes: it's forgotten after a week instead (a server restarted with its vision part, under the same name).
+ */
+export const UNLISTED_FOR_MS = 7 * 24 * 60 * 60_000;
+
+/** A refusal remembered: the model's list entry then ("" when none), and when. */
+interface Learned {
+  entry: string;
+  at: number;
+}
 
 /** The model in use, as far as pictures go. */
 export interface PictureModel {
@@ -25,15 +36,14 @@ export interface PictureModel {
 
 /** What the person reads when a picture isn't taken. */
 export function cantSeePictures(name: string): string {
-  // A capital first: the apps show an upload's own words only when they're a sentence.
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} can't see pictures. Choose another model in Settings → Model to send one.`;
+  // A capital first: the apps show an upload's own words only when they're a sentence (a name that starts otherwise,
+  // with a digit, is said as the model's).
+  const who = /^\p{L}/u.test(name) ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : `The model ${name}`;
+  return `${who} can't see pictures. Choose another model in Settings → Model to send one.`;
 }
 
-/** Whether a file is a picture. */
-export const isPicture = (mime: string) => /^image\//i.test(mime.trim());
-
 export class Pictures {
-  constructor(private readonly d: { db: Db; current(): PictureModel | undefined }) {}
+  constructor(private readonly d: { db: Db; current(): PictureModel | undefined; now?: () => number }) {}
 
   /** Why a picture isn't taken now (the model in use doesn't read pictures), else undefined. */
   refusal(): string | undefined {
@@ -44,45 +54,55 @@ export class Pictures {
   }
 
   /**
-   * The service refused a call for its picture (the guard plugin): remembered for the model in use (`model`: the
-   * model the call named, when the plugin says). The person's message when it wasn't known before, else undefined.
+   * The service refused a call for its picture (the guard plugin): remembered for the model in use. A call of another
+   * model (`model`, when the plugin says: the fast model's, OpenCode's small one) isn't the one pictures are added for,
+   * so it's left to the plugin's note. The person's message when it wasn't known before, else undefined.
    */
   refused(model?: string): string | undefined {
     const m = this.d.current();
-    if (!m) return undefined;
-    const at = model && model !== m.model ? { ...m, model, name: model, entry: undefined } : m;
-    if (at.reads === false || this.learned(at)) return undefined;
+    if (!m || (model && model !== m.model)) return undefined;
+    if (m.reads === false || this.learned(m)) return undefined;
     const all = this.all();
-    all[key(at)] = at.entry ?? "";
-    kvSet(this.d.db, KV, JSON.stringify(all));
-    return cantSeePictures(at.name);
+    all[key(m)] = { entry: m.entry ?? "", at: this.now() };
+    this.save(all);
+    return cantSeePictures(m.name);
   }
 
   /** A refusal remembered for this model, unless its list entry has changed since (then it's forgotten). */
   private learned(m: PictureModel): boolean {
     const all = this.all();
     const was = all[key(m)];
-    if (was === undefined) return false;
-    if (m.entry !== undefined && was !== "" && was !== m.entry) {
+    if (!was || typeof was.entry !== "string" || typeof was.at !== "number") return false;
+    const changed = m.entry !== undefined && was.entry !== "" && was.entry !== m.entry;
+    const stale = m.entry === undefined && was.entry === "" && this.now() - was.at > UNLISTED_FOR_MS;
+    if (changed || stale) {
       delete all[key(m)];
-      kvSet(this.d.db, KV, JSON.stringify(all));
+      this.save(all);
       return false;
     }
     // Learned before its entry was known: kept with it from now on.
-    if (m.entry !== undefined && was === "") {
-      all[key(m)] = m.entry;
-      kvSet(this.d.db, KV, JSON.stringify(all));
+    if (m.entry !== undefined && was.entry === "") {
+      all[key(m)] = { entry: m.entry, at: was.at };
+      this.save(all);
     }
     return true;
   }
 
-  private all(): Record<string, string> {
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  private all(): Record<string, Learned> {
     try {
       const v = JSON.parse(kvGet(this.d.db, KV) ?? "{}") as unknown;
-      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Learned>) : {};
     } catch {
       return {};
     }
+  }
+
+  private save(all: Record<string, Learned>) {
+    kvSet(this.d.db, KV, JSON.stringify(all));
   }
 }
 
