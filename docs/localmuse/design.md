@@ -1717,9 +1717,23 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   OpenCode never says it stopped.
 - **Free models refused (2026-11-23):** when OpenCode Zen refuses the free models (its free usage limit,
   told by OpenCode's error type `provider.free-limit` or Zen's `FreeUsageLimitError`, never by text), on a hosted
-  assistant or a Mac alike, the reply's error says "Free models are busy right now. Sign in with Claude or ChatGPT
-  to keep going." and a `free_limit` card offers Sign in with Claude / Sign in with ChatGPT (the Settings → Model
-  sign-ins); done once the model is one of those plans. A hosted assistant also flags its next heartbeat.
+  assistant or a Mac alike, the reply's error says the free models' messages are used up and, when Zen gave a
+  retry-after (OpenCode's `retryAfterMs`), when they come back in the assistant's time zone, and that the message is
+  kept ("The free models' messages are used up for now, so I can't answer. They should come back around 10:05 AM (in
+  about 1 hour); if not, try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of
+  the options below."; with no time, "Try again later"; a worker's or scheduled run's failure, with no card under it,
+  ends "Or switch models in Settings → Model."). The refused message stays in the engine's session, so the next turn
+  answers it too (the person isn't asked to send it again: it would be in twice); nothing is
+  sent again on its own at the reset, and a scheduled run that hit the limit fails as any failed run does (not run
+  again). The `free_limit` card carries the time (`limit.resetsAt`) and shows it in the device's own time, says the
+  message is kept, and offers Sign in with Claude / Sign in with ChatGPT (the Settings → Model sign-ins) and, where
+  this Mac can run a model, Use Run on this Mac with what it costs to start (its download); done once the model is one
+  of those. Once the time has passed, the card says to try again later. Zen's time can move on (a rolling window; seen
+  2026-12-22: still refused at the time it gave, with a new time an hour later), so it reads "should", and a later
+  refusal's later time is put on the chat's earlier free-limit cards too. Until that time nothing of KrewBot's own
+  calls the free models (titles, idle summaries, memory, Feed, check-in and ideas passes wait, as for any provider's
+  limit); the person's messages still try. Scheduled runs and watches aren't held back. "Busy" is not used: an overload
+  is a `model_limit` rate limit. A hosted assistant also flags its next heartbeat. (Updated 2026-12-22.)
 - **Any other provider's limit (2026-11-29):** a ChatGPT or Claude plan's usage
   limit, an API account out of credit, or a long rate limit, on either engine, ends the turn at once (not after the
   engine's retries) with a `model_limit` code: the reply says who refused, why and when it lifts ("Your ChatGPT

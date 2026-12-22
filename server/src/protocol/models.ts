@@ -360,7 +360,7 @@ export const CardPart = Type.Object({
         }),
         resetsAt: Type.Optional(Type.Number({ description: "When the provider says it lifts (ms since the epoch)" })),
       },
-      { description: "model_limit: who refused and until when" },
+      { description: "model_limit: who refused and until when; free_limit: when the free models come back, when known" },
     ),
   ),
   undone: Type.Optional(Type.Boolean({ description: "skill_created: the user pressed Undo and the skill was removed" })),

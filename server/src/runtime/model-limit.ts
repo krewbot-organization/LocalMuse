@@ -159,6 +159,23 @@ export function limitMessage(provider: string, limit: ModelLimit, now = Date.now
   return `${what}, so I can't answer right now.${end}`;
 }
 
+/**
+ * The free models' quota used up (OpenCode Zen's FreeUsageLimitError, not an overload): when it comes back, in the
+ * assistant's time zone, when Zen said; that the message is kept (the next turn gets it too); what works now.
+ */
+export function freeLimitMessage(resetsAt?: number, now = Date.now(), tz?: string, card = true): string {
+  const back =
+    resetsAt && resetsAt > now
+      ? // Zen's own time, which has moved on before (a rolling window): "should", and what to do if not.
+        `They should come back around ${when(resetsAt, now, tz)} (${within(resetsAt - now)}); if not, try again later.`
+      : "Try again later.";
+  // The refused message stays in the engine's session: the next message gets it answered too (sending it again
+  // would put it in twice).
+  const kept = "Your message is kept: once they're back, send anything and I'll answer it too.";
+  const now_ = card ? "Or keep going now with one of the options below." : "Or switch models in Settings → Model.";
+  return `The free models' messages are used up for now, so I can't answer. ${back} ${kept} ${now_}`;
+}
+
 /** When background passes may call the model again: the provider's end time, else LIMIT_PAUSE_MS from now. */
 export function limitLiftsAt(limit: ModelLimit, now: number): number {
   return limit.resetsAt && limit.resetsAt > now ? limit.resetsAt : now + LIMIT_PAUSE_MS;

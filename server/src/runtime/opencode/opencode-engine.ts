@@ -1,5 +1,5 @@
 import { readdirSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { epochMs, LIMIT_WAIT_MS, limitFromOpenCode, limitMessage, type OpenCodeError } from "../model-limit.ts";
+import { epochMs, freeLimitMessage, LIMIT_WAIT_MS, limitFromOpenCode, limitMessage, type OpenCodeError } from "../model-limit.ts";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "@opencode/client";
@@ -1350,7 +1350,7 @@ export class OpenCodeEngine implements ModelRuntime {
           sessionId,
           turn,
           isFreeLimit(e.data.error)
-            ? { ok: false, cancelled: false, error: FREE_MODELS_BUSY, code: "free_limit" }
+            ? freeLimitOutcome(e.data.error)
             : (limitOutcome(e.data.error) ?? { ok: false, cancelled: false, error: e.data.error.message || "OpenCode reported an error" }),
         );
         break;
@@ -1690,7 +1690,15 @@ export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd:
 }
 
 /** What the chat says when the free models refuse; the card under it offers the sign-ins. */
-export const FREE_MODELS_BUSY = "Free models are busy right now. Sign in with Claude or ChatGPT to keep going.";
+/** The reply's text when the turn runner doesn't word it (turn-runner `limited`, with the time and time zone). */
+export const FREE_MODELS_USED_UP = freeLimitMessage();
+
+/** The free models' quota used up: when it comes back, when Zen said (its retry-after, which OpenCode passes on). */
+export function freeLimitOutcome(error: OpenCodeError | undefined, now = Date.now()): Extract<TurnOutcome, { ok: false }> {
+  const ms = error?.retryAfterMs;
+  const limit = { kind: "usage" as const, ...(ms && ms > 0 ? { resetsAt: now + ms } : {}) };
+  return { ok: false, cancelled: false, error: FREE_MODELS_USED_UP, code: "free_limit", limit };
+}
 
 /**
  * OpenCode Zen refused a free model (HTTP 429 FreeUsageLimitError). Told by OpenCode's own error type

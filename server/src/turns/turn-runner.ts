@@ -49,7 +49,7 @@ import {
 } from "./stuck.ts";
 import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
-import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
+import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { neutralise } from "../runtime/stable-request.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
@@ -832,7 +832,8 @@ export class TurnRunner {
       );
       counted = true;
       const session = { engine: runtime.engine, ...(sessionId ? { sessionId } : {}) };
-      outcome = this.limited(outcome);
+      // A worker's or scheduled run's: no card follows.
+      outcome = this.limited(outcome, false);
       const note = this.stoppedNote(watched);
       if (note) return { ok: false, text, error: note, toolCalls, ...session };
       // A friend's run never warns the owner (decision of 2026-11-25): the friends service pauses on `code`.
@@ -1786,7 +1787,21 @@ export class TurnRunner {
   private finishFailure(chatId: string, stream: ReplyStream, outcome: Extract<TurnOutcome, { ok: false }>) {
     stream.finish("error", outcome.error);
     if (outcome.code === "free_limit") {
-      this.chats.addMessage(chatId, "system", [{ type: "card", card: "free_limit" }]);
+      // When the quota comes back, when Zen said: the card shows it in the device's own time.
+      const resetsAt = outcome.limit?.resetsAt;
+      // A later refusal's later time: the chat's earlier free-limit cards show it too.
+      if (resetsAt)
+        for (const { message, card } of this.chats.openCards("free_limit"))
+          if (message.chatId === chatId && (card.limit?.resetsAt ?? 0) < resetsAt)
+            this.chats.updateMessage({
+              ...message,
+              parts: message.parts.map((p) =>
+                p === card ? { ...card, limit: { provider: "Free models", kind: "usage" as const, resetsAt } } : p,
+              ),
+            });
+      this.chats.addMessage(chatId, "system", [
+        { type: "card", card: "free_limit", ...(resetsAt ? { limit: { provider: "Free models", kind: "usage", resetsAt } } : {}) },
+      ]);
       this.env.freeLimit?.();
     } else if (outcome.code === "model_limit" && outcome.limit) {
       this.chats.addMessage(chatId, "system", [{ type: "card", card: "model_limit", limit: this.limitCard(outcome.limit) }]);
@@ -2145,7 +2160,15 @@ export class TurnRunner {
    * A provider's limit ends the turn in our words (who refused, why, when it lifts), never
    * the provider's own text; background passes are told to wait.
    */
-  private limited<T extends TurnOutcome>(o: T): T {
+  // `card`: a free_limit card follows the reply (a chat's turn or wake, finishFailure), so the text points to it.
+  private limited<T extends TurnOutcome>(o: T, card = true): T {
+    // The free models' quota: worded here, with when it comes back in the assistant's time zone.
+    if (!o.ok && o.code === "free_limit") {
+      // Nothing of KrewBot's own calls the free models again before Zen's time (titles, summaries, background passes:
+      // the same wait as any provider's limit); each refused call can push that time back. The person's messages do.
+      if (o.limit) this.env.modelLimit?.(o.limit);
+      return { ...o, error: freeLimitMessage(o.limit?.resetsAt, Date.now(), this.env.timeZone?.(), card) };
+    }
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
     this.env.modelLimit?.(o.limit);
