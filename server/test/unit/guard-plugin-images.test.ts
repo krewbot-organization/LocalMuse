@@ -24,13 +24,15 @@ let refusal = {
   }),
 };
 
+let loads = 0;
 async function load(provider: string) {
   process.env.KREWBOT_OPENCODE_PROVIDER = provider;
   const file = join(dir, `${provider}.js`);
   writeFileSync(file, GUARD_PLUGIN_SOURCE);
   const hooks = new Map<string, Hook>();
   const hook = async (name: string, fn: Hook) => void hooks.set(name, fn);
-  const { default: plugin } = await import(`${file}?${Date.now()}`);
+  // A fresh module each time (its NO_IMAGES starts empty): two loads in one millisecond must not share one.
+  const { default: plugin } = await import(`${file}?${++loads}`);
   await plugin.setup({ model: { transform: async () => {} }, tool: { hook }, shell: { hook }, session: { hook } });
   return hooks;
 }
