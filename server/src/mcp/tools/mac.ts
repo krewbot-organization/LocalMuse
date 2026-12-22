@@ -217,6 +217,9 @@ export function macTools(
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
+  /** A card asking for a Mac permission, except in a read made for search_everywhere: that asks nothing. */
+  const ask = (ctx: McpCallContext, kind: Parameters<MacAccess["ask"]>[1], reason: string) =>
+    ctx.quiet ? `${reason} (not asked: it needs the person's OK)` : access.ask(ctx.chatId, kind, reason);
   /**
    * Runs it on the asker's Mac, saying which Mac it ran on; one that needs a permission macOS hasn't granted asks
    * with a card and stops (design §13).
@@ -225,8 +228,7 @@ export function macTools(
     const account = asker(ctx);
     const r = await bridge.call(tool, macTimes(args, ctx.timeZone), CHANGES.has(tool), undefined, account);
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
-    if (r.needs)
-      return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
+    if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     const mac = bridge.nameOf(account);
     // The Mac app matches the words as written; how to widen an empty search is said here (no Mac update needed).
     const query = typeof args.query === "string" ? args.query : "";
@@ -246,7 +248,7 @@ export function macTools(
   /** The asker's Mac is there but hasn't let this assistant use it (security #27): a card asks for its switch. */
   const notAllowed = (ctx: McpCallContext): ToolResult | undefined =>
     bridge.notAllowed(asker(ctx))
-      ? { text: access.ask(ctx.chatId, "this-mac", `This Mac hasn't allowed ${name()} to use it.`), isError: true }
+      ? { text: ask(ctx, "this-mac", `This Mac hasn't allowed ${name()} to use it.`), isError: true }
       : undefined;
   /**
    * System permissions first, then the action: when the Mac says macOS hasn't granted what the tool needs,
@@ -257,7 +259,7 @@ export function macTools(
     if (!kind) return undefined;
     const state = await access.state(kind, asker(ctx));
     if (state !== "off" && state !== "not-asked") return undefined;
-    return { text: access.ask(ctx.chatId, kind, `${title}: macOS needs your OK on your Mac first.`), isError: true };
+    return { text: ask(ctx, kind, `${title}: macOS needs your OK on your Mac first.`), isError: true };
   };
   const run = (tool: string, title: string) => async (ctx: McpCallContext, args: Record<string, unknown>) => {
     const blocked = notAllowed(ctx);

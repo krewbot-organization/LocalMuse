@@ -305,7 +305,7 @@ export function howTo(name: string): string | undefined {
  * Look everywhere before asking or saying something is missing; with two matches, ask which; never guess an address.
  */
 export const ASK_NOT_GUESS =
-  "Before asking the user for a fact, or saying someone hasn't answered or a plan still stands, look in every place it could be: mail, messages, calendar, notes, files, past chats. The same before acting on a date or fact you weren't given; if a search finds nothing, try other words, and ask rather than assume. If a name or request matches more than one person or event, ask which. Never guess an email address or phone number.\n" +
+  "Before asking the user for a fact, or saying someone hasn't answered or a plan still stands, look in every place it could be: mail, messages, calendar, notes, files, past chats (search_everywhere looks in all of them at once). The same before acting on a date or fact you weren't given; if a search finds nothing, try other words, and ask rather than assume. If a name or request matches more than one person or event, ask which. Never guess an email address or phone number.\n" +
   "A yes to something you already did changes nothing: don't do more. When a message gives several dates, say which one you used and why.";
 
 /**
@@ -367,6 +367,7 @@ export const STABLE_CORE: ReadonlySet<string> = new Set([
   "offer_setup",
   "read_chat",
   "search_chats",
+  "search_everywhere",
   "web_search",
   "workers_list",
 ]);

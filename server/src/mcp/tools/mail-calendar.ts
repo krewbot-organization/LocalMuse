@@ -134,6 +134,8 @@ export function mailCalendarTools(
     if (!allowed.length) return connections.refusal(connectionOf(list[0]!, w), capability)!;
     const asking = allowed.find((a) => connections.permission(connectionOf(a, w), capability) === "ask");
     if (!asking) return read(allowed);
+    // search_everywhere asks nothing: it says what this read would need.
+    if (ctx.quiet) return { text: "needs the person's OK to read it (a card when asked for directly)", isError: true };
     // The card's Always sets the connection's level, as for its writes (connections.ts).
     return withApproval(ctx, call.tool, call.args, `${call.action} (${allowed.map((a) => a.email).join(", ")})`, () => read(allowed), {
       kind: "connection",

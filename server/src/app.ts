@@ -28,6 +28,7 @@ import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
 import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
+import { searchEverywhereTools } from "./mcp/tools/search-everywhere.ts";
 import { chatSearchTools } from "./mcp/tools/chat-search.ts";
 import { attachmentTools } from "./mcp/tools/attachments.ts";
 import { scheduleTools } from "./mcp/tools/schedules.ts";
@@ -2492,6 +2493,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     tools.map((t) => (pictureTools.has(t.name) ? { ...t, available: () => readsImages() && (t.available?.() ?? true) } : t));
   mcp.register(
     ...chatSearchTools(chats),
+    ...searchEverywhereTools(mcp),
     ...memoryTools(facts, wiki, chats, approvals, () => {
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
       const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
