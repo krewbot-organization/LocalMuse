@@ -39,6 +39,17 @@ final class FreeLimitCardTests: XCTestCase {
         XCTAssertNotNil(ImageRenderer(content: view).nsImage)
     }
 
+    /// Refused again after the time they gave had passed: no time, "maybe not until tomorrow".
+    func testOverdueSaysMaybeNotUntilTomorrow() throws {
+        let part = try JSONDecoder().decode(Part.self, from: Data(#"{"type":"card","card":"free_limit","limit":{"provider":"Free models","kind":"usage","overdue":true}}"#.utf8))
+        guard case .card(let card) = part else { return XCTFail("a card") }
+        XCTAssertEqual(card.limit?.overdue, true)
+        XCTAssertNil(FreeLimitCard.back(card))
+        XCTAssertTrue(FreeLimitCard.tomorrow.contains("tomorrow"))
+        let view = FreeLimitCard(session: Session(credentials: creds), card: card).frame(width: 420)
+        XCTAssertNotNil(ImageRenderer(content: view).nsImage)
+    }
+
     func testTheReplyCarriesTheServersMessage() throws {
         let text = "The free models' messages are used up for now, so I can't answer. Try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below."
         let json = #"{"id":"m1","chatId":"c1","author":"agent","parts":[],"status":"error","createdAt":1,"error":"\#(text)"}"#

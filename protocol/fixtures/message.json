@@ -185,7 +185,7 @@
       "bugReport": { "problem": "chrome-connect-failed", "summary": "Connecting to Chrome failed three times.", "reference": "R-7F3K2A9C" },
       "done": true
     },
-    { "type": "card", "card": "free_limit" },
+    { "type": "card", "card": "free_limit", "limit": { "provider": "Free models", "kind": "usage", "overdue": true } },
     { "type": "card", "card": "model_limit", "limit": { "provider": "ChatGPT plan", "kind": "usage", "resetsAt": 1796011200000 } },
     {
       "type": "text",

@@ -359,6 +359,9 @@ export const CardPart = Type.Object({
           description: "usage: a plan's usage limit; credit: an API account out of credit; rate: too many requests",
         }),
         resetsAt: Type.Optional(Type.Number({ description: "When the provider says it lifts (ms since the epoch)" })),
+        overdue: Type.Optional(
+          Type.Boolean({ description: "free_limit: refused again after the time given had passed; they may not be back until tomorrow" }),
+        ),
       },
       { description: "model_limit: who refused and until when; free_limit: when the free models come back, when known" },
     ),

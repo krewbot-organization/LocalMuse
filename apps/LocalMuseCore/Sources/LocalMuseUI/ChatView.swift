@@ -2425,6 +2425,8 @@ struct FreeLimitCard: View {
     /// again would put it in twice).
     static let kept = "Your message is kept: once they're back, send anything and it's answered too."
     static let later = "Try again later."
+    /// Refused again after the time given had passed: theirs is a longer window.
+    static let tomorrow = "They may not be back until tomorrow, so try again later."
     static let note = "Or keep going now with your Claude or ChatGPT plan:"
     static let localNote = "Or run a model on this Mac, private and free:"
     /// The sign-ins it offers, in order.
@@ -2454,7 +2456,9 @@ struct FreeLimitCard: View {
             // Redrawn each minute: once the time has passed, "Try again later" (a relative time would count up past it).
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 Group {
-                    if let at = Self.back(card, now: context.date) {
+                    if card?.limit?.overdue == true {
+                        Text(Self.tomorrow + " ") + Text(Self.kept)
+                    } else if let at = Self.back(card, now: context.date) {
                         // Zen's own time, which has moved on before: "should", and what to do if not.
                         Text("They should come back around ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative)
                             + Text("); if not, try again later. ") + Text(Self.kept)

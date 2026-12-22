@@ -9,6 +9,8 @@ export interface ModelLimit {
   kind: ModelLimitKind;
   /** When the provider says it lifts (ms since the epoch). */
   resetsAt?: number;
+  /** The free models: refused again after the time they gave had passed (theirs is a longer window, maybe a day). */
+  overdue?: boolean;
 }
 
 /** A provider's limit lasting longer than this ends the turn at once rather than waiting on the engine's retries. */
@@ -163,9 +165,11 @@ export function limitMessage(provider: string, limit: ModelLimit, now = Date.now
  * The free models' quota used up (OpenCode Zen's FreeUsageLimitError, not an overload): when it comes back, in the
  * assistant's time zone, when Zen said; that the message is kept (the next turn gets it too); what works now.
  */
-export function freeLimitMessage(resetsAt?: number, now = Date.now(), tz?: string, card = true): string {
-  const back =
-    resetsAt && resetsAt > now
+export function freeLimitMessage(resetsAt?: number, now = Date.now(), tz?: string, card = true, overdue = false): string {
+  const back = overdue
+    ? // Refused again after the time they gave: it isn't when they come back.
+      "They may not be back until tomorrow, so try again later."
+    : resetsAt && resetsAt > now
       ? // Zen's own time, which has moved on before (a rolling window): "should", and what to do if not.
         `They should come back around ${when(resetsAt, now, tz)} (${within(resetsAt - now)}); if not, try again later.`
       : "Try again later.";
