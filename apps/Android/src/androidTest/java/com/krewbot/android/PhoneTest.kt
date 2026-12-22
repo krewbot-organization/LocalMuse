@@ -1857,6 +1857,7 @@ class PhoneTest {
         memoryText("You're not a chatbot")
         find("Edit").performClick()
         val editor = ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        editor.assert(hasContentDescription("SOUL.md"))
         editor.performTextInputSelection(androidx.compose.ui.text.TextRange(editor.fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].length))
         editor.performTextInput("\n- Use metric units.")
@@ -1872,7 +1873,16 @@ class PhoneTest {
         find("Done").performClick()
         find("MEMORY.md").performClick()
         memoryText("What I know about you")
+        memoryText("Your assistant:")
+        memoryText("Prefers tea")
+        find("Undo").performClick()
+        ui.waitUntil(10000) {
+            ui.onAllNodesWithText("Prefers tea", substring = true).fetchSemanticsNodes().isEmpty() &&
+                ui.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty()
+        }
+        memoryText("What I know about you")
         find("Edit").performClick()
+        editor.assert(hasContentDescription("MEMORY.md"))
         editor.performTextReplacement("discard changes")
         ui.onNode(hasText("MEMORY.md") and hasAnyAncestor(isDialog())).performTouchInput { swipeDown(endY = 1700f) }
         find("discard changes")

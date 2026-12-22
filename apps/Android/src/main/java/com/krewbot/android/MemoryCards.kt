@@ -1,6 +1,11 @@
 package com.krewbot.android
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -109,13 +114,29 @@ fun MemoryCards(connection: Connection) {
                 else "What else your assistant knows about you, and what you want in your Feed.", color = scheme.onSurfaceVariant)
             if (problem.isNotEmpty()) Text(problem, color = scheme.error)
             if (editing) {
-                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxSize(), enabled = !saving,
+                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxSize()
+                    .semantics { contentDescription = title(key) }, enabled = !saving,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
             } else {
                 info.optJSONObject("lastAgentChange")?.let { change ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Your assistant: " + change.optString("summary"), Modifier.weight(1f))
-                        TextButton(enabled = !saving, onClick = { update("memory.undo", obj(), change) }) { Text("Undo") }
+                    val at = change.getLong("at")
+                    val age by produceState<CharSequence>("", at) {
+                        while (true) {
+                            value = DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                            kotlinx.coroutines.delay(DateUtils.MINUTE_IN_MILLIS)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().background(scheme.primaryContainer.copy(alpha = .55f),
+                        RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Glyph("Sparkle", scheme.onSurfaceVariant, 16)
+                        Text("Your assistant: ${change.optString("summary")} · $age", Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        FilledTonalButton(enabled = !saving, contentPadding = PaddingValues(horizontal = 12.dp),
+                            onClick = { update("memory.undo", obj(), change) }) {
+                            Text("Undo", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 val bulletColor = scheme.primary.copy(alpha = .7f)

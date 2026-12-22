@@ -197,6 +197,12 @@ try {
       if (await child.exited) throw Error("Mac connector fixture failed");
       continue;
     }
+    if (method === "pairedJourney") {
+      // Give Undo a real assistant revision, just as the memory contract tests do.
+      const previous = await t.host.call("memory.get", { page: "memory" });
+      await Bun.write(t.dirs.userDir + "/memory/MEMORY.md", previous.text.trimEnd() + "\n- Prefers tea\n");
+      await t.app.services.wiki.commitIfChanged('Reply in "Main"');
+    }
     if (method === "assistantContinuity") {
       const fresh = async (name: string) => {
         const server = await startTestServer({
@@ -912,6 +918,9 @@ try {
     }
   }
   if (!isolatedMac) {
+    const restored = await t.host.call("memory.get", { page: "memory" });
+    if (restored.text.includes("Prefers tea") || restored.lastAgentChange)
+      throw Error("Assistant memory edit was not undone");
     await t.app.services.turns.idle(chat.id);
     const history = await t.host.call("messages.list", { chatId: chat.id });
     const sent = history.messages.filter((m) => m.author === "user");
