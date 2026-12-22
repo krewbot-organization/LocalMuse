@@ -1,8 +1,9 @@
-// Apple's identity tokens (the cloud's protocol): an RS256 JWT Apple signs when a
-// device signs in with Apple. The device asks with a nonce bound to its own key, so the token says "this Apple ID
-// approves this key". Checked here with Apple's keys, which this server fetches itself (never from the gateway or
-// the accounts service), against the native apps' bundle IDs, fresh, for the key on the channel, and once each.
-import { createLocalJWKSet, decodeProtectedHeader, jwtVerify, type JSONWebKeySet, type JWK, type JWTPayload } from "jose";
+// Identity tokens (the cloud's protocol): an RS256 JWT Apple (the iPhone and Mac apps) or Google (the Android app)
+// signs when a device signs in. The device asks with a nonce bound to its own key, so the token says "this Apple ID
+// (or Google Account) approves this key". Checked here with that provider's keys, which this server fetches itself
+// (never from the gateway or the accounts service), against our own apps' client IDs, fresh, for the key on the
+// channel, and once each. An Apple account and a Google one are separate, whatever email they share.
+import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify, type JSONWebKeySet, type JWK, type JWTPayload } from "jose";
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
 
@@ -12,9 +13,40 @@ export const APPLE_ISSUER = "https://appleid.apple.com";
 export const APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys";
 /** The published iPhone and Mac apps, and the Services ID the Mac signs in with on Apple's web page. */
 export const APPLE_AUDIENCES: readonly string[] = ["com.krewbot.ios", "com.krewbot.mac", "com.krewbot.web.signin"];
+export const GOOGLE_KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+/**
+ * KrewBot's web client ID (a Google token's `aud`) and the Android app's own client IDs (its `azp`). Empty until the
+ * company's Google clients exist: every Google token is refused then, unless the settings name some.
+ */
+export const GOOGLE_AUDIENCES: readonly string[] = [];
+export const GOOGLE_ANDROID_CLIENTS: readonly string[] = [];
 export const TOKEN_MAX_AGE_SECONDS = 600;
 /** Clock slack on `exp` and a future `iat`. */
 const SKEW_SECONDS = 60;
+const MAX_TOKEN_LENGTH = 8192;
+
+/** Who vouches for an account. */
+export type Provider = "apple" | "google";
+
+/**
+ * What differs between them: the token's `iss`, and what the account hash starts with (Apple's came first and names
+ * no provider, so an equal `sub` of the two never gives the same hash).
+ */
+const PROVIDERS: Record<Provider, { name: string; issuers: string[]; owner: string }> = {
+  apple: { name: "Apple", issuers: [APPLE_ISSUER], owner: "krewbot-owner:" },
+  google: { name: "Google", issuers: ["https://accounts.google.com", "accounts.google.com"], owner: "krewbot-owner:google:" },
+};
+
+/** Whose token `token` says it is, before any check: only to pick the provider it's then checked with. */
+export function claimedProvider(token: unknown): Provider | undefined {
+  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH) return undefined;
+  try {
+    const { iss } = decodeJwt(token);
+    return (Object.keys(PROVIDERS) as Provider[]).find((p) => iss !== undefined && PROVIDERS[p].issuers.includes(iss));
+  } catch {
+    return undefined;
+  }
+}
 
 /** Why a token (or a join) was refused, as the device is told. */
 export type RefusalCode =
@@ -26,7 +58,7 @@ export type RefusalCode =
   | "account_off"
   | "log_unavailable"
   | "too_many_devices"
-  /** A hosted assistant's invite is redeemed signed in with Apple. */
+  /** A hosted assistant's invite is redeemed signed in to a KrewBot account. */
   | "sign_in_needed";
 
 export class AccountRefusal extends Error {
@@ -68,14 +100,20 @@ export async function assistantNonce(deviceKey: JWK, aid: string): Promise<strin
  */
 export const PRE_1_2_1_APPS = true;
 
-/** The nonces a token a device sends this assistant may carry: ASSISTANT_NONCE (and JOIN_NONCE while PRE_1_2_1_APPS). */
-export async function assistantNonces(deviceKey: JWK, aid: string): Promise<string[]> {
-  return [await assistantNonce(deviceKey, aid), ...(PRE_1_2_1_APPS ? [await joinNonce(deviceKey)] : [])];
+/**
+ * The nonces a token a device sends this assistant may carry: ASSISTANT_NONCE (and JOIN_NONCE while PRE_1_2_1_APPS,
+ * Apple's only: no app before 1.2.1 signs in with Google).
+ */
+export async function assistantNonces(deviceKey: JWK, aid: string, provider: Provider): Promise<string[]> {
+  return [await assistantNonce(deviceKey, aid), ...(PRE_1_2_1_APPS && provider === "apple" ? [await joinNonce(deviceKey)] : [])];
 }
 
-/** oh: base64url(SHA-256("krewbot-owner:" || sub)), the only form of Apple's user ID kept anywhere. */
-export async function accountHash(sub: string): Promise<string> {
-  return b64url(await sha256(Buffer.from(`krewbot-owner:${sub}`)));
+/**
+ * oh: base64url(SHA-256("krewbot-owner:" || sub)), or "krewbot-owner:google:" || sub for a Google Account: the only
+ * form of the provider's user ID kept anywhere.
+ */
+export async function accountHash(sub: string, provider: Provider = "apple"): Promise<string> {
+  return b64url(await sha256(Buffer.from(PROVIDERS[provider].owner + sub)));
 }
 
 /**
@@ -98,10 +136,17 @@ function spentBy(db: Db, key: string, now: number): string | null | undefined {
   return r ? r.spender : undefined;
 }
 
-export interface AppleTokenOptions {
-  db: Db;
+/** Where a provider's keys are, and the client IDs its tokens may be for. */
+export interface ProviderClients {
   keysUrl: () => string;
   audiences: () => readonly string[];
+}
+
+export interface IdentityTokenOptions {
+  db: Db;
+  apple: ProviderClients;
+  /** Google's `aud` is our web client ID whichever app asked: `azp` (the Android app's own client IDs) says which. */
+  google: ProviderClients & { androidClients: () => readonly string[] };
   maxAgeSeconds: () => number;
   fetch?: typeof fetch;
   /** Now, in ms. */
@@ -109,36 +154,39 @@ export interface AppleTokenOptions {
 }
 
 export interface CheckedToken {
+  provider: Provider;
   sub: string;
   oh: string;
   iat: number;
   /** SHA-256 of the token: how a pending join recognizes it again. */
   hash: string;
-  /** The Apple email in the token, when the person shared one, and whether it's a private relay address. */
+  /** The email in the token, when the person shared one (Google's: only a verified one), and whether it's Apple's private relay address. */
   email?: string;
   emailPrivate?: true;
 }
 
-export class AppleTokens {
-  private keys?: ReturnType<typeof createLocalJWKSet>;
+export class IdentityTokens {
+  private keys = new Map<Provider, ReturnType<typeof createLocalJWKSet>>();
 
-  constructor(private readonly o: AppleTokenOptions) {}
+  constructor(private readonly o: IdentityTokenOptions) {}
 
   private nowSeconds() {
     return Math.floor((this.o.now ?? Date.now)() / 1000);
   }
 
-  private async fetchKeys(): Promise<void> {
-    const res = await (this.o.fetch ?? fetch)(this.o.keysUrl(), { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`Apple's keys: HTTP ${res.status}`);
-    this.keys = createLocalJWKSet((await res.json()) as JSONWebKeySet);
+  private async fetchKeys(provider: Provider) {
+    const res = await (this.o.fetch ?? fetch)(this.o[provider].keysUrl(), { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`${PROVIDERS[provider].name}'s keys: HTTP ${res.status}`);
+    const keys = createLocalJWKSet((await res.json()) as JSONWebKeySet);
+    this.keys.set(provider, keys);
+    return keys;
   }
 
   /**
-   * A verified Apple JWT's claims (signature, issuer, audience, exp with `expSlack`); Apple's keys fetched again once
-   * on an unknown kid.
+   * A verified JWT's claims (the provider's signature and issuer, our audience, Google's `azp`, exp with `expSlack`);
+   * the provider's keys fetched again once on an unknown kid.
    */
-  private async verified(jwt: string, expSlack = SKEW_SECONDS): Promise<JWTPayload> {
+  private async verified(provider: Provider, jwt: string, expSlack = SKEW_SECONDS): Promise<JWTPayload> {
     let header: ReturnType<typeof decodeProtectedHeader>;
     try {
       header = decodeProtectedHeader(jwt);
@@ -147,25 +195,32 @@ export class AppleTokens {
     }
     if (header.alg !== "RS256") throw new AccountRefusal("bad_token", "not RS256");
     const opts = {
-      issuer: APPLE_ISSUER,
-      audience: [...this.o.audiences()],
+      issuer: PROVIDERS[provider].issuers,
+      audience: [...this.o[provider].audiences()],
       algorithms: ["RS256"],
       currentDate: new Date(this.nowSeconds() * 1000),
       clockTolerance: expSlack,
     };
-    for (let refetched = !this.keys; ; refetched = true) {
+    const { name } = PROVIDERS[provider];
+    if (!opts.audience.length) throw new AccountRefusal("bad_token", `${name} sign-in isn't set up`);
+    for (let refetched = !this.keys.has(provider); ; refetched = true) {
+      let keys = this.keys.get(provider);
       try {
-        if (!this.keys) await this.fetchKeys();
+        keys ??= await this.fetchKeys(provider);
       } catch (err) {
-        log.warn("couldn't fetch Apple's keys", { error: String(err) });
-        throw new AccountRefusal("bad_token", "Apple's keys are unavailable");
+        log.warn(`couldn't fetch ${name}'s keys`, { error: String(err) });
+        throw new AccountRefusal("bad_token", `${name}'s keys are unavailable`);
       }
       try {
-        return (await jwtVerify(jwt, this.keys!, opts)).payload;
+        const claims = (await jwtVerify(jwt, keys, opts)).payload;
+        if (provider === "google" && !(typeof claims.azp === "string" && this.o.google.androidClients().includes(claims.azp)))
+          throw new AccountRefusal("bad_token", "azp");
+        return claims;
       } catch (err) {
+        if (err instanceof AccountRefusal) throw err;
         const code = (err as { code?: string }).code;
         if (code === "ERR_JWKS_NO_MATCHING_KEY" && !refetched) {
-          this.keys = undefined; // Apple rotated its keys: fetch them again, once
+          this.keys.delete(provider); // it rotated its keys: fetch them again, once
           continue;
         }
         if (code === "ERR_JWT_EXPIRED") throw new AccountRefusal("not_fresh");
@@ -177,32 +232,48 @@ export class AppleTokens {
   }
 
   /**
-   * Checks an identity token for a key: Apple's signature, issuer and audience; fresh (exp + 60 s and iat within
+   * Checks an identity token for a key: `provider`'s signature, issuer and audience; fresh (exp + 60 s and iat within
    * maxAgeSeconds; a pending join's token, checked when it asked, within `maxAgeSeconds` instead); its nonce; its
    * account (`oh`, when one is expected); and not used before for this purpose, except by `spender` itself (a device
    * key's did: its join that spent the token didn't finish, so it presents the token again).
    */
   async check(
     token: unknown,
-    want: { nonce: string | readonly string[]; oh?: string; purpose: string; maxAgeSeconds?: number; spender?: string },
+    want: {
+      provider: Provider;
+      nonce: string | readonly string[];
+      oh?: string;
+      purpose: string;
+      maxAgeSeconds?: number;
+      spender?: string;
+    },
   ): Promise<CheckedToken> {
-    if (typeof token !== "string" || token.length > 8192) throw new AccountRefusal("bad_token", "no token");
-    const claims = await this.verified(token, want.maxAgeSeconds ?? SKEW_SECONDS);
+    if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH) throw new AccountRefusal("bad_token", "no token");
+    const claims = await this.verified(want.provider, token, want.maxAgeSeconds ?? SKEW_SECONDS);
     const now = this.nowSeconds();
     const { iat, sub, nonce } = claims;
     if (typeof iat !== "number" || typeof sub !== "string" || !sub) throw new AccountRefusal("bad_token", "no iat or sub");
     if (iat > now + SKEW_SECONDS || now - iat > (want.maxAgeSeconds ?? this.o.maxAgeSeconds())) throw new AccountRefusal("not_fresh");
     if (typeof nonce !== "string" || !(typeof want.nonce === "string" ? [want.nonce] : want.nonce).includes(nonce))
       throw new AccountRefusal("bad_token", "nonce");
-    const oh = await accountHash(sub);
+    const oh = await accountHash(sub, want.provider);
     if (want.oh !== undefined && oh !== want.oh) throw new AccountRefusal("wrong_account");
     const hash = b64url(await sha256(Buffer.from(token)));
-    const key = `${want.purpose}:${hash}`;
-    const by = spentBy(this.o.db, `apple:${key}`, now);
+    const by = spentBy(this.o.db, `${want.provider}:${want.purpose}:${hash}`, now);
     if (by !== undefined && (want.spender === undefined || by !== want.spender)) throw new AccountRefusal("bad_token", "used already");
-    const email = typeof claims.email === "string" && claims.email.length <= 320 ? claims.email : undefined;
-    const priv = claims.is_private_email === true || claims.is_private_email === "true";
-    return { sub, oh, iat, hash, ...(email ? { email } : {}), ...(email && priv ? { emailPrivate: true as const } : {}) };
+    const google = want.provider === "google";
+    const shared = typeof claims.email === "string" && claims.email.length <= 320 && (!google || claims.email_verified === true);
+    const email = shared ? (claims.email as string) : undefined;
+    const priv = !google && (claims.is_private_email === true || claims.is_private_email === "true");
+    return {
+      provider: want.provider,
+      sub,
+      oh,
+      iat,
+      hash,
+      ...(email ? { email } : {}),
+      ...(email && priv ? { emailPrivate: true as const } : {}),
+    };
   }
 
   /**
@@ -210,7 +281,7 @@ export class AppleTokens {
    * bad_token when it was taken meanwhile (two joins racing with one token), unless by the same `spender`.
    */
   use(t: CheckedToken, purpose: string, maxAgeSeconds = this.o.maxAgeSeconds(), spender?: string): void {
-    if (!spendOnce(this.o.db, `apple:${purpose}:${t.hash}`, t.iat + maxAgeSeconds + SKEW_SECONDS, this.nowSeconds(), spender))
+    if (!spendOnce(this.o.db, `${t.provider}:${purpose}:${t.hash}`, t.iat + maxAgeSeconds + SKEW_SECONDS, this.nowSeconds(), spender))
       throw new AccountRefusal("bad_token", "used already");
   }
 
@@ -219,7 +290,7 @@ export class AppleTokens {
    * account and when (seconds). Undefined when it isn't one of ours that ends sign-ins.
    */
   async notification(jws: string): Promise<{ type: string; oh: string; at: number } | undefined> {
-    const claims = await this.verified(jws).catch(() => undefined);
+    const claims = await this.verified("apple", jws).catch(() => undefined);
     if (!claims) return undefined;
     let events: Record<string, unknown>;
     try {

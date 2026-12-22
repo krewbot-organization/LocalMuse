@@ -108,11 +108,12 @@ export class RelayDevice {
     relayUrl: string,
     aid: string,
     /**
-     * A pass, a QR's ticket and secret, or a join (lm-join) with Apple's token and the approval chain (a secret or
+     * A pass, a QR's ticket and secret, or a join (lm-join) with Apple's or Google's token and the approval chain (a secret or
      * token goes only into the hello, never to the relay).
      */
-    credential: { ticket: string; secret?: string } | { pass: string } | { join: string; apple: string; chain?: string[] },
-    hello: { name: string; platform: "iphone" | "mac"; grant?: { apple: string; chain?: string[] } } = {
+    credential:
+      { ticket: string; secret?: string } | { pass: string } | { join: string; apple?: string; idToken?: string; chain?: string[] },
+    hello: { name: string; platform: "iphone" | "mac"; grant?: { apple?: string; idToken?: string; chain?: string[] } } = {
       name: "Test iPhone",
       platform: "iphone",
     },
@@ -122,7 +123,8 @@ export class RelayDevice {
     const secret = "ticket" in credential ? credential.secret : undefined;
     const relayCredential =
       "pass" in credential ? { pass: credential.pass } : "join" in credential ? { join: credential.join } : { ticket: credential.ticket };
-    const join = "join" in credential ? { join: { apple: credential.apple, chain: credential.chain ?? [] } } : {};
+    const join =
+      "join" in credential ? { join: { apple: credential.apple, idToken: credential.idToken, chain: credential.chain ?? [] } } : {};
     const d = await dial({
       relayUrl,
       aid,

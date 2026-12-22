@@ -19,7 +19,7 @@ import type { MigrationStatus } from "../../src/protocol/models.ts";
 import type { MoveFile } from "../../src/move/target.ts";
 import { fakeMoveCloud, viaApp, type FakeMoveCloud } from "../support/fake-move-cloud.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
-import { accountHash, assistantNonce } from "../../src/account/apple.ts";
+import { accountHash, assistantNonce } from "../../src/account/identity-tokens.ts";
 import { generateIdentity, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
 import { standInRelay } from "../support/stand-in-relay.ts";

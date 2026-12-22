@@ -438,10 +438,10 @@ switch (command) {
     if (s.owner) console.log(`Owner's account: ${s.owner.oh} (set by the gateway); automatic join ${s.owner.autoJoin ? "on" : "off"}`);
     // Only a hosted assistant is on an account; a self-hosted one's devices pair by code, all equal.
     else console.log("Not on an account: devices pair with a code (krewbot pair).");
-    for (const g of s.guests) console.log(`A guest's Apple account ${g.oh.slice(0, 8)}… since ${when(g.grantedAt)}`);
+    for (const g of s.guests) console.log(`A guest's account ${g.oh.slice(0, 8)}… since ${when(g.grantedAt)}`);
     for (const d of s.devices)
       console.log(
-        `  ${d.name}: ${d.joinedVia === "invite" ? (d.oh === s.owner?.oh ? "invite, owner" : "invite, guest") : "signed in with Apple"} (${d.oh.slice(0, 8)}…)`,
+        `  ${d.name}: ${d.joinedVia === "invite" ? (d.oh === s.owner?.oh ? "invite, owner" : "invite, guest") : "signed in"} (${d.oh.slice(0, 8)}…)`,
       );
     for (const l of s.log) console.log(`Account log ${l.oh.slice(0, 8)}…: last read ${when(l.syncedAt)}`);
     if (s.removed) console.log(`${s.removed} removed device key(s) remembered`);

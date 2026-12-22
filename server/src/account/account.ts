@@ -1,17 +1,20 @@
 // The KrewBot account as a hosted assistant sees it (the cloud's protocol):
-// its owner's account, the Apple accounts of its guest devices, the devices each admitted, the account log's
+// its owner's account, the accounts of its guest devices, the devices each admitted, the account log's
 // removals, and the checks a device joining through its account, or redeeming an invite, passes. All of it is state
 // in the database, never settings.json, so an agent editing settings can't change who owns the assistant.
 //
+// An account is an Apple ID's (the iPhone and Mac apps) or a Google Account's (the Android app), never both: the rules
+// below are the same for either, and only their tokens differ (identity-tokens.ts).
+//
 // Only a hosted assistant is on an account: a self-hosted one (the Mac server, a container, the CLI) has no
-// owner Apple ID and takes no account joins; its devices pair by code or link and are all equal. Account state a
+// owner and takes no account joins; its devices pair by code or link and are all equal. Account state a
 // self-hosted assistant kept from before accounts became hosted-only is left as it is and never read.
 //
 // - Owner: the policy's (enforced.account.ownerHash/root/adminKey). Its devices are owner devices: they join
-//   with the owner's Apple token and an approval chain (or the Apple fallback), or redeem an invite signed in with the
-//   owner's Apple ID (the invite, made on an owner device, is the approval).
-// - Guests: a device that redeemed an invite signed in with another Apple ID. Per device: nothing follows the
-//   guest's Apple account but its own sign-out and Apple's Stop Using, read from that account's log.
+//   with the owner's identity token and an approval chain (or the Apple fallback), or redeem an invite signed in to the
+//   owner's account (the invite, made on an owner device, is the approval).
+// - Guests: a device that redeemed an invite signed in to another account. Per device: nothing follows the
+//   guest's account but its own sign-out and Apple's Stop Using, read from that account's log.
 // - The log: signed removals, settings and Apple's own notifications, synced from the accounts service
 //   before any join (within account.logMaxAgeSeconds), on wake and on relay reconnect. Joins are refused while it
 //   can't be synced (fail closed). The accounts service can only withhold entries, never forge them.
@@ -23,7 +26,14 @@ import type { PublicJwk } from "../protocol/http.ts";
 import type { Platform } from "../protocol/models.ts";
 import type { Notice } from "../push/notifier.ts";
 import { sign, SignedError, verify, type Identity } from "../relay/signed.ts";
-import { AccountRefusal, assistantNonces, type AppleTokens, type CheckedToken } from "./apple.ts";
+import {
+  AccountRefusal,
+  assistantNonces,
+  claimedProvider,
+  type CheckedToken,
+  type IdentityTokens,
+  type Provider,
+} from "./identity-tokens.ts";
 import { chainApproves } from "./chain.ts";
 
 const log = logger("account");
@@ -54,8 +64,8 @@ export type DeviceRole = "owner" | "guest";
 export interface Invitee {
   token: CheckedToken;
   role: DeviceRole;
-  /** The invite's Apple token and the device's key: a guest's are forwarded to the cloud (the cloud adds the guest). */
-  apple: string;
+  /** The invite's identity token and the device's key: a guest's are forwarded to the cloud (the cloud adds the guest). */
+  identityToken: string;
   key: JWK;
 }
 
@@ -63,7 +73,7 @@ export interface AccountDeps {
   db: Db;
   devices: DeviceRegistry;
   identity: Identity;
-  tokens: AppleTokens;
+  tokens: IdentityTokens;
   /** settings.json's account.* (timings). */
   settings: () => { pendingJoinMinutes?: number; logMaxAgeSeconds?: number; tokenMaxAgeSeconds?: number };
   /** Hosted: the policy's enforced account; undefined when not hosted (then none of this applies). */
@@ -102,17 +112,29 @@ export interface Trust {
   autoJoin: boolean;
 }
 
-/** What a device hello asks to join with, or redeems an invite with (`grant`, its `apple` only). */
+/**
+ * What a device hello asks to join with, or redeems an invite with (`grant`, its token only): `idToken`, or Apple's in
+ * `apple` (the iPhone and Mac apps).
+ */
 export interface JoinProof {
   apple?: unknown;
+  idToken?: unknown;
   chain?: unknown;
+}
+
+/** The proof's identity token and whose it's to be checked as; undefined without one. */
+function identityTokenOf(p: JoinProof): { token: unknown; provider: Provider } | undefined {
+  if (p.idToken === undefined) return p.apple === undefined ? undefined : { token: p.apple, provider: "apple" };
+  const provider = claimedProvider(p.idToken);
+  if (!provider) throw new AccountRefusal("bad_token", "neither Apple's nor Google's");
+  return { token: p.idToken, provider };
 }
 
 export interface AccountStatus {
   /** This assistant's public key. */
   publicJwk: PublicJwk;
   owner?: { oh: string; root?: string; setAt?: number; hosted?: true; autoJoin: boolean };
-  /** The Apple accounts of guest devices, whose logs are read for their sign-outs. */
+  /** The accounts of guest devices, whose logs are read for their sign-outs. */
   guests: Array<{ oh: string; grantedAt: number }>;
   devices: Array<{ deviceId: string; name: string; oh: string; joinedVia: JoinedVia; joinIat?: number }>;
   log: Array<{ oh: string; cursor?: string; syncedAt?: number }>;
@@ -172,7 +194,7 @@ export class Account {
 
   /**
    * A device's role here; undefined on a self-hosted assistant, where every device is equal. A
-   * guest's device came in through another Apple account than the owner's. One with no account (paired before
+   * guest's device came in through another account than the owner's. One with no account (paired before
    * accounts, or moved here with its assistant) is the owner's, as it was.
    */
   roleOf(device: { account?: string }): DeviceRole | undefined {
@@ -263,11 +285,12 @@ export class Account {
     const now = this.nowSeconds();
     const p = this.pending.get(j.did);
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
-    // An approved owner device (the root, or its chain approves it) joins on its key alone, no fresh Apple token
+    // An approved owner device (the root, or its chain approves it) joins on its key alone, no fresh identity token
     // (a server bought, or added, long after it signed in joins with no sheet). Any removal of its key (its own, or an
     // account-wide one), or of any key in its chain (whatever a link's date says), sends it back to a
-    // fresh Apple sign-in. Every other join still needs the token.
-    if (j.join.apple === undefined) {
+    // fresh sign-in. Every other join still needs the token.
+    const given = identityTokenOf(j.join);
+    if (!given) {
       if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
       const approvedKey =
         j.did === trust.root ||
@@ -278,19 +301,21 @@ export class Account {
         return { joinIat: now, ...((await this.newByAdmin(j, maxAge)) ? { announce: true as const } : {}) };
       }
     }
-    // Apple's token otherwise (the purchase-made accounts, which joined without one, are gone),
+    // The account's identity token otherwise (the purchase-made accounts, which joined without one, are gone),
     // made for this assistant.
-    const nonce = await assistantNonces(j.key, this.d.identity.id);
+    if (!given) throw new AccountRefusal("bad_token", "no token");
+    const { token, provider } = given;
+    const nonce = await assistantNonces(j.key, this.d.identity.id, provider);
     // The token is this key's (its nonce): spent by this device on a join whose session closed before it was added
     // (a wake, the app's retry), it's this device's again, never another's (a replay is someone else's).
     const spender = j.did;
     let t: CheckedToken;
     try {
-      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join", spender });
+      t = await this.d.tokens.check(token, { provider, nonce, oh: j.oh, purpose: "join", spender });
     } catch (err) {
       // The token it asked for approval with stays good while its join waits (up to an hour).
       if (!(err instanceof AccountRefusal) || err.code !== "not_fresh" || !waiting) throw err;
-      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join", maxAgeSeconds: pendingFor + maxAge, spender });
+      t = await this.d.tokens.check(token, { provider, nonce, oh: j.oh, purpose: "join", maxAgeSeconds: pendingFor + maxAge, spender });
       if (t.hash !== waiting.hash) throw err;
     }
     const removed = this.removedAt(j.oh, j.did);
@@ -307,7 +332,7 @@ export class Account {
     if (!approved && (own !== undefined || !trust.autoJoin)) {
       // It comes back with its chain and the token it last asked with; one card per waiting device.
       this.pending.set(j.did, { oh: j.oh, hash: t.hash, until: waiting?.until ?? now + pendingFor });
-      if (!waiting) this.tell(j.oh, j, false);
+      if (!waiting) this.tell(j.oh, j, provider);
       throw new AccountRefusal("approval_needed");
     }
     // The first device, or the Apple fallback's: the account's root here until the policy names one.
@@ -323,18 +348,18 @@ export class Account {
     }
     this.d.tokens.use(t, "join", pendingFor + maxAge, spender);
     this.pending.delete(j.did);
-    if (!approved) this.tell(j.oh, j, true); // automatic join: the account's other devices hear of it
+    if (!approved) this.tell(j.oh, j); // automatic join: the account's other devices hear of it
     // The cloud's automatic join (its admin key approved the device just now): announced once it's added (announceJoin).
     return { joinIat: t.iat, ...((await this.newByAdmin(j, maxAge)) ? { announce: true as const } : {}) };
   }
 
   /** A device the cloud let in by automatic join was added here: the account's other devices hear of it. */
   announceJoin(oh: string, j: { did: string; name: string; platform: Platform }): void {
-    this.tell(oh, j, true);
+    this.tell(oh, j);
   }
 
   /**
-   * A device new here whose own approval the account's admin key signed within `maxAgeSeconds` (a join's Apple token
+   * A device new here whose own approval the account's admin key signed within `maxAgeSeconds` (a join's identity token
    * is as fresh): the cloud let it in by automatic join just now, so the account's other devices hear of it, once.
    * A device already here is reconnecting; an older approval is a device the account had long before (another
    * assistant of the account, a hosted server rebuilt empty).
@@ -356,6 +381,7 @@ export class Account {
    * The first device and the Apple fallback: the owner's fresh Apple sign-in alone admits a device when no
    * owner device is left here (guests don't count) and the account's root, if any, was removed. A root still unremoved
    * (lost, say) is the cloud's to replace: it names the new root in the policy, or approves with the admin key.
+   * (Named for Apple, as the cloud's protocol does; a Google account's works the same.)
    */
   private appleFallback(owner: Trust): boolean {
     if (this.d.devices.accountDevices().some((x) => x.oh === owner.oh)) return false;
@@ -363,8 +389,11 @@ export class Account {
     return roots.every((r) => this.removedAt(owner.oh, r, false) !== undefined);
   }
 
-  /** One card per joining device on the account's devices here (deduplicated by the joining key). */
-  private tell(oh: string, j: { did: string; name: string; platform: Platform }, joined: boolean) {
+  /**
+   * One card per joining device on the account's devices here (deduplicated by the joining key): it waits for an Allow,
+   * signed in with `asks`, or (without) it joined.
+   */
+  private tell(oh: string, j: { did: string; name: string; platform: Platform }, asks?: Provider) {
     const to = this.d.devices
       .accountDevices()
       .filter((x) => x.oh === oh)
@@ -373,33 +402,35 @@ export class Account {
     const name = this.d.assistantName();
     this.d.push(to, {
       title: name, // notifications carry the assistant's own name
-      body: joined
-        ? `${j.name} signed in to your KrewBot account and joined ${name}.`
-        : `${j.name} signed in with your Apple ID and wants to join ${name}. Allow?`,
+      body: asks
+        ? `${j.name} signed in with your ${asks === "google" ? "Google Account" : "Apple ID"} and wants to join ${name}. Allow?`
+        : `${j.name} signed in to your KrewBot account and joined ${name}.`,
       kind: "account-join",
       collapseId: `join:${j.did.slice(0, 16)}`,
-      join: { did: j.did, name: j.name, platform: j.platform, oh, ...(joined ? { joined: true } : {}) },
+      join: { did: j.did, name: j.name, platform: j.platform, oh, ...(asks ? {} : { joined: true }) },
     });
   }
 
   // ---- invites ----
 
   /**
-   * A device redeeming an invite code on this hosted assistant: its fresh Apple sign-in for its own key (the hello's
-   * `grant.apple`), checked before the code is spent. The owner's Apple ID makes an owner device (the invite, made on
+   * A device redeeming an invite code on this hosted assistant: its fresh sign-in for its own key (the hello's
+   * `grant`), checked before the code is spent. The owner's account makes an owner device (the invite, made on
    * an owner device, is the approval); any other a guest device. `sign_in_needed` without one.
    */
   async checkInvite(key: JWK, proof: unknown): Promise<Invitee> {
-    const apple = proof && typeof proof === "object" ? (proof as JoinProof).apple : undefined;
-    if (apple === undefined) throw new AccountRefusal("sign_in_needed");
-    const token = await this.d.tokens.check(apple, { nonce: await assistantNonces(key, this.d.identity.id), purpose: "invite" });
+    const given = proof && typeof proof === "object" ? identityTokenOf(proof as JoinProof) : undefined;
+    if (!given) throw new AccountRefusal("sign_in_needed");
+    const { provider } = given;
+    const nonce = await assistantNonces(key, this.d.identity.id, provider);
+    const token = await this.d.tokens.check(given.token, { provider, nonce, purpose: "invite" });
     const owner = this.owner();
-    return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner", apple: String(apple), key };
+    return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner", identityToken: String(given.token), key };
   }
 
   /**
-   * The invite's device is paired: it counts as come in through its Apple account (the owner's, or a guest's, whose
-   * Apple email the owner's devices are shown). A refusal when the token was taken meanwhile (the pairing stands).
+   * The invite's device is paired: it counts as come in through its account (the owner's, or a guest's, whose
+   * email the owner's devices are shown). A refusal when the token was taken meanwhile (the pairing stands).
    */
   admitInvite(deviceId: string, who: Invitee): void {
     this.d.tokens.use(who.token, "invite");
@@ -407,12 +438,12 @@ export class Account {
     if (who.role === "guest") {
       this.ensureRow(oh, "guest");
       this.d.db.query("UPDATE account_trust SET role = 'guest' WHERE oh = ? AND role = 'forgotten'").run(oh);
-      this.d.devices.setAppleEmail(deviceId, who.token.email, who.token.emailPrivate);
+      this.d.devices.setGuestEmail(deviceId, who.token.email, who.token.emailPrivate);
     }
     this.d.devices.setAccount(deviceId, { oh, joinedVia: "invite", joinIat: iat });
     log.info(who.role === "guest" ? "a guest device redeemed an invite" : "an owner device redeemed an invite");
     this.d.changed?.();
-    if (who.role === "guest") void this.addGuest(oh, who.apple, who.key).then(() => this.sync(oh));
+    if (who.role === "guest") void this.addGuest(oh, who.identityToken, who.key).then(() => this.sync(oh));
   }
 
   /**
@@ -420,7 +451,7 @@ export class Account {
    * guest's own invite sign-in, which this assistant forwards under its lm-guest (the cloud's protocol).
    * 503 `try_later`: another of this assistant's is pending, so again shortly. False when it didn't get through.
    */
-  private async addGuest(oh: string, apple: string, device: JWK): Promise<boolean> {
+  private async addGuest(oh: string, identityToken: string, device: JWK): Promise<boolean> {
     for (let attempt = 1; attempt <= GUEST_ADD_TRIES; attempt++) {
       try {
         const add = await sign(
@@ -431,7 +462,7 @@ export class Account {
         const res = await (this.d.fetch ?? fetch)(new URL("/v1/account/guests/add", this.d.cloudUrl()), {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ add, identityToken: apple, device }),
+          body: JSON.stringify({ add, identityToken, device }),
           signal: AbortSignal.timeout(30_000),
         });
         // 202: still with the admin, which finishes it; the log is read again on the next sync.
@@ -448,7 +479,7 @@ export class Account {
     return false;
   }
 
-  /** A guest's Apple account with no device left here is no longer read (per device). */
+  /** A guest's account with no device left here is no longer read (per device). */
   dropUnusedGuests(): void {
     if (!this.hosted) return;
     const left = this.d.db
@@ -535,7 +566,8 @@ export class Account {
 
   /**
    * One log entry: an lm-acctlog signed by a device of the account, or Apple's own notification (op `apple`). A
-   * guest's account is read only for its devices' own sign-outs and Apple's Stop Using: it has no chain here.
+   * guest's account is read only for its devices' own sign-outs and Apple's Stop Using: it has no chain here. Google
+   * sends none of its own yet: a Google account's devices leave by their own sign-out or removal.
    */
   async apply(oh: string, entry: unknown): Promise<void> {
     if (typeof entry !== "string") return;

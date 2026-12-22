@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { accountHash } from "../../src/account/apple.ts";
+import { accountHash } from "../../src/account/identity-tokens.ts";
 import type { LocalMuseClient } from "../../src/client/client.ts";
 import type { PublicJwk } from "../../src/protocol/http.ts";
 import type { Identity } from "../../src/relay/signed.ts";

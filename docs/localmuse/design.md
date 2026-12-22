@@ -748,20 +748,37 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   purpose. A join's token is recorded with its spender (the device's key): that device presenting it again (its
   session closed mid-join, after the token was spent but before it was added, and the app retried) is let in; any
   other is refused `bad_token` "used already" (2026-12-02: a re-sign-in got stuck at "Sign in again to add").
+  **Google (the server's part built 2026-12-22, for the Android app; no app uses it yet):** a KrewBot account is an
+  Apple ID's or a Google Account's, never both, and the two are separate even with the same email: there is no linking.
+  The alternative, linking by email, would let whoever controls an address at one provider into the other's account.
+  Everything below holds for either; only the token differs (`server/src/account/identity-tokens.ts`):
+  - A hello's `join` or `grant` carries it in `idToken`; Apple's apps keep sending `apple`, which takes Apple's only.
+    For `idToken` the token's own `iss` picks the provider, and it's then checked wholly as that provider's.
+  - Google's is checked with Google's keys (`account.googleKeysUrl`), its `aud` being KrewBot's web client ID
+    (`account.googleAudiences`) and its `azp` one of the Android app's (`account.googleAndroidClients`). KrewBot has no
+    Google clients yet, so without those settings every Google token is refused `bad_token`.
+  - Its nonce is ASSISTANT_NONCE only (JOIN_NONCE is still taken from Apple apps before 1.2.1). Age, spending and a
+    pending join are as Apple's.
+  - The account hash is SHA-256 of `krewbot-owner:google:` and the user ID (Apple's: `krewbot-owner:`), so the same ID
+    at both gives two accounts. A guest's email is kept only when Google says it's verified.
+  - Google sends no Stop Using here: a deleted Google Account's devices stay until they sign out or are removed.
+
+  Checks: the cloud's vectors (`protocol/fixtures/cloud/google-join.json`), `server/test/unit/account.test.ts`, and
+  `server/test/e2e/google-join.test.ts` over real sessions.
   Kept in the database:
   - `account_trust`: the owner (its log cursor, the autoJoin setting, and the root its first device or the Apple
-    fallback set) and the Apple accounts of guest devices (read for their own sign-outs and Stop Using);
+    fallback set) and the accounts of guest devices (read for their own sign-outs and Stop Using);
   - `account_removals`: dated removals;
   - the devices' `account`, `joined_via` (`account`, `invite`; `code-grant`/`host` on older records), `join_iat`
-    and a guest's `apple_email`/`apple_email_private`.
+    and a guest's `apple_email`/`apple_email_private` (Google's too).
 
   Owner, roles and how a device gets in:
   - **Owner:** the policy's `enforced.account` (owner hash, root, admin key) only; admin approvals count only there
 . `account.status` (host only, and `krewbot account status`) shows it. Each device is the owner's or a
-    guest's (`devices.list` gives `role`, and a guest's Apple `email`/`emailPrivate`); a device with no account
+    guest's (`devices.list` gives `role`, and a guest's `email`/`emailPrivate`); a device with no account
     (paired before accounts, or moved in with its assistant) is the owner's.
   - **Joining (owner devices):** a device joins with `join: lm-join` on its relay connect; the gate admits
-    only the owner's account, else `account_off`. The hello's `join {apple, chain}` is checked in this order:
+    only the owner's account, else `account_off`. The hello's `join {apple or idToken, chain}` is checked in this order:
     1. the device cap;
     2. the account log, synced within `account.logMaxAgeSeconds`, else `log_unavailable` (fail closed);
     3. An approved owner device (the root, the Apple fallback's root here, or its approval chain approves it)
@@ -776,9 +793,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     A device that isn't approved gets `approval_needed` and one account-join push per device to the account's
     other devices. It may come back with the same token within `account.pendingJoinMinutes`.
   - **Invites:** pairing codes on a hosted assistant are invites, made only on owner devices. Redeeming one
-    through the relay needs the hello's `grant {apple}`, a fresh Apple token for the device's key, checked before
+    through the relay needs the hello's `grant {apple or idToken}`, a fresh identity token for the device's key, checked before
     the code is spent (`sign_in_needed` without one, so the device signs in and uses the same code). The owner's
-    Apple ID makes an owner device (the invite is the approval); any other a guest device, whose Apple email
+    account makes an owner device (the invite is the approval); any other a guest device, whose email
     is kept. The pass answer says `grant: "ok"`. A direct (`/pair`) pairing is refused hosted.
   - **Guests** use everything but are refused `pairing.create`, `devices.remove` of another device (removing
     itself is Leave), `settings.setAssistantName` and `server.erase`. Since the security review of 2026-12-06 also
