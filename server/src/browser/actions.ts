@@ -337,7 +337,8 @@ function describeElement(el: Element): ElementInfo {
   const editable = (control as HTMLElement).isContentEditable || ctag === "textarea";
   const clean = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
   const name = clean(
-    control.getAttribute("aria-label") ||
+    (el.tagName === "OPTION" ? (el as HTMLOptionElement).label : "") ||
+      control.getAttribute("aria-label") ||
       (isTextInput ? control.getAttribute("placeholder") || (control as HTMLInputElement).name : "") ||
       (control as HTMLElement).innerText ||
       (control as HTMLInputElement).value ||
