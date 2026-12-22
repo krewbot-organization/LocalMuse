@@ -2207,6 +2207,9 @@ struct Composer: View {
     }
 
     private func upload(data: Data, name: String, mime: String) async {
+        // A big photo is made smaller first (PhotoPrep, again in session.upload: then already done), so it isn't refused here.
+        let photo = await Task.detached(priority: .userInitiated) { PhotoPrep.prepared(data: data, name: name, mime: mime) }.value
+        let (data, name, mime) = (photo.data, photo.name, photo.mime)
         guard data.count <= AttachmentUploader.maxBytes else { error = "\(name) is over 25 MB. Files can be up to 25 MB."; return }
         let id = uploads.start(name)
         defer { uploads.finish(id) }
