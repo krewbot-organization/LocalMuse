@@ -200,20 +200,44 @@ test("a live view that goes and comes back at once still gets the screencast", a
 }, 30_000);
 
 // A date field took a whole date typed key by key in the browser's locale: "03/08/1974" left a wrong year, and its
-// Day/Month/Year parts (the spinbuttons the snapshot shows) weren't text fields at all. Its value is set whole, with
+// Day/Month/Year parts (the spinbuttons the snapshot showed) weren't text fields at all. Its value is set whole, with
 // the events typing fires.
-test("typing a date into a date field, or into one of its parts, sets the whole date and fires input and change", async () => {
+test("typing a date into a date field sets the whole date and fires input and change", async () => {
   await show(`<div id=log></div><form><label>Start date <input type=date name=start
     oninput="log.textContent += 'input ' + this.value + ';'" onchange="log.textContent += 'change ' + this.value + ';'"></label></form>`);
   await page.fill(await refOf('Date "Start date"'), "1974-08-03");
   expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("1974-08-03");
   expect(await log()).toBe("input 1974-08-03;change 1974-08-03;");
-  // One of its parts: the same field, the whole date.
-  await page.fill(await refOf("spinbutton"), "21/05/2027");
+  await page.fill(await refOf('Date "Start date"'), "21/05/2027");
   expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("2027-05-21");
   // Day and month that could be either way round: asked as YYYY-MM-DD, nothing set.
   await expect(page.fill(await refOf('Date "Start date"'), "03/08/1974")).rejects.toThrow(/YYYY-MM-DD/);
   expect(await page.evaluate(() => (document.querySelector("input[name=start]") as HTMLInputElement).value)).toBe("2027-05-21");
+});
+
+// A model typed a date into the Month part of a date field the snapshot showed as Month, Day and Year (refused: 22 of
+// one model's 92 typing calls in the benchmark). Each date or time field is shown whole, with its value and the format
+// it's typed in, and none of its parts or its picker button.
+test("a date or time field is shown whole, with its value and format, never its parts", async () => {
+  await show(`<label>Start date <input type=date value=2027-05-21></label><label>Meeting <input type=datetime-local></label>
+    <label>Card expiry <input type=month></label><label>Week <input type=week></label><label>Alarm <input type=time value=07:30></label>`);
+  const snap = await page.snapshot();
+  expect(snap).not.toMatch(/spinbutton|picker/);
+  const line = (name: string) =>
+    snap
+      .split("\n")
+      .find((l) => l.includes(`"${name}"`))
+      ?.replace(/ \[ref=e\d+\]/, "")
+      .trim();
+  expect(line("Start date")).toBe('- Date "Start date" (type the date as YYYY-MM-DD): "2027-05-21"');
+  expect(line("Meeting")).toBe('- DateTime "Meeting" (type the date and time as YYYY-MM-DDTHH:MM)');
+  expect(line("Card expiry")).toBe('- DateTime "Card expiry" (type the month as YYYY-MM)');
+  expect(line("Week")).toBe('- DateTime "Week" (type the week as YYYY-Www)');
+  expect(line("Alarm")).toBe('- InputTime "Alarm" (type the time as HH:MM): "07:30"');
+  await page.fill(await refOf('DateTime "Meeting"'), "2027-05-21T16:45");
+  expect(await page.evaluate(() => (document.querySelector("input[type=datetime-local]") as HTMLInputElement).value)).toBe(
+    "2027-05-21T16:45",
+  );
 });
 
 // Clicking into a field of a form that holds a passport number asked like submitting it: the click sends nothing. The
