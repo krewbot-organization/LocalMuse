@@ -1698,6 +1698,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   Its next runs and `upcoming` leave them out. Changing them is a timing change: shown, and the next run isn't quiet.
   Its Schedules row lists them under the timing ("Skips Dec 21 – Jan 3").
 - **Catch-up:** a recurring task missed several times runs once.
+- **Model limit (2026-12-22, owner's decision):** while the model provider's known limit holds (a plan's usage
+  limit, the free models used up, any provider), a task's run that comes due (a watch's too) is put off and runs
+  once when the limit lifts, however many of its times passed meanwhile; if its next time is within the hour then,
+  it waits for that instead. A run refused by a limit not yet known is owed the same way. Reminders don't use the
+  model and come on time; "Run now" runs at once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device
   says (the check-in, the news pass, a turn without one) the user's zone is settings.json `timeZone` (IANA),

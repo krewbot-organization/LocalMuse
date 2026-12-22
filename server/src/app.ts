@@ -1777,10 +1777,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
   /** Until when the model provider's limit holds (ms); background passes wait. */
   const MODEL_LIMITED_UNTIL = "model.limitedUntil";
   // Kept with the provider it's for: switching provider (Settings → Model) ends the wait.
-  const modelLimited = () => {
+  const modelLimited = () => modelLimitedUntil() !== undefined;
+  /** While the current provider's limit holds: when it lifts. */
+  function modelLimitedUntil(): number | undefined {
     const [provider, until] = (kvGet(db, MODEL_LIMITED_UNTIL) ?? "").split(" ");
-    return provider === (settings.model.provider ?? "") && Number(until ?? 0) > Date.now();
-  };
+    return provider === (settings.model.provider ?? "") && Number(until ?? 0) > Date.now() ? Number(until) : undefined;
+  }
   /** The platform of the device the user last wrote from: the setup steps follow the device they're on. */
   const LAST_PLATFORM = "user.lastPlatform";
   const lastPlatform = (): Platform | undefined => {
@@ -2285,6 +2287,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => clock.scheduledRunDone(),
     // Hosted, each run wakes a machine: a repeating schedule runs at most every 15 minutes. Self-hosted: no limit.
     () => (settingsFile.value.gateway?.url ? HOSTED_MIN_SCHEDULE_MS : undefined),
+    // Task runs due while the model provider's limit holds wait for it (reminders come on time).
+    () => modelLimitedUntil(),
   );
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
