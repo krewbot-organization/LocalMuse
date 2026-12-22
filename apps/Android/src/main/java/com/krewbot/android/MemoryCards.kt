@@ -58,7 +58,7 @@ fun MemoryCards(connection: Connection) {
             }.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(40.dp).background(scheme.primary.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
-                    if (key == "soul") Text("♥︎", color = scheme.primary, fontSize = 23.sp)
+                    if (key == "soul") Glyph("Heart", scheme.primary, 24)
                     else Glyph("Chat", scheme.primary)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -100,14 +100,15 @@ fun MemoryCards(connection: Connection) {
         containerColor = scheme.background) {
         Column(Modifier.fillMaxHeight(.925f).padding(horizontal = 22.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (key == "soul") "♥︎" else "▤", fontSize = 26.sp, modifier = Modifier.padding(end = 8.dp))
+                if (key == "soul") Glyph("Heart", dp = 26) else Text("▤", fontSize = 26.sp)
+                Spacer(Modifier.width(8.dp))
                 Text(title(key), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (editing) {
                     TextButton(enabled = !saving, onClick = { editing = false; problem = "" }) { Text("Cancel") }
                     Button(enabled = !saving && text != draft, onClick = { update("memory.set", obj("text" to draft), info) }) { Text("Save") }
                 } else {
-                    FilledTonalButton(contentPadding = PaddingValues(horizontal = 14.dp), onClick = { draft = text; editing = true }, enabled = !saving) { Text("Edit") }
-                    TextButton(enabled = !saving, onClick = { selected = null }) { Text("Done") }
+                    FilledTonalButton(modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 46.dp), colors = ButtonDefaults.filledTonalButtonColors(contentColor = scheme.primary), contentPadding = PaddingValues(horizontal = 12.dp), onClick = { draft = text; editing = true }, enabled = !saving) { Text("Edit") }
+                    TextButton(contentPadding = PaddingValues(start = 12.dp), enabled = !saving, onClick = { selected = null }) { Text("Done") }
                 }
             }
             Text(if (key == "soul") "Who your assistant is. It can grow into it, and tells you when it changes it."

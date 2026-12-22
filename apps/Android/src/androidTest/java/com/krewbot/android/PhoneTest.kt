@@ -1448,6 +1448,14 @@ class PhoneTest {
         menu("Forget device")
         find("Forget").performClick()
         find("Use it with your Mac")
+        // A tool-only message launches a dialog, unlike the inline receipt above.
+        ui.runOnUiThread {
+            ui.activity.setContent {
+                MuseTheme(false) { ToolChip("How I did this", "done") {} }
+            }
+        }
+        find("How I did this").assertHasClickAction().assert(
+            SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.StateDescription))
     }
 
     @Test fun workerApproval() {

@@ -85,6 +85,14 @@ val capsule = RoundedCornerShape(50)
         fun rect(x:Int,y:Int,a:Int,b:Int,r:Float=2f)=drawRoundRect(color,Offset(x.toFloat(),y.toFloat()),Size(a.toFloat(),b.toFloat()),CornerRadius(r),style=stroke)
         scale(size.width/24f,Offset.Zero) {
             when(icon) {
+                "Heart" -> drawPath(Path().apply {
+                    moveTo(12f,22f)
+                    cubicTo(8f,19f,1f,14f,1f,8f)
+                    cubicTo(1f,1f,9f,0f,12f,5.5f)
+                    cubicTo(15f,0f,23f,1f,23f,8f)
+                    cubicTo(23f,14f,16f,19f,12f,22f)
+                    close()
+                },color)
                 "Shield" -> {
                     drawPath(Path().apply {
                         moveTo(12f,2f);lineTo(21f,5f);lineTo(21f,11f)
@@ -519,12 +527,12 @@ fun DrawerChat(room: org.json.JSONObject, active: Boolean, action: () -> Unit) {
 }
 
 @Composable
-fun ToolChip(label:String,status:String,indent:Boolean=false,expandable:Boolean=true,expanded:Boolean=false,onClick:()->Unit) {
+fun ToolChip(label:String,status:String,indent:Boolean=false,expandable:Boolean=true,expanded:Boolean?=null,onClick:()->Unit) {
     val dark=scheme.background.luminance()<.5f
     Row(Modifier.padding(start=if(indent)14.dp else 0.dp)
         .background(scheme.primaryContainer.copy(alpha=.45f),capsule)
         .then(if (expandable) Modifier.clickable(onClick=onClick).semantics {
-            stateDescription = if (expanded) "Expanded" else "Collapsed"
+            if (expanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
         } else Modifier).padding(10.dp,6.dp),
         horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
         when(status) {
@@ -536,7 +544,7 @@ fun ToolChip(label:String,status:String,indent:Boolean=false,expandable:Boolean=
         }
         Text(label, Modifier.weight(1f, fill=false), color=scheme.onSurfaceVariant, maxLines=1,
             overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.bodyMedium)
-        if (expandable) Glyph(if (expanded) "Down" else "Forward", scheme.onSurface.copy(alpha=.35f), 13, true)
+        if (expandable) Glyph(if (expanded == true) "Down" else "Forward", scheme.onSurface.copy(alpha=.35f), 13, true)
     }
 }
 
