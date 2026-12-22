@@ -9,6 +9,7 @@
 // - ds4-server and lamq (models on those engines) get none of llama-server's slot fields: they keep each
 //   conversation's cache themselves.
 import { createHash } from "node:crypto";
+import { splitAnswerStream, splitThinkingStream } from "./think-split.ts";
 import {
   existsSync,
   linkSync,
@@ -55,6 +56,8 @@ export interface GateTarget {
   omlx?: { id: string; publicId: string; context: number };
   /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
   vision?: boolean;
+  /** It reasons first (thinking on): reply text before a bare `</think>` is reasoning (think-split.ts). */
+  thinks?: boolean;
 }
 
 export interface GateDeps {
@@ -576,7 +579,12 @@ export class LocalGate {
         return reader.cancel(reason);
       },
     });
-    return new Response(stream, { status: res.status, headers: res.headers });
+    // With thinking on, reasoning that came back as reply text is moved out of it, on every engine.
+    const thinking = target.thinks && res.ok && path.endsWith("/chat/completions") && !thinkingOff(body);
+    if (!thinking) return new Response(stream, { status: res.status, headers: res.headers });
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    return new Response(stream.pipeThrough(body.stream ? splitThinkingStream() : splitAnswerStream()), { status: res.status, headers });
   }
 
   private use(target: GateTarget) {
@@ -1253,6 +1261,12 @@ export function readingProgress(event: string): number | undefined {
     if (c.finish_reason || d.content || d.reasoning_content || d.tool_calls?.length) return undefined;
   }
   return typeof o.prompt_progress?.processed === "number" ? o.prompt_progress.processed : -1;
+}
+
+/** The call itself turns thinking off (the summary's lowest-reasoning call, a call that asks for none). */
+function thinkingOff(body: Record<string, unknown>) {
+  const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
+  return kwargs?.enable_thinking === false || body.think === false || body.reasoning_effort === "none";
 }
 
 function memoryRefusal(value: unknown) {

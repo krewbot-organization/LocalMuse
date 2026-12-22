@@ -997,6 +997,7 @@ export class LocalModel {
         ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
+        ...((m.settings?.reasoning ?? m.reasoning) !== "off" ? { thinks: true as const } : {}),
       };
       this.loaded = { spec: m, context, stable, llama, target };
       this.lastUsed = this.now();

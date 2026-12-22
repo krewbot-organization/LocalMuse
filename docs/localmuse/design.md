@@ -919,6 +919,14 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   With both tree digests pinned, only installation and repair read the archives. If two calls lose
   the engine during prompt processing, both can join one restart. The gate
   stops retrying once generation or a tool call starts.
+  With thinking on, reply text before a bare `</think>` is reasoning, on every
+  engine (2026-12-22). A template can open the reasoning in the prompt (Nemotron
+  Cascade 3's ends with `<think>`), so the model writes only the closing tag;
+  when the engine's split misses, or the model writes a second stretch, the
+  gate moves that text to reasoning. Streamed, reply text that comes before any
+  reasoning is held until a `</think>`, a tool call or the end (a working engine
+  always sends reasoning first); after reasoning, only its first 1,000
+  characters are held, so normal replies still stream.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,
