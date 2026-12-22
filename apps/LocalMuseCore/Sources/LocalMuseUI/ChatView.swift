@@ -1904,6 +1904,10 @@ struct Composer: View {
     /// The message box's text when dictation started; the transcript is appended to it.
     @State private var beforeDictation = ""
     @FocusState private var focused: Bool
+    #if os(macOS)
+    /// Cmd+V of files or an image while the field has the keyboard: attached (ComposerDrops.swift).
+    @State private var pasteMonitor = ComposerPasteMonitor()
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2006,6 +2010,21 @@ struct Composer: View {
                         NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
                         return .handled
                     }
+                    // Files dropped on the field are attached, not typed into it as their path (ComposerDrops.swift).
+                    .overlay(ComposerFileDrops { urls in addDropped(urls) })
+                    .onAppear {
+                        pasteMonitor.active = focused
+                        pasteMonitor.start { paste in
+                            switch paste {
+                            case .files(let urls): for url in urls { upload(url: url) }
+                            case .image(let data, _): Task { await upload(data: data, name: "Pasted image.png", mime: "image/png") }
+                            case .text: return false
+                            }
+                            return true
+                        }
+                    }
+                    .onChange(of: focused) { _, now in pasteMonitor.active = now }
+                    .onDisappear { pasteMonitor.stop() }
                     #endif
                 let active = ChatView.stoppableWork(session.workers, in: chat.id)
                 if chat.busy || !active.isEmpty {
@@ -2163,6 +2182,17 @@ struct Composer: View {
         // Always goes: now, or from the outbox once the assistant is reachable.
         session.enqueue(body, in: chat.id, attachments: attachments)
     }
+
+    #if os(macOS)
+    /// Dropped on the message field: files attached; a folder's path goes into the message, as before.
+    private func addDropped(_ urls: [URL]) {
+        let sorted = ComposerFiles.sort(urls)
+        for url in sorted.attach { upload(url: url) }
+        guard !sorted.folderPaths.isEmpty else { return }
+        let paths = sorted.folderPaths.joined(separator: " ")
+        text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + paths
+    }
+    #endif
 
     private func upload(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
