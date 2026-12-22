@@ -29,6 +29,8 @@ import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
 import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
+import { Follows } from "./follows/follows.ts";
+import { followSent, followUpTools } from "./mcp/tools/follow-up.ts";
 import { searchEverywhereTools } from "./mcp/tools/search-everywhere.ts";
 import { chatSearchTools } from "./mcp/tools/chat-search.ts";
 import { attachmentTools } from "./mcp/tools/attachments.ts";
@@ -205,7 +207,7 @@ import { setupTools, watchSetupCards } from "./mcp/tools/setup.ts";
 import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
-import { AccountsApi, hasCalendar } from "./mail/accounts-api.ts";
+import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
 import { Connections } from "./connections/connections.ts";
 import { MailAccounts } from "./mail/mail-accounts.ts";
@@ -506,6 +508,8 @@ export interface Services {
   /** Usage metrics (off while no metrics URL is set). */
   metrics: Metrics;
   schedules: Schedules;
+  /** Conversations chats follow for replies. */
+  follows: Follows;
   tracking: Tracking;
   feed: Feed;
   bugReports: BugReports;
@@ -1660,6 +1664,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     metrics: undefined as unknown as Metrics,
     friends: undefined as unknown as Friends,
     schedules: undefined as unknown as Schedules,
+    follows: undefined as unknown as Follows,
     checkIn: undefined as unknown as CheckIn,
     macSleep: undefined as unknown as MacSleep,
     newsPass: undefined as unknown as NewsPass,
@@ -2305,6 +2310,32 @@ export async function startApp(opts: AppOptions): Promise<App> {
     void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
   }
   services.accountsApi = new AccountsApi(services.mailAccounts);
+  services.follows = new Follows({
+    db,
+    timeZone: () => userTimeZone(),
+    dayHours: () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour }),
+    mail: {
+      accounts: () =>
+        services.accountsApi
+          .list()
+          .filter((a) => a.status === "ok" && hasMail(a))
+          .map((a) => ({ id: a.id, email: a.email })),
+      cursor: (id) => services.accountsApi.mailHistoryId(id),
+      addedSince: (id, cursor) => services.accountsApi.mailAddedSince(id, cursor),
+      summaries: (id, ids) => services.accountsApi.mailSummaries(id, ids),
+    },
+    mac: (chatId, tool, args) => mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: "follows" }, tool, args),
+    deliver: (chatId, asker, title, note) => services.turns.deliverFollow(chatId, asker, title, note),
+    scheduleExists: (id) => {
+      try {
+        services.schedules.get(id);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    chatExists: (chatId) => chats.exists(chatId),
+  });
   // Friends (docs/localmuse/friends.md): other people's assistants, reached through the relay.
   const friendLimits = () => {
     const f = settingsFile.value.friends;
@@ -2544,6 +2575,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
     ...scheduleTools(services.schedules),
+    ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(
       services.tracking,
@@ -2576,6 +2608,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             ? `${path} is outside your sandbox`
             : `${path} can't be attached (${v.reason})`;
       },
+      followSent(services.follows, chats),
     ),
     ...bugReportTools(services.bugReports),
     ...feedTools(
@@ -2623,6 +2656,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         macAround,
         () => settings.assistantName,
         () => services.accountsApi.list().some(hasCalendar) && services.connections.usable(["imap"], "create_events"),
+        followSent(services.follows, chats),
       ),
     ),
     ...setupTools(chats, () => setupDone(services), services),
@@ -3009,6 +3043,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   if (!opts.standby) {
     // The person's own tasks and reminders: all a parked hosted assistant is woken for (nextUserDueAt).
     clock.register("schedules", () => services.schedules.nextDueAt(), { user: true });
+    // Replies the person waits on are theirs too.
+    clock.register("follows", () => services.follows.nextDue(), { user: true });
     clock.register("check-in", () => services.checkIn.nextDueAt());
     clock.register("news pass", () => services.newsPass.nextDueAt());
     clock.register("ideas pass", () => services.ideasPass.nextDueAt());
@@ -3045,7 +3081,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   }
   // Moved away, to the cloud or another server (its own copy runs them now): none here.
   const localCopy = movedAt !== undefined || hasMoved(db);
-  if ((opts.autoSchedules ?? true) && !opts.standby && !localCopy) services.schedules.start();
+  if ((opts.autoSchedules ?? true) && !opts.standby && !localCopy) {
+    services.schedules.start();
+    services.follows.start();
+  }
   if ((opts.autoCheckIn ?? true) && !opts.standby && !localCopy) {
     services.checkIn.start();
     services.newsPass.start();

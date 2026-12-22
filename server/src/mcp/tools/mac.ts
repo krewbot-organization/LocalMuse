@@ -1,3 +1,4 @@
+import { EXPECTS_ANSWER, type SentHook } from "../endpoint.ts";
 import { z } from "zod";
 import { widen } from "../../search/search-words.ts";
 import type { Approvals } from "../../approvals/approvals.ts";
@@ -214,6 +215,8 @@ export function macTools(
   name: () => string = () => "KrewBot",
   /** Whether calendar_create can be used now: the one that invites guests. */
   invites: () => boolean = () => false,
+  /** A text sent for the person: followed for replies. */
+  sent?: SentHook,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
@@ -589,8 +592,9 @@ export function macTools(
         chat: z.string().min(1).max(300).optional().describe("A chat id from mac_messages_chats"),
         text: z.string().min(1).max(10_000).optional(),
         file: z.string().min(1).max(1000).optional().describe("A file on the Mac to send (its full path)"),
+        expectsAnswer: z.boolean().optional().describe(EXPECTS_ANSWER),
       },
-      handler: async (ctx, args) => {
+      handler: async (ctx, { expectsAnswer, ...args }) => {
         if (!args.to === !args.chat) return { text: "Give exactly one of `to` (a person) or `chat` (a chat id).", isError: true };
         if (!args.text && !args.file) return { text: "Nothing to send: give `text`, `file` or both.", isError: true };
         const blocked = notAllowed(ctx);
@@ -616,7 +620,14 @@ export function macTools(
           "mac_message_send",
           args,
           `Send a message to ${recipient}:\n${body}`,
-          () => call(ctx, "mac_message_send", "Sending a message", args),
+          async () => {
+            const r = await call(ctx, "mac_message_send", "Sending a message", args);
+            if (!r.isError)
+              await Promise.resolve(
+                sent?.(ctx, { kind: "text", to: args.to, chat: args.chat, about: oneLineText(body), expects: expectsAnswer === true }),
+              ).catch(() => undefined);
+            return r;
+          },
           {
             kind: "send-imessage",
             scope: args.chat ? `${recipient} [${args.chat}]` : recipient,
@@ -658,3 +669,6 @@ export function macTools(
     }),
   ];
 }
+
+/** A sent text as a follow's subject: its first line, short. */
+const oneLineText = (s: string) => s.split("\n")[0]!.slice(0, 80);

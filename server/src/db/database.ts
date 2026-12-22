@@ -660,6 +660,34 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN limit_owed_at INTEGER;
   `,
+  // Conversations a chat follows for replies: what it sent or waits on, and when to look next.
+  `
+  CREATE TABLE follows (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    asker TEXT NOT NULL,
+    schedule_id TEXT,
+    kind TEXT NOT NULL,
+    account TEXT,
+    thread TEXT,
+    target TEXT,
+    people TEXT NOT NULL,
+    about TEXT NOT NULL,
+    expects INTEGER NOT NULL,
+    opened_at INTEGER NOT NULL,
+    last_activity INTEGER NOT NULL,
+    until_at INTEGER,
+    cursor TEXT,
+    checks INTEGER NOT NULL DEFAULT 0,
+    next_check INTEGER NOT NULL,
+    pending TEXT,
+    pending_since INTEGER,
+    wake_day TEXT,
+    wakes INTEGER NOT NULL DEFAULT 0,
+    closed_at INTEGER
+  );
+  CREATE INDEX follows_open ON follows (closed_at, next_check);
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

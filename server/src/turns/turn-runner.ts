@@ -9,7 +9,7 @@ import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import { AFTER_APPROVED, REJECTED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
-import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
+import { FOLLOWS_END, RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
@@ -275,6 +275,8 @@ type MessageItem = (
       asker?: string;
       /** A background task's result note, answered in a turn of its person's (what it read is from outside). */
       result?: true;
+      /** Replies in followed conversations only: the answer is held back unless it has something to tell. */
+      held?: true;
       onReply?: (reply?: Message) => void;
     }
 ) & {
@@ -313,6 +315,8 @@ export const RESTARTED_TOLD_MS = 24 * 60 * 60_000;
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
+/** A followed conversation's wake with nothing for the person: its answer is never shown. */
+const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
   "End your report with two lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
@@ -684,7 +688,13 @@ export class TurnRunner {
                 resumed: true,
                 ...(ideaBrief ? { notes: { skipped: [], handBacks: [], ideaBrief } } : {}),
               }
-            : { kind: "system", message, ...(typeof asker === "string" ? { asker } : {}), resumed: true },
+            : {
+                kind: "system",
+                message,
+                ...(typeof asker === "string" ? { asker } : {}),
+                resumed: true,
+                ...(textOf(message).endsWith(FOLLOWS_END) ? { held: true as const } : {}),
+              },
         );
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
@@ -1633,6 +1643,16 @@ export class TurnRunner {
     };
   }
 
+  /**
+   * Replies in a conversation the chat follows: queued as watch reports are (after a running turn,
+   * batched), always as others' content.
+   */
+  deliverFollow(chatId: string, asker: string, title: string, note: string): Promise<void> {
+    if (!this.chats.exists(chatId)) return Promise.resolve();
+    this.chats.queueReport(`follow:${chatId}`, chatId, asker, title, note, true);
+    return this.tell(chatId, asker);
+  }
+
   /** The database owns pending reports. Only the batching timer is local to this process. */
   private tells = new Map<string, Promise<void>>();
 
@@ -1654,16 +1674,25 @@ export class TurnRunner {
         const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));
         const since = Date.now();
         const reply = await new Promise<Message | undefined>((onReply) =>
-          this.enqueue(chatId, { kind: "system", message: batch.message, asker, onReply }),
+          this.enqueue(chatId, {
+            kind: "system",
+            message: batch.message,
+            asker,
+            onReply,
+            ...(batch.follows ? { held: true as const } : {}),
+          }),
         );
         if (!reply || !this.chats.exists(chatId)) return;
-        this.events.publish({
-          type: "alert",
-          chatId,
-          messageId: reply.id,
-          title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
-          body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
-        });
+        // A reply in a followed conversation that matters to no one: no notification.
+        const nothing = reply.status !== "error" && NOTHING_TO_TELL.test(textOf(reply).trim());
+        if (!nothing)
+          this.events.publish({
+            type: "alert",
+            chatId,
+            messageId: reply.id,
+            title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
+            body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
+          });
         // A follow-up can keep the session open. It must never delay or replace this alert.
         if (wasOpen) return;
         if (this.running.has(chatId)) await this.idle(chatId);
@@ -1813,7 +1842,9 @@ export class TurnRunner {
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
-    const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+    // A followed conversation's wake alone: its answer shows only if it isn't "Nothing to tell."
+    const held = items.every((i) => i.kind === "system" && i.held);
+    const reply = held ? this.chats.addHeldReply(chatId) : this.chats.addMessage(chatId, "agent", [], "streaming");
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
     // saved again after it.
     for (const i of this.queues.get(chatId) ?? []) {
@@ -1824,7 +1855,8 @@ export class TurnRunner {
     if (!runtime) {
       reply.status = "error";
       reply.error = "No model is set up. Add a model token in Settings → Model.";
-      this.chats.updateMessage(reply);
+      this.chats.updateMessage(reply, { held });
+      if (held) this.chats.reveal(reply);
       return reply;
     }
 
@@ -1857,7 +1889,8 @@ export class TurnRunner {
       reply.error = full
         ? "Couldn't start: the storage is full. Free up some space, then send it again."
         : "Couldn't start: an attachment couldn't be read. Send it again, or attach it again.";
-      this.chats.updateMessage(reply);
+      this.chats.updateMessage(reply, { held });
+      if (held) this.chats.reveal(reply);
       return reply;
     }
     const worker = !!this.chats.parentOf(chatId);
@@ -1880,7 +1913,7 @@ export class TurnRunner {
       token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone, stable),
       listed: this.mcp.listedNames(chatId, stable),
     });
-    const stream = new ReplyStream(reply, this.chats, this.events, this.mcp);
+    const stream = new ReplyStream(reply, this.chats, this.events, this.mcp, held);
     // The gap since the chat's last model call, beside what this turn's calls read from the provider's cache: whether
     // the cache outlives the gaps people leave (logged per turn, and on its trace).
     const lastCall = this.env.usage?.context(chatId)?.updatedAt;
@@ -2146,6 +2179,9 @@ export class TurnRunner {
       // Only turns the user started count towards hiding revealed tools (a schedule's run doesn't).
       if (items.some((i) => i.kind === "user")) this.mcp.userTurnEnded(chatId);
     }
+    // Shown unless it's "Nothing to tell.", or a stop with nothing said (a restart: its wake runs again).
+    const answer = textOf(reply).trim();
+    if (held && !NOTHING_TO_TELL.test(answer) && (answer || reply.status === "error")) this.chats.reveal(reply);
     try {
       await this.env.afterTurn(chat.title, chatId);
     } catch (err) {
@@ -2494,6 +2530,8 @@ class ReplyStream {
     private readonly events: EventHub,
     /** Our endpoint's tools: their titles (the names shown on tool rows) and whether they change something. */
     private readonly tools: Pick<McpEndpoint, "title" | "changes">,
+    /** Held back (a followed conversation's wake): stored as it goes, published only if revealed at the end. */
+    private readonly held = false,
   ) {}
 
   hasReplyText() {
@@ -2511,7 +2549,8 @@ class ReplyStream {
     const part = this.message.parts[index] as { text: string };
     const offset = part.text.length;
     part.text += text;
-    this.events.publish({ type: "part.delta", chatId: this.message.chatId, messageId: this.message.id, partIndex: index, offset, text });
+    if (!this.held)
+      this.events.publish({ type: "part.delta", chatId: this.message.chatId, messageId: this.message.id, partIndex: index, offset, text });
     this.persist(false);
   }
 
@@ -2622,7 +2661,7 @@ class ReplyStream {
       }
     this.message.status = status;
     if (note) this.message.error = note;
-    this.chats.updateMessage(this.message);
+    this.chats.updateMessage(this.message, { held: this.held });
   }
 
   /** Publish structural changes now; text-only changes at most every PERSIST_EVERY_MS. */
@@ -2631,12 +2670,12 @@ class ReplyStream {
       clearTimeout(this.persistTimer);
       this.persistTimer = undefined;
       this.lastPersist = Date.now();
-      this.chats.updateMessage(this.message, { publish: now });
+      this.chats.updateMessage(this.message, { publish: now, held: this.held });
     } else if (!this.persistTimer) {
       this.persistTimer = setTimeout(() => {
         this.persistTimer = undefined;
         this.lastPersist = Date.now();
-        this.chats.updateMessage(this.message, { publish: false });
+        this.chats.updateMessage(this.message, { publish: false, held: this.held });
       }, PERSIST_EVERY_MS);
     }
   }

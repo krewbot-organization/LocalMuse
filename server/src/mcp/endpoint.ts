@@ -43,6 +43,18 @@ export interface McpCallContext {
   quiet?: boolean;
 }
 
+/** A mail or text the assistant sent for the person: the chat follows it for replies. */
+export type SentHook = (
+  ctx: McpCallContext,
+  sent:
+    | { kind: "mail"; account: string; thread: string; people: string[]; about: string; expects: boolean }
+    | { kind: "text"; to?: string; chat?: string; about: string; expects: boolean },
+) => void | Promise<void>;
+
+/** Asked of every send: whether an answer is expected. */
+export const EXPECTS_ANSWER =
+  "true if you expect an answer (a question, a request, a plan waiting on them); false for a thank-you or a plain notice. Either way their reply comes back to this chat; when true, tell the person you'll let them know.";
+
 export interface ToolResult {
   text: string;
   isError?: boolean;
