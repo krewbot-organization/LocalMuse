@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { freeLimitOutcome, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { TurnOutcome } from "../../src/runtime/types.ts";
 import { generateIdentity } from "../../src/relay/signed.ts";
+import { kvGet, kvSet } from "../../src/db/database.ts";
 import { startFakeGateway, type FakeGateway } from "../support/fake-gateway.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { stays, until } from "../support/wait.ts";
@@ -128,6 +129,34 @@ describe("on the Mac (not hosted)", () => {
     expect(Math.abs(times[0]! - times[1]!)).toBeLessThan(5_000);
     expect(times[0]! - Date.now()).toBeGreaterThan(7_100_000);
     retryAfterMs = 3_600_000;
+  }, 60_000);
+  test("refused again after the time they gave had passed: maybe not until tomorrow, no time, earlier cards too", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Overdue" });
+    const cards = () =>
+      t.app.services.chats
+        .listMessages(chat.id)
+        .messages.flatMap((m) => m.parts)
+        .filter((p): p is Extract<typeof p, { type: "card" }> => p.type === "card" && p.card === "free_limit");
+    await t.host.call("messages.send", { chatId: chat.id, text: "first" });
+    await t.app.services.turns.idle(chat.id);
+    expect(cards()[0]!.limit!.overdue).toBeUndefined();
+    // The time that refusal gave has passed.
+    const [provider] = String(kvGet(t.app.services.db, "model.limitedUntil")).split(" ");
+    kvSet(t.app.services.db, "model.limitedUntil", `${provider} ${Date.now() - 60_000}`);
+    await t.host.call("messages.send", { chatId: chat.id, text: "second" });
+    await t.app.services.turns.idle(chat.id);
+    const reply = t.app.services.chats
+      .listMessages(chat.id)
+      .messages.filter((m) => m.author === "agent")
+      .at(-1);
+    expect(reply?.error).toMatch(/They may not be back until tomorrow, so try again later\. Your message is kept/);
+    expect(reply?.error).not.toMatch(/should come back around/);
+    expect(cards().map((c) => c.limit)).toEqual([
+      { provider: "Free models", kind: "usage", overdue: true },
+      { provider: "Free models", kind: "usage", overdue: true },
+    ]);
+    // Background passes still wait for the new time.
+    expect(await t.app.services.checkIn!.runMissedMorning()).toEqual({ ran: false, reason: "no_model" });
   }, 60_000);
 });
 
