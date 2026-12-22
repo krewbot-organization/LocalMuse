@@ -12,6 +12,9 @@ const dir = mkdtempSync(join(tmpdir(), "krewbot-plugin-images-"));
 const saved = { fetch: globalThis.fetch, provider: process.env.KREWBOT_OPENCODE_PROVIDER };
 /** What the stand-in provider got, and how it answers a call with an image in it. */
 let sent: string[] = [];
+/** What the plugin asked KrewBot's bridge, and what a summary check answers. */
+let bridge: Array<Record<string, unknown>> = [];
+let summaryAnswer: object = {};
 let refusal = {
   status: 500,
   text: JSON.stringify({
@@ -31,9 +34,14 @@ async function load(provider: string) {
 }
 
 beforeAll(() => {
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (String(url).startsWith("http://bridge.invalid")) return Response.json({});
-    const body = String(init?.body ?? "");
+  globalThis.fetch = (async (input: string | Request, init?: RequestInit) => {
+    const r = input instanceof Request ? input : new Request(input, init);
+    if (r.url.startsWith("http://bridge.invalid")) {
+      const asked = (await r.json()) as Record<string, unknown>;
+      bridge.push(asked);
+      return Response.json(r.url.endsWith("/summary") && !asked.retried ? summaryAnswer : {});
+    }
+    const body = await r.text();
     sent.push(body);
     return /image/.test(body) && !body.includes(IMAGE_REFUSED_NOTE)
       ? new Response(refusal.text, { status: refusal.status })
@@ -162,4 +170,49 @@ test("Run on this Mac gets no image hooks: its queue knows whether the model rea
   const hooks = await load("mac-local");
   expect(hooks.has("http.request")).toBe(false);
   expect(hooks.has("http.response")).toBe(false);
+});
+
+test("an error about one image (too big, unreadable) and an image_generation tool: passed on, the model not marked", async () => {
+  const hooks = await load("opencode");
+  const [, url, body] = shapes[0]!;
+  for (const message of ["image exceeds 5 MB maximum", "Could not process image", "Invalid image URL"]) {
+    refusal = { status: 400, text: JSON.stringify({ error: { message } }) };
+    sent = [];
+    expect((await call(hooks, request(url, body))).status).toBe(400);
+    expect(sent).toHaveLength(1);
+  }
+  // Not remembered: the next call goes with its image.
+  refusal = { status: 500, text: '{"error":{"message":"the server is overloaded"}}' };
+  sent = [];
+  await call(hooks, request(url, body));
+  expect(sent[0]).toContain("iVBO");
+  // A model that refused images, offered an image_generation tool: the tool stays as it is.
+  refusal = { status: 500, text: '{"error":{"message":"image input is not supported"}}' };
+  const tools = { ...body, tools: [{ type: "image_generation" }] };
+  sent = [];
+  await call(hooks, request(url, tools));
+  expect(JSON.parse(sent.at(-1)!).tools).toEqual([{ type: "image_generation" }]);
+});
+
+test("a summary refused for its image: sent again with the note, and its check (and retry) gets the request without it", async () => {
+  const hooks = await load("opencode");
+  const [, url, body] = shapes[0]!;
+  refusal = { status: 500, text: '{"error":{"message":"image input is not supported"}}' };
+  summaryAnswer = { retry: JSON.stringify({ ...body, max_tokens: 9 }) };
+  bridge = [];
+  sent = [];
+  const e: Record<string, unknown> = {
+    request: request(url, body),
+    kind: "compaction",
+    sessionID: "s",
+    model: { providerID: "opencode", id: "a" },
+  };
+  await hooks.get("http.request")!(e);
+  sent.push(await (e.request as Request).clone().text());
+  e.response = new Response(refusal.text, { status: 500 });
+  await hooks.get("http.response")!(e);
+  const checked = bridge.find((b) => typeof b.request === "string")!;
+  expect(checked.request).toContain(IMAGE_REFUSED_NOTE);
+  expect(checked.request).not.toContain("iVBO");
+  summaryAnswer = {};
 });

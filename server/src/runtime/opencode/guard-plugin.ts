@@ -43,19 +43,19 @@ const IMAGE_NOTE = ${JSON.stringify(IMAGE_REFUSED_NOTE)};
 // at once with a note in each image's place, and that model's later calls (by address and model) get the note from the
 // start. Kept while this OpenCode runs; after a restart, the first such call is refused once more.
 const NO_IMAGES = new Set();
-const REFUSAL = /image|vision|multi-?modal|mmproj/i;
+// Only what says the model takes no images at all: an error about one image (too big, unreadable, a bad link) isn't one.
+const REFUSAL =
+  /mmproj|image input is not supported|(does not|doesn't|do not|cannot|can't) (support|accept|process|handle) (image|vision|multi-?modal)|(image|vision|multi-?modal)[a-z ]{0,20}(input|content|part)s? (is|are) not (supported|allowed|enabled)|not a (multi-?modal|vision) model|no (vision|image) (support|capabilit)/i;
 const isImageType = (v) => typeof v === "string" && /^(data:)?image\\//.test(v);
 const asText = (p) => {
   if (!p || typeof p !== "object" || Array.isArray(p)) return undefined;
   // Google's parts: inline data or a file of an image type.
-  if (p.inlineData || p.inline_data || p.fileData || p.file_data) {
-    const d = p.inlineData || p.inline_data || p.fileData || p.file_data;
-    return isImageType(d.mimeType || d.mime_type) ? { text: IMAGE_NOTE } : undefined;
-  }
-  if (typeof p.type !== "string") return undefined;
-  // OpenAI's image_url and input_image, Anthropic's image.
+  const g = p.inlineData || p.inline_data || p.fileData || p.file_data;
+  if (g && typeof g === "object") return isImageType(g.mimeType || g.mime_type) ? { text: IMAGE_NOTE } : undefined;
+  // OpenAI's image_url and input_image, Anthropic's image, and a file that is an image. Exact names: an
+  // image_generation tool or call isn't a picture.
   if (p.type === "input_image") return { type: "input_text", text: IMAGE_NOTE };
-  if (/image/.test(p.type)) return { type: "text", text: IMAGE_NOTE };
+  if (p.type === "image_url" || p.type === "image") return { type: "text", text: IMAGE_NOTE };
   if (p.type === "file" && p.file && [p.file.file_data, p.file.url, p.file.mime_type].some(isImageType)) return { type: "text", text: IMAGE_NOTE };
   return undefined;
 };
@@ -74,7 +74,8 @@ const noImages = (v) => {
       });
     if (x && typeof x === "object") {
       const o = {};
-      for (const [k, val] of Object.entries(x)) o[k] = walk(val);
+      // The tools offered aren't the conversation.
+      for (const [k, val] of Object.entries(x)) o[k] = k === "tools" || k === "tool_choice" ? val : walk(val);
       return o;
     }
     return x;
@@ -309,7 +310,9 @@ export default {
           .catch(() => "");
         if (!REFUSAL.test(said)) return;
         NO_IMAGES.add(modelKey(e.request, body));
-        e.response = await fetch(e.request.url, resent(e.request, out));
+        // What was sent from now on, also for a summary's retry below.
+        e.request = new Request(e.request.url, resent(e.request, out));
+        e.response = await fetch(e.request.clone());
       };
       await ctx.session.hook(
         "http.response",

@@ -27,6 +27,7 @@ import { randomToken } from "../../core/ids.ts";
 import type { Chat } from "../../protocol/models.ts";
 import { logger } from "../../core/log.ts";
 import { SUMMARY_RETRY_TOKENS } from "./summary.ts";
+import { isImagePart } from "./images.ts";
 
 const log = logger("local-model");
 export const CONTEXT_EXCEEDED = "The prompt exceeds the context window.";
@@ -1202,15 +1203,6 @@ export function modelError(message: string): Response {
 /** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
 export const IMAGE_LEFT_OUT =
   "[An image was here, left out: the model on this Mac reads text only and can't see pictures. Tell the person so plainly if they asked about it; read the page's text or ask them instead.]";
-
-/** A part of a chat call's message that carries an image: image_url, input_image, image, or a file that is one. */
-function isImagePart(p: Record<string, unknown>): boolean {
-  if (!p || typeof p.type !== "string") return false;
-  if (/image/.test(p.type)) return true;
-  if (p.type !== "file") return false;
-  const f = (p.file ?? {}) as Record<string, unknown>;
-  return [f.file_data, f.url, f.mime_type, f.mimeType].some((v) => typeof v === "string" && /^(data:)?image\//.test(v));
-}
 
 /**
  * A model without vision (llama-server without its mmproj, ds4-server without its encoder, most model servers)
