@@ -78,6 +78,16 @@ const STRUCTURAL = new Set([
   "Section",
 ]);
 const SKIP = new Set(["InlineTextBox", "LineBreak", "ListMarker"]);
+/** Chrome's roles for date and time fields (<input type=date>, datetime-local, month, week, time). */
+const DATE_ROLES = new Set(["Date", "DateTime", "InputTime"]);
+/** How each date or time field is typed: whole, in the form its value keeps (date-fields.ts). */
+const DATE_FORMATS: Record<string, string> = {
+  date: "type the date as YYYY-MM-DD",
+  "datetime-local": "type the date and time as YYYY-MM-DDTHH:MM",
+  month: "type the month as YYYY-MM",
+  week: "type the week as YYYY-Www",
+  time: "type the time as HH:MM",
+};
 /** Roles shown at the top of a snapshot (pop-ups and chat windows a page often puts at its very end). */
 const DIALOGS = new Set(["dialog", "alertdialog"]);
 /** Roles whose text children are just their name. */
@@ -706,7 +716,10 @@ export class Tab {
       const role = n.role?.value ?? "";
       if (SKIP.has(role)) return [];
       const kids: string[] = [];
-      for (const id of n.childIds ?? []) {
+      // A date or time field: shown whole with the format it's typed in, never its month, day and year parts (typed
+      // into one at a time, they couldn't take a date) or its picker button.
+      const dated = DATE_ROLES.has(role) && !n.ignored ? await this.dateFormat(session, n) : undefined;
+      for (const id of dated ? [] : (n.childIds ?? [])) {
         const c = byId.get(id);
         if (c) kids.push(...(await render(c, n.ignored || this.flattened(n) ? d : d + 1, inDialog || DIALOGS.has(role))));
       }
@@ -740,10 +753,10 @@ export class Tab {
       }
       const value = n.value?.value;
       const valueText =
-        value !== undefined && value !== "" && ["textbox", "searchbox", "combobox", "spinbutton", "slider"].includes(role)
+        value !== undefined && value !== "" && (dated || ["textbox", "searchbox", "combobox", "spinbutton", "slider"].includes(role))
           ? `: ${JSON.stringify(String(value).slice(0, 200))}`
           : "";
-      const head = `${"  ".repeat(d)}- ${role}${name ? ` ${JSON.stringify(name.slice(0, 200))}` : ""}${attrs.map((a) => ` [${a}]`).join("")}${this.refFor(session, n)}`;
+      const head = `${"  ".repeat(d)}- ${role}${name ? ` ${JSON.stringify(name.slice(0, 200))}` : ""}${attrs.map((a) => ` [${a}]`).join("")}${this.refFor(session, n)}${dated ? ` (${dated})` : ""}`;
       // Text children that only repeat the name add nothing.
       const own = NAMED_BY_CONTENT.has(role) && name ? kids.filter((k) => !/^\s*- text: /.test(k)) : kids;
       const lines = valueText
@@ -763,6 +776,18 @@ export class Tab {
       return lines;
     };
     out.push(...(await render(root, depth)));
+  }
+
+  /** How a date or time field (DATE_ROLES) is typed, from its input type; undefined when it isn't one. */
+  private async dateFormat(session: string, n: AXNode): Promise<string | undefined> {
+    if (!n.backendDOMNodeId) return undefined;
+    const d = await this.cdp
+      .send<{ node: { nodeName?: string; attributes?: string[] } }>("DOM.describeNode", { backendNodeId: n.backendDOMNodeId }, session)
+      .catch(() => undefined);
+    if (d?.node.nodeName !== "INPUT") return undefined;
+    const a = d.node.attributes ?? [];
+    const i = a.findIndex((x, k) => k % 2 === 0 && x.toLowerCase() === "type");
+    return DATE_FORMATS[String(i >= 0 ? a[i + 1] : "").toLowerCase()];
   }
 
   private flattened(n: AXNode): boolean {

@@ -810,7 +810,16 @@ export class LocalModelCatalog {
     const { list, problems, skipped } = parseManifest(raw, this.d.appVersion);
     if (problems.length) log.warn("model manifest entries left out", { problems });
     if (skipped.length) log.info("model manifest entries for a newer app left out", { skipped });
+    if (list) this.newer = new Set(skipped);
     return list;
+  }
+
+  /** The models the list read last has for a newer app than this one (minApp). */
+  private newer = new Set<string>();
+
+  /** The list offers this model only to a newer app. */
+  needsNewerApp(id: string): boolean {
+    return this.newer.has(id);
   }
 
   private keeps(m: LocalModelSpec) {

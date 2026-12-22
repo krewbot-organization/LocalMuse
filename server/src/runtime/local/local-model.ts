@@ -54,6 +54,9 @@ const CRASH_WINDOW_MS = 10 * 60_000;
 export const OUT_OF_MEMORY = "The model on this Mac ran out of memory.";
 /** Recommended, on a Mac that can run one, with no listed model that fits its GPU's share of memory. */
 export const NO_PICK = "None of the tested models fits this Mac's memory.";
+/** A model chosen before that the list now offers only to a newer KrewBot (its minApp). */
+export const needsNewerApp = (name: string) =>
+  `${name} needs a newer KrewBot. Update KrewBot, or choose another model in Settings → Model.`;
 export const NO_ROOM_FOR_CONTEXT = "Needs more memory on this Mac";
 export const NO_ROOM = "There isn't enough free disk space for the model. Free some space, then try again.";
 export const DISK_FILLED = "The disk ran out of space while downloading the model. Free some space, then try again.";
@@ -270,6 +273,9 @@ export class LocalModel {
 
   /** Why there's no model to run: no list read yet, or none in it for this Mac. */
   private noPick() {
+    // The model chosen is offered only to a newer KrewBot now: said plainly, not as a memory problem.
+    const id = this.chosenId();
+    if (id && this.catalog.needsNewerApp(id)) return needsNewerApp(this.catalog.list().models.find((m) => m.id === id)?.name ?? id);
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
@@ -882,7 +888,13 @@ export class LocalModel {
     this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.
     if (this.revoked(m) || !fits(m, this.hw, context) || (!this.here(m) && !this.mayDownload(m))) {
-      this.error = this.revoked(m) ? withdrawn(m.name) : !fits(m, this.hw, context) ? tooBig(m.name) : notDownloaded(m.name);
+      this.error = this.catalog.needsNewerApp(m.id)
+        ? needsNewerApp(m.name)
+        : this.revoked(m)
+          ? withdrawn(m.name)
+          : !fits(m, this.hw, context)
+            ? tooBig(m.name)
+            : notDownloaded(m.name);
       log.warn("the model can't get ready", { model: m.id, error: this.error });
       this.set("error");
       throw new Error(this.error);
