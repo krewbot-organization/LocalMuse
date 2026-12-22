@@ -309,10 +309,10 @@ test("idle compaction: an idle stable chat over its share is compacted, and only
 
 /**
  * A chat the person comes back to 20 times a day, each visit adding 2,000 tokens and then 30 idle minutes, against a
- * compaction point of 49,600 (64K). A compaction leaves the base a summary can't shorten: 33,000. Only what came since
- * counts, so it isn't summarized again at every visit (it was: the base alone is over half the point).
+ * compaction point of 49,600 (64K). A compaction leaves 33,000 (instructions, tools, memory, summary and the recent
+ * turns kept word for word), over half the point. Only what came since counts, so it isn't summarized again at once.
  */
-test("idle compaction: a chat visited 20 times a day is summarized only as its new part fills the room left", async () => {
+test("idle compaction: a chat that comes back past half its point is summarized only as its new part fills the room left", async () => {
   const visits = (local: boolean) => {
     const POINT = 49_600;
     const BASE = 33_000;
