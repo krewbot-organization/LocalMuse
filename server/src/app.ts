@@ -2172,8 +2172,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         // A scheduled run's approval for a handed-over page is acted on in the schedule's chat, where the answer lands.
         const moved = new Set(mine.filter((b) => browsers.get(b)?.chatId === w.chatId));
         if (w.scheduleId && moved.size) approvals.moveOpen(id, w.chatId, (tool, key) => moved.has(browserApprovalOf(tool, key) ?? ""));
-      }
-      else
+      } else
         for (const b of browsers.list(id))
           void browsers.close(b.id).catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
     },
