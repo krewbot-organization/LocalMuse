@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.7.24](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.23...v1.7.24) (2026-12-23)
+
+
+### Features
+
+* A picture the model can't see isn't taken, and the person is told ([#323](https://github.com/krewbot-organization/LocalMuse/issues/323)) ([9ea97ba](https://github.com/krewbot-organization/LocalMuse/commit/9ea97bad50e12fc89c28e19d18ea7e2a92fddc5f))
+* one search over mail, Messages, Notes, calendars, memory and chats ([#311](https://github.com/krewbot-organization/LocalMuse/issues/311)) ([37c8035](https://github.com/krewbot-organization/LocalMuse/commit/37c803533baad7bf0cbcb4186208bb9a50c75a5e))
+* replies wake the chat that owns the plan ([#315](https://github.com/krewbot-organization/LocalMuse/issues/315)) ([1f45a02](https://github.com/krewbot-organization/LocalMuse/commit/1f45a02092e27738edf61de54e3232cb379faa3e))
+
+
+### Bug Fixes
+
+* a memory refusal from the local model is not treated as a crash ([#328](https://github.com/krewbot-organization/LocalMuse/issues/328)) ([e26e611](https://github.com/krewbot-organization/LocalMuse/commit/e26e6111eba3055cd5a356758e606b835312ad7d))
+* A model download whose part is already whole finishes without asking again ([#320](https://github.com/krewbot-organization/LocalMuse/issues/320)) ([d814b4c](https://github.com/krewbot-organization/LocalMuse/commit/d814b4cafa10e968591d22394536affdc87b9fcd))
+* a trip search with dates doesn't ask; cookie walls are recognised however they're worded ([#330](https://github.com/krewbot-organization/LocalMuse/issues/330)) ([096512e](https://github.com/krewbot-organization/LocalMuse/commit/096512eb11e420881e63a954da87fa8553df3ac1))
+* Date fields shown whole in the browser snapshot; a model for a newer KrewBot says so ([#318](https://github.com/krewbot-organization/LocalMuse/issues/318)) ([90f0ea3](https://github.com/krewbot-organization/LocalMuse/commit/90f0ea31d14efde2ff0ccac574ae83969a9952ce))
+* Free models refused again after their time: "may not be back until tomorrow" ([#313](https://github.com/krewbot-organization/LocalMuse/issues/313)) ([50dda4a](https://github.com/krewbot-organization/LocalMuse/commit/50dda4a9dfad9c30e99a05f707b4189b251c46db))
+* local model finishes a slot's cache save before handing the slot to a chat ([#327](https://github.com/krewbot-organization/LocalMuse/issues/327)) ([b91b5df](https://github.com/krewbot-organization/LocalMuse/commit/b91b5dfbf5b1fe8448e3ee64eb648c245287ced2))
+* Memory keeps the current version of a fact, and brings up dates two weeks ahead ([#326](https://github.com/krewbot-organization/LocalMuse/issues/326)) ([09d33a5](https://github.com/krewbot-organization/LocalMuse/commit/09d33a503ba90178b33cb3cac4599c106919cff2))
+* name every Reminders list; watches tell only what's new ([#310](https://github.com/krewbot-organization/LocalMuse/issues/310)) ([96771cf](https://github.com/krewbot-organization/LocalMuse/commit/96771cfafab44a1469b210ee7fef8a325d9b5a96))
+* Reasoning before a bare &lt;/think&gt; stays out of the reply, on every engine ([#312](https://github.com/krewbot-organization/LocalMuse/issues/312)) ([cdba039](https://github.com/krewbot-organization/LocalMuse/commit/cdba039bb4fd59fce215f03a66cec80aff2e2f81))
+* Scheduled runs due under a known model limit wait for it, then run once ([#314](https://github.com/krewbot-organization/LocalMuse/issues/314)) ([b4647e1](https://github.com/krewbot-organization/LocalMuse/commit/b4647e1c55ae6f638e4afd0a7c9f853ad0a058cd))
+* The updates worker answers a range past a file's end with 416 ([#321](https://github.com/krewbot-organization/LocalMuse/issues/321)) ([4dcc7a0](https://github.com/krewbot-organization/LocalMuse/commit/4dcc7a02e753950c8b1d5b42ac8b37c0c5519781))
+
 ## [1.7.23](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.22...v1.7.23) (2026-12-22)
 
 
