@@ -85,8 +85,8 @@ join krewbot-tailscale "${tailscale[@]}"
 
 # "Run on this Mac": llama.cpp's llama-server (Apple Silicon only: Intel Macs report the feature unavailable), checked
 # against its pinned SHA-256. Not llama.cpp's official release for now: that one can't run Inkling 2 Mini's attention on
-# the GPU until upstream merges llama.cpp PR #32808, so the llama-build workflow builds release b13132 with that change
-# (apps/scripts/patches/llama-b13132-inkling.patch) once, as one static binary, and hosts it on the update server.
+# the GPU until upstream merges llama.cpp PR #32808, so the llama-build workflow builds release b13445 with that change
+# (apps/scripts/patches/llama-b13445-inkling.patch) once, as one static binary, and hosts it on the update server.
 # Rebuilding: dispatch the workflow and pin the URL and SHA-256 it prints. Once a llama.cpp release includes #32808,
 # drop the patch and the workflow and take the official release again (docs/releasing.md, "llama-server").
 llama_build=b13132-inkling-cd6816dba

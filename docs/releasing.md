@@ -223,9 +223,9 @@ before any list uses it.
 The Mac app bundles llama.cpp's `llama-server` (`apps/scripts/bundle-server.sh`, `llama/` in the server's folder),
 downloaded from the update server and checked against the SHA-256 pinned in that script. For now it isn't llama.cpp's
 official release: that one runs Inkling 2 Mini's attention on the CPU (much slower) until upstream merges llama.cpp
-PR #32808. The `llama-build` workflow builds llama.cpp release b13132 with that change
-(`apps/scripts/patches/llama-b13132-inkling.patch`) as one static arm64 binary (any Apple Silicon Mac from macOS 14,
-only system libraries), checks it, and uploads it once to `/llama/b13132-inkling-<commit>/llama-server-macos-arm64.tar.gz`
+PR #32808. The `llama-build` workflow builds llama.cpp release b13445 with that change
+(`apps/scripts/patches/llama-b13445-inkling.patch`) as one static arm64 binary (any Apple Silicon Mac from macOS 14,
+only system libraries), checks it, and uploads it once to `/llama/b13445-inkling-<commit>/llama-server-macos-arm64.tar.gz`
 (never replaced). **Rebuilding:** `gh workflow run llama-build.yml --ref <branch>`, then pin the `llama_url` and
 `llama_sha256` it prints (the run's summary) in `bundle-server.sh`. **Once a llama.cpp release includes PR #32808:**
 drop the patch and the workflow, and point `bundle-server.sh` at that official release again.
