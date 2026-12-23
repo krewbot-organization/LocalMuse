@@ -8,6 +8,8 @@ import type { McpCallContext } from "../../src/mcp/endpoint.ts";
 import { icalTime, toEvents } from "../../src/mail/caldav-calendar.ts";
 import { eventTimes, mailCalendarTools } from "../../src/mcp/tools/mail-calendar.ts";
 import { withOffset } from "../../src/schedules/recurrence.ts";
+import { openDatabase } from "../../src/db/database.ts";
+import { ownNotes } from "../../src/mcp/tools/own-notes.ts";
 
 /** What the approval cards would say. */
 const cards: string[] = [];
@@ -79,7 +81,9 @@ test("calendar tools: the user's times, past midnight and over a clock change; a
     expect(await run("calendar_list", { from: "2027-01-14T00:00", to: "2027-01-15T00:00" }, tz)).toEndWith("“fair” all day 2027-01-14");
   const times = { start: "2027-01-14T19:30", end: "2027-01-14T21:00" };
   expect(await run("calendar_create", { summary: "evening", ...times })).toEndWith("2027-01-14T19:30+01:00 – 2027-01-14T21:00+01:00");
-  expect(await run("calendar_move", { eventId: "evening", ...times })).toEndWith("2027-01-14T19:30+01:00 – 2027-01-14T21:00+01:00");
+  expect((await run("calendar_move", { eventId: "evening", ...times })).split("\n")[0]).toEndWith(
+    "2027-01-14T19:30+01:00 – 2027-01-14T21:00+01:00",
+  );
   await run("calendar_cancel", { eventId: "evening" });
   expect(cards.at(-1)).toBe("Cancel “evening” on Thu 14 Jan, 19:30");
   // The card says the person's time too, in whatever form the model gave it.
@@ -157,4 +161,29 @@ test("an event in no time zone is at that hour wherever the person is", () => {
   const [e] = toEvents({ url: "pills", data }, "me@example.org");
   expect(eventTimes(e!, "America/New_York")).toBe("2027-01-15T09:00-05:00 – 2027-01-15T09:15-05:00");
   expect(eventTimes(e!, "Asia/Tokyo")).toBe("2027-01-15T09:00+09:00 – 2027-01-15T09:15+09:00");
+});
+
+test("calendar_cancel keeps its card for the person's own event, not for one KrewBot made; a move says what it was", async () => {
+  const calls: Array<{ tool: string; keepsCard?: boolean }> = [];
+  const gating = {
+    ...connections,
+    gate: (_c: unknown, _i: unknown, _u: unknown, call: { tool: string; keepsCard?: boolean }, go: () => unknown) => (
+      calls.push(call),
+      go()
+    ),
+  } as unknown as Connections;
+  const own = ownNotes(openDatabase(":memory:"));
+  const mine = mailCalendarTools(api, {} as Approvals, gating, undefined, undefined, undefined, undefined, own);
+  const call = async (name: string, args: object) =>
+    (await mine.find((t) => t.name === name)!.handler({ chatId: "c", timeZone: "Europe/Vienna" } as McpCallContext, args as never)).text;
+  await call("calendar_cancel", { eventId: "evening" });
+  expect(calls.at(-1)).toMatchObject({ tool: "calendar_cancel", keepsCard: true });
+  // KrewBot made it (createEvent answers with this event): its delete goes without a card. Another account's isn't covered.
+  await call("calendar_create", { summary: "evening", start: "2027-01-14T19:30", end: "2027-01-14T21:00" });
+  await call("calendar_cancel", { eventId: "evening" });
+  expect(calls.at(-1)).toMatchObject({ tool: "calendar_cancel", keepsCard: false });
+  expect(own.isMadeEvent("calendar:someone@example.org", "evening")).toBe(false);
+  expect(await call("calendar_move", { eventId: "evening", start: "2027-01-14T20:00", end: "2027-01-14T21:30" })).toContain(
+    "it was Thu 14 Jan, 19:30 – 21:00 before",
+  );
 });

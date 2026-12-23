@@ -179,6 +179,15 @@ function eventCard(tool: string, args: Record<string, unknown>, ev: MacEvent): s
   return `Change “${ev.title}” on ${ev.start} in ${ev.calendar}${which}${told}: ${changes.join(" · ")}`;
 }
 
+/** A Mac event id's calendar item, without the occurrence a repeating event's id names ("<item>@<seconds>"). */
+const itemOf = (id: string) => id.replace(/@\d+$/, "");
+
+/** After a change made without a card: the person is told, with what it was, so it can be put back. */
+function undoEvent(ev: MacEvent): string {
+  const was = [`“${ev.title}”`, `${ev.start} – ${ev.end}`, `in ${ev.calendar}`];
+  return `Tell the user what you changed, and that it was ${was.join(", ")} before (you can put it back with mac_calendar_update if they ask).`;
+}
+
 /** Mac tools added after the first Mac apps (an older app doesn't list them). */
 const LATER = ["mac_note_edit", "mac_reminder_update", "mac_calendar_update", "mac_calendar_delete"];
 
@@ -278,6 +287,10 @@ export function macTools(
   /** A new event, and where to invite guests to one while that can be used. */
   const createEvent = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const r = await call(ctx, tool, title, args);
+    // "Added “<title>” to <calendar> on <time> (id <id>)." (MacTools.swift): the id at the end of its line, so a title
+    // can't name another event.
+    const made = r.isError ? undefined : /\(id ([^\s()]+)\)\.$/.exec(r.text.split("\n")[0] ?? "")?.[1];
+    if (made && own) own.madeEvent(`mac:${asker(ctx)}`, itemOf(made));
     if (r.isError || !invites()) return r;
     return { ...r, text: `${r.text}\nIt has no guests: calendar_create makes one that invites people.` };
   };
@@ -353,8 +366,18 @@ export function macTools(
         ctx,
         apple[0],
         apple[1],
-        { tool, args, action: eventCard(tool, args, ev), askAnyway: ev.guests.length > 0 },
-        () => call(ctx, tool, title, timed ? { ...args, allDay: false } : args),
+        {
+          tool,
+          args,
+          action: eventCard(tool, args, ev),
+          askAnyway: ev.guests.length > 0,
+          // Deleting asks (owner, 2026-12-22), unless KrewBot made the event or the person chose Allow.
+          keepsCard: tool === "mac_calendar_delete" && !own?.isMadeEvent(`mac:${account}`, itemOf(String(args.id))),
+        },
+        async () => {
+          const r = await call(ctx, tool, title, timed ? { ...args, allDay: false } : args);
+          return tool === "mac_calendar_update" && !r.isError ? { ...r, text: `${r.text}\n${undoEvent(ev)}` } : r;
+        },
       );
     }
     // Changing a contact the person has (or adding a number to one) asks (unless they set Allow); adding one is said, with how to take it back.
@@ -441,7 +464,8 @@ export function macTools(
     mac({
       name: "mac_calendar_delete",
       title: "Delete an Apple Calendar event",
-      description: "Delete an Apple Calendar event by its id from mac_calendar_events. Events with other people need the user's approval.",
+      description:
+        "Delete an Apple Calendar event by its id from mac_calendar_events. It needs the user's approval, unless you made the event yourself.",
       input: { id: eventId, future },
     }),
     mac({

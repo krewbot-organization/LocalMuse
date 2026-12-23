@@ -62,7 +62,7 @@ of personal information is complete.
 | Tool group | Allow | Ask |
 | --- | --- | --- |
 | Email | search, read, draft; move to a folder, mark read or flagged (said, with how to undo) | send, reply, forward; move to the trash or junk |
-| Calendar | read; create events with no guests | invites, answers to invites, or changes to events that have attendees |
+| Calendar | read; create events with no guests; move or change one with no guests (said, with what it was); delete one KrewBot made | deleting an event KrewBot didn't make; invites, answers to invites, or changes to events that have attendees |
 | Messages | read | send |
 | Notes, files, reminders | create; edit a note KrewBot made (said, with the old text) | editing a note the person wrote |
 | Contacts | read; add (said) | changing a contact the person has |

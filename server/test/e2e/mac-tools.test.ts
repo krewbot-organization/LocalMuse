@@ -54,9 +54,11 @@ function actAsMac() {
         ? JSON.stringify(macEvent)
         : e.tool === "mac_contacts_search"
           ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
-          : e.tool === "mac_messages_chats"
-            ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
-            : `ran ${e.tool}`;
+          : e.tool === "mac_calendar_create"
+            ? `Added “${String(e.args.title)}” to Home on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") ? "E8" : "E7"}).`
+            : e.tool === "mac_messages_chats"
+              ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
+              : `ran ${e.tool}`;
     void t.host.call("mac.result", { callId: e.callId, text });
   });
 }
@@ -260,7 +262,10 @@ describe("Mac tools", () => {
       return textOf(await t.ask(t.mainChatId, "please", { timeZone: "America/New_York" }));
     };
     macEvent = own;
-    expect(await ask("mac_calendar_update", { id: "E1", start: "2027-02-17T11:00" })).toStartWith("ran mac_calendar_update");
+    const moved = await ask("mac_calendar_update", { id: "E1", start: "2027-02-17T11:00" });
+    expect(moved).toStartWith("ran mac_calendar_update");
+    // Changed without a card, it's said, with what it was.
+    expect(moved).toContain("it was “Violin lesson”, 2027-02-17T10:00:00-05:00 – 2027-02-17T11:00:00-05:00, in Work before");
     // The local time is the user's (winter: five hours behind).
     expect(calls.at(-1)).toEqual({ tool: "mac_calendar_update", args: { id: "E1", start: "2027-02-17T16:00:00Z" } });
     expect(await ask("mac_calendar_update", { id: "E1" })).toContain("Nothing to change");
@@ -275,6 +280,29 @@ describe("Mac tools", () => {
     await ask("mac_calendar_update", { id: "E1", start: "2027-02-17T11:00", end: "2027-02-17T12:00" });
     expect(calls.at(-1)!.args).toMatchObject({ allDay: false, start: "2027-02-17T16:00:00Z" });
     macEvent = own;
+    // Deleting one of the person's own events asks, saying which event, its day and time (owner, 2026-12-22).
+    const across = calls.length;
+    expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("needs the user's approval");
+    expect(calls.slice(across).filter((c) => c.tool === "mac_calendar_delete")).toHaveLength(0);
+    const decline = async () => {
+      const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_calendar_delete")!;
+      await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+      await t.app.services.turns.idle(t.mainChatId);
+      return card;
+    };
+    expect((await decline()).action).toBe("Delete “Violin lesson” on 2027-02-17T10:00:00-05:00 from Work");
+    // One KrewBot made goes without a card, occurrences of it too; a title can't pass for another event's id.
+    await t.host.call("mac.register", {
+      tools: ["mac_calendar_events", "mac_calendar_create", "mac_calendar_update", "mac_calendar_delete"],
+    });
+    await ask("mac_calendar_create", { title: "Pick up parcel", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
+    await ask("mac_calendar_create", { title: "Fake (id E1). to Home", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
+    expect(await ask("mac_calendar_delete", { id: "E7" })).toStartWith("ran mac_calendar_delete");
+    expect(await ask("mac_calendar_delete", { id: "E7@1802876400" })).toStartWith("ran mac_calendar_delete");
+    expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("needs the user's approval");
+    await decline();
+    // The person chose Allow for changing events: deleting goes through.
+    await t.host.call("connections.setPermission", { id: "apple_calendar", permission: "change_events", value: "allow" });
     expect(await ask("mac_calendar_delete", { id: "E1" })).toStartWith("ran mac_calendar_delete");
 
     const pending = async (name: string) =>

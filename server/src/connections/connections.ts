@@ -69,7 +69,7 @@ const CALENDAR: Capability[] = [
     title: "Move and cancel events, answer invites",
     kind: "write",
     default: "allow",
-    note: "Always: events with other people, and answers to invites, still ask.",
+    note: "Deleting an event KrewBot didn't make asks unless you choose Allow here. Always: events with other people, and answers to invites, still ask.",
   },
 ];
 interface Definition {
@@ -92,7 +92,7 @@ export const CATALOG: Record<ConnectionId, Definition> = {
         title: "Change and delete events",
         kind: "write",
         default: "allow",
-        note: "Always: events with other people still ask.",
+        note: "Deleting an event KrewBot didn't make asks unless you choose Allow here. Always: events with other people still ask.",
       },
     ],
   },
@@ -147,7 +147,9 @@ export interface ConnectionsDeps {
 }
 
 /** Capabilities whose Allow lets more through when the person chose it than by default (gate's keepsCard). */
-const KEEP_CHOICE = new Set(["organize", "change_contacts"]);
+const KEEP_CHOICE = new Set(["organize", "change_contacts", "change_events"]);
+/** The small changes "ask before every change" (apps.askEveryChange) brings the card back for. */
+const SMALL_CHANGES = new Set(["organize", "change_contacts"]);
 
 export class Connections {
   constructor(private readonly d: ConnectionsDeps) {
@@ -303,7 +305,7 @@ export class Connections {
     if (refused) return refused;
     // The person's "ask before every change" covers the small changes that otherwise go without a card, unless they
     // chose a level for this one themselves.
-    const strict = this.askEveryChange() && KEEP_CHOICE.has(capability);
+    const strict = this.askEveryChange() && SMALL_CHANGES.has(capability);
     const level = (call.keepsCard || strict) && !this.chosen(id, capability) ? "ask" : this.permission(id, capability);
     // search_everywhere asks nothing: whatever would ask (a card) says so instead.
     if (ctx.quiet && (call.askAnyway || capability === "send" || level === "ask"))

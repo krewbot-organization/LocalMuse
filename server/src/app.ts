@@ -2581,6 +2581,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             : `${path} can't be attached (${v.reason})`;
       },
       followSent(services.follows, chats),
+      ownNotes(services.db),
     ),
     ...bugReportTools(services.bugReports),
     ...feedTools(
