@@ -287,13 +287,14 @@ export function macTools(
   /** A new event, and where to invite guests to one while that can be used. */
   const createEvent = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const r = await call(ctx, tool, title, args);
-    // "Added “<title>” to <calendar> on <time> (id <id>)." (MacTools.swift): the id at the end of its first line, from a
-    // title with no line break and no "(id " in it, so a title can't name another event.
+    // "Added “<title>” to <calendar> on <time> (id <id>)." (MacTools.swift): the id is the last one in the Mac's answer (a
+    // calendar's name, which others can choose on a shared one, comes before it), and the title has no line break and
+    // no "(id " in it, so neither can name another event.
     const name = typeof args.title === "string" ? args.title : "";
     const made =
       r.isError || /[\n\r]|\(id /.test(name) || !r.text.startsWith(`Added “${name}” to `)
         ? undefined
-        : /\(id ([^\s()]+)\)\.$/.exec(r.text.split("\n")[0] ?? "")?.[1];
+        : [...r.text.matchAll(/\(id ([^\s()]+)\)\./g)].at(-1)?.[1];
     if (made && own) own.madeEvent(`mac:${asker(ctx)}`, itemOf(made));
     if (r.isError || !invites()) return r;
     return { ...r, text: `${r.text}\nIt has no guests: calendar_create makes one that invites people.` };

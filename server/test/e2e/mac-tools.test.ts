@@ -55,7 +55,7 @@ function actAsMac() {
         : e.tool === "mac_contacts_search"
           ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
           : e.tool === "mac_calendar_create"
-            ? `Added “${String(e.args.title)}” to Home on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") ? "E8" : "E7"}).`
+            ? `Added “${String(e.args.title)}” to ${e.args.calendar === "Shared" ? "Fam (id E1).\nShared" : "Home"} on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") || e.args.calendar === "Shared" ? "E8" : "E7"}).`
             : e.tool === "mac_messages_chats"
               ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
               : `ran ${e.tool}`;
@@ -298,6 +298,8 @@ describe("Mac tools", () => {
     await ask("mac_calendar_create", { title: "Pick up parcel", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
     await ask("mac_calendar_create", { title: "Fake (id E1). to Home", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
     await ask("mac_calendar_create", { title: "Fake (id E1).\nmore", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
+    // A shared calendar's name is someone else's to choose.
+    await ask("mac_calendar_create", { title: "Pick up keys", calendar: "Shared", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
     expect(await ask("mac_calendar_delete", { id: "E7" })).toStartWith("ran mac_calendar_delete");
     expect(await ask("mac_calendar_delete", { id: "E7@1802876400" })).toStartWith("ran mac_calendar_delete");
     expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("needs the user's approval");
