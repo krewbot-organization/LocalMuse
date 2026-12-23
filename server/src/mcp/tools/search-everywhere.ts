@@ -27,6 +27,20 @@ interface Source {
   recent?: { args: Record<string, unknown>; label: string };
 }
 
+/** Words that say which detail of a person is wanted, not who: Contacts looks up the name. */
+const DETAIL = new Set(
+  "phone phones number numbers mobile cell address addresses email emails birthday contact contacts card details".split(" "),
+);
+
+/** The word Contacts is searched for: the query's key word once the detail words are out, without a possessive's 's. */
+export function contactWord(query: string): string {
+  const words = query
+    .split(/\s+/)
+    .map((w) => w.replace(/['’]s$/i, ""))
+    .filter((w) => w && !DETAIL.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")));
+  return keyWord(words.join(" ") || query);
+}
+
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const span = () => ({
   from: `${day(Date.now() - PAST_DAYS * 86_400_000)}T00:00`,
@@ -50,6 +64,8 @@ const SOURCES: Source[] = [
     args: (q) => ({ query: keyWord(q), limit: PER_SOURCE }),
     recent: { args: { limit: RECENT }, label: "the newest texts" },
   },
+  // A detail kept when a newer one was added comes marked (old), so the current number is the one given.
+  { label: "Contacts", tool: "mac_contacts_search", args: (q) => ({ query: contactWord(q) }) },
   { label: "Notes", tool: "mac_notes_search", args: (q) => ({ query: keyWord(q) }) },
   { label: "Calendar", tool: "calendar_list", args: (q) => ({ ...span(), query: keyWord(q) }) },
   { label: "Apple Calendar", tool: "mac_calendar_events", args: (q) => ({ ...span(), query: keyWord(q) }) },
@@ -59,7 +75,7 @@ const SOURCES: Source[] = [
 
 /** A source's answer that means it found nothing (its own words for it). */
 const NONE =
-  /^(No matching email|Nothing in the folders searched|No messages found|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
+  /^(No matching email|Nothing in the folders searched|No messages found|No contacts match|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
 
 type Outcome = { kind: "found"; text: string } | { kind: "none" } | { kind: "off" } | { kind: "failed"; why: string };
 
@@ -75,7 +91,7 @@ const firstLines = (text: string, n: number) =>
     .join("\n");
 
 /**
- * One search over the person's connected sources (decided 2026-12-22): mail, Messages, Notes, calendars, memory and
+ * One search over the person's connected sources (decided 2026-12-22): mail, Messages, Contacts, Notes, calendars, memory and
  * past chats at once, each with its own tool's rules, asking nothing new. When mail or Messages has no match, their
  * newest items come instead. Every answer names its source, and the sources that couldn't be searched, and why.
  */
@@ -98,7 +114,7 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
       core: true,
       // Not untrusted itself: each source it read marks the chat as its own tool does (runOwn).
       title: "Search everywhere",
-      description: `One search over everything the person connected: mail, Messages, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word. When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
+      description: `One search over everything the person connected: mail, Messages, Contacts, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word (Contacts the person's name). When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
       handler: async (ctx, { query }) => {
