@@ -13,6 +13,7 @@ import { withApproval as approve } from "../approval.ts";
 import { widen } from "../../search/search-words.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 import { macTimes } from "./mac.ts";
+import type { OwnNotes } from "./own-notes.ts";
 
 /**
  * Mail and calendar for the agent (design §10): one tool set over every connected account. Each tool
@@ -47,6 +48,8 @@ export function mailCalendarTools(
   unreadable?: (path: string) => string | undefined,
   /** A mail sent for the person: followed for replies. */
   sent?: SentHook,
+  /** The events KrewBot made: deleted without a card. */
+  own?: OwnNotes,
 ) {
   const attachments = z
     .array(z.string().min(1).max(1000))
@@ -522,6 +525,7 @@ export function mailCalendarTools(
         const { account: _, ...e } = args;
         const create = async () => {
           const ev = await api.createEvent(a.id, { ...e, timeZone: ctx.timeZone });
+          own?.madeEvent(`calendar:${a.email}`, ev.id);
           return { text: `Created ${eventLine(a, ev, ctx.timeZone)}` };
         };
         const others = (e.attendees ?? []).filter((x) => x.toLowerCase() !== a.email);
@@ -553,7 +557,7 @@ export function mailCalendarTools(
         if (refused) return refused;
         const ev = await api.getEvent(a.id, args.eventId);
         const move = async () => ({
-          text: `Moved ${eventLine(a, await api.moveEvent(a.id, args.eventId, args.start, args.end, ctx.timeZone), ctx.timeZone)}`,
+          text: `Moved ${eventLine(a, await api.moveEvent(a.id, args.eventId, args.start, args.end, ctx.timeZone), ctx.timeZone)}\nTell the user you moved it, and that it was ${span((ev.wall ?? ev).start, (ev.wall ?? ev).end, ctx.timeZone)} before (you can move it back with calendar_move if they ask).`,
         });
         const action = hasOthers(ev)
           ? `Move “${ev.summary}” to ${span(args.start, args.end, ctx.timeZone)} (notifies ${others(ev).join(", ")})`
@@ -609,7 +613,7 @@ export function mailCalendarTools(
       name: "calendar_cancel",
       core: true,
       title: "Cancel a calendar event",
-      description: "Cancel (delete) an event. Events with other attendees need the user's approval.",
+      description: "Cancel (delete) an event. It needs the user's approval, unless you made the event yourself.",
       input: { eventId: z.string().min(1), account },
       available: () => connections.usable(calendarIds, "change_events"),
       inUse: () => accountsWith("calendar").length > 0,
@@ -630,7 +634,15 @@ export function mailCalendarTools(
           ctx,
           connectionOf(a, "calendar"),
           "change_events",
-          { tool: "calendar_cancel", args: { ...args, account: a.email }, action, account: a.email, askAnyway: hasOthers(ev) },
+          {
+            tool: "calendar_cancel",
+            args: { ...args, account: a.email },
+            action,
+            account: a.email,
+            askAnyway: hasOthers(ev),
+            // Deleting asks (owner, 2026-12-22), unless KrewBot made the event or the person chose Allow.
+            keepsCard: !own?.isMadeEvent(`calendar:${a.email}`, args.eventId),
+          },
           cancel,
         );
       },
