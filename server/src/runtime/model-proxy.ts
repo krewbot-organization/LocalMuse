@@ -84,7 +84,8 @@ export class ModelProxy implements ModelAccess {
         .json()
         .catch(() => undefined);
     const tools = body ? toolNames(body) : undefined;
-    const noted = tools && body ? this.unreadable.withNotes(body) : undefined;
+    const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session") ?? "";
+    const noted = tools && body ? this.unreadable.withNotes(body, session) : undefined;
     if (noted) body = noted;
     if (noted) req = withBody(req, JSON.stringify(noted), req.signal);
     // Your model server: its address from settings.json, its key (if any) from the secret store.
@@ -100,7 +101,7 @@ export class ModelProxy implements ModelAccess {
       const rerouted = await reroute(res);
       if (!tools || !body) return rerouted;
       const again = async (text: string, signal: AbortSignal) => reroute(await send(withBody(req, text, signal)));
-      return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted }, req.signal);
+      return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted }, req.signal, session);
     };
     if (provider === "mac-local") {
       if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
@@ -149,7 +150,8 @@ export class ModelProxy implements ModelAccess {
         headers,
         body: req.body ? await req.arrayBuffer() : undefined,
         redirect: "manual",
-        signal: firstBytes.signal,
+        // Stop (the caller gone, or a retry it no longer wants) ends the call too.
+        signal: AbortSignal.any([firstBytes.signal, req.signal]),
       });
     } catch (err) {
       arrived();

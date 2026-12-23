@@ -20,28 +20,73 @@ const OPEN = /<tool_call>|<function_calls>|<invoke\s+name\s*=|<function\s*=/g;
 const TAG = /<tool_call>|<function_calls>|<invoke\s+name\s*=|<function\s*=|<\/(?:tool_call|function_calls|invoke|function)>/g;
 const CLOSE = /^<\/(?:tool_call|function_calls|invoke|function)>$/;
 
-/** Whether position `at` of `text` is inside code: a ``` block, or `inline` code on its line. */
+/** Whether position `at` of `text` is inside code: a ``` or ~~~ block, an indented line, or `inline` code on its line. */
 function inCode(text: string, at: number): boolean {
   const before = text.slice(0, at);
-  if ((before.match(/```/g) ?? []).length % 2 === 1) return true;
-  const line = before.slice(before.lastIndexOf("\n") + 1).replace(/```/g, "");
-  return (line.match(/`/g) ?? []).length % 2 === 1;
+  if ((before.match(/```/g) ?? []).length % 2 === 1 || (before.match(/~~~/g) ?? []).length % 2 === 1) return true;
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  if (/^( {4}|\t)/.test(line)) return true;
+  return (line.replace(/```/g, "").match(/`/g) ?? []).length % 2 === 1;
+}
+
+/** Whether a name the markup gives is a tool this request offers, with or without KrewBot's prefix (models mix them). */
+export function offeredName(name: string, offered: Set<string>): boolean {
+  const bare = name.replace(/^mcp__krewbot__/, "").replace(/^krewbot_/, "");
+  return [name, bare, `krewbot_${bare}`, `mcp__krewbot__${bare}`].some((n) => offered.has(n));
+}
+
+type Start = "call" | "maybe" | "no";
+
+/**
+ * Whether text from an opening tag starts a call to an offered tool: `call` (its name is in, and offered), `maybe`
+ * (too little written yet to tell) or `no` (prose that mentions a tag, or a tool this request doesn't offer).
+ */
+function start(text: string, offered: Set<string>): Start {
+  const name = (n: string | undefined, done: boolean): Start => (!done ? "maybe" : n && offeredName(n, offered) ? "call" : "no");
+  let m = /^<invoke\s+name\s*=\s*(["'])([^"'<>\n]*)(["'])?/.exec(text);
+  if (m) return m[3] ? name(m[2], true) : /^<invoke\s+name\s*=\s*["'][^"'<>\n]*$/.test(text) ? "maybe" : "no";
+  if (/^<invoke\s+name\s*=\s*$/.test(text)) return "maybe";
+  if (text.startsWith("<invoke")) return "no";
+  m = /^<function\s*=\s*["']?([A-Za-z0-9_.:-]*)/.exec(text);
+  if (m) {
+    const rest = text.slice(m[0].length);
+    if (!rest) return "maybe";
+    return /^["']?\s*>/.test(rest) ? name(m[1], true) : /^["']?\s*$/.test(rest) ? "maybe" : "no";
+  }
+  for (const wrapper of ["<tool_call>", "<function_calls>"])
+    if (text.startsWith(wrapper)) {
+      const inner = text.slice(wrapper.length).trimStart();
+      if (!inner) return "maybe";
+      if (inner.startsWith("<")) {
+        const opener = OPENERS.find((o) => o !== wrapper && (inner.startsWith(o) || o.startsWith(inner)));
+        if (!opener) return "no";
+        return inner.length < opener.length ? "maybe" : start(inner, offered);
+      }
+      if (wrapper !== "<tool_call>" || !inner.startsWith("{")) return "no";
+      const json = /^\{\s*"name"\s*:\s*"([^"\n]*)(")?/.exec(inner);
+      if (json) return name(json[1], !!json[2]);
+      return '{"name": "'.startsWith(inner.replace(/\s+/g, " ").slice(0, 10)) && inner.length < 16 ? "maybe" : "no";
+    }
+  return "no";
 }
 
 type Region = "open" | "closed" | "prose";
 
 /**
  * The text from an opening tag on: still `open` (no closing tag yet, or more markup may follow), `closed` (ends with
- * a closing tag, nothing but markup between its blocks) or `prose` (text came after a closing tag: not a call).
+ * a closing tag, nothing but markup between its blocks) or `prose` (not a call to an offered tool, or text came after
+ * a closing tag).
  */
-function region(text: string): Region {
-  if (text.includes("```")) return "prose";
+function region(text: string, offered: Set<string>): Region {
+  if (text.includes("```") || text.includes("~~~")) return "prose";
   let afterClose: number | undefined;
   let closed = false;
   for (const m of text.matchAll(TAG)) {
     if (afterClose !== undefined && text.slice(afterClose, m.index).trim()) return "prose";
     closed = CLOSE.test(m[0]);
     afterClose = closed ? m.index! + m[0].length : undefined;
+    // Each call's opening must be one, to an offered tool (a wrapper's inner opening is checked with it).
+    if (!closed && start(text.slice(m.index), offered) === "no") return "prose";
   }
   if (afterClose === undefined || !closed) return "open";
   const tail = text.slice(afterClose);
@@ -61,19 +106,21 @@ function named(text: string): string[] {
 }
 
 /**
- * Where to stop showing the reply's text so far: the start of call markup that's still being written (or of what could
- * become its opening tag), else its end. `from`: what was shown already (never taken back).
+ * Where to stop showing the reply's text so far: the start of a call to an offered tool that's still being written
+ * (or of what could become its opening tag), else its end. `from`: what was shown already (never taken back).
  */
-export function holdFrom(text: string, from: number): number {
+export function holdFrom(text: string, from: number, offered: Set<string>): number {
+  if (text.indexOf("<", from) < 0) return text.length;
   const open = new RegExp(OPEN.source, "g");
   open.lastIndex = from;
   for (let m = open.exec(text); m; m = open.exec(text)) {
     if (inCode(text, m.index)) continue;
-    if (region(text.slice(m.index)) !== "prose") return m.index;
+    if (region(text.slice(m.index), offered) !== "prose") return m.index;
   }
+  // An opening tag cut by the stream: only the last few characters can be one.
   const lt = text.lastIndexOf("<");
-  if (lt >= from) {
-    const tail = text.slice(lt);
+  if (lt >= from && text.length - lt < 20) {
+    const tail = text.slice(lt).replace(/\s+/g, " ");
     if (OPENERS.some((o) => o.length > tail.length && o.startsWith(tail)) && !inCode(text, lt)) return lt;
   }
   return text.length;
@@ -81,9 +128,9 @@ export function holdFrom(text: string, from: number): number {
 
 /** Whether the held text (from holdFrom, once the reply is whole) is complete call markup naming only offered tools. */
 export function isUnreadableCall(held: string, offered: Set<string>): boolean {
-  if (!held.trim() || region(held) !== "closed") return false;
+  if (!held.trim() || region(held, offered) !== "closed") return false;
   const names = named(held);
-  return names.length > 0 && names.every((n) => offered.has(n));
+  return names.length > 0 && names.every((n) => offeredName(n, offered));
 }
 
 /** The tool names a chat-completions request offers; undefined when it offers none (nothing to check). */
@@ -127,29 +174,29 @@ export interface UnreadableDeps {
 }
 
 /**
- * Keeps unreadable call markup out of the chat for one proxy. Its only state: the readable calls whose result carries
- * the note that their reply's other call didn't run, until that result is sent.
+ * Keeps unreadable call markup out of the chat for one proxy. Its only state: the readable calls (by engine session)
+ * whose result carries the note that their reply's other call didn't run. The note stays on that result in every later
+ * request of the chat, so the history the model reads (and its cache) doesn't change under it.
  */
 export class UnreadableCalls {
-  private readonly pending = new Set<string>();
+  private readonly noted = new Set<string>();
 
   /** The request with the note on each tool result whose reply also had an unreadable call; undefined: unchanged. */
-  withNotes(body: Record<string, unknown>): Record<string, unknown> | undefined {
-    if (!this.pending.size || !Array.isArray(body.messages)) return undefined;
+  withNotes(body: Record<string, unknown>, session: string): Record<string, unknown> | undefined {
+    if (!this.noted.size || !Array.isArray(body.messages)) return undefined;
     let changed = false;
     const messages = (body.messages as Message[]).map((m) => {
-      if (m.role !== "tool" || !m.tool_call_id || !this.pending.has(m.tool_call_id)) return m;
-      this.pending.delete(m.tool_call_id);
+      if (m.role !== "tool" || !m.tool_call_id || !this.noted.has(`${session}\n${m.tool_call_id}`)) return m;
       changed = true;
       return withNote(m, SKIPPED_NOTE);
     });
     return changed ? { ...body, messages } : undefined;
   }
 
-  private remember(ids: string[]) {
-    for (const id of ids) this.pending.add(id);
-    // Results that never came (a stopped turn): only the latest few are kept.
-    for (const id of this.pending) if (this.pending.size > 64) this.pending.delete(id);
+  private remember(session: string, ids: string[]) {
+    for (const id of ids) this.noted.add(`${session}\n${id}`);
+    // Only the latest are kept: an older chat's result loses its note (its cache is read once more).
+    for (const key of this.noted) if (this.noted.size > 512) this.noted.delete(key);
   }
 
   /** The model's answer to `body` (which offers `offered`), with unreadable call markup handled. */
@@ -159,12 +206,13 @@ export class UnreadableCalls {
     offered: Set<string>,
     deps: UnreadableDeps,
     signal: AbortSignal,
+    session = "",
   ): Promise<Response> {
     if (!res.ok || !res.body) return res;
     const type = res.headers.get("content-type") ?? "";
-    if (type.includes("text/event-stream")) return this.stream(res, body, offered, deps, signal);
+    if (type.includes("text/event-stream")) return this.stream(res, body, offered, deps, signal, session);
     if (!type.includes("json")) return res;
-    return this.whole(res, body, offered, deps, signal, 1);
+    return this.whole(res, body, offered, deps, signal, session, 1);
   }
 
   private async whole(
@@ -173,6 +221,7 @@ export class UnreadableCalls {
     offered: Set<string>,
     deps: UnreadableDeps,
     signal: AbortSignal,
+    session: string,
     attempt: number,
   ): Promise<Response> {
     const text = await res.text();
@@ -187,22 +236,38 @@ export class UnreadableCalls {
     }
     const message = whole.choices?.[0]?.message;
     const content = typeof message?.content === "string" ? message.content : "";
-    const at = holdFrom(content, 0);
+    const at = holdFrom(content, 0, offered);
     if (!isUnreadableCall(content.slice(at), offered)) return same();
-    const calls = (message!.tool_calls ?? []).map((c) => c.id).filter((id): id is string => !!id);
+    const calls = message!.tool_calls ?? [];
     if (calls.length) {
-      this.remember(calls);
+      this.remember(
+        session,
+        calls.map((c) => c.id).filter((id): id is string => !!id),
+      );
       message!.content = content.slice(0, at).trimEnd() || null;
       return new Response(JSON.stringify(whole), { status: res.status, headers });
     }
     if (whole.usage) deps.counted?.(String(body.model ?? ""), whole.usage);
     if (attempt > 1) return unreadable();
-    const next = await deps.again(JSON.stringify(retryBody(body)), signal);
+    let next: Response;
+    try {
+      next = await deps.again(JSON.stringify(retryBody(body)), signal);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return unreadable();
+    }
     if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("json")) return next;
-    return this.whole(next, body, offered, deps, signal, attempt + 1);
+    return this.whole(next, body, offered, deps, signal, session, attempt + 1);
   }
 
-  private stream(first: Response, body: Record<string, unknown>, offered: Set<string>, deps: UnreadableDeps, outer: AbortSignal): Response {
+  private stream(
+    first: Response,
+    body: Record<string, unknown>,
+    offered: Set<string>,
+    deps: UnreadableDeps,
+    outer: AbortSignal,
+    session: string,
+  ): Response {
     const encoder = new TextEncoder();
     const stop = new AbortController();
     const gone = () => stop.abort(outer.reason);
@@ -212,10 +277,14 @@ export class UnreadableCalls {
     let decoder = new TextDecoder();
     let buffer = "";
     let attempt = 1;
-    // This attempt's content, how much of it went out, its readable calls, and whether its end was handled.
+    // This attempt's content, how much of it went out, whether it made a readable call (and their ids), and whether
+    // its end was handled.
     let text = "";
     let shown = 0;
+    let called = false;
     let calls: string[] = [];
+    // The latest event's id, model and so on: text released at the end goes out as one of them.
+    let meta: Record<string, unknown> = {};
     let ended = false;
     // A reply dropped for a retry: the rest of its events are read (for its usage), not sent.
     let dropping = false;
@@ -230,12 +299,16 @@ export class UnreadableCalls {
       if (!held) return { out: "", retry: false };
       if (!isUnreadableCall(held, offered)) {
         shown = text.length;
-        const { usage: _, ...meta } = template;
-        return { out: sseEvent({ ...meta, choices: [{ index: 0, delta: { content: held }, finish_reason: null }] }), retry: false };
+        const { usage: _, choices: __, ...own } = template;
+        return {
+          out: sseEvent({ ...meta, ...own, choices: [{ index: 0, delta: { content: held }, finish_reason: null }] }),
+          retry: false,
+        };
       }
       shown = text.length;
-      if (calls.length) {
-        this.remember(calls);
+      // A readable call already went out: it runs, and the model hears of the other with its result.
+      if (called) {
+        this.remember(session, calls);
         return { out: "", retry: false };
       }
       return { out: "", retry: true };
@@ -275,14 +348,18 @@ export class UnreadableCalls {
       } catch {
         return { out: `${raw}\n\n`, retry: false };
       }
+      meta = Object.fromEntries(Object.entries(chunk).filter(([k]) => ["id", "object", "created", "model"].includes(k)));
       const choice = chunk.choices?.[0];
       let out = "";
       let changed = false;
       if (choice?.delta) {
-        for (const c of choice.delta.tool_calls ?? []) if (c.id) calls.push(c.id);
+        for (const c of choice.delta.tool_calls ?? []) {
+          called = true;
+          if (c.id) calls.push(c.id);
+        }
         if (typeof choice.delta.content === "string" && choice.delta.content) {
           text += choice.delta.content;
-          const until = holdFrom(text, shown);
+          const until = holdFrom(text, shown, offered);
           changed = until !== text.length || shown !== text.length - choice.delta.content.length;
           choice.delta.content = text.slice(shown, until);
           shown = until;
@@ -324,7 +401,12 @@ export class UnreadableCalls {
       await reader.cancel().catch(() => {});
       if (attempt > 1 || stop.signal.aborted) return attempt > 1 ? errorEvent(UNREADABLE_ERROR) : "";
       attempt++;
-      const next = await deps.again(JSON.stringify(retryBody(body)), stop.signal);
+      let next: Response;
+      try {
+        next = await deps.again(JSON.stringify(retryBody(body)), stop.signal);
+      } catch {
+        return stop.signal.aborted ? "" : errorEvent(UNREADABLE_ERROR);
+      }
       if (stop.signal.aborted) {
         await next.body?.cancel().catch(() => {});
         return "";
@@ -338,6 +420,7 @@ export class UnreadableCalls {
       buffer = "";
       text = "";
       shown = 0;
+      called = false;
       calls = [];
       ended = false;
       dropping = false;

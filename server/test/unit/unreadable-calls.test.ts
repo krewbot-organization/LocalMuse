@@ -74,10 +74,10 @@ function proxy(answers: Array<Response | ((signal: AbortSignal) => Promise<Respo
     undefined,
     (_model, usage) => counted.push(usage),
   );
-  const call = (body: Record<string, unknown>) => {
+  const call = (body: Record<string, unknown>, session = "ses_1") => {
     const req = new Request("http://x/model/v1/chat/completions", {
       method: "POST",
-      headers: { authorization: `Bearer ${p.dummyToken}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${p.dummyToken}`, "content-type": "application/json", "x-opencode-session": session },
       body: JSON.stringify({ model: "m", stream: true, tools, ...body }),
     });
     return p.handle(req, new URL(req.url));
@@ -134,9 +134,9 @@ for (const [i, saved] of SAVED.slice(0, 2).entries())
     const last = (m.sent[1]!.messages as Array<{ content: string }>).at(-1)!;
     expect(last.content).toBe(`No matches found\n\n${SKIPPED_NOTE}`);
     expect(JSON.stringify(m.sent[1])).not.toContain("<invoke");
-    // Said once: a later request with the same result isn't changed again.
+    // The note stays on that result in the chat's later requests (its history doesn't change under the model).
     await read(await m.call({ messages: [{ role: "tool", tool_call_id: "call_1", content: "No matches found" }] }));
-    expect((m.sent[2]!.messages as Array<{ content: string }>)[0]!.content).toBe("No matches found");
+    expect((m.sent[2]!.messages as Array<{ content: string }>)[0]!.content).toBe(`No matches found\n\n${SKIPPED_NOTE}`);
   });
 
 test("saved reply 3: only an unreadable call: asked once more with a note, never with the markup; the second answer goes on", async () => {
@@ -180,6 +180,8 @@ for (const [name, text] of [
   ["naming a tool this request doesn't offer", SAVED[0]!.replace("krewbot_mac_messages_search", "mail_send")],
   ["cut off (no closing tag)", '<invoke name="grep">\n<parameter=pattern>\nplumber'],
   ["other markup", "Use <b>bold</b> and <function>x</function> sparingly."],
+  ["quoted in a ~~~ block", "Like this:\n~~~\n" + SAVED[1] + "\n~~~"],
+  ["mentioned as a tag in prose", "Qwen wraps each call in a <tool_call> tag, and <function=grep> names the tool."],
 ] as const)
   test(`an answer with call-like markup ${name} arrives unchanged, asked once`, async () => {
     for (const size of [1, 7, 1000]) {
@@ -270,10 +272,10 @@ test("a hosted provider's answer gets the same: asked again through the same pro
 });
 
 test("holding back: only from a real opening tag; a lone '<' or a tag that isn't a call is shown at once", () => {
-  expect(holdFrom("a < b", 0)).toBe(5);
-  expect(holdFrom("see <inv", 0)).toBe(4);
-  expect(holdFrom("see <b>", 0)).toBe(7);
-  expect(holdFrom('x <invoke name="grep">\n', 0)).toBe(2);
+  expect(holdFrom("a < b", 0, offered)).toBe(5);
+  expect(holdFrom("see <inv", 0, offered)).toBe(4);
+  expect(holdFrom("see <b>", 0, offered)).toBe(7);
+  expect(holdFrom('x <invoke name="grep">\n', 0, offered)).toBe(2);
   expect(isUnreadableCall(SAVED[0]!, offered)).toBe(true);
   expect(isUnreadableCall(`${SAVED[0]} and more`, offered)).toBe(false);
   expect(isUnreadableCall('<tool_call>\n{"name": "grep", "arguments": {"pattern": "x"}}\n</tool_call>', offered)).toBe(true);
@@ -296,4 +298,78 @@ test("a dropped answer's usage is counted as OpenCode counts a call's", () => {
     reasoning: 10,
     cache_read_input_tokens: 60,
   });
+});
+
+test("another chat's result with the same call id gets no note", async () => {
+  const m = proxy([answer(SAVED[0]!, [GREP]), answer("ok")]);
+  await read(await m.call({ messages: [user] }, "ses_1"));
+  await read(await m.call({ messages: [{ role: "tool", tool_call_id: "call_1", content: "No matches found" }] }, "ses_2"));
+  expect((m.sent[1]!.messages as Array<{ content: string }>)[0]!.content).toBe("No matches found");
+});
+
+test("a readable call without an id still counts: no retry, the markup dropped", async () => {
+  const m = proxy([answer(SAVED[1]!, [{ id: "", name: "grep", args: "{}" }])]);
+  const got = await read(await m.call({ messages: [user] }));
+  expect(got.text).toBe("");
+  expect(got.calls.map((c) => c.name)).toEqual(["grep"]);
+  expect(m.sent).toHaveLength(1);
+});
+
+test("a tool named with or without KrewBot's prefix counts, either way round", () => {
+  const prefixed = new Set(["krewbot_mac_messages_search"]);
+  const bare = new Set(["mac_messages_search"]);
+  const call = (name: string) => `<invoke name="${name}">\n<parameter=query>\nx\n</parameter>\n</function>\n</tool_call>`;
+  for (const set of [prefixed, bare])
+    for (const name of ["krewbot_mac_messages_search", "mac_messages_search", "mcp__krewbot__mac_messages_search"])
+      expect(isUnreadableCall(call(name), set)).toBe(true);
+  expect(isUnreadableCall(call("mail_send"), prefixed)).toBe(false);
+});
+
+test("prose that mentions a tag streams on at once instead of waiting for the end", () => {
+  const text = "Qwen wraps each call in a <tool_call> tag. And more";
+  expect(holdFrom(text, 0, offered)).toBe(text.length);
+  expect(holdFrom("Try <function=mail_send> here", 0, offered)).toBe(29);
+  expect(holdFrom("<tool_call>\n<func", 0, offered)).toBe(0);
+  expect(holdFrom('<tool_call>\n{"name": "gr', 0, offered)).toBe(0);
+});
+
+test("asking again fails outright: the plain error, not a broken stream", async () => {
+  const m = proxy([answer(SAVED[2]!), async () => Promise.reject(new Error("socket closed"))]);
+  const got = await read(await m.call({ messages: [user] }));
+  expect(got.error).toBe(UNREADABLE_ERROR);
+});
+
+test("Stop while a hosted provider is asked again ends that call too", async () => {
+  let aborted = false;
+  let asked!: () => void;
+  const second = new Promise<void>((r) => (asked = r));
+  let n = 0;
+  server = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      if (n++ === 0) return answer(SAVED[2]!);
+      asked();
+      await new Promise((r) => req.signal.addEventListener("abort", r, { once: true }));
+      aborted = true;
+      return new Response("");
+    },
+  });
+  const settings = { model: { provider: "openrouter" }, modelToken: async () => "key", setModelStatus: () => {} } as never;
+  const p = new ModelProxy(settings, () => "http://x", `http://127.0.0.1:${server.port}`);
+  const stop = new AbortController();
+  const req = new Request("http://x/model/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${p.dummyToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: "m", stream: true, tools, messages: [user] }),
+    signal: stop.signal,
+  });
+  const res = await p.handle(req, new URL(req.url));
+  const reader = res.body!.getReader();
+  const reading = reader.read();
+  await second;
+  stop.abort();
+  await reader.cancel("stopped");
+  await reading.catch(() => {});
+  for (let i = 0; i < 50 && !aborted; i++) await Bun.sleep(10);
+  expect(aborted).toBe(true);
 });
