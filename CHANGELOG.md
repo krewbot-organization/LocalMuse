@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.26](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.25...v1.7.26) (2026-12-23)
+
+
+### Features
+
+* a run stops repeating the same call; wrong argument names are named ([#354](https://github.com/krewbot-organization/LocalMuse/issues/354)) ([9be7bea](https://github.com/krewbot-organization/LocalMuse/commit/9be7bea4302599f5301a591b4615f9acf20fdbbd))
+
+
+### Bug Fixes
+
+* an approved action stands alone in its note; a Buy card marks an extra that isn't ticked ([6fd507b](https://github.com/krewbot-organization/LocalMuse/commit/6fd507b2d8ab358fc9b3f695dbf0cd9228c05fb4))
+* keep unreadable tool-call markup out of the chat, ask the model once more ([#353](https://github.com/krewbot-organization/LocalMuse/issues/353)) ([30df9e8](https://github.com/krewbot-organization/LocalMuse/commit/30df9e8bf4eefaa23cdc345c0d22257f18fb1dde))
+* the free models say their limit where they're chosen, and never give a time when they're used up ([#344](https://github.com/krewbot-organization/LocalMuse/issues/344)) ([6088f7c](https://github.com/krewbot-organization/LocalMuse/commit/6088f7c19343c4ca19d23d29abd594821718a1a3))
+
 ## [1.7.25](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.24...v1.7.25) (2026-12-23)
 
 
