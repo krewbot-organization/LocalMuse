@@ -107,7 +107,11 @@ test("a page held for a card stays when the reply is sent after the agent only l
   await reply(() => void t.app.services.browsers.forAgent(looked, t.mainChatId, true));
   expect(openIds()).toEqual([looked]);
   expect(t.app.services.approvals.get(waiting.id).status).toBe("pending");
-  await t.app.services.browsers.close(looked);
+  // Once the card is answered, nothing waits on the person: a look ends the hold too.
+  t.app.services.approvals.decide(waiting.id, "reject");
+  await t.app.services.turns.idle(t.mainChatId);
+  await reply(() => void t.app.services.browsers.forAgent(looked, t.mainChatId, true));
+  await until("the answered page to close", () => !openIds().includes(looked));
 
   // Acting on the page takes it back: it closes with the reply.
   const acted = await open();
