@@ -106,8 +106,13 @@ test("Contacts is searched for the person's name: a number asked for finds the c
   expect(none.text).toContain("Nothing matched in: Contacts.");
 });
 
-test("the word Contacts gets: detail words and a possessive out, the name kept", () => {
+test("the word Contacts gets: the name, without detail or question words, a possessive or punctuation", () => {
   expect(contactWord("Priya's phone number")).toBe("Priya");
+  expect(contactWord("What's the number for Priya?")).toBe("Priya");
+  expect(contactWord("Ana's work phone")).toBe("Ana");
+  expect(contactWord("where does Ana live")).toBe("Ana");
+  expect(contactWord("what's Jo's number")).toBe("Jo");
+  expect(contactWord("Marco Rossi email")).toBe("Marco Rossi");
+  expect(contactWord("ana's home address")).toBe("ana");
   expect(contactWord("dentist address")).toBe("dentist");
-  expect(contactWord("Marco Rossi email")).toBe("Marco");
 });

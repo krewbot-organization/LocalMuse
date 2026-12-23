@@ -27,18 +27,27 @@ interface Source {
   recent?: { args: Record<string, unknown>; label: string };
 }
 
-/** Words that say which detail of a person is wanted, not who: Contacts looks up the name. */
+/** Words that say which detail of a person is wanted, or ask for it, not who: Contacts looks up the name. */
 const DETAIL = new Set(
-  "phone phones number numbers mobile cell address addresses email emails birthday contact contacts card details".split(" "),
+  (
+    "phone phones number numbers mobile cell address addresses email emails mail birthday contact contacts card details " +
+    "work home new old current latest whats what where who whose when how does did is are the a an my his her their for " +
+    "of to at call text reach find give get tell me please live lives"
+  ).split(" "),
 );
 
-/** The word Contacts is searched for: the query's key word once the detail words are out, without a possessive's 's. */
+/**
+ * What Contacts is searched for: the name in the query. Its capitalized words (a full name stays whole, as Contacts
+ * matches it), else its key word; detail and question words out, a possessive's 's and punctuation off.
+ */
 export function contactWord(query: string): string {
   const words = query
     .split(/\s+/)
-    .map((w) => w.replace(/['’]s$/i, ""))
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/['’]s$/i, ""))
     .filter((w) => w && !DETAIL.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")));
-  return keyWord(words.join(" ") || query);
+  const names = words.filter((w) => /^\p{Lu}/u.test(w));
+  if (names.length) return names.join(" ");
+  return words.length ? keyWord(words.join(" ")) : keyWord(query);
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
