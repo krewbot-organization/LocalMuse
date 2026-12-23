@@ -43,15 +43,23 @@ type Start = "call" | "maybe" | "no";
  */
 function start(text: string, offered: Set<string>): Start {
   const name = (n: string | undefined, done: boolean): Start => (!done ? "maybe" : n && offeredName(n, offered) ? "call" : "no");
+  // After an opening tag a call goes on with a tag (a parameter, or its end), never with words.
+  const body = (after: string, n: string | undefined): Start => {
+    const close = /^\s*>/.exec(after);
+    if (!close) return /^\s*$/.test(after) ? "maybe" : "no";
+    const next = after.slice(close[0].length).trimStart();
+    if (next && !next.startsWith("<")) return "no";
+    return name(n, true);
+  };
   let m = /^<invoke\s+name\s*=\s*(["'])([^"'<>\n]*)(["'])?/.exec(text);
-  if (m) return m[3] ? name(m[2], true) : /^<invoke\s+name\s*=\s*["'][^"'<>\n]*$/.test(text) ? "maybe" : "no";
+  if (m) return m[3] ? body(text.slice(m[0].length), m[2]) : /^<invoke\s+name\s*=\s*["'][^"'<>\n]*$/.test(text) ? "maybe" : "no";
   if (/^<invoke\s+name\s*=\s*$/.test(text)) return "maybe";
   if (text.startsWith("<invoke")) return "no";
   m = /^<function\s*=\s*["']?([A-Za-z0-9_.:-]*)/.exec(text);
   if (m) {
     const rest = text.slice(m[0].length);
     if (!rest) return "maybe";
-    return /^["']?\s*>/.test(rest) ? name(m[1], true) : /^["']?\s*$/.test(rest) ? "maybe" : "no";
+    return /^["']?\s*>/.test(rest) ? body(rest.replace(/^["']/, ""), m[1]) : /^["']?\s*$/.test(rest) ? "maybe" : "no";
   }
   for (const wrapper of ["<tool_call>", "<function_calls>"])
     if (text.startsWith(wrapper)) {
@@ -183,7 +191,7 @@ export class UnreadableCalls {
 
   /** The request with the note on each tool result whose reply also had an unreadable call; undefined: unchanged. */
   withNotes(body: Record<string, unknown>, session: string): Record<string, unknown> | undefined {
-    if (!this.noted.size || !Array.isArray(body.messages)) return undefined;
+    if (!session || !this.noted.size || !Array.isArray(body.messages)) return undefined;
     let changed = false;
     const messages = (body.messages as Message[]).map((m) => {
       if (m.role !== "tool" || !m.tool_call_id || !this.noted.has(`${session}\n${m.tool_call_id}`)) return m;
@@ -194,6 +202,8 @@ export class UnreadableCalls {
   }
 
   private remember(session: string, ids: string[]) {
+    // Without the engine's session, a result can't be told from another chat's: no note.
+    if (!session) return;
     for (const id of ids) this.noted.add(`${session}\n${id}`);
     // Only the latest are kept: an older chat's result loses its note (its cache is read once more).
     for (const key of this.noted) if (this.noted.size > 512) this.noted.delete(key);

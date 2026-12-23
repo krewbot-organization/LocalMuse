@@ -329,6 +329,9 @@ test("prose that mentions a tag streams on at once instead of waiting for the en
   const text = "Qwen wraps each call in a <tool_call> tag. And more";
   expect(holdFrom(text, 0, offered)).toBe(text.length);
   expect(holdFrom("Try <function=mail_send> here", 0, offered)).toBe(29);
+  for (const prose of ["Qwen writes <function=grep> then the params. More text.", 'Use <invoke name="grep"> to run it.'])
+    expect(holdFrom(prose, 0, offered)).toBe(prose.length);
+  expect(holdFrom('<invoke name="grep">\n<param', 0, offered)).toBe(0);
   expect(holdFrom("<tool_call>\n<func", 0, offered)).toBe(0);
   expect(holdFrom('<tool_call>\n{"name": "gr', 0, offered)).toBe(0);
 });
