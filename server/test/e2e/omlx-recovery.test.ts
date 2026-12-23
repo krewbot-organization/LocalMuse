@@ -777,3 +777,13 @@ withPython(
   },
   60000,
 );
+
+for (const mode of ["persistent-http-refusal", "persistent-refusal"])
+  exercise(mode + " explains how to free memory and ends the turn", async (t, side, marker) => {
+    writeFileSync(marker(mode), "");
+    const reply = await t.ask(side, "too little room");
+    expect(reply.status).toBe("error");
+    expect(reply.error).toContain("choose a smaller model");
+    rmSync(marker(mode));
+    expect(textOf(await t.ask(side, "after freeing memory"))).toBe("Recovered.");
+  });

@@ -1,6 +1,7 @@
 // The private oMLX 0.8.5 server. Only this supervisor discovers and loads models.
 import { lstatSync, realpathSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { WordsError } from "./download.ts";
 import type { MlxRuntime } from "./lamq.ts";
 import { deepSeekOffload, ds4Fields, omlxTarget, type Hardware, type LocalModelSpec } from "./models.ts";
 
@@ -146,6 +147,12 @@ export async function loadOmlx(url: string, key: string, id: string, signal: Abo
   const models = (await list.json()) as { data?: { id: string }[] };
   if (!list.ok || models.data?.length !== 1 || models.data[0]?.id !== id) throw new Error("Unexpected oMLX model directory");
   const load = await fetch(url + "/v1/models/" + encodeURIComponent(id) + "/load", { method: "POST", headers, redirect: "error", signal });
+  if (load.status === 507) {
+    await load.body?.cancel();
+    throw new WordsError(
+      "This Mac doesn't have enough free memory to load the model. Close other apps or choose a smaller model in Settings → Model.",
+    );
+  }
   if (!load.ok || ((await load.json()) as { model_id?: string }).model_id !== id)
     throw new Error("oMLX could not load the selected model (" + load.status + ")");
 }
