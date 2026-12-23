@@ -1160,8 +1160,11 @@ public struct ImportCookies: Encodable, Sendable {
 public struct ImportCookiesResult: Decodable, Sendable { public let imported: Int; public let message: Message? }
 
 public extension ModelProvider {
-    /// What the free option is, in one line (opencode.ai/docs/zen): no account, the default model's
-    /// provider keeps nothing, and OpenCode offers each free model only for a while.
+    /// The free option's limit, said where it's chosen (the first run's row, Settings → Model) and not only in the small
+    /// note: OpenCode publishes no number or reset time, and a refusal can last a day or more.
+    static let freeModelsLimit = "No account needed. Has a daily limit; when it's used up, free models can be unavailable for a day or more."
+    /// What else to know (opencode.ai/docs/zen): the default model's provider keeps nothing, and OpenCode offers each
+    /// free model only for a while.
     static let freeModelsNote = "Free for a limited time. The default model keeps nothing and isn't trained on your chats; some other free models keep data, and Settings → Model says which. Web search uses Exa, which needs no key."
 }
 

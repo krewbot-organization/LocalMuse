@@ -2413,10 +2413,11 @@ struct BugReportCard: View {
 
 }
 
-/// The free models' messages are used up (OpenCode Zen's free usage limit, not an overload). Says when they come back
-/// (in this device's time, when Zen said), that the person's message is kept (the next turn gets it too), and what works
-/// right away: the same Claude and ChatGPT sign-ins as Settings → Model (SignInPanel) and, on a Mac that can, Run on this
-/// Mac. Done once the model is one of those.
+/// The free models' messages are used up (OpenCode Zen's free usage limit, not an overload). Says they may not be back
+/// until tomorrow or later (never a time: Zen's retry-after isn't when they come back, and a server from before this
+/// may still send one), that the person's message is kept (the next turn gets it too), and what works right away: the
+/// same Claude and ChatGPT sign-ins as Settings → Model (SignInPanel) and, on a Mac that can, Run on this Mac. Done once
+/// the model is one of those.
 struct FreeLimitCard: View {
     let session: Session
     var messageId: String?
@@ -2428,9 +2429,10 @@ struct FreeLimitCard: View {
     /// The refused message stays in the assistant's conversation: the next message gets it answered too (sending it
     /// again would put it in twice).
     static let kept = "Your message is kept: once they're back, send anything and it's answered too."
-    static let later = "Try again later."
-    /// Refused again after the time given had passed: theirs is a longer window.
-    static let tomorrow = "They may not be back until tomorrow, so try again later."
+    /// When they come back, as far as anyone can say (the server's reply says the same).
+    static let back = "They may not be back until tomorrow or later."
+    /// The card's first line, the same whatever the card carries (a time from an older server included).
+    static let message = back + " " + kept
     static let note = "Or keep going now with your Claude or ChatGPT plan:"
     static let localNote = "Or run a model on this Mac, private and free:"
     /// The sign-ins it offers, in order.
@@ -2439,13 +2441,6 @@ struct FreeLimitCard: View {
     /// What the assistant uses now, when it's one the card offers: the card is done.
     static func signedIn(provider: String?) -> ModelProvider? {
         provider.flatMap(ModelProvider.init(rawValue:)).flatMap { providers.contains($0) || $0 == .macLocal ? $0 : nil }
-    }
-
-    /// When they come back, if Zen said and it's still ahead.
-    static func back(_ card: CardPart?, now: Date = Date()) -> Date? {
-        guard let ms = card?.limit?.resetsAt else { return nil }
-        let at = Date(timeIntervalSince1970: ms / 1000)
-        return at > now ? at : nil
     }
 
     /// Run on this Mac, offered when this assistant's Mac can run a model (not hosted, not an Intel Mac or too little memory).
@@ -2457,21 +2452,7 @@ struct FreeLimitCard: View {
         let plan = Self.signedIn(provider: session.info?.model.provider)
         MuseChatCard(title: Self.title, symbol: Self.symbol, done: plan != nil,
                      receipt: plan.map { $0 == .macLocal ? "Using \($0.label)" : "Using your \($0.label)" }) {
-            // Redrawn each minute: once the time has passed, "Try again later" (a relative time would count up past it).
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                Group {
-                    if card?.limit?.overdue == true {
-                        Text(Self.tomorrow + " ") + Text(Self.kept)
-                    } else if let at = Self.back(card, now: context.date) {
-                        // Zen's own time, which has moved on before: "should", and what to do if not.
-                        Text("They should come back around ") + Text(at, style: .time) + Text(" (in ") + Text(at, style: .relative)
-                            + Text("); if not, try again later. ") + Text(Self.kept)
-                    } else {
-                        Text(Self.later + " ") + Text(Self.kept)
-                    }
-                }
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            Text(Self.message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(Self.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(Self.providers, id: \.self) { p in
                 SignInPanel(session: session, provider: p, chatMessageId: messageId)

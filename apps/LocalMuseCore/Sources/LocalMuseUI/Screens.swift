@@ -747,6 +747,11 @@ struct ModelFields: View {
             }
             .id(choice.provider == .modelServer ? choice.listedServer : nil)
         }
+        if choice.provider == .opencodeFree {
+            // The limit in plain view, as on the first run's row; the small note under it says the rest.
+            Text(ModelProvider.freeModelsLimit).font(.callout).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings.model.freeLimit")
+        }
         if let note = choice.provider == .claudeSubscription
             ? (session == nil ? "\(Self.setupTokenHint) " : "") + "Using a subscription in third-party apps is at your own risk under Anthropic's terms."
             : choice.provider == .chatgptSubscription

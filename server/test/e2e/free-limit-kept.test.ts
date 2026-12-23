@@ -55,20 +55,18 @@ afterAll(async () => {
 
 test("used up: when it comes back, in the reply and the card; the refused message reaches the model with the next one", async () => {
   const { chat } = await t.host.call("chats.create", { title: "Tomatoes" });
-  const before = Date.now();
   await t.host.call("messages.send", { chatId: chat.id, text: "when do I plant tomatoes?" });
   const card = await t.host.waitFor(
     (e) => e.type === "message.upserted" && e.message.chatId === chat.id && e.message.parts.some((p) => p.type === "card"),
     60_000,
   );
   if (card.type !== "message.upserted") throw new Error("unreachable");
-  const part = card.message.parts[0] as { card: string; limit?: { resetsAt?: number } };
+  const part = card.message.parts[0] as { card: string; limit?: unknown };
   expect(part.card).toBe("free_limit");
-  expect(part.limit!.resetsAt! - before).toBeGreaterThanOrEqual(3_590_000);
-  expect(part.limit!.resetsAt! - Date.now()).toBeLessThanOrEqual(3_600_000);
+  expect(part.limit).toEqual({ provider: "Free models", kind: "usage", overdue: true });
   const reply = t.app.services.chats.listMessages(chat.id).messages.find((m) => m.author === "agent");
   expect(reply?.error).toMatch(
-    /used up for now.+should come back around .+\(in about 1 hour\); if not, try again later\. Your message is kept: once they're back, send anything/,
+    /used up, so I can't answer\. They may not be back until tomorrow or later\. Your message is kept: once they're back, send anything/,
   );
   expect(calls).toHaveLength(1); // no retries for an hour inside the turn
 

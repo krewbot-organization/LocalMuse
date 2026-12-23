@@ -162,23 +162,21 @@ export function limitMessage(provider: string, limit: ModelLimit, now = Date.now
 }
 
 /**
- * The free models' quota used up (OpenCode Zen's FreeUsageLimitError, not an overload): when it comes back, in the
- * assistant's time zone, when Zen said; that the message is kept (the next turn gets it too); what works now.
+ * The free models' quota used up (OpenCode Zen's FreeUsageLimitError, not an overload): that they may not be back until
+ * tomorrow or later, that the message is kept (the next turn gets it too), and what works now. Never a time: Zen's
+ * Retry-After is deliberately about an hour plus jitter and isn't when the quota comes back (refusals have lasted a day
+ * or more), so the first refusal already says so.
  */
-export function freeLimitMessage(resetsAt?: number, now = Date.now(), tz?: string, card = true, overdue = false): string {
-  const back = overdue
-    ? // Refused again after the time they gave: it isn't when they come back.
-      "They may not be back until tomorrow, so try again later."
-    : resetsAt && resetsAt > now
-      ? // Zen's own time, which has moved on before (a rolling window): "should", and what to do if not.
-        `They should come back around ${when(resetsAt, now, tz)} (${within(resetsAt - now)}); if not, try again later.`
-      : "Try again later.";
+export function freeLimitMessage(card = true): string {
   // The refused message stays in the engine's session: the next message gets it answered too (sending it again
   // would put it in twice).
   const kept = "Your message is kept: once they're back, send anything and I'll answer it too.";
-  const now_ = card ? "Or keep going now with one of the options below." : "Or switch models in Settings → Model.";
-  return `The free models' messages are used up for now, so I can't answer. ${back} ${kept} ${now_}`;
+  const now = card ? "Or keep going now with one of the options below." : "Or switch models in Settings → Model.";
+  return `The free models' messages are used up, so I can't answer. ${FREE_LIMIT_BACK} ${kept} ${now}`;
 }
+
+/** When the free models come back, as far as anyone can say. */
+export const FREE_LIMIT_BACK = "They may not be back until tomorrow or later.";
 
 /** When background passes may call the model again: the provider's end time, else LIMIT_PAUSE_MS from now. */
 export function limitLiftsAt(limit: ModelLimit, now: number): number {

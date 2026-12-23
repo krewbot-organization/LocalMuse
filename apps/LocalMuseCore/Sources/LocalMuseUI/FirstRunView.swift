@@ -143,7 +143,7 @@ public struct FirstRunView: View {
                 case .choose:
                     // One card of choices, separate device usage and conversation controls.
                     VStack(spacing: 0) {
-                        choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free",
+                        choiceRow("Use free models", ModelProvider.freeModelsLimit, id: "firstrun.opencode-free",
                                   note: ModelProvider.freeModelsNote) {
                             pickAndFinish(.opencodeFree)
                         }

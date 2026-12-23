@@ -57,19 +57,14 @@ describe("the engine", () => {
     expect(o.limit!.resetsAt! - Date.now()).toBeLessThanOrEqual(3_736_000);
   });
 
-  test("the words: used up (not busy), when it comes back in the assistant's time zone, the message kept", () => {
-    const now = Date.UTC(2026, 11, 22, 14, 3);
-    const text = freeLimitMessage(now + 3_736_000, now, "America/New_York");
-    expect(text).toBe(
-      "The free models' messages are used up for now, so I can't answer. They should come back around 10:05 AM (in about 1 hour); if not, try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
+  test("the words: used up (not busy), maybe not until tomorrow or later, never a time, the message kept", () => {
+    // Zen's Retry-After is about an hour plus jitter on purpose and isn't when the quota comes back.
+    expect(freeLimitMessage()).toBe(
+      "The free models' messages are used up, so I can't answer. They may not be back until tomorrow or later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
     );
-    expect(freeLimitMessage(undefined, now)).toBe(
-      "The free models' messages are used up for now, so I can't answer. Try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
-    );
+    expect(freeLimitMessage()).not.toMatch(/\d:\d\d|about 1 hour|come back around/);
     // A worker's or scheduled run's failure: no card below it.
-    expect(freeLimitMessage(undefined, now, undefined, false)).toEndWith("Or switch models in Settings → Model.");
-    // A time already past: no time to give.
-    expect(freeLimitMessage(now - 1, now)).toContain("Try again later");
+    expect(freeLimitMessage(false)).toEndWith("Or switch models in Settings → Model.");
   });
 
   test("told by type: OpenCode's own, or Zen's in the body when OpenCode didn't classify it; not by the text", () => {

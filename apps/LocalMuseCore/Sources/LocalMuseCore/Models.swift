@@ -248,7 +248,7 @@ public struct ModelLimitInfo: Codable, Hashable, Sendable {
     public var kind: String
     /// When it lifts, ms since the epoch.
     public var resetsAt: Double?
-    /// `free_limit`: refused again after the time given had passed; they may not be back until tomorrow.
+    /// `free_limit`: always set (no time is known); they may not be back until tomorrow or later.
     public var overdue: Bool?
 
     public init(provider: String, kind: String, resetsAt: Double? = nil, overdue: Bool? = nil) {
