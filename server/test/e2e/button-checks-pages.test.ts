@@ -329,6 +329,68 @@ describe("the Buy card for a button without a label", () => {
     expect(await presses()).toBe(1);
   });
 
+  test("an extra that isn't ticked is marked not chosen, and its amount isn't added as if bought; one that is, or a fee, shows as it is", async () => {
+    const order = (extra: string) =>
+      `<section><h2>Your order</h2><p>Notebook computer, 14-inch, silver, 16 GB memory · €799.00</p><p>Order total: €${extra ? "888.00" : "799.00"}</p>
+        ${extra}<button type="button" data-hit>Place order and pay</button></section>`;
+    const warranty = (on: boolean) =>
+      `<div class="opt"><label><input type="checkbox" name="care"${on ? " checked" : ""}> Extended care, three more years of repair and replacement</label> <span>€89.00</span></div>`;
+    const click = async () =>
+      queued(
+        await say("browser_click", { ref: /- button "Place order and pay".*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]! }),
+      );
+    await show(order(warranty(false)).replace("€888.00", "€799.00"));
+    const off = await click();
+    expect(off.kind).toBe("purchase");
+    expect(off.action).toContain("€799.00");
+    // Cut from the line, it's still shown, as not chosen.
+    expect(off.action.split("\n")[1]).toEndWith("· not chosen: Extended care, three more… €89.00");
+    expect(off.action.match(/€89\.00/g)).toHaveLength(1);
+    approvals.decide(off.id, "reject");
+    // Where the line has room for it, it says so.
+    await show(
+      `<section><p>Lamp €40.00</p><label><input type="checkbox"> Care plan €9.00</label><button type="button">Place order and pay</button></section>`,
+    );
+    const short = await click();
+    expect(short.action).toContain("Lamp €40.00 (not chosen) Care plan €9.00");
+    expect(short.action.split("\n")[1]!.match(/€9\.00/g)).toHaveLength(1);
+    approvals.decide(short.id, "reject");
+    // Ticked, it's part of the order: shown as the page says it.
+    await show(order(warranty(true)));
+    const on = await click();
+    expect(on.action).not.toContain("not chosen");
+    expect(on.action).toContain("€888.00");
+    approvals.decide(on.id, "reject");
+    // A fee that isn't a choice is always shown, next to an extra that is off.
+    await show(order(`<p>Delivery fee · €12.00</p>${warranty(false)}`).replace("€888.00", "€811.00"));
+    const fee = await click();
+    expect(fee.action).toContain("€12.00");
+    expect(fee.action).toContain("€811.00");
+    expect(fee.action).not.toContain("€89.00");
+    approvals.decide(fee.id, "reject");
+    // A box that is off next to the total, or a switch that doesn't say it's off: the total and the price stay as they are.
+    await show(
+      `<section><p>Lamp €40.00</p><div><p>Order total €49.00</p><label><input type="checkbox"> Save my card for next time</label></div>
+        <div><span role="switch">Gift wrap</span> €9.00</div><button type="button">Place order and pay</button></section>`,
+    );
+    const total = await click();
+    expect(total.action).not.toContain("not chosen");
+    expect(total.action).toContain("€49.00");
+    expect(total.action).toContain("€9.00");
+    approvals.decide(total.id, "reject");
+    // A bare price beside a box that is off, or a box that names the charge, isn't the box's: it may be what's paid. A
+    // crossed-out price before it, larger, doesn't make it an extra.
+    for (const footer of [
+      `<div><label><input type="checkbox"> Save card</label><strong>€49.00</strong></div>`,
+      `<label><input type="checkbox"> I agree to pay €49.00 today</label>`,
+    ]) {
+      await show(`<section><p>Lamp <s>€59.00</s> €40.00</p>${footer}<button type="button">Place order and pay</button></section>`);
+      const bare = await click();
+      expect(bare.action).not.toContain("not chosen");
+      approvals.decide(bare.id, "reject");
+    }
+  });
+
   test("a button with a label has none, though the assistant was asked about it", async () => {
     await show(`${PAYMENT}<button type="button" data-hit>Dokončit</button>`);
     const r = await ref();

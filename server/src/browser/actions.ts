@@ -230,6 +230,8 @@ export interface ElementInfo {
    * form) that says more than the control itself, such as a booking's details above its Cancel button.
    */
   about?: string;
+  /** The text of each option in `context` or `about` whose checkbox, radio or switch is off. */
+  unchosen?: string[];
   /** The site's own name (og:site_name or application-name), else the page's title: the card's site on a local address. */
   siteName?: string;
 }
@@ -395,6 +397,7 @@ function describeElement(el: Element): ElementInfo {
   const row = control.parentElement?.closest("li, tr, article, [role=row], [role=listitem], [role=article], section");
   const context = row ? clean((row as HTMLElement).innerText || "", 160) : "";
   let about = "";
+  let aboutIn: Element | undefined;
   if (!context)
     for (let a = (form ?? control).parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
       const text = (a as HTMLElement).innerText || "";
@@ -402,8 +405,38 @@ function describeElement(el: Element): ElementInfo {
       const t = clean(text, 400);
       if (t && t !== name) {
         about = t;
+        aboutIn = a;
         break;
       }
+    }
+  // The options in that text that are off (an extra not ticked, a choice not picked): each its own label, and the block
+  // around it only while that adds no more than a price. The Buy card marks them as not chosen (aroundLine). A switch
+  // that doesn't say it's off counts as on.
+  const unchosen: string[] = [];
+  const choice = "input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]";
+  const holder = row ?? aboutIn;
+  if (holder)
+    for (const box of Array.from(holder.querySelectorAll(choice))) {
+      const off = box instanceof HTMLInputElement ? !box.checked : box.getAttribute("aria-checked") === "false";
+      if (!off) continue;
+      const own = Array.from((box as HTMLInputElement).labels ?? []).map((l) => clean(l.innerText || "", 1000));
+      const wrap = box.closest("label");
+      let unit: Element = wrap && holder.contains(wrap) && wrap !== holder ? wrap : box;
+      for (
+        let p = unit.parentElement;
+        p && p !== holder && !p.contains(control) && p.querySelectorAll(choice).length === 1;
+        p = p.parentElement
+      ) {
+        let rest = clean((p as HTMLElement).innerText || "", 1000);
+        for (const t of [clean((unit as HTMLElement).innerText || "", 1000), ...own]) if (t) rest = rest.replace(t, "");
+        rest = rest.trim();
+        if (/\d/.test(clean((unit as HTMLElement).innerText || own.join(" "), 1000))) break;
+        if (rest && (rest.length > 24 || !/\d/.test(rest) || /\p{L}{4,}/u.test(rest))) break;
+        unit = p;
+      }
+      let text = clean((unit as HTMLElement).innerText || "", 1000);
+      if (unit === box) text = own.join(" ");
+      if (text && text.length <= 200) unchosen.push(text);
     }
   const meta = (sel: string) => (document.querySelector(sel)?.getAttribute("content") || "").trim();
   const siteName = clean(meta("meta[property='og:site_name']") || meta("meta[name='application-name']") || document.title || "", 80);
@@ -650,6 +683,7 @@ function describeElement(el: Element): ElementInfo {
     ...(presses !== undefined ? { presses } : {}),
     ...(payment ? { payment } : {}),
     ...(about ? { about } : {}),
+    ...(unchosen.length ? { unchosen } : {}),
     ...(siteName ? { siteName } : {}),
   };
 }
@@ -815,30 +849,81 @@ const PRICE = /[$€£¥]\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d{1,2})?(?!\d)/;
 /**
  * The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. On a Buy
  * card, the last three amounts of money that the cut left out (the total comes last) are added back, and `amounts` is every one it shows.
+ * An option that is off (an extra not ticked) is marked "not chosen" wherever it shows, and its amount is still shown and bound to.
  */
-function aroundLine(context: string, buying: boolean): { line: string; amounts: string[] } {
-  const words = context.replace(/\s+/g, " ").trim().split(" ");
+function aroundLine(context: string, buying: boolean, unchosen: string[] = []): { line: string; amounts: string[] } {
+  const { marked, charged, off } = buying ? markUnchosen(context, unchosen) : { marked: context, charged: context, off: [] };
+  const words = marked.replace(/\s+/g, " ").trim().split(" ");
   const text = words.filter((w, i) => w !== words[i - 1]).join(" ");
   let line = text.split(/\s\d(?:\.\d)?\s*out of 5\b|\s\(\d[\d,]*\)\s/)[0]!.replace(/[\s,;:.-]+$/, "");
   if (line.length > 90) line = `${line.slice(0, 90).replace(/\s\S*$/, "")}…`;
   if (buying) {
-    const all = money(text);
-    const cut = all.filter((m) => !moneyIn(line).includes(m.amount));
+    const all = money(charged.replace(/\s+/g, " "));
+    const inLine = moneyIn(line);
+    const cut = all.filter((m) => !inLine.includes(m.amount));
     const added = cut.slice(-3);
+    const offAdded = off.filter((o) => !inLine.includes(o.amount)).slice(-2);
+    const name = (o: Off) => {
+      const n = o.unit
+        .replace(o.written, " ")
+        .replace(/[\s·:,;–—-]+$|^[\s·:,;–—-]+/g, "")
+        .replace(/\s+/g, " ");
+      return n.length > 30 ? `${n.slice(0, 30).replace(/\s\S*$/, "")}…` : n;
+    };
     return {
-      line: [line, ...added.map((m) => m.written)].join(" · "),
-      amounts: all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
+      line: [line, ...added.map((m) => m.written), ...offAdded.map((o) => `not chosen: ${name(o)} ${o.written}`)].join(" · "),
+      amounts: [
+        ...all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
+        // Every one, shown or not: a misread charge is still bound.
+        ...off.map((o) => o.amount),
+      ],
     };
   }
   const price = PRICE.exec(text)?.[0].replace(/\s/g, "");
   return { line: price && !line.includes(price) ? `${line} · ${price}` : line, amounts: [] };
 }
 
+type Off = { unit: string; amount: string; written: string };
+
+function parts(amount: string): [number, string] {
+  const [n = "", ...rest] = amount.split(" ");
+  return [/^\d+(\.\d+)?$/.test(n) ? Number(n) : NaN, rest.join(" ")];
+}
+
+/**
+ * The text with each option that is off marked "(not chosen)", the text without them (what's charged), and the options
+ * marked. Only an option that is clear is marked: one amount exactly, not also among what's charged, and less than the
+ * last amount charged in its currency (the total comes last: an extra costs less than the order it would join; a total,
+ * a crossed-out price or a charge beside a box doesn't). Otherwise everything stays as the page shows it.
+ */
+function markUnchosen(context: string, unchosen: string[]): { marked: string; charged: string; off: Off[] } {
+  const plain = (t: string) => t.replace(/\s+/g, " ").trim();
+  const text = plain(context);
+  let units = unchosen.map(plain).filter((u) => money(u).length === 1 && text.includes(u));
+  for (;;) {
+    let charged = text;
+    for (const u of units) charged = charged.replace(u, " ");
+    const left = money(charged);
+    const keep = units.filter((u) => {
+      const its = money(u)[0]!;
+      const [value, currency] = parts(its.amount);
+      const last = left.filter((c) => parts(c.amount)[1] === currency).at(-1);
+      return !left.some((c) => c.amount === its.amount) && !!last && parts(last.amount)[0] > value;
+    });
+    if (keep.length === units.length) {
+      let marked = text;
+      for (const u of keep) marked = marked.replace(u, `(not chosen) ${u}`);
+      return { marked, charged, off: keep.map((u) => ({ unit: u, ...money(u)[0]! })) };
+    }
+    units = keep;
+  }
+}
+
 /** The card's line on what it's about: the row around the control, or the block that says more than it does. */
 function shownAround(info: ElementInfo): { line: string; amounts: string[] } {
-  if (info.context && info.context !== info.name) return aroundLine(info.context, isPurchase(info));
+  if (info.context && info.context !== info.name) return aroundLine(info.context, isPurchase(info), info.unchosen);
   const about = info.name ? info.about?.split(info.name).join(" ") : info.about;
-  return about?.trim() ? aroundLine(about, isPurchase(info)) : { line: "", amounts: [] };
+  return about?.trim() ? aroundLine(about, isPurchase(info), info.unchosen) : { line: "", amounts: [] };
 }
 
 /**

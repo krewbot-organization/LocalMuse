@@ -157,7 +157,9 @@ describe("non-blocking approvals", () => {
     // On approval the server posts "#N approved, do it now" and the agent retries the exact call: allowed once.
     t.fake.enqueue(
       (req) => {
-        expect(req.lastUser).toContain(`#${push!.approvalId} approved, do it now: ${command}`);
+        expect(req.lastUser).toContain(`#${push!.approvalId} approved, do it now`);
+        // The approved text ends the note, on its own line: nothing after it that a copy could take along.
+        expect(req.lastUser).toMatch(new RegExp(`exactly as written:\\n${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\n|$)`));
         return { tools: [{ name: "Bash", input: { command } }] };
       },
       { text: "Pushed." },
