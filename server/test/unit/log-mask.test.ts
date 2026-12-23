@@ -76,3 +76,9 @@ test("dates and counts side by side aren't a card number; a card in its usual gr
   for (const card of ["4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782 822463 10005", "6011000990139424"])
     expect(maskSecrets(`card ${card}`)).toBe("card [CARD]");
 });
+
+test("a card in other groupings is still masked", async () => {
+  const { maskSecrets } = await import("../../src/telemetry/mask.ts");
+  for (const card of ["4111 1111-1111 1111", "41111111 11111111", "4222 2222 22222", "411111 1111111111", "4111-111111-11111-1"])
+    expect(maskSecrets(`card ${card}`)).toBe("card [CARD]");
+});

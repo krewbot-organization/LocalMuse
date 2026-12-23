@@ -249,3 +249,26 @@ test("a cookie wall's choice doesn't ask, however it's worded and in the common 
   expect(clickNeedsApproval(button("Accept and pay", wall(walls[0]!)))).toBeDefined();
   expect(clickNeedsApproval(button("Accept and delete my account", wall(walls[0]!)))).toBeDefined();
 });
+
+// Recognising cookie walls more broadly let committing dialogs that only mention cookies go without a card.
+test("a dialog that confirms something else, or a filled-in form, still asks though it mentions cookies", () => {
+  const pop = (extra: Partial<ElementInfo>) => ({ submits: true, overlay: true, fields: [], context: "", ...extra });
+  const cases: Array<[string, Partial<ElementInfo>]> = [
+    ["Agree", { about: "We've updated our Terms of Service. Terms · Privacy · Cookie Policy" }],
+    [
+      "Agree",
+      {
+        about: "Join our newsletter. By signing up you consent to marketing emails and cookies.",
+        emailForm: true,
+        fields: [{ name: "email", value: "me@example.invalid", changed: true }],
+      },
+    ],
+    ["Allow", { about: "Mail Helper wants to read, compose and send your email. Privacy policy. This dialog uses cookies." }],
+    ["אישור", { about: "למחוק את החשבון לצמיתות? מדיניות פרטיות ועוגיות" }],
+    ["Accept", { about: "Renew your plan for another year? Cookies and privacy settings" }],
+    ["Decline", { about: "Decline the meeting? Privacy · Cookies" }],
+    ["Accept", { context: "Accept the offer… Consent to share data. cookies" }],
+    ["Accept", { context: "Transfer ownership of the workspace? Cookie policy" }],
+  ];
+  for (const [label, extra] of cases) expect(clickNeedsApproval(button(label, pop(extra)))).toBeDefined();
+});

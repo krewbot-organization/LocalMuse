@@ -722,15 +722,16 @@ export function isCookieChoice(label: string): boolean {
 }
 
 /**
- * The text of a pop-up that asks about the site's cookies, in the common languages: it names cookies, and either
- * says what they're for (partners, consent, privacy, ads, measuring: anywhere in it; "we use", "settings": close by)
- * or offers both an accept and a refusal. "Accept this order for 12 cookies?" is none.
+ * The text of a pop-up that asks about the site's cookies, in the common languages: one sentence in it names cookies
+ * and says what they're for (we use them, our partners, consent, ads, measuring), or the pop-up names cookies and
+ * offers both an accept and a refusal. A "Cookie policy" or "Privacy" link alone isn't that, and a pop-up that also
+ * confirms something else (deleting, new terms, a renewal, an app's access) is never one.
  */
 const NAMES_COOKIES = new RegExp(`(?<![\\p{L}])(?:${COOKIE_WORDS})(?![\\p{L}])`, "iu");
-const ABOUT_TRACKING =
-  /partner|consent|privacy|personali[sz]|advertis|\bads\b|analytic|measur|tracking|cookie (?:policy|settings|preferences)|einwilligung|datenschutz|werbung|zustimmung|consenso|pubblicit|partenaires|consentement|confidentialit|publicit|mesure|socios|consentimiento|privacidad|publicidad|parceiros|consentimento|privacidade|publicidade|פרטיות|הסכמה|שותפים|פרסום|פרסומות/iu;
-const COOKIES_NEAR =
-  /(?:\b(?:we|site|website|this site|our site|uses?|used|store|setzen|verwenden|nutzen|utilizziamo|usiamo|utilisons|utilise|utilizamos|usamos|utiliza|usa)\b|משתמש(?:ים|ת)?)[^.!?]{0,60}(?:cookies?|traceurs|עוגיות|קוקיז)|(?:cookies?|traceurs|עוגיות|קוקיז)[^.!?]{0,80}\b(?:use|uses|used|policy|settings|preferences|experience|einstellungen|impostazioni|paramètres|configuración|configurações)\b/iu;
+const FOR_TRACKING =
+  /partner|consent|personali[sz]|advertis|\bads\b|analytic|measur|tracking|einwilligung|werbung|zustimm|consenso|pubblicit|partenaires|consentement|publicit|mesur|socios|consentimiento|publicidad|parceiros|consentimento|publicidade|הסכמה|שותפים|פרסום|פרסומות|\b(?:we|site|website|uses?|used|store|setzen|verwenden|nutzen|utilizziamo|usiamo|utilisons|utilise|utilizamos|usamos|utiliza)\b|משתמש/iu;
+const SOMETHING_ELSE =
+  /delet|remov|permanent|account|terms of|terms and|nutzungsbedingungen|renew|transfer|ownership|subscri|abonn|abbon|suscri|assin|meeting|order|purchase|payment|\bpay|wants to|access to your|read,? compose|your (?:e-?mail|password|data)|password|löschen|konto|elimin|cancell|supprim|compte|borrar|cuenta|exclu|conta\b|למחוק|מחיקה|חשבון|מנוי|תנאי/iu;
 const ACCEPT_AND_REFUSE = (text: string) => {
   const words = text.toLowerCase().split(/[^\p{L}\p{M}']+/u);
   const has = (re: RegExp) => words.some((w) => re.test(w));
@@ -742,8 +743,9 @@ const ACCEPT_AND_REFUSE = (text: string) => {
   );
 };
 export function cookieBanner(text: string): boolean {
-  if (!NAMES_COOKIES.test(text)) return false;
-  return ABOUT_TRACKING.test(text) || COOKIES_NEAR.test(text) || ACCEPT_AND_REFUSE(text);
+  if (!NAMES_COOKIES.test(text) || SOMETHING_ELSE.test(text)) return false;
+  const sentences = text.split(/[.!?\n·|•]+/);
+  return sentences.some((s) => NAMES_COOKIES.test(s) && FOR_TRACKING.test(s)) || ACCEPT_AND_REFUSE(text);
 }
 
 export function dismissesPopup(info: ElementInfo): boolean {
@@ -752,7 +754,11 @@ export function dismissesPopup(info: ElementInfo): boolean {
     return !info.submits || (!!info.emailForm && !CONFIRMING.test(`${info.context ?? ""} ${info.about ?? ""}`));
   return (
     DISMISSES.test(info.name) ||
-    (isCookieChoice(info.name) && (NAMES_COOKIES.test(info.name) || cookieBanner(`${info.context ?? ""} ${info.about ?? ""}`)))
+    // A cookie choice sends nothing of the person's: not on a form they filled in or one asking for their email.
+    (isCookieChoice(info.name) &&
+      !info.emailForm &&
+      !info.fields?.some((f) => f.changed && !f.hidden) &&
+      (NAMES_COOKIES.test(info.name) || cookieBanner(`${info.context ?? ""} ${info.about ?? ""}`)))
   );
 }
 

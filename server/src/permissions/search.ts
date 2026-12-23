@@ -7,9 +7,9 @@ export const namedSites = (text: string) =>
 
 // Use the same recognition of structured personal data across both engines.
 // A decision is for one specific search. Never repeat private values on the card.
-export function privateSearch(query: string, destination = "your search provider") {
+export function privateSearch(query: string, destination = "your search provider", { cards = true } = {}) {
   if (
-    maskSecrets(query) === query &&
+    maskSecrets(query, [], [], { cards }) === query &&
     !/\b(?:passport|ssn|iban|account number|tax id|routing number|passcode|password)\b\s*(?:number|no\.?|is|[:=#])?\s*(?=[a-z\d-]*\d)[a-z\d-]{4,}\b|\b[A-Z]{0,2}\d{7,12}\b/i.test(
       query,
     )
@@ -27,21 +27,28 @@ const askPrivate = (destination: string) =>
     action: `Send a query containing potentially private details to ${destination}?`,
   }) as const;
 
+/** The keys a trip's or a stay's day goes under (punctuation and case aside); never a birth date's. */
+const DAY_KEYS = new Set(
+  "date day timestamp checkin checkout checkindate checkoutdate startdate enddate fromdate todate arrival arrivaldate departure departuredate depart departdate returndate".split(
+    " ",
+  ),
+);
+
 /** YYYYMMDD, optionally with HHMMSS for an archive timestamp. Reject rollover dates. */
 function calendarDate(key: string, value: string) {
-  // A stay's or a trip's days too (checkin=20270122, departure_date=…), not only `date` and `timestamp`.
-  if (key !== "timestamp" && !/date|day|check_?(?:in|out)|arriv|depart|start|end|from|to$/i.test(key)) return false;
+  const name = key.toLowerCase().replace(/[^a-z]/g, "");
+  if (!DAY_KEYS.has(name)) return false;
   const stamp = /^((?:19|20)\d{2})(\d{2})(\d{2})(?:([01]\d|2[0-3])([0-5]\d)([0-5]\d))?$/.exec(value);
-  if (!stamp || (key !== "timestamp" && stamp[4])) return false;
+  if (!stamp || (name !== "timestamp" && stamp[4])) return false;
   const iso = stamp.slice(1, 4).join("-");
   const date = Date.parse(iso);
   return Number.isFinite(date) && new Date(date).toISOString().startsWith(iso);
 }
 
 /**
- * A link's query, field by field: never joined, so a place, two dates and a guest count don't read as one card number.
- * A card number split over fields (4111 / 1111 / 1111 / 1111) is still found: neighbouring all-digit fields that
- * together are 13–19 digits and pass the Luhn check.
+ * A link's query. Card numbers field by field, so a place, two dates and a guest count side by side don't read as
+ * one; a card split over neighbouring fields (4111 / 1111 / 1111 / 1111) is still found. Everything else (a phone
+ * whose country code is its own field, a label in one field and its value in the next) on the values together.
  */
 export function privateQuery(url: URL) {
   const fields = [...url.searchParams].filter(([key, value]) => !calendarDate(key, value));
@@ -49,15 +56,20 @@ export function privateQuery(url: URL) {
     const found = privateSearch(`${key}=${value}`, url.hostname) ?? privateSearch(value, url.hostname);
     if (found) return found;
   }
-  return splitCard(fields.map(([, value]) => value)) ? askPrivate(url.hostname) : undefined;
+  const noCards = { cards: false };
+  return (
+    privateSearch(fields.map(([key, value]) => key + "=" + value).join(" "), url.hostname, noCards) ??
+    privateSearch(fields.map(([, value]) => value).join(" "), url.hostname, noCards) ??
+    (splitCard(fields.map(([, value]) => value)) ? askPrivate(url.hostname) : undefined)
+  );
 }
 
-/** Neighbouring fields of 1–6 digits each that together make a card number (13–19 digits, Luhn). */
+/** Neighbouring fields of digits (a card's groups of 3–8, spaces or dashes between; a date's 2-digit parts aren't) that together make a card number (13–19, Luhn). */
 function splitCard(values: string[]): boolean {
   for (let i = 0; i < values.length; i++) {
     let run = "";
-    for (let j = i; j < values.length && /^\d{1,6}$/.test(values[j]!.trim()); j++) {
-      run += values[j]!.trim();
+    for (let j = i; j < values.length && /^(?:\d{1,8}|\d{3,8}(?:[ -]\d{3,8})+)$/.test(values[j]!.trim()); j++) {
+      run += values[j]!.replace(/\D/g, "");
       if (j > i && run.length >= 13 && run.length <= 19 && luhn(run)) return true;
       if (run.length > 19) break;
     }

@@ -103,3 +103,23 @@ test("a search link's values are checked one by one: dates and counts aren't a c
   // Split digits that don't pass the card check aren't one.
   expect(ask("https://pay.invalid/?n1=1234&n2=5678&n3=1234&n4=5678")).toBeUndefined();
 });
+
+// Checking values one by one let through what only showed when they were read together, and loosened date keys too far.
+test("a link still asks for what its values say together, and only a trip's day keys count as dates", () => {
+  const ask = (params: string) => privateQuery(new URL("https://x.invalid/?" + params))?.kind;
+  for (const params of [
+    "birthdate=19880417",
+    "date_of_birth=19880417",
+    "birthday=19880417",
+    "send_to=20150612",
+    "candidate=20150612",
+    "a=4111-1111&b=1111-1111",
+    "a=4111%201111&b=1111%201111",
+    "cc=%2B39&phone=333%20123%204567",
+    "field=passport&number=ZX123A45",
+    "label=date%20of%20birth&value=1988-04-17",
+  ])
+    expect(ask(params)).toBe("private-search");
+  for (const params of ["checkin=20270122&checkout=20270124&adults=2", "start_date=20270122&end_date=20270124", "departure=20270304"])
+    expect(ask(params)).toBeUndefined();
+});
