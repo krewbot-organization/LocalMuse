@@ -45,6 +45,11 @@ final class StripeCheckoutTests: XCTestCase {
         let ended = try status(#"{"store":"stripe","state":"ended","autoRenew":false}"#)
         XCTAssertFalse(ended.deleteCancelsStripe)
         XCTAssertFalse(AccountSection.deleteMessage(ended).contains("subscription"))
+        // Every confirmation says it can't be undone.
+        for s in [apple, stripe, stripeOff, appleOff, ended] {
+            XCTAssertTrue(AccountSection.deleteMessage(s).contains("This can't be undone."))
+        }
+        XCTAssertTrue(AccountSection.deleteMessage(nil).contains("This can't be undone."))
     }
 
     // The free week once per account: one that had a subscription (an ended one) resubscribes; a paused server
