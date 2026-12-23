@@ -554,8 +554,9 @@ final class MacToolsHost: MacHost {
         if Messages.readable {
             for handle in phones + emails {
                 let rows = (try? Messages.read(limit: 50, handles: [handle], query: nil, names: { _ in nil })) ?? []
-                for r in rows where !r.fromMe && !r.group && r.chat.hasPrefix("iMessage;-;") {
-                    messages.append(["handle": handle, "text": r.text])
+                // The sender as Messages has it (the match on a number's last digits is loose), and when it was sent.
+                for r in rows where !r.fromMe && !r.group && !r.reaction && r.chat.hasPrefix("iMessage;-;") && r.chat.count > 11 {
+                    messages.append(["handle": r.handle, "text": r.text, "date": Format.time(r.date)])
                 }
             }
         }
@@ -1014,7 +1015,11 @@ enum Messages {
         }.joined(separator: "\n")
     }
 
-    struct Row { let date: Date; let fromMe: Bool; let handle: String; let text: String; let chat: String; let chatName: String; let group: Bool }
+    struct Row {
+        let date: Date; let fromMe: Bool; let handle: String; let text: String; let chat: String; let chatName: String; let group: Bool
+        /// A tapback or other reaction (it quotes the message it reacts to), not something the sender wrote.
+        var reaction = false
+    }
 
     static func read(limit: Int, handles: [String], query: String?, names: Names) throws -> [Row] {
         try withDb { db in
@@ -1023,7 +1028,7 @@ enum Messages {
             let wanted = handles.map(normalize).filter { !$0.isEmpty }
             let handleClause = wanted.isEmpty ? "" : "WHERE (" + wanted.enumerated().map { i, _ in "lower(h.id) LIKE ?\(i + 1)" }.joined(separator: " OR ") + ")"
             let sql = """
-            SELECT m.date, m.is_from_me, COALESCE(h.id, ''), m.text, m.attributedBody, COALESCE(c.service_name,'iMessage'), COALESCE(c.chat_identifier,''), COALESCE(c.display_name,''), COALESCE(c.style,45)
+            SELECT m.date, m.is_from_me, COALESCE(h.id, ''), m.text, m.attributedBody, COALESCE(c.service_name,'iMessage'), COALESCE(c.chat_identifier,''), COALESCE(c.display_name,''), COALESCE(c.style,45), COALESCE(m.associated_message_type,0)
             FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID LEFT JOIN chat_message_join j ON j.message_id = m.ROWID LEFT JOIN chat c ON c.ROWID = j.chat_id
             \(handleClause) ORDER BY m.date DESC LIMIT \(query == nil ? limit * 2 : 20_000)
             """
@@ -1037,7 +1042,8 @@ enum Messages {
                 if let q = query, !body.localizedCaseInsensitiveContains(q), names(handle)?.localizedCaseInsensitiveContains(q) != true { return true }
                 let group = sqlite3_column_int(s, 8) == 43
                 out.append(Row(date: date(sqlite3_column_int64(s, 0)), fromMe: sqlite3_column_int(s, 1) != 0, handle: handle, text: body,
-                               chat: chatId(service: text(s, 5), group: group, identifier: text(s, 6)), chatName: text(s, 7), group: group))
+                               chat: chatId(service: text(s, 5), group: group, identifier: text(s, 6)), chatName: text(s, 7), group: group,
+                               reaction: sqlite3_column_int(s, 9) != 0))
                 return out.count < limit
             }
             return out.reversed()

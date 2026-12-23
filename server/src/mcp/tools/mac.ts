@@ -52,6 +52,33 @@ const PLAIN_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const PHONE_IN_TEXT = /(?<![\d+])\+?\d[\d ().-]{5,22}\d(?!\d)/g;
 /** Addresses in a message, whole (no address characters on either side). */
 const EMAIL_IN_TEXT = /(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9.-]*[a-z0-9])/g;
+/** How recent the message giving a new detail must be. */
+const NEW_DETAIL_DAYS = 30;
+/** A date or a time, not a phone number ("2026-12-23 10", "12/20/2026"). */
+const DATE_LIKE = /^(?:19|20)\d\d[-/.]\d\d?[-/.]\d\d?|^\d\d?[-/.]\d\d?[-/.](?:19|20)?\d\d\b/;
+/**
+ * The message came from this saved number: the same digits, or, when the card has it without a country code, the
+ * sender's number with one in front.
+ */
+const sameSender = (savedNumber: string, sender: string) => {
+  const a = digits(savedNumber);
+  const b = digits(sender);
+  if (a.length < 7) return false;
+  if (a === b) return true;
+  return !savedNumber.trim().startsWith("+") && b.length > a.length && b.length - a.length <= 3 && b.endsWith(a);
+};
+/**
+ * The number the agent gives is the one in the message: the same digits, at least 10, or the message's number without
+ * a country code and the sender's own country code in front.
+ */
+const sameNew = (inText: string, wanted: string, sender: string) => {
+  const a = digits(inText);
+  if (wanted.length < 10 || a.length < 7) return false;
+  if (a === wanted) return true;
+  if (inText.trim().startsWith("+") || a.startsWith("0")) return false;
+  const s = digits(sender);
+  return s.length > 10 && wanted === s.slice(0, s.length - 10) + a && a.length === 10;
+};
 /** The same number, written with or without its country code (1–3 digits) in front. */
 const samePhone = (a: string, b: string) => {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
@@ -60,7 +87,7 @@ const samePhone = (a: string, b: string) => {
 
 /** A message asking for money, a code or urgent help: a new number in it is only told, never added without a card. */
 const RISKY =
-  /[$€£]|\b(?:money|pay|paid|payment|venmo|zelle|paypal|cash ?app|wire|transfer|bank|card|gift ?cards?|bitcoin|crypto|loan|lend|code|otp|verification|verify|pin|password|urgent|emergency|asap|right now|help me|stuck|hospital|arrested|bail|lawyer|dollars?|euros?|pounds?|broke)/i;
+  /[$€£₹¥₪₩₽]|\b(?:geld|dinero|argent|soldi|dinheiro|pagar|zahlen|payer|código|codice|urgente|dringend|money|pay|paid|payment|venmo|zelle|paypal|cash ?app|wire|transfer|bank|card|gift ?cards?|bitcoin|crypto|loan|lend|code|otp|verification|verify|pin|password|urgent|emergency|asap|right now|help me|stuck|hospital|arrested|bail|lawyer|dollars?|euros?|pounds?|broke)/i;
 
 /** The longest text of its own note KrewBot replaces without a card: the undo keeps it whole. */
 const OWN_NOTE_UNDO = 20_000;
@@ -390,7 +417,8 @@ export function macTools(
       if (fromThem) {
         // Said by KrewBot itself, whatever the agent says.
         const what = typeof args.phone === "string" ? `number ${args.phone}` : `email ${String(args.email)}`;
-        chats.addMessage(ctx.chatId, "system", [
+        // Where the person sees it: a worker's run tells its parent chat.
+        chats.addMessage(chats.parentOf(ctx.chatId) ?? ctx.chatId, "system", [
           {
             type: "card",
             card: "notice",
@@ -434,14 +462,31 @@ export function macTools(
     const wanted = phone ? digits(phone) : email!;
     // Already on the card: nothing new to add without asking.
     if (saved.some((d) => (phone ? samePhone(digits(d), wanted) : d === wanted))) return;
-    const messages = Array.isArray(found.messages) ? (found.messages as Array<{ handle?: unknown; text?: unknown }>) : [];
+    const messages = Array.isArray(found.messages) ? (found.messages as Array<{ handle?: unknown; text?: unknown; date?: unknown }>) : [];
+    const recent = Date.now() - NEW_DETAIL_DAYS * 86_400_000;
     for (const m of messages) {
-      if (typeof m.handle !== "string" || typeof m.text !== "string" || !saved.includes(phone ? m.handle : m.handle.toLowerCase()))
+      if (typeof m.handle !== "string" || typeof m.text !== "string" || typeof m.date !== "string") continue;
+      // From one of the card's own details, compared whole (Messages matches numbers on their last digits only).
+      const sender = m.handle.trim();
+      const fromSaved = sender.includes("@")
+        ? saved.includes(sender.toLowerCase())
+        : strings(found.phones).some((d) => sameSender(d, sender));
+      if (
+        !fromSaved ||
+        !(Date.parse(m.date) >= recent) ||
+        m.text.length > 400 ||
+        /https?:|www\.|\.(?:com|net|org|ly)\//i.test(m.text) ||
+        RISKY.test(m.text)
+      )
         continue;
-      const named = phone
-        ? (m.text.match(PHONE_IN_TEXT) ?? ([] as string[])).some((n) => samePhone(digits(n), wanted))
-        : (m.text.toLowerCase().match(EMAIL_IN_TEXT) ?? ([] as string[])).includes(wanted);
-      if (named && !RISKY.test(m.text)) return m.handle;
+      // The only number (or address) in the message, and the one the agent gives, as written there.
+      if (phone) {
+        const numbers = (m.text.match(PHONE_IN_TEXT) ?? ([] as string[])).filter((n) => !DATE_LIKE.test(n));
+        if (numbers.length === 1 && sameNew(numbers[0]!, wanted, sender)) return sender;
+      } else {
+        const emails = m.text.toLowerCase().match(EMAIL_IN_TEXT) ?? ([] as string[]);
+        if (emails.length === 1 && emails[0] === wanted) return sender;
+      }
     }
     return;
   };

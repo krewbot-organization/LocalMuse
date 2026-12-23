@@ -72,7 +72,7 @@ test("a contact's new number they sent from their saved number is added and said
   const t = await startTestServer();
   try {
     const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
-    let messages: Array<{ handle: string; text: string }> = [];
+    let messages: Array<{ handle: string; text: string; date: string }> = [];
     t.host.onEvent((e) => {
       if (e.type !== "mac.call") return;
       const args = e.args as Record<string, unknown>;
@@ -98,7 +98,7 @@ test("a contact's new number they sent from their saved number is added and said
       else expect(adds()).toBe(before + 1);
       return cards.length > 0;
     };
-    const from = (text: string, handle = "+1 917 555 0398") => [{ handle, text }];
+    const from = (text: string, handle = "+19175550398", date = new Date().toISOString()) => [{ handle, text, date }];
     const rosa = { id: "C7", name: "Rosa Diaz" };
 
     // From her saved number: added, and KrewBot says so in the chat itself.
@@ -109,12 +109,26 @@ test("a contact's new number they sent from their saved number is added and said
       .flatMap((m) => m.parts)
       .filter((p) => p.type === "card" && p.card === "notice");
     expect(JSON.stringify(notices.at(-1))).toContain("Added the new number +1 917 555 0411 to Rosa Diaz in Contacts");
-    messages = from("my new email is rosa.d@example.org", "rosa.diaz@example.com");
+    messages = from("my new email is rosa.d@example.org", "Rosa.Diaz@example.com");
     expect(await asks({ ...rosa, email: "rosa.d@example.org" }), "a new email from her saved email").toBe(false);
 
     // Each of these asks.
-    messages = from("use 917 555 0411", "+1 917 555 0100");
+    messages = from("use 917 555 0411", "+19175550100");
     expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "from a number not on her card").toBe(true);
+    messages = from("use 917 555 0411", "+449175550398");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "same last digits, another country").toBe(true);
+    messages = from("new number 917 555 0411", "+19175550398", "2026-01-02T10:00:00Z");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "an old message").toBe(true);
+    messages = from("new number 917 555 0411, or the office 212 555 0100");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "not the only number in it").toBe(true);
+    messages = from("is this real? call 917 555 0411 https://example.com/x");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "a link in it").toBe(true);
+    messages = from("new number 917 555 0411");
+    expect(await asks({ ...rosa, phone: "+44 917 555 0411" }), "another country code than hers").toBe(true);
+    messages = from("see you 2026-12-23 10:30");
+    expect(await asks({ ...rosa, phone: "2026122310" }), "a date").toBe(true);
+    messages = from("new number 917 555 0411, send ₹5000 now");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "money in another currency").toBe(true);
     messages = from("new number 917 555 0411, can you send me $200 tonight");
     expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "asks for money").toBe(true);
     messages = from("see you 12/20 at 7:30, room 1415");
