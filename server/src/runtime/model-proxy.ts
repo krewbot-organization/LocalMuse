@@ -6,6 +6,7 @@ import { CREDENTIAL_HEADERS, isLocal, PROVIDERS } from "./providers.ts";
 import { stableRequest } from "./stable-request.ts";
 import { summarize } from "./local/summary.ts";
 import { offeredTools, rerouteUnlisted } from "./unlisted-tools.ts";
+import { toolNames, UnreadableCalls } from "./unreadable-calls.ts";
 
 /** What the stable context adds to a model call: the chat's memory snapshot, and whether the call is its summary. */
 export type StableFor = { memory: string; summary?: boolean };
@@ -49,7 +50,15 @@ export class ModelProxy implements ModelAccess {
      * wasn't offered has its call run through run_tool (unlisted-tools.ts).
      */
     private readonly hasTool?: (name: string) => boolean,
+    /**
+     * A model reply that was dropped (an unreadable tool call, asked again): its usage, in OpenAI's fields, for the
+     * day's totals (unreadable-calls.ts).
+     */
+    private readonly counted?: (model: string, usage: Record<string, unknown>) => void,
   ) {}
+
+  /** Tool call markup the engine couldn't read is kept out of the chat (unreadable-calls.ts). */
+  private readonly unreadable = new UnreadableCalls();
 
   endpoint(): ModelEndpoint {
     return { baseUrl: `${this.internalBase()}${MODEL_PROXY_PREFIX}`, token: this.dummyToken };
@@ -63,23 +72,46 @@ export class ModelProxy implements ModelAccess {
     const stable = req.method === "POST" ? await this.memoryFor?.(req) : undefined;
     if (stable) req = await stableRequest(req, stable.memory, isLocal(provider), stable.summary);
     const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
+    const chat = req.method === "POST" && path.endsWith("/chat/completions");
     // A call to a tool the model wasn't offered, that KrewBot has, goes through run_tool (when run_tool is offered).
-    const offered = this.hasTool && req.method === "POST" && path.endsWith("/chat/completions") ? await offeredTools(req) : undefined;
-    const answer = (res: Response): Response | Promise<Response> => (offered ? rerouteUnlisted(res, offered, this.hasTool!) : res);
-    // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
-    if (provider === "mac-local") {
-      if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
-      const res = await this.local(req, path);
-      if (req.method === "POST" && res.ok) this.settings.setModelStatus("ok");
-      return answer(res);
-    }
+    const offered = this.hasTool && chat ? await offeredTools(req) : undefined;
+    const reroute = (res: Response): Response | Promise<Response> => (offered ? rerouteUnlisted(res, offered, this.hasTool!) : res);
+    // A chat's call that offers tools (not its summary): unreadable call markup in the answer is kept out of the chat.
+    let body: Record<string, unknown> | undefined;
+    if (chat && this.summaryContext?.(req) === undefined)
+      body = await req
+        .clone()
+        .json()
+        .catch(() => undefined);
+    const tools = body ? toolNames(body) : undefined;
+    const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session") ?? "";
+    const noted = tools && body ? this.unreadable.withNotes(body, session) : undefined;
+    if (noted) body = noted;
+    if (noted) req = withBody(req, JSON.stringify(noted), req.signal);
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
+    // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
+    const send = async (r: Request): Promise<Response> => {
+      if (provider !== "mac-local") return this.forward(r, url, path, provider, server);
+      const res = await this.local!(r, path);
+      if (r.method === "POST" && res.ok) this.settings.setModelStatus("ok");
+      return res;
+    };
+    const answer = async (res: Response): Promise<Response> => {
+      const rerouted = await reroute(res);
+      if (!tools || !body) return rerouted;
+      const again = async (text: string, signal: AbortSignal) => reroute(await send(withBody(req, text, signal)));
+      return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted }, req.signal, session);
+    };
+    if (provider === "mac-local") {
+      if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
+      return answer(await send(req));
+    }
     // Its summary is checked as Run on this Mac's is: an answer that isn't a summary (cut off, a tool call, none
     // of the template's headings) is asked again, then replaced by the latest turns.
     const context = server && req.method === "POST" && path === "/v1/chat/completions" ? this.summaryContext?.(req) : undefined;
     if (context) return summarize(req, path, (r) => this.forward(r, url, path, provider!, server), context);
-    return answer(await this.forward(req, url, path, provider, server));
+    return answer(await send(req));
   }
 
   /** A call sent on to the provider or your model server, with the real credential. */
@@ -118,7 +150,8 @@ export class ModelProxy implements ModelAccess {
         headers,
         body: req.body ? await req.arrayBuffer() : undefined,
         redirect: "manual",
-        signal: firstBytes.signal,
+        // Stop (the caller gone, or a retry it no longer wants) ends the call too.
+        signal: AbortSignal.any([firstBytes.signal, req.signal]),
       });
     } catch (err) {
       arrived();
@@ -167,6 +200,13 @@ export class ModelProxy implements ModelAccess {
     });
     return new Response(body, { status: res.status, headers: out });
   }
+}
+
+/** The same call with another body (its length header dropped: it's the new body's). */
+function withBody(req: Request, body: string, signal: AbortSignal): Request {
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  return new Request(req.url, { method: req.method, headers, body, signal });
 }
 
 function jsonError(status: number, type: string, message: string): Response {
