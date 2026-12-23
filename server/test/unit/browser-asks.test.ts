@@ -192,3 +192,60 @@ test("closing a pop-up never asks, though its form makes the button a submit; it
   // A dismiss-looking button that pays still asks.
   expect(clickNeedsApproval(button("Close", { ...offer, pays: true }))).toBe("pays");
 });
+
+// A cookie wall worded another way, or in another language, still asked for its "only necessary" choice.
+test("a cookie wall's choice doesn't ask, however it's worded and in the common languages; other dialogs still do", () => {
+  const wall = (context: string) => ({ submits: true, overlay: true, fields: [], context });
+  const walls = [
+    "We value your privacy We and our 214 partners use cookies. Choose an option to continue.",
+    "We and our 214 partners use cookies to personalise ads and measure traffic.",
+    "Wir und unsere Partner verwenden Cookies. Alle akzeptieren Nur notwendige",
+    "Noi e i nostri partner utilizziamo cookie per migliorare il sito. Accetta tutti Rifiuta",
+    "Nous et nos partenaires utilisons des cookies. Tout accepter Continuer sans accepter",
+    "Utilizamos cookies propias y de terceros. Aceptar todo Rechazar todo",
+    "Nós e os nossos parceiros utilizamos cookies. Aceitar tudo Rejeitar",
+    "אנחנו משתמשים בעוגיות כדי לשפר את האתר. אישור דחה",
+    "Cookies Accept all Reject all",
+  ];
+  const labels = [
+    "Only necessary",
+    "Accept all",
+    "Reject all",
+    "Alle akzeptieren",
+    "Nur notwendige Cookies",
+    "Alle ablehnen",
+    "Accetta tutti",
+    "Rifiuta",
+    "Solo necessari",
+    "Tout accepter",
+    "Continuer sans accepter",
+    "Uniquement les cookies nécessaires",
+    "Aceptar todo",
+    "Rechazar todo",
+    "Solo necesarias",
+    "Aceitar tudo",
+    "Apenas necessários",
+    "אישור",
+    "דחה",
+    "רק הכרחיים",
+  ];
+  for (const text of walls) for (const label of labels) expect(clickNeedsApproval(button(label, wall(text)))).toBeUndefined();
+  // In the text further out (no row around the button), too.
+  expect(clickNeedsApproval(button("Only necessary", { submits: true, overlay: true, fields: [], about: walls[0] }))).toBeUndefined();
+  // Not over the page: a settings page's form still asks.
+  expect(clickNeedsApproval(button("Only necessary", { ...wall(walls[0]!), overlay: false }))).toBe("submits a form");
+  // A choice that also takes a paid subscription keeps asking.
+  for (const label of ["Accept or subscribe", "Accept and subscribe", "Abonnieren und akzeptieren", "Subscribe for €2.99 a month"])
+    expect(clickNeedsApproval(button(label, wall("Use the site with cookies, or subscribe. Accept or subscribe")))).toBeDefined();
+  // Dialogs that aren't about the site's cookies.
+  for (const text of [
+    "Accept this order for 12 cookies?",
+    "Consent on behalf of your organization. This app wants to read your mail. Accept Decline",
+    "Delete this item? Accept Reject",
+    "Wollen Sie die Bestellung von 12 Cookies annehmen?",
+  ])
+    expect(clickNeedsApproval(button("Accept", wall(text)))).toBeDefined();
+  // A button that isn't one choice, in a cookie wall: as before.
+  expect(clickNeedsApproval(button("Accept and pay", wall(walls[0]!)))).toBeDefined();
+  expect(clickNeedsApproval(button("Accept and delete my account", wall(walls[0]!)))).toBeDefined();
+});

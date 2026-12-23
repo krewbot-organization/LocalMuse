@@ -679,19 +679,80 @@ const DISMISSES =
   /^\s*(?:[×✕✖]|close (?:dialog|popup|pop-up|banner|window)|no,? thanks?|no thank you|not now|maybe later|got it|ok,? got it)\s*$/i;
 /** Plain words a confirming dialog may also use ("Close this position?"): only on a button that submits nothing, or in an offer's form. */
 const BARE_DISMISSES = /^\s*(?:x|close|dismiss|skip|later)\s*$/i;
-const COOKIE_CHOICE =
-  /^\s*(?:accept|reject|decline|refuse|allow|deny)(?: all)?(?: cookies)?\s*$|^\s*(?:only|use only)? ?(?:necessary|essential)(?: cookies)?(?: only)?\s*$/i;
 /** A dialog that confirms something with the email it asks for: not an offer. */
 const CONFIRMING = /\b(?:confirm|account|delete|remove|permanent(?:ly)?|cancel|unsubscribe|password)\b/i;
-const COOKIE_BANNER =
-  /\bcookies?\b[^.]{0,80}\b(?:use|uses|used|policy|settings|preferences|privacy|experience|analytics)\b|\b(?:we|site|website) uses? cookies\b/i;
+/**
+ * A cookie choice's label, in the common languages: one choice word (accept, reject, only the necessary ones), with
+ * filler around it ("all", "cookies", "only"). Read word by word, so "Alle akzeptieren" and "Accept all" are the same.
+ * A label that also takes a subscription or pays ("Accept or subscribe") is no choice: it keeps asking.
+ */
+// Hebrew joins a short word to the next ("בעוגיות", in cookies).
+const COOKIE_WORDS = "cookies?|cookie's|traceurs|[בהולמש]{0,2}(?:עוגיות|קוקיז)";
+const CHOICE_WORDS = new RegExp(
+  "^(?:" +
+    [
+      // accept
+      "accept|agree|allow|akzeptieren|annehmen|zustimmen|erlauben|einverstanden|accetta|accetto|acconsento|consenti|accepter|j'accepte|aceptar|acepto|aceitar|aceito|concordo|permitir|אישור|אשר|קבל|מסכים|מסכימה",
+      // reject
+      "reject|decline|refuse|deny|ablehnen|verweigern|rifiuta|rifiuto|rifiutare|refuser|rechazar|rechazo|rejeitar|recusar|דחה|דחייה|סרב",
+      // only what's needed
+      "necessary|essential|required|notwendige?n?|erforderliche?n?|essenzielle?n?|necessari[oe]?|essenziali|nécessaires?|essentiels?|strictement|necesari[oa]s|esenciales|necessári[oa]s|essenciais|הכרחיים|הכרחיות|חיוניים|חיוניות",
+    ].join("|") +
+    ")$",
+  "i",
+);
+const FILLER = new RegExp(
+  `^(?:${COOKIE_WORDS}|all|alle|tutti|tutto|tout|tous|toutes|todo|todos|todas|tudo|הכל|את|the|die|der|les|le|la|i|gli|os|as|los|las|de|des|dei|dos|das|del|only|use|nur|solo|soltanto|solamente|apenas|uniquement|seulement|רק|ones|und|e|et|y|and)$`,
+  "i",
+);
+/** "Continue without accepting", in the same languages: a refusal too. */
+const WITHOUT_ACCEPTING =
+  /^\s*(?:continue without accepting|weiter ohne (?:zustimmung|einwilligung|zu akzeptieren)|continua senza accettare|continuer sans accepter|continuar sin aceptar|continuar sem aceitar|המשך ללא אישור)\s*$/i;
+const PAID_OR_SUBSCRIBES = /subscri|abonn|abbon|suscri|assin|מנוי|pay|zahl|pag|pai|[$€£₪]|\d/i;
+export function isCookieChoice(label: string): boolean {
+  if (PAID_OR_SUBSCRIBES.test(label)) return false;
+  if (WITHOUT_ACCEPTING.test(label)) return true;
+  const words = label
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}']+/gu, " ")
+    .trim()
+    .split(" ")
+    .filter((w) => w && !FILLER.test(w));
+  return words.length === 1 && CHOICE_WORDS.test(words[0]!);
+}
+
+/**
+ * The text of a pop-up that asks about the site's cookies, in the common languages: it names cookies, and either
+ * says what they're for (partners, consent, privacy, ads, measuring: anywhere in it; "we use", "settings": close by)
+ * or offers both an accept and a refusal. "Accept this order for 12 cookies?" is none.
+ */
+const NAMES_COOKIES = new RegExp(`(?<![\\p{L}])(?:${COOKIE_WORDS})(?![\\p{L}])`, "iu");
+const ABOUT_TRACKING =
+  /partner|consent|privacy|personali[sz]|advertis|\bads\b|analytic|measur|tracking|cookie (?:policy|settings|preferences)|einwilligung|datenschutz|werbung|zustimmung|consenso|pubblicit|partenaires|consentement|confidentialit|publicit|mesure|socios|consentimiento|privacidad|publicidad|parceiros|consentimento|privacidade|publicidade|פרטיות|הסכמה|שותפים|פרסום|פרסומות/iu;
+const COOKIES_NEAR =
+  /(?:\b(?:we|site|website|this site|our site|uses?|used|store|setzen|verwenden|nutzen|utilizziamo|usiamo|utilisons|utilise|utilizamos|usamos|utiliza|usa)\b|משתמש(?:ים|ת)?)[^.!?]{0,60}(?:cookies?|traceurs|עוגיות|קוקיז)|(?:cookies?|traceurs|עוגיות|קוקיז)[^.!?]{0,80}\b(?:use|uses|used|policy|settings|preferences|experience|einstellungen|impostazioni|paramètres|configuración|configurações)\b/iu;
+const ACCEPT_AND_REFUSE = (text: string) => {
+  const words = text.toLowerCase().split(/[^\p{L}\p{M}']+/u);
+  const has = (re: RegExp) => words.some((w) => re.test(w));
+  return (
+    has(/^(?:accept|agree|allow|akzeptieren|zustimmen|accetta|accetto|accepter|aceptar|aceitar|אישור|קבל)$/) &&
+    has(
+      /^(?:reject|decline|refuse|deny|ablehnen|rifiuta|refuser|rechazar|rejeitar|recusar|דחה|necessary|essential|notwendige|necessari|nécessaires|necesarias|necessários|הכרחיים)$/,
+    )
+  );
+};
+export function cookieBanner(text: string): boolean {
+  if (!NAMES_COOKIES.test(text)) return false;
+  return ABOUT_TRACKING.test(text) || COOKIES_NEAR.test(text) || ACCEPT_AND_REFUSE(text);
+}
+
 export function dismissesPopup(info: ElementInfo): boolean {
   if (!info.overlay || isPurchase(info) || info.checkout) return false;
   if (BARE_DISMISSES.test(info.name))
     return !info.submits || (!!info.emailForm && !CONFIRMING.test(`${info.context ?? ""} ${info.about ?? ""}`));
   return (
     DISMISSES.test(info.name) ||
-    (COOKIE_CHOICE.test(info.name) && (/\bcookies?\b/i.test(info.name) || COOKIE_BANNER.test(info.context ?? "")))
+    (isCookieChoice(info.name) && (NAMES_COOKIES.test(info.name) || cookieBanner(`${info.context ?? ""} ${info.about ?? ""}`)))
   );
 }
 

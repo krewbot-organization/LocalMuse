@@ -68,3 +68,11 @@ test("an app's mask is undone when it stops, but not one set after it", () => {
     out.mockRestore();
   }
 });
+
+test("dates and counts side by side aren't a card number; a card in its usual groups still is", async () => {
+  const { maskSecrets } = await import("../../src/telemetry/mask.ts");
+  for (const text of ["Lisbon, Portugal 2027-03-04 2027-03-07 2", "2027-03-04 2027-03-07 2 1", "orders 2027 01 22 2027 01 24"])
+    expect(maskSecrets(text)).toBe(text);
+  for (const card of ["4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782 822463 10005", "6011000990139424"])
+    expect(maskSecrets(`card ${card}`)).toBe("card [CARD]");
+});

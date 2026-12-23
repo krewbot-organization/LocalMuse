@@ -20,10 +20,14 @@ const PATTERNS: Array<[RegExp, string]> = [
   ],
 ];
 
-/** A run of 13–19 digits (spaces or dashes between groups) that passes the Luhn check: a payment card. */
-const CARD = /\b\d(?:[ -]?\d){12,18}\b/g;
+/**
+ * A payment card: 13–19 digits that pass the Luhn check, written whole or in the groups cards use (4-4-4-4, with a
+ * short last group up to 19 digits; 4-6-5 or 4-6-4). Dates and counts side by side ("2027-01-22 2027-01-24 2") aren't
+ * one: their groups don't have those lengths.
+ */
+const CARD = /\b(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,4}(?:\1\d{1,3})?|\d{4}([ -])\d{6}\2\d{4,5})\b/g;
 
-function luhn(digits: string): boolean {
+export function luhn(digits: string): boolean {
   let sum = 0;
   for (let i = 0; i < digits.length; i++) {
     let d = Number(digits[digits.length - 1 - i]);

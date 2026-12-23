@@ -1,5 +1,5 @@
 import { getDomain } from "tldts";
-import { maskSecrets } from "../telemetry/mask.ts";
+import { luhn, maskSecrets } from "../telemetry/mask.ts";
 
 /** The sites a message names (`ups.com`, `https://www.nytimes.com/…`). */
 export const namedSites = (text: string) =>
@@ -15,31 +15,54 @@ export function privateSearch(query: string, destination = "your search provider
     )
   )
     return;
-  return {
+  return askPrivate(destination);
+}
+
+const askPrivate = (destination: string) =>
+  ({
     tier: "ask",
     kind: "private-search",
     scope: "",
     reason: "The query may contain private details.",
     action: `Send a query containing potentially private details to ${destination}?`,
-  } as const;
-}
+  }) as const;
 
 /** YYYYMMDD, optionally with HHMMSS for an archive timestamp. Reject rollover dates. */
 function calendarDate(key: string, value: string) {
-  if (key !== "timestamp" && key !== "date") return false;
+  // A stay's or a trip's days too (checkin=20270122, departure_date=…), not only `date` and `timestamp`.
+  if (key !== "timestamp" && !/date|day|check_?(?:in|out)|arriv|depart|start|end|from|to$/i.test(key)) return false;
   const stamp = /^((?:19|20)\d{2})(\d{2})(\d{2})(?:([01]\d|2[0-3])([0-5]\d)([0-5]\d))?$/.exec(value);
-  if (!stamp || (key === "date" && stamp[4])) return false;
+  if (!stamp || (key !== "timestamp" && stamp[4])) return false;
   const iso = stamp.slice(1, 4).join("-");
   const date = Date.parse(iso);
   return Number.isFinite(date) && new Date(date).toISOString().startsWith(iso);
 }
 
+/**
+ * A link's query, field by field: never joined, so a place, two dates and a guest count don't read as one card number.
+ * A card number split over fields (4111 / 1111 / 1111 / 1111) is still found: neighbouring all-digit fields that
+ * together are 13–19 digits and pass the Luhn check.
+ */
 export function privateQuery(url: URL) {
   const fields = [...url.searchParams].filter(([key, value]) => !calendarDate(key, value));
-  return (
-    privateSearch(fields.map(([key, value]) => key + "=" + value).join(" "), url.hostname) ??
-    privateSearch(fields.map(([, value]) => value).join(" "), url.hostname)
-  );
+  for (const [key, value] of fields) {
+    const found = privateSearch(`${key}=${value}`, url.hostname) ?? privateSearch(value, url.hostname);
+    if (found) return found;
+  }
+  return splitCard(fields.map(([, value]) => value)) ? askPrivate(url.hostname) : undefined;
+}
+
+/** Neighbouring fields of 1–6 digits each that together make a card number (13–19 digits, Luhn). */
+function splitCard(values: string[]): boolean {
+  for (let i = 0; i < values.length; i++) {
+    let run = "";
+    for (let j = i; j < values.length && /^\d{1,6}$/.test(values[j]!.trim()); j++) {
+      run += values[j]!.trim();
+      if (j > i && run.length >= 13 && run.length <= 19 && luhn(run)) return true;
+      if (run.length > 19) break;
+    }
+  }
+  return false;
 }
 
 const controls = new Map([
