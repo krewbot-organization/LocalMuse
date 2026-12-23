@@ -409,23 +409,32 @@ function describeElement(el: Element): ElementInfo {
         break;
       }
     }
-  // The options in that text that are off (an extra not ticked, a choice not picked): each the largest block that holds
-  // that one choice and not the control. The Buy card marks them as not chosen (aroundLine).
+  // The options in that text that are off (an extra not ticked, a choice not picked): each its own label, and the block
+  // around it only while that adds no more than a price. The Buy card marks them as not chosen (aroundLine). A switch
+  // that doesn't say it's off counts as on.
   const unchosen: string[] = [];
   const choice = "input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]";
   const holder = row ?? aboutIn;
   if (holder)
     for (const box of Array.from(holder.querySelectorAll(choice))) {
-      const on = box instanceof HTMLInputElement ? box.checked : box.getAttribute("aria-checked") === "true";
-      if (on) continue;
-      let unit: Element = box;
+      const off = box instanceof HTMLInputElement ? !box.checked : box.getAttribute("aria-checked") === "false";
+      if (!off) continue;
+      const own = Array.from((box as HTMLInputElement).labels ?? []).map((l) => clean(l.innerText || "", 1000));
+      const wrap = box.closest("label");
+      let unit: Element = wrap && holder.contains(wrap) && wrap !== holder ? wrap : box;
       for (
-        let p = box.parentElement;
+        let p = unit.parentElement;
         p && p !== holder && !p.contains(control) && p.querySelectorAll(choice).length === 1;
         p = p.parentElement
-      )
+      ) {
+        let rest = clean((p as HTMLElement).innerText || "", 1000);
+        for (const t of [clean((unit as HTMLElement).innerText || "", 1000), ...own]) if (t) rest = rest.replace(t, "");
+        rest = rest.trim();
+        if (rest && (rest.length > 24 || !/\d/.test(rest) || /\p{L}{4,}/u.test(rest))) break;
         unit = p;
-      const text = clean((unit as HTMLElement).innerText || "", 1000);
+      }
+      let text = clean((unit as HTMLElement).innerText || "", 1000);
+      if (unit === box) text = own.join(" ");
       if (text && text.length <= 200) unchosen.push(text);
     }
   const meta = (sel: string) => (document.querySelector(sel)?.getAttribute("content") || "").trim();
@@ -862,7 +871,7 @@ function aroundLine(context: string, buying: boolean, unchosen: string[] = []): 
 
 /**
  * The text with each option that is off marked "(not chosen)", and the text without them: what's charged. Only an option
- * that is clear is marked: one amount at most, not also found among what's charged, and something charged is left.
+ * that is clear is marked: one amount exactly, not also found among what's charged, and something charged is left.
  * Otherwise everything stays as the page shows it.
  */
 function markUnchosen(context: string, unchosen: string[]): { marked: string; charged: string } {
@@ -871,7 +880,7 @@ function markUnchosen(context: string, unchosen: string[]): { marked: string; ch
   let charged = marked;
   for (const unit of unchosen.map(plain)) {
     const its = money(unit);
-    if (!unit || its.length > 1 || !charged.includes(unit)) continue;
+    if (its.length !== 1 || !charged.includes(unit)) continue;
     const rest = charged.replace(unit, " ");
     if (its.some((m) => money(rest).some((c) => c.amount === m.amount))) continue;
     charged = rest;

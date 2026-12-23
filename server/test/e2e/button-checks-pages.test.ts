@@ -366,6 +366,16 @@ describe("the Buy card for a button without a label", () => {
     expect(fee.action).toContain("€811.00");
     expect(fee.action).not.toContain("€89.00");
     approvals.decide(fee.id, "reject");
+    // A box that is off next to the total, or a switch that doesn't say it's off: the total and the price stay as they are.
+    await show(
+      `<section><p>Lamp €40.00</p><div><p>Order total €49.00</p><label><input type="checkbox"> Save my card for next time</label></div>
+        <div><span role="switch">Gift wrap</span> €9.00</div><button type="button">Place order and pay</button></section>`,
+    );
+    const total = await click();
+    expect(total.action).not.toContain("not chosen");
+    expect(total.action).toContain("€49.00");
+    expect(total.action).toContain("€9.00");
+    approvals.decide(total.id, "reject");
   });
 
   test("a button with a label has none, though the assistant was asked about it", async () => {
