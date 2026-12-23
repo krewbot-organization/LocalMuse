@@ -1288,6 +1288,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
   // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.
   const localHardware = opts.localModel?.hardware ?? hardware();
+  // The chats whose summary the local model is answering now (OpenCode's compaction): they say "summarizing".
+  const summaries = new Set<string>();
   const localModel = new LocalModel({
     dataDir: paths.dataDir,
     ...((opts.sandbox ?? process.platform === "darwin") ? { runDir: paths.run } : {}),
@@ -1316,7 +1318,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     localTurn: (session) => opencode.localTurn(session),
     stage: (session, stage) => {
       const id = services.turns?.chatForSession(session);
-      if (id) chats.setModelWait(id, ChatStore.shownWait(stage, opencode.isCompacting(session)));
+      if (id) chats.setModelWait(id, ChatStore.shownWait(stage, summaries.has(session)));
     },
     stableStart: stableContext,
     warmMemory: () => memoryText(memorySection(wiki)),
@@ -1342,9 +1344,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
       // An answer to a summary (OpenCode's compaction) that isn't one is asked again, then replaced by the latest turns:
       // the chat goes on. Your model server's summaries too (summaryContext).
-      return session && opencode.isCompacting(session) && path === "/v1/chat/completions"
-        ? summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context)
-        : localModel.gate.handle(req, path);
+      if (!session || !opencode.isCompacting(session) || path !== "/v1/chat/completions") return localModel.gate.handle(req, path);
+      // While it's asked (and asked again), the chat says it's summarizing; its answer is whole once summarize returns.
+      summaries.add(session);
+      return summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context).finally(() => {
+        summaries.delete(session);
+        const id = services.turns?.chatForSession(session);
+        if (id) chats.setModelWait(id, undefined);
+      });
     },
     summaryContext: (req) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
