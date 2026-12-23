@@ -21,7 +21,7 @@ interface Seen {
  * three tokens and the end. Non-streamed calls answer once read. `single`: shaped as lamq instead, it serves one request
  * at a time (503 while busy, a dropped one included until its batch ends) and says nothing while it reads.
  */
-function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) {
+function engine(o: { batch?: number; batchMs?: number; single?: boolean; snapshot?: () => Promise<void> } = {}) {
   const batch = o.batch ?? 100;
   const batchMs = o.batchMs ?? 30;
   const kept = new Map<string, number>();
@@ -35,7 +35,10 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
     idleTimeout: 60,
     async fetch(req) {
       if (new URL(req.url).pathname === "/v1/tokenize") return Response.json({ count: 100 });
-      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      if (new URL(req.url).pathname.startsWith("/slots/")) {
+        await o.snapshot?.();
+        return Response.json({});
+      }
       const body = (await req.json()) as { tag: string; total: number; stream?: boolean; writeMs?: number };
       if (o.single && busy) {
         refused++;
@@ -165,6 +168,82 @@ const timed = async <T>(p: Promise<T>) => {
   const v = await p;
   return { v, ms: Date.now() - t0 };
 };
+
+test("foreground work waits for a yielding worker's slot snapshot before reusing that slot", async () => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let snapshots = 0;
+  const e = engine({
+    snapshot: async () => {
+      snapshots++;
+      started.resolve();
+      await finish.promise;
+    },
+  });
+  const { call, gate } = gateOn(e.url, 1);
+  try {
+    await answer(call("p1", "seed", 100));
+    const worker = answer(call("worker", "worker", 100));
+    await started.promise;
+    const person = answer(call("p2", "person", 100));
+    for (let i = 0; i < 100 && !gate.state().queued && snapshots === 1; i++) await Bun.sleep(5);
+    const during = { snapshots, ...gate.state() };
+    finish.resolve();
+    expect((await Promise.all([person, worker])).every((r) => r.ended)).toBe(true);
+    expect(during).toMatchObject({ snapshots: 1, slotsBusy: 1, queued: 1 });
+    expect(e.seen.map((s) => s.tag)).toEqual(["seed", "person", "worker"]);
+    expect(gate.busy).toBe(false);
+  } finally {
+    finish.resolve();
+    e.server.stop(true);
+  }
+});
+
+for (const via of ["request", "reader"])
+  test(`a resumed worker cancelled via ${via} cannot release a pending snapshot or start again`, async () => {
+    const saving = Promise.withResolvers<void>(),
+      finish = Promise.withResolvers<void>();
+    let calls = 0;
+    const e = engine({
+      snapshot: async () => {
+        if (++calls === 2) {
+          saving.resolve();
+          await finish.promise;
+        }
+      },
+    });
+    const { gate, call } = gateOn(e.url, 1);
+    const abort = new AbortController();
+    try {
+      const reader = (await call("worker", "worker", 3000, {}, abort.signal)).body!.getReader();
+      await reader.read();
+      const drain = (async () => {
+        try {
+          while (!(await reader.read()).done) {
+            // Consume progress until cancellation.
+          }
+        } catch {
+          /* cancelled */
+        }
+      })();
+      await answer(call("p1", "one", 100));
+      await saving.promise;
+      if (via === "request") abort.abort();
+      else await reader.cancel();
+      const second = answer(call("p2", "two", 100));
+      for (let i = 0; i < 100 && !gate.state().queued && calls === 2; i++) await Bun.sleep(5);
+      const during = { calls, ...gate.state() };
+      finish.resolve();
+      expect((await second).ended).toBe(true);
+      await drain;
+      expect(during).toMatchObject({ calls: 2, queued: 1, slotsBusy: 1 });
+      expect(e.seen.map((s) => s.tag)).toEqual(["worker", "one", "two"]);
+      expect(gate.busy).toBe(false);
+    } finally {
+      finish.resolve();
+      e.server.stop(true);
+    }
+  });
 
 test("reading progress: an event that only reports reading, and one that carries anything else", () => {
   const p = (x: unknown) => `data: ${JSON.stringify(x)}`;
@@ -478,3 +557,49 @@ test("long oMLX history waits for a short request, then releases both slots to s
     e.server.stop(true);
   }
 });
+
+for (const via of ["request", "reader"])
+  test(`a resumed worker cancelled via ${via} cannot release a pending snapshot or start again`, async () => {
+    const saving = Promise.withResolvers<void>(),
+      finish = Promise.withResolvers<void>();
+    let calls = 0;
+    const e = engine({
+      snapshot: async () => {
+        if (++calls === 2) {
+          saving.resolve();
+          await finish.promise;
+        }
+      },
+    });
+    const { gate, call } = gateOn(e.url, 1);
+    const abort = new AbortController();
+    try {
+      const reader = (await call("worker", "worker", 3000, {}, abort.signal)).body!.getReader();
+      await reader.read();
+      const drain = (async () => {
+        try {
+          while (!(await reader.read()).done) {
+            // Consume progress until cancellation.
+          }
+        } catch {
+          /* cancelled */
+        }
+      })();
+      await answer(call("p1", "one", 100));
+      await saving.promise;
+      if (via === "request") abort.abort();
+      else await reader.cancel();
+      const second = answer(call("p2", "two", 100));
+      for (let i = 0; i < 100 && !gate.state().queued && calls === 2; i++) await Bun.sleep(5);
+      const during = { calls, ...gate.state() };
+      finish.resolve();
+      expect((await second).ended).toBe(true);
+      await drain;
+      expect(during).toMatchObject({ calls: 2, queued: 1, slotsBusy: 1 });
+      expect(e.seen.map((s) => s.tag)).toEqual(["worker", "one", "two"]);
+      expect(gate.busy).toBe(false);
+    } finally {
+      finish.resolve();
+      e.server.stop(true);
+    }
+  });
