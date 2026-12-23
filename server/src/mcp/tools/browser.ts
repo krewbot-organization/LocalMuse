@@ -247,7 +247,8 @@ export function browserTools(
     return "KrewBot: browsing is a worker's job. Start a worker for this with your subagent tool (the worker type), with a brief saying what to find or do; tell the user in a line that you're on it and end your reply. The chat shows the worker's browser live; answer from its report.";
   };
   const browsing = (ctx: McpCallContext, id: string | undefined, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
-    const no = id && browsers.inheritedBy?.(id, ctx.chatId) ? undefined : mayBrowse(ctx.chatId);
+    const no =
+      id && (browsers.inheritedBy?.(id, ctx.chatId) || browsers.canContinueShown?.(id, ctx.chatId)) ? undefined : mayBrowse(ctx.chatId);
     if (no) return Promise.resolve({ text: no, isError: true });
     return guarded(ctx, async () => {
       // Its pages were reopened on the browser machine: told so, with the page, instead of this step.
@@ -798,7 +799,7 @@ export function browserTools(
       core: true,
       title: "Show the browser to the user",
       description:
-        "Bring the browser up for the user only for what blocks the next step: a code, a login, paying. Choices go in your reply's final message instead. They can watch and take over; when they hand it back you'll be told in this chat. Then stop and wait.",
+        "Bring the browser up for the user only for a step that still needs them, such as a login or payment. If they already supplied what the page needs, check the page and continue. Choices go in your reply's final message instead. They can watch and take over; when they hand it back you'll be told in this chat. Then stop and wait.",
       input: { browser: browser.optional(), reason: z.string().min(3).max(300) },
       handler: (ctx, args) =>
         guarded(ctx, async () => {
@@ -806,7 +807,7 @@ export function browserTools(
           page(ctx, id);
           showUser(ctx, id, args.reason);
           return {
-            text: "The user has been asked to look at the browser. Stop here; you'll be told when they hand it back (with the Hand back button, or by sending you a message).",
+            text: "The user has been asked to look at the browser. Stop here. A chat reply can let you continue on this page even if they never take over. Check a fresh snapshot before asking them to act again.",
           };
         }),
     }),

@@ -9,14 +9,14 @@ when that suffices. Open a browser for an interactive step or a page requiring s
 
 ## When to ask
 
-| Situation | Behavior |
-| --- | --- |
-| Public navigation in KrewBot's own Mac browser | Use existing choices. Optional profile discovery never holds up this visit. A user who skipped it can keep browsing. |
-| The user explicitly selected their own Chrome | That engine needs its own setup and may need a profile choice. Show the missing requirements together. See [the engine details](design.md#14-browser). |
-| A page needs authentication | When the assistant invokes the login tool, it checks the form. A saved login takes its usual path. A confirmed login form without one can trigger site-specific discovery. A sign-up form goes to the user. |
-| The user allows discovery | Offer matching profiles for the site, or let the user sign in directly. A candidate is a hint. The site can still require sign-in. |
-| A Mac permission is missing | Use the same permission guide as Settings. Show the latest confirmed state. Opening Settings alone proves nothing about the result. The phone directs the user to the Mac. |
-| The user declines or the worker stops during a check | Recheck the request before showing results. A late completion must not bring a dismissed card back. |
+| Situation                                            | Behavior                                                                                                                                                                                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public navigation in KrewBot's own Mac browser       | Use existing choices. Optional profile discovery never holds up this visit. A user who skipped it can keep browsing.                                                                                        |
+| The user explicitly selected their own Chrome        | That engine needs its own setup and may need a profile choice. Show the missing requirements together. See [the engine details](design.md#14-browser).                                                      |
+| A page needs authentication                          | When the assistant invokes the login tool, it checks the form. A saved login takes its usual path. A confirmed login form without one can trigger site-specific discovery. A sign-up form goes to the user. |
+| The user allows discovery                            | Offer matching profiles for the site, or let the user sign in directly. A candidate is a hint. The site can still require sign-in.                                                                          |
+| A Mac permission is missing                          | Use the same permission guide as Settings. Show the latest confirmed state. Opening Settings alone proves nothing about the result. The phone directs the user to the Mac.                                  |
+| The user declines or the worker stops during a check | Recheck the request before showing results. A late completion must not bring a dismissed card back.                                                                                                         |
 
 The default path depends on the assistant reaching the login tool. Opening a page
 does not by itself establish that authentication is required. Public search and
@@ -86,7 +86,10 @@ A finished interactive worker cannot answer a new request. After normal turn cle
 originating chat. Reopening could lose a form or checkout. The same requester can
 use browser_list, take a fresh snapshot and continue or close the tab. The worker's
 report alone does not close it. Idle expiry still applies. An unanswered worker
-question keeps the worker in control. A canceled purchase stays canceled.
+question keeps the worker in control. An ordinary browser card offers a view and
+allows the worker to finish so the parent can handle replies without forwarding
+private messages. Takeover, bot checks, sign-up requests and pending approvals
+still pause the worker. A canceled purchase stays canceled.
 
 See the [ownership model](../../verification/models/browser_owner.py),
 [engine tests](../../server/test/e2e/worker-question.test.ts) and
@@ -108,3 +111,15 @@ URL from the same tab's same-origin history. A changed private query, a differen
 origin or missing history still goes through privacy review. See the
 [model](../../verification/models/checkout_navigation.py) and
 [Chromium replay](../../server/test/e2e/checkout-navigation.test.ts).
+
+## Replying to a browser card
+
+A person can reply without opening the live view. A private note points the agent back
+to the shown tab for a fresh snapshot. Only the same requester in that chat can resume
+it this way. Taking control and bot checks keep their separate handback rules.
+
+Never ask for sign-in codes in chat. If the person volunteers one for an unambiguous
+sign-in they initiated, use it once on that site and tab. A reply alone never fills a
+field or authorizes payment. Ask for clarification when the destination is unclear.
+See [browser tests](../../server/test/e2e/browser.test.ts) and
+[access tests](../../server/test/unit/browser-limits.test.ts).
