@@ -2553,7 +2553,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
-    ...scheduleTools(services.schedules),
+    ...scheduleTools(services.schedules, (id) => approvals.afterUntrusted(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(

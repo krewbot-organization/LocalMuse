@@ -89,6 +89,8 @@ interface Row {
   /** The last instant a watch may run (endInstant): once it passes, the watch is removed. Null: no end. */
   ends_at: number | null;
   quiet_since: number | null;
+  /** 1: its brief was written after its chat read something from outside; 2: it's shown reports of runs that did. */
+  untrusted: number;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -109,7 +111,9 @@ export interface TaskTurns {
     watch?: boolean,
     /** A watch that ends once it reports what it waits for: the run says whether it found it (`found`). */
     ends?: boolean,
-  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string }>;
+    /** Its brief carries what was read from outside: the run starts as having read it. */
+    untrusted?: boolean,
+  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string; untrusted?: boolean }>;
 }
 
 export interface NewSchedule {
@@ -124,9 +128,11 @@ export interface NewSchedule {
   endsWhenFound?: boolean;
   /** The last instant a repeating watch may run (endInstant); it's removed once that passes. */
   endsAt?: number;
+  /** Written after its chat read something from outside: its runs start as having read it. */
+  untrusted?: boolean;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "endsWhenFound">> & {
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "endsWhenFound" | "untrusted">> & {
   paused?: boolean;
   /** Null: no end any more. */
   endsAt?: number | null;
@@ -304,6 +310,7 @@ export class Schedules {
         s.kind === "task" && s.watch && s.endsWhenFound ? 1 : 0,
         s.endsAt ?? null,
       );
+    if (s.untrusted) this.db.query("UPDATE schedules SET untrusted = 1 WHERE id = ?").run(id);
     return this.publish(id);
   }
 
@@ -345,6 +352,13 @@ export class Schedules {
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
+    // New words for its brief: marked as they were written; the reports it was shown are gone with a new prompt.
+    if (reworded || (change.title !== undefined && change.title !== current.title)) {
+      const before = this.row(id).untrusted;
+      const runs = reworded ? 0 : before & 2;
+      const words = change.untrusted ? 1 : reworded ? 0 : before & 1;
+      this.db.query("UPDATE schedules SET untrusted = ? WHERE id = ?").run(words | runs, id);
+    }
     // Made a watch now, it's ongoing unless told; a watch kept keeps its kind unless told.
     const ends = change.endsWhenFound ?? (change.watch && !wasWatch ? false : undefined);
     if (ends !== undefined && current.kind === "task")
@@ -603,7 +617,7 @@ export class Schedules {
           ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
-        const { result, accept, found, reported } = await this.turns.runScheduled(
+        const { result, accept, found, reported, untrusted } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
@@ -611,6 +625,8 @@ export class Schedules {
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,
+          // Only what reaches this brief: its words, and the earlier reports it's shown (an ongoing watch's).
+          (this.row(s.id).untrusted & 1) === 1 || (before.length > 0 && (this.row(s.id).untrusted & 2) === 2),
         );
         if (this.stopped) return;
         // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
@@ -619,14 +635,14 @@ export class Schedules {
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.
         if (run.ownDelete || run.ownEdit) {
-          if (run.ownEdit && reported && !ends) this.keepReported(s.id, reported);
+          if (run.ownEdit && reported && !ends) this.keepReported(s.id, reported, untrusted);
           return { told: accept?.() };
         }
         if (!current()) return;
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
-          if (reported && !ends) this.keepReported(s.id, reported);
+          if (reported && !ends) this.keepReported(s.id, reported, untrusted);
           if (reported) this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), s.id);
           const told = accept?.();
           this.publish(s.id);
@@ -676,11 +692,13 @@ export class Schedules {
   }
 
   /** An ongoing watch's report that reached the chat, for its next runs' briefs. */
-  private keepReported(id: string, report: string) {
+  private keepReported(id: string, report: string, untrusted?: boolean) {
     const r = this.db.query("SELECT reported FROM schedules WHERE id = ?").get(id) as Pick<Row, "reported"> | null;
     if (!r) return;
     const list = [...(JSON.parse(r.reported ?? "[]") as string[]), shortReport(report)].slice(-REPORTED);
     this.db.query("UPDATE schedules SET reported = ? WHERE id = ?").run(JSON.stringify(list), id);
+    // A report of a run that read something from outside: the next runs are shown it.
+    if (untrusted) this.db.query("UPDATE schedules SET untrusted = untrusted | 2 WHERE id = ?").run(id);
   }
 
   /** A run ended (even in error: it isn't retried): no longer owed; a one-time task with no run left goes. */

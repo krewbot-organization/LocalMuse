@@ -698,6 +698,11 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE facts ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE facts ADD COLUMN asker TEXT;
   `,
+  // A scheduled task written after its chat read something from outside (1), or shown earlier runs' reports that did
+  // (2): its runs start marked as having read it.
+  `
+  ALTER TABLE schedules ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;
