@@ -745,7 +745,7 @@ export class Browsers {
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
     // A look at the page while its card still waits on the user isn't the agent taking it back: the hold stays.
-    if (!this.waitsOnUser(b, chatId)) b.heldUntil = undefined;
+    if (b.heldUntil !== undefined && !this.waitsOnUser(b)) b.heldUntil = undefined;
     if (b.inherited) b.inherited.unused = false;
     b.retained = false;
     b.finished = false;
@@ -846,8 +846,7 @@ export class Browsers {
       if (b.inherited?.unused) return false;
       const kept = b.keep !== undefined;
       b.keep = undefined;
-      const done =
-        !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id) && !this.waitsOnUser(b, chatId);
+      const done = !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id) && !this.waitsOnUser(b);
       b.retained = !done || watched(b);
       return done;
     });
@@ -860,10 +859,9 @@ export class Browsers {
     return closing.map((b) => b.id);
   }
 
-  /** An approval or login card for this page still waits on the user, in the page's chat or the one using it. */
-  private waitsOnUser(b: Open, chatId: string): boolean {
-    const waits = this.o.waitingOnUser;
-    return !!waits && (waits(b.id, b.chatId) || (chatId !== b.chatId && waits(b.id, chatId)));
+  /** An approval or login card for this page still waits on the user, in its chat. */
+  private waitsOnUser(b: Open): boolean {
+    return !!this.o.waitingOnUser?.(b.id, b.chatId);
   }
 
   private async closeIfFinished(b: Open): Promise<void> {
