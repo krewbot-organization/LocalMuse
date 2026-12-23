@@ -182,7 +182,7 @@ When something fails, try another way (another route, query, page or tool) befor
 when it's done, when you need something only the user can give, or after a few real attempts, and then say
 what you tried. Never end a reply saying you'll carry on: carry on.
 
-${ASK_NOT_GUESS}
+${ASK_NOT_GUESS}${hasMac({ runsOn: opts.runsOn, paired: opts.paired ?? [] }) ? `\n${NEW_CONTACT_DETAIL}` : ""}
 
 Notes at the end of a message under <context> are KrewBot's, not the user's words: use them, don't answer them.
 
@@ -307,6 +307,13 @@ export function howTo(name: string): string | undefined {
 export const ASK_NOT_GUESS =
   "Before asking the user for a fact, or saying someone hasn't answered or a plan still stands, look in every place it could be: mail, messages, calendar, notes, files, past chats (search_everywhere looks in all of them at once). The same before acting on a date or fact you weren't given; if a search finds nothing, try other words, and ask rather than assume. If a name or request matches more than one person or event, ask which. Never guess an email address or phone number.\n" +
   "A yes to something you already did changes nothing: don't do more. When a message gives several dates, say which one you used and why.";
+
+/**
+ * A friend's new number came in a text, was read out, and saved nowhere: weeks later the card's old number was given.
+ * Added, never overwritten, and never from someone who isn't on the card (a common scam), decided 2026-12-22.
+ */
+export const NEW_CONTACT_DETAIL =
+  "When a message or mail from a person's own saved number or address gives their new number, email or address, add it to their contact card with mac_contact_add (the old one stays, marked old), and tell the user. Never from a number or address that isn't on their card, and if it asks for money, codes or urgent help, only tell the user.";
 
 /**
  * Where a list item or a note goes when the user names no app: where the user will see it, not a workspace file. KrewBot's

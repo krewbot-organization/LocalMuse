@@ -28,7 +28,7 @@ final class MacToolsHost: MacHost {
 
     static let baseTools = [
         "mac_calendar_events", "mac_calendar_create", "mac_calendar_update", "mac_calendar_delete", "mac_reminders_list", "mac_reminder_create", "mac_reminder_complete", "mac_reminder_update",
-        "mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_note_edit", "mac_spotlight",
+        "mac_contacts_search", "mac_contact_create", "mac_contact_update", "mac_contact_add", "mac_notes_search", "mac_note_read", "mac_note_create", "mac_note_edit", "mac_spotlight",
         "mac_window_screenshot", "mac_clipboard_read", "mac_clipboard_write",
         // Not an agent tool: a server elsewhere brings a site's logins over from this Mac's Chrome.
         "mac_cookies_read",
@@ -60,7 +60,7 @@ final class MacToolsHost: MacHost {
     static let needs: [String: String] = [
         "mac_calendar_events": "calendars", "mac_calendar_create": "calendars", "mac_calendar_update": "calendars", "mac_calendar_delete": "calendars",
         "mac_reminders_list": "reminders", "mac_reminder_create": "reminders", "mac_reminder_complete": "reminders", "mac_reminder_update": "reminders",
-        "mac_contacts_search": "contacts", "mac_contact_create": "contacts", "mac_contact_update": "contacts",
+        "mac_contacts_search": "contacts", "mac_contact_create": "contacts", "mac_contact_update": "contacts", "mac_contact_add": "contacts",
         "mac_notes_search": "automation-notes", "mac_note_read": "automation-notes", "mac_note_create": "automation-notes", "mac_note_edit": "automation-notes",
         "mac_window_screenshot": "screen-recording",
         "mac_message_send": "automation-messages",
@@ -189,6 +189,7 @@ final class MacToolsHost: MacHost {
         case "mac_contacts_search": return MacToolResult(text: try await contactsSearch(try a.string("query")))
         case "mac_contact_create": return MacToolResult(text: try await contactCreate(a))
         case "mac_contact_update": return MacToolResult(text: try await contactUpdate(a))
+        case "mac_contact_add": return MacToolResult(text: try await contactUpdate(a, keepOld: true))
         case "mac_notes_search": return MacToolResult(text: try await Notes.search(try a.string("query")))
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
@@ -528,9 +529,11 @@ final class MacToolsHost: MacHost {
             let name = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
             var parts = [name.isEmpty ? c.organizationName : name]
             if !name.isEmpty, !c.organizationName.isEmpty { parts.append("(\(c.organizationName))") }
-            parts += c.emailAddresses.map { "\($0.value)" }
-            parts += c.phoneNumbers.map { $0.value.stringValue }
-            parts += c.postalAddresses.map { Self.oneLine($0.value) }
+            // A detail kept when a newer one was added says so, so a lookup gives the current one.
+            func old(_ label: String?) -> String { label == Self.oldLabel ? " (old)" : "" }
+            parts += c.emailAddresses.map { "\($0.value)" + old($0.label) }
+            parts += c.phoneNumbers.map { $0.value.stringValue + old($0.label) }
+            parts += c.postalAddresses.map { Self.oneLine($0.value) + old($0.label) }
             parts.append("id: \(c.identifier)")
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
@@ -594,7 +597,9 @@ final class MacToolsHost: MacHost {
 
     /// Replaces a contact's main (first) phone, email or address, keeping the others. The name must still match,
     /// so an edit approved for one person never lands on another.
-    private func contactUpdate(_ a: Args) async throws -> String {
+    /// keepOld (mac_contact_add): the new detail becomes the main one with the old one's label, and the old one stays,
+    /// labelled old. Nothing is lost; adding the same detail again changes nothing.
+    private func contactUpdate(_ a: Args, keepOld: Bool = false) async throws -> String {
         try await contactsAccess()
         let id = try a.string("id"), name = try a.string("name")
         guard let found = try? contacts.unifiedContact(withIdentifier: id, keysToFetch: Self.contactKeys),
@@ -602,8 +607,13 @@ final class MacToolsHost: MacHost {
             throw ToolError("Contact missing or renamed. Search Contacts again.")
         }
         let label = c.contactType == .organization ? CNLabelWork : CNLabelHome
-        func replaceFirst<T>(_ list: [CNLabeledValue<T>], _ value: T, _ fallback: String) -> [CNLabeledValue<T>] {
+        func replaceFirst<T: Equatable>(_ list: [CNLabeledValue<T>], _ value: T, _ fallback: String) -> [CNLabeledValue<T>] {
             guard let first = list.first else { return [CNLabeledValue(label: fallback, value: value)] }
+            if keepOld {
+                if first.value == value { return list }
+                return [CNLabeledValue(label: first.label == Self.oldLabel ? fallback : (first.label ?? fallback), value: value),
+                        first.settingLabel(Self.oldLabel)] + list.dropFirst()
+            }
             return [first.settingValue(value)] + list.dropFirst()
         }
         if let phone = a.optional("phone") { c.phoneNumbers = replaceFirst(c.phoneNumbers, CNPhoneNumber(stringValue: phone), CNLabelPhoneNumberMain) }
@@ -619,6 +629,9 @@ final class MacToolsHost: MacHost {
                      saved.postalAddresses.first.map { Self.oneLine($0.value) }].compactMap { $0 }
         return "Updated “\(name)” (id: \(id)): " + shown.joined(separator: " · ")
     }
+
+    /// The label of a contact detail kept when a newer one was added.
+    static let oldLabel = "old"
 
     private var contactNamesCache: (at: Date, names: [String])?
 

@@ -198,12 +198,13 @@ test("a database from before: its watches stay as they were, with no end", async
     await old.watch();
     const before = old.schedules.list();
     old.schedules.stop();
-    // Before ends_at (and quiet_since, limit_owed_at and the follows table, added after it).
+    // Before ends_at (and quiet_since, limit_owed_at, the follows table and the facts' dates, added after it).
+    for (const c of ["on_day", "yearly", "told_for", "quiet", "asker"]) old.db.run(`ALTER TABLE facts DROP COLUMN ${c}`);
     old.db.run("DROP TABLE follows");
     old.db.run("ALTER TABLE schedules DROP COLUMN limit_owed_at");
     old.db.run("ALTER TABLE schedules DROP COLUMN quiet_since");
     old.db.run("ALTER TABLE schedules DROP COLUMN ends_at");
-    old.db.run(`PRAGMA user_version = ${SCHEMA - 4}`);
+    old.db.run(`PRAGMA user_version = ${SCHEMA - 5}`);
     old.db.close();
     const now = server(clock, openDatabase(path));
     expect(now.schedules.list()).toEqual(before);
