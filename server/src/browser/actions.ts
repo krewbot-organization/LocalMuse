@@ -430,6 +430,7 @@ function describeElement(el: Element): ElementInfo {
         let rest = clean((p as HTMLElement).innerText || "", 1000);
         for (const t of [clean((unit as HTMLElement).innerText || "", 1000), ...own]) if (t) rest = rest.replace(t, "");
         rest = rest.trim();
+        if (/\d/.test(clean((unit as HTMLElement).innerText || own.join(" "), 1000))) break;
         if (rest && (rest.length > 24 || !/\d/.test(rest) || /\p{L}{4,}/u.test(rest))) break;
         unit = p;
       }
@@ -871,9 +872,15 @@ function aroundLine(context: string, buying: boolean, unchosen: string[] = []): 
 
 /**
  * The text with each option that is off marked "(not chosen)", and the text without them: what's charged. Only an option
- * that is clear is marked: one amount exactly, not also found among what's charged, and something charged is left.
+ * that is clear is marked: one amount exactly, not also found among what's charged, and less than something charged in
+ * the same currency (an extra costs less than the order it would join; a total or a charge beside a box doesn't).
  * Otherwise everything stays as the page shows it.
  */
+function parts(amount: string): [number, string] {
+  const [n = "", ...rest] = amount.split(" ");
+  return [/^\d+(\.\d+)?$/.test(n) ? Number(n) : NaN, rest.join(" ")];
+}
+
 function markUnchosen(context: string, unchosen: string[]): { marked: string; charged: string } {
   const plain = (t: string) => t.replace(/\s+/g, " ").trim();
   let marked = plain(context);
@@ -882,7 +889,12 @@ function markUnchosen(context: string, unchosen: string[]): { marked: string; ch
     const its = money(unit);
     if (its.length !== 1 || !charged.includes(unit)) continue;
     const rest = charged.replace(unit, " ");
-    if (its.some((m) => money(rest).some((c) => c.amount === m.amount))) continue;
+    const [value, currency] = parts(its[0]!.amount);
+    if (
+      money(rest).some((c) => c.amount === its[0]!.amount) ||
+      !money(rest).some((c) => parts(c.amount)[1] === currency && parts(c.amount)[0] > value)
+    )
+      continue;
     charged = rest;
     marked = marked.replace(unit, `(not chosen) ${unit}`);
   }

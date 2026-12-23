@@ -376,6 +376,16 @@ describe("the Buy card for a button without a label", () => {
     expect(total.action).toContain("€49.00");
     expect(total.action).toContain("€9.00");
     approvals.decide(total.id, "reject");
+    // A bare price beside a box that is off, or a box that names the charge, isn't the box's: it may be what's paid.
+    for (const footer of [
+      `<div><label><input type="checkbox"> Save card</label><strong>€49.00</strong></div>`,
+      `<label><input type="checkbox"> I agree to pay €49.00 today</label>`,
+    ]) {
+      await show(`<section><p>Lamp €40.00</p>${footer}<button type="button">Place order and pay</button></section>`);
+      const bare = await click();
+      expect(bare.action).not.toContain("not chosen");
+      approvals.decide(bare.id, "reject");
+    }
   });
 
   test("a button with a label has none, though the assistant was asked about it", async () => {
