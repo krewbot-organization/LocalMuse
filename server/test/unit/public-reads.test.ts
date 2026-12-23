@@ -81,3 +81,45 @@ test("archive subjects follow registrable domain boundaries across suffixes", ()
     expect(publicSearchLink(new URL("https://history.invalid/?url=" + host + "&timestamp=20100601"), "")).toBe(true);
   }
 });
+
+// A place, two dates and a guest count, joined, read as a card number: a plain stay search asked.
+test("a search link's values are checked one by one: dates and counts aren't a card; a card number still is, split or whole", () => {
+  const ask = (link: string) => privateQuery(new URL(link))?.kind;
+  for (const link of [
+    "https://stays.invalid/search?destination=Lisbon%2C%20Portugal&startDate=2027-03-04&endDate=2027-03-07&adults=2",
+    "https://stays.invalid/search?city=Lyon&checkin=20270304&checkout=20270307&rooms=1&adults=2&children=0",
+    "https://flights.invalid/?from=JFK&to=LIS&depart=2027-03-04&return=2027-03-11&passengers=3&maxPrice=1200",
+    "https://shop.invalid/?q=desk&minPrice=100&maxPrice=450&page=2&perPage=48",
+  ])
+    expect(ask(link)).toBeUndefined();
+  for (const link of [
+    "https://pay.invalid/?card=4111111111111111",
+    "https://pay.invalid/?card=4111%201111%201111%201111",
+    "https://pay.invalid/?n1=4111&n2=1111&n3=1111&n4=1111",
+    "https://pay.invalid/?city=Lyon&a=3782&b=822463&c=10005",
+    "https://stays.invalid/?destination=Lyon&passport=YA0000153",
+  ])
+    expect(ask(link)).toBe("private-search");
+  // Split digits that don't pass the card check aren't one.
+  expect(ask("https://pay.invalid/?n1=1234&n2=5678&n3=1234&n4=5678")).toBeUndefined();
+});
+
+// Checking values one by one let through what only showed when they were read together, and loosened date keys too far.
+test("a link still asks for what its values say together, and only a trip's day keys count as dates", () => {
+  const ask = (params: string) => privateQuery(new URL("https://x.invalid/?" + params))?.kind;
+  for (const params of [
+    "birthdate=19880417",
+    "date_of_birth=19880417",
+    "birthday=19880417",
+    "send_to=20150612",
+    "candidate=20150612",
+    "a=4111-1111&b=1111-1111",
+    "a=4111%201111&b=1111%201111",
+    "cc=%2B39&phone=333%20123%204567",
+    "field=passport&number=ZX123A45",
+    "label=date%20of%20birth&value=1988-04-17",
+  ])
+    expect(ask(params)).toBe("private-search");
+  for (const params of ["checkin=20270122&checkout=20270124&adults=2", "start_date=20270122&end_date=20270124", "departure=20270304"])
+    expect(ask(params)).toBeUndefined();
+});

@@ -20,10 +20,18 @@ const PATTERNS: Array<[RegExp, string]> = [
   ],
 ];
 
-/** A run of 13–19 digits (spaces or dashes between groups) that passes the Luhn check: a payment card. */
-const CARD = /\b\d(?:[ -]?\d){12,18}\b/g;
+/**
+ * A payment card: 13–19 digits that pass the Luhn check, whole or in groups of 3–10 digits (spaces or dashes, mixed;
+ * a short last group too). Dates and counts side by side ("2027-01-22 2027-01-24 2") aren't one: their 2-digit groups
+ * aren't a card's.
+ */
+const CARD = /\b\d{3,19}(?:[ -]\d{3,10}){0,5}(?:[ -]\d{1,3})?\b/g;
+const isCard = (m: string) => {
+  const d = m.replace(/\D/g, "");
+  return d.length >= 13 && d.length <= 19 && luhn(d);
+};
 
-function luhn(digits: string): boolean {
+export function luhn(digits: string): boolean {
   let sum = 0;
   for (let i = 0; i < digits.length; i++) {
     let d = Number(digits[digits.length - 1 - i]);
@@ -188,11 +196,16 @@ function namePattern(names: Iterable<string>): RegExp | undefined {
  * The text with secrets and personal data replaced: the known secret values (longest first), every shape, then
  * the names (people the assistant knows, and those found in the text: design §21, "Redaction").
  */
-export function maskSecrets(text: string, known: Iterable<string> = [], names: Iterable<string> = []): string {
+export function maskSecrets(
+  text: string,
+  known: Iterable<string> = [],
+  names: Iterable<string> = [],
+  { cards = true }: { cards?: boolean } = {},
+): string {
   let out = text;
   for (const v of [...known].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length)) out = out.split(v).join("[SECRET]");
   for (const [re, by] of PATTERNS) out = out.replace(re, by);
-  out = out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  if (cards) out = out.replace(CARD, (m) => (isCard(m) ? "[CARD]" : m));
   out = maskSensitive(out.replace(EMAIL, "[EMAIL]").replace(IBAN, "[IBAN]"));
   out = out.replace(ID_NUMBER, "[ID]").replace(ADDRESS, "[ADDRESS]");
   out = out.replace(PHONE, (m) => (/^\d{8,15}$/.test(m.replace(/\D/g, "")) ? "[PHONE]" : m));
