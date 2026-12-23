@@ -38,6 +38,9 @@ final class MacToolsHost: MacHost {
         // Not an agent tool: how to connect to the user's Chrome (its DevToolsActivePort file), which
         // macOS lets this app read but not the server it starts.
         "mac_chrome_endpoint",
+        // Not an agent tool: a contact's current numbers and addresses, and the one-to-one iMessages they sent from
+        // them, as data, so the server can check a new number came from the contact (mac_contact_add without a card).
+        "mac_contact_sources",
         // Not an agent tool: setting up the user's Chrome (design §14, decisions of 2026-11-14) asks macOS
         // for Accessibility. (The server checks it and clicks Chrome's Allow itself, in a fresh process:
         // this app's own AXIsProcessTrusted stays stale after the user turns it on.)
@@ -190,6 +193,7 @@ final class MacToolsHost: MacHost {
         case "mac_contact_create": return MacToolResult(text: try await contactCreate(a))
         case "mac_contact_update": return MacToolResult(text: try await contactUpdate(a))
         case "mac_contact_add": return MacToolResult(text: try await contactUpdate(a, keepOld: true))
+        case "mac_contact_sources": return MacToolResult(text: try await contactSources(try a.string("id")))
         case "mac_notes_search": return MacToolResult(text: try await Notes.search(try a.string("query")))
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
@@ -537,6 +541,28 @@ final class MacToolsHost: MacHost {
             parts.append("id: \(c.identifier)")
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
+    }
+
+    /// JSON: the contact's name, its numbers and emails not marked old, and the last one-to-one iMessages each of
+    /// those sent (not the person's own, not groups, not SMS), with the handle each came from.
+    private func contactSources(_ id: String) async throws -> String {
+        try await contactsAccess()
+        guard let c = try? contacts.unifiedContact(withIdentifier: id, keysToFetch: Self.contactKeys) else { throw ToolError("No contact \(id).") }
+        let phones = c.phoneNumbers.filter { $0.label != Self.oldLabel }.map { $0.value.stringValue }
+        let emails = c.emailAddresses.filter { $0.label != Self.oldLabel }.map { String($0.value) }
+        var messages: [[String: String]] = []
+        if Messages.readable {
+            for handle in phones + emails {
+                let rows = (try? Messages.read(limit: 50, handles: [handle], query: nil, names: { _ in nil })) ?? []
+                // The sender as Messages has it (the match on a number's last digits is loose), and when it was sent.
+                for r in rows where !r.fromMe && !r.group && !r.reaction && r.chat.hasPrefix("iMessage;-;") && r.chat.count > 11 {
+                    messages.append(["handle": r.handle, "text": r.text, "date": Format.time(r.date)])
+                }
+            }
+        }
+        let out: [String: Any] = ["id": c.identifier, "name": Self.displayName(c), "phones": phones, "emails": emails, "messages": messages]
+        let data = try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// A postal address on one line, as the person's region writes it.
@@ -989,7 +1015,11 @@ enum Messages {
         }.joined(separator: "\n")
     }
 
-    struct Row { let date: Date; let fromMe: Bool; let handle: String; let text: String; let chat: String; let chatName: String; let group: Bool }
+    struct Row {
+        let date: Date; let fromMe: Bool; let handle: String; let text: String; let chat: String; let chatName: String; let group: Bool
+        /// A tapback or other reaction (it quotes the message it reacts to), not something the sender wrote.
+        var reaction = false
+    }
 
     static func read(limit: Int, handles: [String], query: String?, names: Names) throws -> [Row] {
         try withDb { db in
@@ -998,7 +1028,7 @@ enum Messages {
             let wanted = handles.map(normalize).filter { !$0.isEmpty }
             let handleClause = wanted.isEmpty ? "" : "WHERE (" + wanted.enumerated().map { i, _ in "lower(h.id) LIKE ?\(i + 1)" }.joined(separator: " OR ") + ")"
             let sql = """
-            SELECT m.date, m.is_from_me, COALESCE(h.id, ''), m.text, m.attributedBody, COALESCE(c.service_name,'iMessage'), COALESCE(c.chat_identifier,''), COALESCE(c.display_name,''), COALESCE(c.style,45)
+            SELECT m.date, m.is_from_me, COALESCE(h.id, ''), m.text, m.attributedBody, COALESCE(c.service_name,'iMessage'), COALESCE(c.chat_identifier,''), COALESCE(c.display_name,''), COALESCE(c.style,45), COALESCE(m.associated_message_type,0)
             FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID LEFT JOIN chat_message_join j ON j.message_id = m.ROWID LEFT JOIN chat c ON c.ROWID = j.chat_id
             \(handleClause) ORDER BY m.date DESC LIMIT \(query == nil ? limit * 2 : 20_000)
             """
@@ -1012,7 +1042,8 @@ enum Messages {
                 if let q = query, !body.localizedCaseInsensitiveContains(q), names(handle)?.localizedCaseInsensitiveContains(q) != true { return true }
                 let group = sqlite3_column_int(s, 8) == 43
                 out.append(Row(date: date(sqlite3_column_int64(s, 0)), fromMe: sqlite3_column_int(s, 1) != 0, handle: handle, text: body,
-                               chat: chatId(service: text(s, 5), group: group, identifier: text(s, 6)), chatName: text(s, 7), group: group))
+                               chat: chatId(service: text(s, 5), group: group, identifier: text(s, 6)), chatName: text(s, 7), group: group,
+                               reaction: sqlite3_column_int(s, 9) != 0))
                 return out.count < limit
             }
             return out.reversed()
