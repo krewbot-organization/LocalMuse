@@ -849,56 +849,73 @@ const PRICE = /[$€£¥]\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d{1,2})?(?!\d)/;
 /**
  * The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. On a Buy
  * card, the last three amounts of money that the cut left out (the total comes last) are added back, and `amounts` is every one it shows.
- * An option that is off (an extra not ticked) is marked "(not chosen)", and its amount is neither added back nor bound to.
+ * An option that is off (an extra not ticked) is marked "not chosen" wherever it shows, and its amount is still shown and bound to.
  */
 function aroundLine(context: string, buying: boolean, unchosen: string[] = []): { line: string; amounts: string[] } {
-  const { marked, charged } = buying ? markUnchosen(context, unchosen) : { marked: context, charged: context };
+  const { marked, charged, off } = buying ? markUnchosen(context, unchosen) : { marked: context, charged: context, off: [] };
   const words = marked.replace(/\s+/g, " ").trim().split(" ");
   const text = words.filter((w, i) => w !== words[i - 1]).join(" ");
   let line = text.split(/\s\d(?:\.\d)?\s*out of 5\b|\s\(\d[\d,]*\)\s/)[0]!.replace(/[\s,;:.-]+$/, "");
   if (line.length > 90) line = `${line.slice(0, 90).replace(/\s\S*$/, "")}…`;
   if (buying) {
     const all = money(charged.replace(/\s+/g, " "));
-    const cut = all.filter((m) => !moneyIn(line).includes(m.amount));
+    const inLine = moneyIn(line);
+    const cut = all.filter((m) => !inLine.includes(m.amount));
     const added = cut.slice(-3);
+    const offAdded = off.filter((o) => !inLine.includes(o.amount)).slice(-2);
+    const name = (o: Off) => {
+      const n = o.unit
+        .replace(o.written, " ")
+        .replace(/[\s·:,;–—-]+$|^[\s·:,;–—-]+/g, "")
+        .replace(/\s+/g, " ");
+      return n.length > 30 ? `${n.slice(0, 30).replace(/\s\S*$/, "")}…` : n;
+    };
     return {
-      line: [line, ...added.map((m) => m.written)].join(" · "),
-      amounts: all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
+      line: [line, ...added.map((m) => m.written), ...offAdded.map((o) => `not chosen: ${name(o)} ${o.written}`)].join(" · "),
+      amounts: [
+        ...all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
+        ...off.filter((o) => inLine.includes(o.amount) || offAdded.includes(o)).map((o) => o.amount),
+      ],
     };
   }
   const price = PRICE.exec(text)?.[0].replace(/\s/g, "");
   return { line: price && !line.includes(price) ? `${line} · ${price}` : line, amounts: [] };
 }
 
-/**
- * The text with each option that is off marked "(not chosen)", and the text without them: what's charged. Only an option
- * that is clear is marked: one amount exactly, not also found among what's charged, and less than something charged in
- * the same currency (an extra costs less than the order it would join; a total or a charge beside a box doesn't).
- * Otherwise everything stays as the page shows it.
- */
+type Off = { unit: string; amount: string; written: string };
+
 function parts(amount: string): [number, string] {
   const [n = "", ...rest] = amount.split(" ");
   return [/^\d+(\.\d+)?$/.test(n) ? Number(n) : NaN, rest.join(" ")];
 }
 
-function markUnchosen(context: string, unchosen: string[]): { marked: string; charged: string } {
+/**
+ * The text with each option that is off marked "(not chosen)", the text without them (what's charged), and the options
+ * marked. Only an option that is clear is marked: one amount exactly, not also among what's charged, and less than the
+ * last amount charged in its currency (the total comes last: an extra costs less than the order it would join; a total,
+ * a crossed-out price or a charge beside a box doesn't). Otherwise everything stays as the page shows it.
+ */
+function markUnchosen(context: string, unchosen: string[]): { marked: string; charged: string; off: Off[] } {
   const plain = (t: string) => t.replace(/\s+/g, " ").trim();
-  let marked = plain(context);
-  let charged = marked;
-  for (const unit of unchosen.map(plain)) {
-    const its = money(unit);
-    if (its.length !== 1 || !charged.includes(unit)) continue;
-    const rest = charged.replace(unit, " ");
-    const [value, currency] = parts(its[0]!.amount);
-    if (
-      money(rest).some((c) => c.amount === its[0]!.amount) ||
-      !money(rest).some((c) => parts(c.amount)[1] === currency && parts(c.amount)[0] > value)
-    )
-      continue;
-    charged = rest;
-    marked = marked.replace(unit, `(not chosen) ${unit}`);
+  const text = plain(context);
+  let units = unchosen.map(plain).filter((u) => money(u).length === 1 && text.includes(u));
+  for (;;) {
+    let charged = text;
+    for (const u of units) charged = charged.replace(u, " ");
+    const left = money(charged);
+    const keep = units.filter((u) => {
+      const its = money(u)[0]!;
+      const [value, currency] = parts(its.amount);
+      const last = left.filter((c) => parts(c.amount)[1] === currency).at(-1);
+      return !left.some((c) => c.amount === its.amount) && !!last && parts(last.amount)[0] > value;
+    });
+    if (keep.length === units.length) {
+      let marked = text;
+      for (const u of keep) marked = marked.replace(u, `(not chosen) ${u}`);
+      return { marked, charged, off: keep.map((u) => ({ unit: u, ...money(u)[0]! })) };
+    }
+    units = keep;
   }
-  return money(charged).length ? { marked, charged } : { marked: context, charged: context };
 }
 
 /** The card's line on what it's about: the row around the control, or the block that says more than it does. */

@@ -343,7 +343,9 @@ describe("the Buy card for a button without a label", () => {
     const off = await click();
     expect(off.kind).toBe("purchase");
     expect(off.action).toContain("€799.00");
-    expect(off.action).not.toContain("€89.00");
+    // Cut from the line, it's still shown, as not chosen.
+    expect(off.action.split("\n")[1]).toEndWith("· not chosen: Extended care, three more… €89.00");
+    expect(off.action.match(/€89\.00/g)).toHaveLength(1);
     approvals.decide(off.id, "reject");
     // Where the line has room for it, it says so.
     await show(
@@ -376,12 +378,13 @@ describe("the Buy card for a button without a label", () => {
     expect(total.action).toContain("€49.00");
     expect(total.action).toContain("€9.00");
     approvals.decide(total.id, "reject");
-    // A bare price beside a box that is off, or a box that names the charge, isn't the box's: it may be what's paid.
+    // A bare price beside a box that is off, or a box that names the charge, isn't the box's: it may be what's paid. A
+    // crossed-out price before it, larger, doesn't make it an extra.
     for (const footer of [
       `<div><label><input type="checkbox"> Save card</label><strong>€49.00</strong></div>`,
       `<label><input type="checkbox"> I agree to pay €49.00 today</label>`,
     ]) {
-      await show(`<section><p>Lamp €40.00</p>${footer}<button type="button">Place order and pay</button></section>`);
+      await show(`<section><p>Lamp <s>€59.00</s> €40.00</p>${footer}<button type="button">Place order and pay</button></section>`);
       const bare = await click();
       expect(bare.action).not.toContain("not chosen");
       approvals.decide(bare.id, "reject");
