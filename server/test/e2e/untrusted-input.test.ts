@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { startFakeConnector, type FakeConnector } from "../support/fake-connector.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { until } from "../support/wait.ts";
 
 let t: TestServer;
 let app: FakeConnector;
@@ -102,6 +103,30 @@ describe("after content from outside", () => {
     await t.host.call("connectors.remove", { id: connector.id });
   }, 120_000);
 });
+
+// A task scheduled right after reading something from outside ran later as if the person had written it.
+test("a task scheduled after reading something from outside runs as having read it; one scheduled in a clean turn doesn't", async () => {
+  const { connector } = await t.host.call("connectors.add", { url: app.url, name: "Tracker" });
+  const create = appTool("tracker__create_issue", { title: "From the schedule" });
+  const schedule = (title: string) => ({
+    name: "mcp__krewbot__create_schedule",
+    input: { kind: "task", title, prompt: "File an issue in the tracker", at: "2099-01-01T09:00" },
+  });
+  const runOf = async (title: string) => {
+    const s = (await t.host.call("schedules.list", {})).schedules.find((x) => x.title === title)!;
+    t.fake.enqueueWorker({ tools: [create] }, (req) => ({ text: `Run: ${req.toolResults[0]!.text}` }));
+    t.fake.enqueue({ text: "Told." });
+    t.app.services.schedules.runNow(s.id);
+    await until("the run's tool result", () => t.fake.workerRequests.length >= 2, 60_000);
+    return t.fake.workerRequests.map((r) => r.lastUser + " " + r.toolResults.map((x) => x.text).join(" ")).join("\n");
+  };
+  expect(await turn("read the news and set it up", schedule("Tainted"), READ)).toContain("Created");
+  expect(queued(await runOf("Tainted"))).toBeDefined();
+  t.fake.reset();
+  expect(await turn("set it up", schedule("Clean"))).toContain("Created");
+  expect(await runOf("Clean")).toContain("Created");
+  await t.host.call("connectors.remove", { id: connector.id });
+}, 120_000);
 
 test("public search terms from the user stay free after reading a page, extra data still asks", async () => {
   const fetch = (path: string) => ({ name: "WebFetch", input: { url: "https://shop.invalid/" + path, prompt: "read" } });

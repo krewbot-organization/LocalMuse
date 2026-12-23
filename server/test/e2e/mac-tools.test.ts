@@ -56,9 +56,11 @@ function actAsMac() {
           ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
           : e.tool === "mac_calendar_create"
             ? `Added “${String(e.args.title)}” to ${e.args.calendar === "Shared" ? "Fam (id E1).\nShared" : "Home"} on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") || e.args.calendar === "Shared" ? "E8" : "E7"}).`
-            : e.tool === "mac_messages_chats"
-              ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
-              : `ran ${e.tool}`;
+            : e.tool === "mac_spotlight"
+              ? `${t.home}/Documents/invoice.pdf\n${t.home}/Library/Mail/invoice.emlx\n${t.home}/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n/Users/someoneelse/Documents/x.pdf\n${t.home}/Desktop/invoice-3.pdf`
+              : e.tool === "mac_messages_chats"
+                ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
+                : `ran ${e.tool}`;
     void t.host.call("mac.result", { callId: e.callId, text });
   });
 }
@@ -192,13 +194,13 @@ describe("Mac tools", () => {
     await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
   }, 90_000);
 
-  test("a screenshot, the clipboard and Spotlight ask first; Always lets the next one through", async () => {
+  test("a screenshot, the clipboard and Spotlight over the whole Mac ask first; Always lets the next one through", async () => {
     actAsMac();
     await t.host.call("mac.register", { tools: ["mac_window_screenshot", "mac_clipboard_read", "mac_spotlight"] });
     for (const [name, args, kind] of [
       ["mac_window_screenshot", {}, "mac-screenshot"],
       ["mac_clipboard_read", {}, "mac-clipboard"],
-      ["mac_spotlight", { query: "invoice", limit: 5 }, "mac-spotlight"],
+      ["mac_spotlight", { query: "invoice", limit: 5, everywhere: true }, "mac-spotlight"],
     ] as const) {
       const before = calls.length;
       t.fake.enqueue({ tools: [tool(name, args)] }, (req) => ({ text: lastResult(req) }));
@@ -210,8 +212,46 @@ describe("Mac tools", () => {
       await t.app.services.turns.idle(t.mainChatId);
       t.fake.reset();
       t.fake.enqueue({ tools: [tool(name, args)] }, (req) => ({ text: lastResult(req) }));
-      expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toStartWith(`ran ${name}`);
+      expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toContain(
+        name === "mac_spotlight" ? `${t.home}/Library` : `ran ${name}`,
+      );
     }
+    for (const a of (await t.host.call("always.list", {})).always.filter((x) => x.kind === "mac-spotlight"))
+      await t.host.call("always.backToAsk", { kind: a.kind, scope: a.scope });
+  }, 120_000);
+
+  // Searching the person's own folders asked every time (owner, 2026-12-22: reading their files never asks).
+  test("Spotlight searches ~/Documents, ~/Desktop and ~/Downloads without a card; set back to Ask, it asks", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_spotlight"] });
+    t.fake.reset();
+    const before = calls.length;
+    t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice", limit: 5 })] }, (req) => ({ text: lastResult(req) }));
+    const found = textOf(await t.ask(t.mainChatId, "find my invoice"));
+    expect(found).toStartWith(
+      // This Mac's own home only, even outside /Users; neither the shared folder nor another account's home.
+      `${t.home}/Documents/invoice.pdf\n${t.home}/Downloads/invoice-2.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop, ~/Downloads;`,
+    );
+    expect(found).toContain("everywhere: true");
+    // Nothing about matches elsewhere, not even that there are some (an older Mac app searched the whole Mac).
+    expect(found).not.toContain("Library");
+    expect(found).not.toContain("elsewhere");
+    expect(found).not.toContain("someoneelse");
+    expect(calls.slice(before)).toEqual([
+      { tool: "mac_spotlight", args: { query: "invoice", limit: 100, onlyIn: ["~/Documents", "~/Desktop", "~/Downloads"] } },
+    ]);
+    // One folder back to Ask: it's left out of the search; all three, and the card is back.
+    await t.host.call("always.backToAsk", { kind: "read-files", scope: "~/Downloads" });
+    t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "find it again"))).toStartWith(
+      `${t.home}/Documents/invoice.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop;`,
+    );
+    for (const scope of ["~/Documents", "~/Desktop"]) await t.host.call("always.backToAsk", { kind: "read-files", scope });
+    t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "and again"))).toContain("needs the user's approval");
+    const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_spotlight")!;
+    await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
   }, 120_000);
 
   test("a reminder is rescheduled in place; a note edit asks first (Always offered) and needs append or body", async () => {

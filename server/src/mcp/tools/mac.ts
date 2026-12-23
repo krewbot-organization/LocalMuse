@@ -1,4 +1,5 @@
 import type { OwnNotes } from "./own-notes.ts";
+import { READ_FREELY } from "./outside-sandbox.ts";
 import { EXPECTS_ANSWER, type SentHook } from "../endpoint.ts";
 import { z } from "zod";
 import { widen } from "../../search/search-words.ts";
@@ -236,6 +237,8 @@ export function macTools(
   sent?: SentHook,
   /** The notes KrewBot made: edited without a card. */
   own?: OwnNotes,
+  /** This computer's home folder, when KrewBot runs on the person's Mac (their folders may not be under /Users). */
+  home?: string,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
@@ -246,9 +249,30 @@ export function macTools(
    * Runs it on the asker's Mac, saying which Mac it ran on; one that needs a permission macOS hasn't granted asks
    * with a card and stops (design §13).
    */
-  const call = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
+  /** `only`: Spotlight's paths kept to those folders (the rest dropped, `limit` of them kept) and said so. */
+  const call = async (
+    ctx: McpCallContext,
+    tool: string,
+    title: string,
+    args: Record<string, unknown>,
+    only?: { folders: string[]; limit: number },
+  ) => {
     const account = asker(ctx);
     const r = await bridge.call(tool, macTimes(args, ctx.timeZone), CHANGES.has(tool), undefined, account);
+    let searched = "";
+    if (only && !r.isError && !r.needs) {
+      // A Mac app that searches only those folders (onlyIn) answers with them alone; an older one searched the whole
+      // Mac, so its other paths are dropped here, and nothing is said of them (that would answer for files elsewhere).
+      // This Mac's own home only (another account's files aren't the person's); any home in /Users when it isn't known.
+      const mine = home ? home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "/Users/(?!Shared/)[^/]+";
+      const inside = new RegExp(`^${mine}/(?:${only.folders.join("|")})/`);
+      const kept = r.text
+        .split("\n")
+        .filter((l) => inside.test(l))
+        .slice(0, only.limit);
+      r.text = kept.length ? kept.join("\n") : "Nothing found.";
+      searched = `\n(Searched ${only.folders.map((f) => `~/${f}`).join(", ")}; for the whole Mac, call again with everywhere: true, which asks the user first.)`;
+    }
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     const mac = bridge.nameOf(account);
@@ -259,7 +283,11 @@ export function macTools(
     const byName =
       empty && tool === "mac_messages_search" && query && !args.contact ? " For a person's messages, give their name as `contact`." : "";
     const text = empty && query ? `${r.text}${widen(query, true)}${byName}` : r.text;
-    return { ...r, text: mac ? `${text}\n(Ran on ${mac}.)` : text, ...(empty && tool !== "mac_contacts_search" ? { empty } : {}) };
+    return {
+      ...r,
+      text: `${text}${searched}${mac ? `\n(Ran on ${mac}.)` : ""}`,
+      ...(empty && tool !== "mac_contacts_search" ? { empty } : {}),
+    };
   };
   /**
    * A note KrewBot made and the person hasn't touched since (its text is as KrewBot left it): changed without a card,
@@ -350,6 +378,10 @@ export function macTools(
     const action = describeCall(title, args);
     const kind = ASKS[tool];
     if (tool === "mac_note_edit") return editNote(ctx, title, args);
+    if (tool === "mac_spotlight" && !args.everywhere) {
+      const free = spotlightFree(ctx);
+      if (free.length) return spotlightIn(ctx, title, args, free);
+    }
     if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
     if (tool === "mac_note_create") {
       const r = await call(ctx, tool, title, args);
@@ -401,6 +433,18 @@ export function macTools(
         : r;
     });
   };
+  /** The owner's folders Spotlight searches without a card (read-files on for them); none for anyone else. */
+  const spotlightFree = (ctx: McpCallContext) =>
+    asker(ctx) === "" ? READ_FREELY.filter((f) => approvals.isAlways([{ kind: "read-files", scope: `~/${f}` }])) : [];
+  /** Spotlight, its paths kept to those folders: more asked of it, since others are dropped. */
+  const spotlightIn = (ctx: McpCallContext, title: string, args: Record<string, unknown>, folders: string[]) =>
+    call(
+      ctx,
+      "mac_spotlight",
+      title,
+      { query: args.query, limit: 100, onlyIn: folders.map((f) => `~/${f}`) },
+      { folders, limit: typeof args.limit === "number" ? args.limit : 20 },
+    );
   /**
    * A place to look on the asker's Mac: while the Mac is there with the tool, and neither Settings → Connections nor
    * macOS keeps it closed (a Mac that doesn't say which in time isn't named).
@@ -612,8 +656,16 @@ export function macTools(
     mac({
       name: "mac_spotlight",
       title: "Spotlight search",
-      description: "Search the Mac with Spotlight (files, documents, apps by name and content). Returns paths.",
-      input: { query: z.string().min(1).max(300), limit: z.number().int().min(1).max(100).default(20) },
+      description:
+        "Search the Mac with Spotlight (files and documents by name and content) in ~/Documents, ~/Desktop and ~/Downloads, or with `everywhere` the whole Mac. Returns paths.",
+      input: {
+        query: z.string().min(1).max(300),
+        limit: z.number().int().min(1).max(100).default(20),
+        everywhere: z
+          .boolean()
+          .optional()
+          .describe("Search the whole Mac, not only ~/Documents, ~/Desktop and ~/Downloads (asks the user first)"),
+      },
       readOnly: true,
     }),
     mac({

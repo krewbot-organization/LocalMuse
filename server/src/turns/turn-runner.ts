@@ -1590,8 +1590,19 @@ export class TurnRunner {
   }
 
   /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean, watch = false, ends = false) {
+  async runScheduled(
+    chatId: string,
+    scheduleId: string,
+    title: string,
+    brief: string,
+    first: boolean,
+    watch = false,
+    ends = false,
+    untrusted = false,
+  ) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
+    // Its brief was written after its chat read something from outside, or shows reports of runs that did.
+    if (untrusted) this.approvals.readUntrusted(worker.id);
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
     const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`, {
@@ -1621,6 +1632,7 @@ export class TurnRunner {
       found,
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),
+      untrusted: this.approvals.afterUntrusted(worker.id),
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;

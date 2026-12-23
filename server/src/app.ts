@@ -2553,7 +2553,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
-    ...scheduleTools(services.schedules),
+    ...scheduleTools(services.schedules, (id) => approvals.afterUntrusted(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(
@@ -2638,6 +2638,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         () => services.accountsApi.list().some(hasCalendar) && services.connections.usable(["imap"], "create_events"),
         followSent(services.follows, chats),
         ownNotes(services.db),
+        onMac ? policy.home : undefined,
       ),
     ),
     ...setupTools(chats, () => setupDone(services), services),

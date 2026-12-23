@@ -58,3 +58,20 @@ test("a button alone in its form: the card names what it acts on from the block 
     "Click “Cancel booking” on “Luigi's” (this computer)\nBooking B1001 Friday 19 December at 19:00, 4 guests, Elena Bassi",
   );
 });
+
+// Typed values were cut at 60 characters and a hidden field the agent set was left out: the card hid what went.
+test("what was filled in is shown whole, hidden or not; what the page gave the form is cut", () => {
+  const page = { url: () => "https://example.com/contact" } as unknown as Tab;
+  const info = {
+    name: "Send",
+    tag: "button",
+    fields: [
+      { name: "message", value: "y".repeat(100), changed: true },
+      { name: "note", value: "z".repeat(40), hidden: true, changed: true },
+      { name: "ref", value: "q".repeat(40), hidden: true },
+    ],
+  } as ElementInfo;
+  expect(describeAction(page, "Click", info)).toBe(
+    `Click “Send” on example.com\nSends: message = ${"y".repeat(100)}, note = ${"z".repeat(40)}`,
+  );
+});

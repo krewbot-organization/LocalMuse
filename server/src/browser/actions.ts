@@ -443,7 +443,11 @@ function describeElement(el: Element): ElementInfo {
         visibleText++;
         if (ft === "email" || /username|email/.test(f.autocomplete || "") || /user|login|email/i.test(f.name)) userField = true;
       }
-      const value = ft === "password" ? (f.value ? "••••" : "") : String(f.value ?? "").slice(0, 500);
+      // What the person or the agent filled in is kept whole (up to 20,000 characters) for the card; what the page
+      // set, 500; a value cut says so.
+      const full = String(f.value ?? "");
+      const cap = ft !== "hidden" && changed(f) ? 20_000 : 500;
+      const value = ft === "password" ? (f.value ? "••••" : "") : full.length > cap ? `${full.slice(0, cap)}…` : full;
       if (!value) continue;
       if (ft === "hidden") fields.push({ name: f.name, value, hidden: true });
       else
@@ -846,12 +850,14 @@ export function describeAction(page: Tab, verb: string, info: ElementInfo): stri
   const lines = [`${verb} “${info.name || info.tag}” on ${siteOf(page.url(), info.siteName)}`];
   const around = shownAround(info).line;
   if (around) lines.push(around);
+  // What was filled in (typed, chosen, or set in a hidden field) is shown whole, wherever it is: it's what goes out
+  // of the person's. What the page gave the form is cut short, and its machinery left out.
   const shown = info.fields.filter(
-    (f) => !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
+    (f) => f.changed || !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
   );
   if (shown.length)
     lines.push(
-      `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.value.length > 60 ? `${f.value.slice(0, 60)}…` : f.value}`).join(", ")}`,
+      `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.changed || f.value.length <= 60 ? f.value : `${f.value.slice(0, 60)}…`}`).join(", ")}`,
     );
   // The card's "KrewBot says" line is the assistant's (Approval.says): the page's text can't pass for it.
   const text = lines.join("\n");

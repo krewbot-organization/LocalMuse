@@ -200,7 +200,7 @@ describe("the user's Always choices", () => {
     approvals.decide(a.id, "approve", { always: true });
     expect(approvals.isAlways([{ kind: "delete-files", scope: "~/Downloads/x" }])).toBe(true);
     expect(approvals.isAlways([{ kind: "delete-files", scope: "~/Documents" }])).toBe(false);
-    expect(approvals.alwaysList()).toMatchObject([{ kind: "delete-files", scope: "~/Downloads" }]);
+    expect(approvals.alwaysList().filter((x) => x.kind !== "read-files")).toMatchObject([{ kind: "delete-files", scope: "~/Downloads" }]);
     expect(seen.some((e) => e.type === "always.changed")).toBe(true);
     approvals.backToAsk("delete-files", "~/Downloads");
     expect(approvals.isAlways([{ kind: "delete-files", scope: "~/Downloads/x" }])).toBe(false);
@@ -285,7 +285,7 @@ describe("the second ponytail review", () => {
       .query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)")
       .run("manage-krewbot", "", 1);
     expect(approvals.isAlways([{ kind: "manage-krewbot", scope: "" }])).toBe(false);
-    expect(approvals.alwaysList()).toEqual([]);
+    expect(approvals.alwaysList().filter((x) => x.kind !== "read-files")).toEqual([]);
   });
 
   test("money in the browser is Ask-only even when it says Send, Tip or a price", () => {
@@ -526,4 +526,41 @@ test("labels read as sentences", () => {
   expect(describeKind("vault-send", "a, b → any command")).toBe("Use “a”, “b” in any command");
   expect(describeKind("open-apps", ".pdf files")).toBe("Open .pdf files");
   expect(describeKind("open-apps", "Notes")).toBe("Open Notes");
+});
+
+// Reading the person's own files: on by default for three folders, each set back to Ask for good.
+test("reading files in ~/Documents, ~/Desktop and ~/Downloads is on by default; Back to Ask holds after a restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "krewbot-read-files-"));
+  try {
+    const path = join(dir, "db");
+    const open = () => {
+      const db = openDatabase(path);
+      return { db, approvals: new Approvals(db, new EventHub(db)) };
+    };
+    const first = open();
+    expect(
+      first.approvals
+        .alwaysList()
+        .map((a) => a.scope)
+        .sort(),
+    ).toEqual(["~/Desktop", "~/Documents", "~/Downloads"]);
+    expect(first.approvals.isAlways([{ kind: "read-files", scope: "~/Documents/taxes/2026.pdf" }])).toBe(true);
+    // Nothing beyond those folders, nor the home folder as a whole.
+    for (const scope of ["~/Projects/a.txt", "~/Library/Keychains/x", "~/.ssh/id_ed25519", "~/notes.txt"])
+      expect(first.approvals.isAlways([{ kind: "read-files", scope }])).toBe(false);
+    first.approvals.backToAsk("read-files", "~/Downloads");
+    first.db.close();
+    const again = open();
+    expect(again.approvals.isAlways([{ kind: "read-files", scope: "~/Downloads/a.pdf" }])).toBe(false);
+    expect(again.approvals.isAlways([{ kind: "read-files", scope: "~/Documents/a.pdf" }])).toBe(true);
+    again.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reading freely can only be Always for ~/Documents, ~/Desktop, ~/Downloads or inside them", () => {
+  for (const scope of ["~/Documents", "~/Desktop", "~/Downloads", "~/Documents/taxes"]) expect(canAlways("read-files", scope)).toBe(true);
+  for (const scope of ["~/", "~", "/", "/Users", "~/Library", "~/Projects", "~/.ssh", "~/Documents/../.ssh", ""])
+    expect(canAlways("read-files", scope)).toBe(false);
 });

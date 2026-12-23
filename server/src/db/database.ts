@@ -698,6 +698,18 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE facts ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE facts ADD COLUMN asker TEXT;
   `,
+  // A scheduled task written after its chat read something from outside (1), or shown earlier runs' reports that did
+  // (2): its runs start marked as having read it.
+  `
+  ALTER TABLE schedules ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Reading the person's own files without a card: on for these folders until they set it back to Ask (kinds.ts).
+  `
+  INSERT OR IGNORE INTO always_allowed (kind, scope, created_at) VALUES
+    ('read-files', '~/Documents', CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+    ('read-files', '~/Desktop', CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+    ('read-files', '~/Downloads', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

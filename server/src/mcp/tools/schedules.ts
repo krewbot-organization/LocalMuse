@@ -43,7 +43,8 @@ const watchInputs = {
 };
 
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
-export function scheduleTools(schedules: Schedules) {
+/** `untrusted`: whether the chat read something from outside since the person last wrote (Approvals.afterUntrusted). */
+export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) => boolean = () => false) {
   // A task the agent made or changed shows whole in this chat, with Delete (#21): `announce`.
   return [
     defineTool({
@@ -79,6 +80,7 @@ export function scheduleTools(schedules: Schedules) {
           watch: args.watch ?? args.endsWhenFound,
           endsWhenFound: args.endsWhenFound,
           endsAt: end.endsAt ?? undefined,
+          untrusted: untrusted(ctx.chatId),
         });
         schedules.announce(s.id, "created", ctx.chatId);
         // A quiet watch with no end can run for weeks unheard of: the user hears how often, and how to stop it.
@@ -146,6 +148,7 @@ export function scheduleTools(schedules: Schedules) {
             endsAt: end.endsAt,
             ...(when ? { when } : {}),
             ...(timeZone ? { timeZone } : {}),
+            untrusted: untrusted(ctx.chatId),
           },
           ctx.chatId,
         );
