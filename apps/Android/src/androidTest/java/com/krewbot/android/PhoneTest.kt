@@ -121,7 +121,6 @@ class PhoneTest {
             kotlinx.coroutines.delay(600)
             return if (purchases.size == 1) link else null
         }
-        override suspend fun signIn() = link
         override suspend fun restore() = link
         override fun legal(privacy: Boolean) = Unit
     }
@@ -140,6 +139,93 @@ class PhoneTest {
             check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
         }
         bitmap.recycle()
+    }
+
+    /** The account in the phone's own Keystore and encrypted file. Only Google and the accounts service are stand-ins. */
+    private fun testAccount(cloud: FakeAccounts, google: GoogleSignIn = { fakeGoogleToken(it) + java.util.UUID.randomUUID() }) =
+        KrewBotAccount(cloud, EncryptedFile(ui.activity.applicationContext, "account-test"), kotlinx.coroutines.MainScope(),
+            DeviceKey::load, "Test phone", google)
+
+    @Test fun googleAccount() {
+        EncryptedFile(ui.activity.applicationContext, "account-test").delete()
+        val cloud = FakeAccounts(autoJoin = false)
+        var closed = true
+        val google: GoogleSignIn = { nonce ->
+            if (closed) { closed = false; throw AccountError("cancelled") }
+            fakeGoogleToken(nonce) + java.util.UUID.randomUUID()
+        }
+        ui.runOnUiThread { ui.activity.account = testAccount(cloud, google); ui.activity.previewBuild = false }
+        find("Already have an account? Sign in").performClick()
+        find("Pair with a code instead")
+        captureSetup("SignIn")
+        // The person closes Google's sheet. Nothing is said and the button works again.
+        find("Sign in with Google").performClick()
+        ui.waitUntil(5000) { !closed }
+        find("Sign in with Google").assertIsEnabled()
+        check(cloud.calls.isEmpty())
+        cloud.refuse["google"] = "offline"
+        find("Sign in with Google").performClick()
+        find("Couldn't reach KrewBot. Check your connection and try again.")
+        find("Sign in with Google").performClick()
+        find("No assistant yet")
+        find("Signed in as ann@example.com")
+        captureSetup("SignedIn")
+        // A new process reads the same encrypted record and the same device key.
+        val again = testAccount(cloud)
+        ui.runOnUiThread { ui.activity.account = again }
+        find("No assistant yet")
+        check(cloud.devices.size == 1)
+        // Another phone on this account waits for this one to allow it.
+        val key = softwareKey()
+        val tablet = KrewBotAccount(cloud, MemoryStore(), kotlinx.coroutines.MainScope(), { key }, "Tablet", { fakeGoogleToken(it) + "tablet" })
+        ui.runOnUiThread { tablet.perform { signIn() } }
+        ui.waitUntil(5000) { tablet.did?.let { cloud.waiting(it) } == true }
+        // The screen reads every 15 seconds. Don't wait for it.
+        ui.runOnUiThread { again.perform { refresh() } }
+        find("Tablet signed in with your Google account and wants to join your account. Allow?")
+        find("Allow").performScrollTo().performClick()
+        ui.waitUntil(10000) { tablet.approved }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Allow").fetchSemanticsNodes().isEmpty() }
+        // Removed by the other device, this phone is back at the first screen.
+        ui.waitUntil(5000) { !tablet.busy }
+        ui.runOnUiThread { tablet.perform { removeDevice(again.did!!) } }
+        ui.waitUntil(5000) { again.did !in cloud.devices }
+        ui.runOnUiThread { again.perform { refresh() } }
+        ui.waitUntil(5000) { !again.signedIn }
+        find("This device was signed out of KrewBot. Sign in again to get your assistants back.")
+        find("Use it with your Mac")
+        ui.runOnUiThread { again.perform { signIn() } }
+        // The first device is the account's root, so it is approved again.
+        find("No assistant yet")
+        find("Sign out").performScrollTo().performClick()
+        find("Sign out of KrewBot?")
+        ui.onNode(hasText("Sign out") and hasAnyAncestor(isDialog())).performClick()
+        find("Use it with your Mac")
+        check(!again.signedIn && EncryptedFile(ui.activity.applicationContext, "account-test").read() == null)
+    }
+
+    @Test fun googleApproval() {
+        EncryptedFile(ui.activity.applicationContext, "account-test").delete()
+        val cloud = FakeAccounts(autoJoin = false)
+        val key = softwareKey()
+        val first = KrewBotAccount(cloud, MemoryStore(), kotlinx.coroutines.MainScope(), { key }, "Tablet", { fakeGoogleToken(it) + "tablet" })
+        ui.runOnUiThread { first.perform { signIn() } }
+        ui.waitUntil(5000) { first.approved && !first.busy }
+        val account = testAccount(cloud)
+        ui.runOnUiThread { ui.activity.account = account; ui.activity.previewBuild = false }
+        find("Already have an account? Sign in").performClick()
+        find("Sign in with Google").performClick()
+        find("Waiting for approval on your other devices")
+        find("On your Android phone.")
+        captureSetup("Waiting")
+        ui.waitUntil(5000) { cloud.waiting(account.did!!) }
+        cloud.deny(account.did!!)
+        find("Your other device didn't allow this one. You can ask again in an hour.")
+        find("Ask again").performScrollTo().performClick()
+        ui.waitUntil(5000) { cloud.waiting(account.did!!) }
+        cloud.approve(account.did!!, key, emptyList())
+        find("No assistant yet")
+        find("Signed in as ann@example.com")
     }
 
     @Test fun privateServer() {
@@ -169,22 +255,24 @@ class PhoneTest {
         val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
         assumeNotNull(link)
         val store = TestStore(link!!)
-        ui.runOnUiThread { ui.activity.hosting = store; ui.activity.previewBuild = false }
+        EncryptedFile(ui.activity.applicationContext, "account-test").delete()
+        val cloud = FakeAccounts()
+        val account = testAccount(cloud)
+        ui.runOnUiThread { ui.activity.hosting = store; ui.activity.account = account; ui.activity.previewBuild = false }
         find("Use it with your Mac")
         check(find("Use it with your Mac").fetchSemanticsNode().boundsInRoot.top <
             find("Get a private, secure server").fetchSemanticsNode().boundsInRoot.top)
         captureSetup("Welcome")
-        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         ui.onNodeWithText("Reset this device").assertDoesNotExist()
         find("Use it with your Mac").performClick()
         find("Scan QR code")
-        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         captureSetup("Pairing")
         find("Cancel").performClick()
         find("Already have an account? Sign in").performClick()
-        find("Sign in with Apple")
+        find("Sign in with Google")
         find("Pair with a code instead")
-        captureSetup("SignIn")
         find("Back").performClick()
         find("1 week free, then $9.99/month")
         find("Restore purchases")
@@ -204,13 +292,25 @@ class PhoneTest {
         menu("Chats")
         find("Main chat").performClick()
         find("Message")
-        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         find("Menu").performClick()
-        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         ui.onNodeWithContentDescription("Settings").performClick()
-        find("Sign in with Apple").assertIsDisplayed().performClick()
-        find("Signed in")
+        find("Sign in with Google").assertIsDisplayed().performClick()
+        ui.waitUntil(10000) { account.approved && !account.busy }
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         find("Account").performScrollTo().performClick()
+        find("ann@example.com")
+        find("7Q4M-2XRT")
+        find("Test phone · This phone")
+        captureSetup("Account")
+        find("New devices on my Google account join automatically").performScrollTo().performClick()
+        ui.waitUntil(5000) { !cloud.autoJoin }
+        find("Delete account…").performScrollTo().performClick()
+        find("Delete your KrewBot account?")
+        find("Sign in with Google to delete").performClick()
+        find("Your KrewBot account was deleted.")
+        check(cloud.deleted && !account.signedIn)
         ui.onNodeWithText("Reset this device").assertDoesNotExist()
         find("Plan").performScrollTo().performClick()
         find("Upgrade to Pro")
@@ -1139,7 +1239,7 @@ class PhoneTest {
 
     @Test fun invalidLink() {
         find("Use it with your Mac").performClick()
-        ui.onNodeWithText("Sign in with Apple").assertDoesNotExist()
+        ui.onNodeWithText("Sign in with Google").assertDoesNotExist()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val scanner = instrumentation.addMonitor("com.journeyapps.barcodescanner.CaptureActivity", null, false)
         try {

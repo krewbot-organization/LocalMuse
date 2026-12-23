@@ -26,38 +26,13 @@ interface Hosting {
     val offers: List<Offer>
     val currentPlan: String?
     suspend fun authenticate(): Boolean
-    suspend fun signIn(): String?
     suspend fun restore(): String?
     suspend fun purchase(plan: String): String?
     fun legal(privacy: Boolean)
 }
 
 @Composable
-fun AccountSignIn(host: Hosting, primary:Boolean=false) {
-    var pending by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
-    if (pending) LaunchedEffect(host) {
-        try {
-            result = if (host.authenticate()) "Signed in" else ""
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { result="Could not sign in. Try again." }
-        finally { pending=false }
-    }
-    val shape=RoundedCornerShape(10.dp)
-    val ink=scheme.onSurface
-    val dark=scheme.background.red<.5f
-    Row(Modifier.fillMaxWidth().clip(shape).background(if(primary) (if(dark) Color.White else Color.Black) else ink.copy(alpha=.06f))
-        .border(1.dp,ink.copy(alpha=.12f),shape).clickable(!pending,role=Role.Button) { pending=true }
-        .padding(horizontal=8.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=if(primary) Arrangement.Center else Arrangement.spacedBy(10.dp)) {
-        AppleMark()
-        Text(if(pending) "Signing in" else "Sign in with Apple",color=if(primary) (if(dark) Color.Black else Color.White) else ink,fontWeight=FontWeight.SemiBold)
-    }
-    if(result.isNotBlank()) Text(result)
-}
-
-@Composable
-fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, closePlans: (() -> Unit)? = null, direct: @Composable (() -> Unit) -> Unit) {
+fun HostingScreen(host: Hosting, account: KrewBotAccount?, settings: Boolean, paired: (String) -> Unit, planVisible: (Boolean) -> Unit = {}, closePlans: (() -> Unit)? = null, direct: @Composable (() -> Unit) -> Unit) {
     var screen by remember { mutableStateOf(if (closePlans != null) "plans" else if (settings) "settings" else "welcome") }
     var selected by remember(host, host.offers.map { it.id }) { mutableStateOf(host.offers.firstOrNull()?.id) }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -67,14 +42,12 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
     if (action != null) {
         Text(if (authorizing) "Signing in" else when (action) {
             "restore" -> "Restoring purchases"
-            "signIn" -> "Signing in"
             else -> if (settings) "Updating plan" else "Creating your private server"
         })
         LaunchedEffect(action) {
             try {
                 val link = when (action) {
                     "restore" -> host.restore()
-                    "signIn" -> host.signIn()
                     else -> {
                         if (!settings && !host.authenticate()) return@LaunchedEffect
                         authorizing = false
@@ -90,31 +63,15 @@ fun HostingScreen(host: Hosting, settings: Boolean, paired: (String) -> Unit, pl
         return
     }
     if (error.isNotBlank()) Text(error)
-    if (screen=="signIn") androidx.activity.compose.BackHandler { screen="welcome" }
     if (screen=="plans" && !settings) DisposableEffect(Unit) {
         planVisible(true)
         onDispose { planVisible(false) }
     }
     when (screen) {
-        "welcome" -> Welcome(host, { screen = "direct" }, { screen = "plans" },
-            { screen = "signIn" }, { pending = "restore" })
+        "welcome" -> Welcome(host, account?.notice, { screen = "direct" }, account?.let { { screen = "signIn" } },
+            { screen = "plans" }, { pending = "restore" })
         "settings" -> TextButton(onClick = { screen = "plans" }) { Text("Plan") }
-        "signIn" -> Column(Modifier.fillMaxWidth().padding(horizontal=24.dp),
-            verticalArrangement=Arrangement.spacedBy(16.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            MuseFace(sizeDp=72,smiling=true)
-            Text("Say hi to your assistant",style=MaterialTheme.typography.headlineMedium,textAlign=TextAlign.Center)
-            val dark=isSystemInDarkTheme()
-            Button(onClick={ pending="signIn" },modifier=Modifier.fillMaxWidth().height(50.dp),
-                shape=RoundedCornerShape(7.dp),colors=ButtonDefaults.buttonColors(
-                    containerColor=if(dark) Color.White else Color.Black,contentColor=if(dark) Color.Black else Color.White)) {
-                AppleMark()
-                Text("Sign in with Apple",fontSize=19.sp)
-            }
-            Text("Sign in with the Apple ID you use for KrewBot, and your private server appears here. For an assistant on a Mac, pair with the code it shows.",
-                textAlign=TextAlign.Center,fontSize=13.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
-            TextButton(onClick={screen="direct"}) { Text("Pair with a code instead",fontSize=17.sp) }
-            TextButton(onClick={screen="welcome"}) { Text("Back",color=scheme.onSurfaceVariant,fontSize=17.sp) }
-        }
+        "signIn" -> account?.let { SignInPage(it, { screen="direct" }) { screen="welcome" } }
         "direct" -> direct { screen = "welcome" }
         "plans" -> Column(Modifier.fillMaxWidth().padding(horizontal=if(settings) 0.dp else 4.dp,vertical=10.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -181,24 +138,5 @@ fun ResetDevice(reset: () -> Unit) {
             } }, confirmButton = {
                 Button(enabled = confirmation == "RESET", onClick = { visible = false; reset() }) { Text("Reset") }
             }, dismissButton = { TextButton(onClick = { visible = false }) { Text("Cancel") } })
-    }
-}
-
-@Composable
-private fun AppleMark() {
-    val dark = scheme.background.red < .5f
-    Canvas(Modifier.size(30.dp).background(if(dark) Color.White else Color.Black,CircleShape)) {
-        val path = Path().apply {
-            moveTo(15f,11f); cubicTo(8f,7f,6f,16f,11f,21f)
-            cubicTo(13f,24f,14f,20f,17f,22f)
-            cubicTo(19f,23f,21f,20f,22f,18f)
-            cubicTo(18f,16f,19f,13f,21f,12f)
-            cubicTo(19f,9f,17f,10f,15f,11f)
-            moveTo(15f,10f); cubicTo(15f,8f,16f,6f,19f,6f)
-            cubicTo(19f,8f,17f,10f,15f,10f)
-        }
-        scale(size.width/30f,size.height/30f,androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(path,if(dark) Color.Black else Color.White)
-        }
     }
 }

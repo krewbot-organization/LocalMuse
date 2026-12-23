@@ -11,15 +11,26 @@ android {
         versionCode = 1
         versionName = "0.1-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Without a client ID the build has no Sign in with Google. Set both in ~/.gradle/gradle.properties or with -P.
+        fun setting(name: String, fallback: String) = "\"" + providers.gradleProperty(name).getOrElse(fallback) + "\""
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", setting("krewbot.googleWebClientId", ""))
+        buildConfigField("String", "ACCOUNTS_URL", setting("krewbot.accountsUrl", "https://krewbot-accounts.fly.dev"))
     }
     buildFeatures { compose = true; buildConfig = true }
     sourceSets["test"].resources.srcDir("../../protocol/fixtures")
+    // The stand-in accounts service, for the unit tests and the phone journeys.
+    for (tests in listOf("test", "androidTest")) sourceSets[tests].kotlin.srcDir("src/fakes/java")
 }
 dependencies {
     val bom = platform("androidx.compose:compose-bom:2025.10.01")
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.0")
+    // Google's sign-in brings an older Fragment, which breaks activity results (lint: InvalidFragmentVersionForActivityResult).
+    implementation("androidx.fragment:fragment:1.8.9")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")

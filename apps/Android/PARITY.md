@@ -45,7 +45,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testConnectorPageAndBack` | Covered | approvalAndFeed | Open Example Notes, inspect actions and return to the connector list |
 | `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Choose the catalog model and restore the default |
 | `PhoneUITests.testConnectionsListAndDetail` | Covered | settingsAndSharing | Mail account, Send emails permission, Notion search and Composio key form. External connections untested |
-| `PhoneUITests.testSignInWithAppleCard` | Covered | cloudAndPlan | Verify Apple sign-in in Settings and absent from Chats. Authenticate with an injected provider only |
+| `PhoneUITests.testSignInWithAppleCard` | Covered | cloudAndPlan | Android signs in with Google. Verify its card in Settings and its absence from Chats, the account page, automatic join and account deletion. googleAccount and googleApproval cover the first run, restarts, approvals, removal and sign out. Google and the accounts service are stand-ins. Real Google sign-in untested |
 | `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Covered | navigationAndQuotes | Messages and cookie import guidance, Mac reminder button |
 | `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen a side chat and verify its pending request |
 | `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close Settings twice |

@@ -48,6 +48,9 @@ import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
     var hosting by mutableStateOf<Hosting?>(null)
+    /** Null in a build without Sign in with Google. */
+    var account by mutableStateOf<KrewBotAccount?>(null)
+    private var signingIn by mutableStateOf(false)
     var previewBuild by mutableStateOf(BuildConfig.DEBUG)
     private val vault by lazy { Vault(this) }
     private var connection: Connection? = null
@@ -189,6 +192,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) asking = intent.action == ASK
         resumeSubscription = savedInstanceState?.getBundle("subscription")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        account = KrewBotAccount.shared(this, googleSheet(this, BuildConfig.GOOGLE_WEB_CLIENT_ID))
         setContent {
             val dark = when (info.optJSONObject("appearance")?.optString("theme")) {
                 "dark" -> true
@@ -209,6 +213,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        account?.resume()
         // A camera activity may have stopped this activity. Only the add form is
         // public here. Cancel re-verifies the original session before showing it.
         if (addingAssistant) {
@@ -813,6 +818,7 @@ class MainActivity : ComponentActivity() {
             intent.replaceExtras(null as Bundle?)
             usage.edit().clear().apply()
             vault.reset()
+            account?.signOutHere()
         } else if (forget) {
             vault.forget()
             vault.names().keys.firstOrNull()?.let { vault.select(it) }
@@ -989,6 +995,7 @@ class MainActivity : ComponentActivity() {
                         Text(page.label,style=MaterialTheme.typography.titleMedium)
                         IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
                     }
+                    if (page != Page.Settings) account?.let { ApprovalBanner(it) }
                     if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
                         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
                         // Edge-to-edge dialogs own their system bars separately from the activity.
@@ -1534,10 +1541,14 @@ class MainActivity : ComponentActivity() {
             return
         }
         val store = hosting
-        if (store == null) {
+        val person = account
+        if (person?.signedIn == true) LaunchedEffect(person) { signingIn=false }
+        if (person?.signedIn == true && !pairFormOpen) SignedInPage(person) { pairFormOpen=true }
+        else if (store == null || person?.signedIn == true) {
             if (pairFormOpen) DirectPair { pairFormOpen=false }
-            else Welcome(null, { pairFormOpen=true })
-        } else HostingScreen(store, false, { raw ->
+            else if (person != null && signingIn) SignInPage(person, { pairFormOpen=true }) { signingIn=false }
+            else Welcome(null, person?.notice, { pairFormOpen=true }, person?.let { { signingIn=true } })
+        } else HostingScreen(store, person, false, { raw ->
             val data = pairing(raw)
             require(vault.accepts(data))
             connect(data)
@@ -1633,7 +1644,7 @@ class MainActivity : ComponentActivity() {
         if (category.isEmpty()) Text("Settings",Modifier.padding(top=6.dp,bottom=9.dp),fontSize=35.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
             Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                SettingsList(hosting, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
+                SettingsList(account, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
                     startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
                 }, assistant={
@@ -2221,18 +2232,15 @@ class MainActivity : ComponentActivity() {
             Page.Settings -> when (category) {
                 "Account" -> {
                     SectionIntro(category,"Your KrewBot account, only for cloud features.")
-                    GroupTitle("KrewBot account")
-                    if(hosting==null) {
-                        FormGroup { Text("This build of KrewBot can’t sign in with Apple. Pair your devices with a code instead.") }
+                    val person=account
+                    if(person==null) {
+                        GroupTitle("KrewBot account")
+                        FormGroup { Text("This build of KrewBot can’t sign in with Google. Pair your devices with a code instead.") }
                         HelpText("KrewBot account access is unavailable in this build. Use a pairing code to connect another device.")
-                    }
-                    hosting?.let { store ->
-                        FormGroup { AccountSignIn(store,primary=true) }
-                        HelpText("Sign in with Apple to get your private server (KrewBot Cloud) on this phone.")
-                    }
+                    } else AccountSection(person)
                     FormGroup { TextButton(onClick={switch(null)}) { Text("⊕  Add an assistant…") } }
                     HelpText("Another Mac, a server or KrewBot Cloud. With two or more, they show side by side to switch between.")
-                    hosting?.let { HostingScreen(it,true,{ raw -> link=raw }) {} }
+                    hosting?.let { HostingScreen(it,null,true,{ raw -> link=raw }) {} }
                     if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null,true,true) }
                 }
                 "Advanced" -> {

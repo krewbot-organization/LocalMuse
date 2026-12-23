@@ -170,6 +170,8 @@ try {
     "invalidLink",
     "offlineForget",
     "cloudAndPlan",
+    "googleAccount",
+    "googleApproval",
     "privateServer",
     "subscriptionReturn",
     "manageChat",

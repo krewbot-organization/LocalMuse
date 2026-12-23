@@ -252,7 +252,7 @@ fun AddAssistantSheet(store:Hosting?,onClose: () -> Unit, onHosted:(String)->Uni
     var plans by remember { mutableStateOf(false) }
     if(plans && store!=null) {
         AssistantSheet("Private server",true,{plans=false}) {
-            HostingScreen(store,store.currentPlan!=null,onHosted,closePlans={plans=false}) {}
+            HostingScreen(store,null,store.currentPlan!=null,onHosted,closePlans={plans=false}) {}
         }
     } else AssistantSheet("Add an assistant",true,onClose) {
         Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth(),

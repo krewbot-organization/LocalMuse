@@ -24,6 +24,20 @@ before attempting another add. Complete any external authorization on the host.
 Composio entries in the directory are informational. Android does not yet handle
 the browser callback for these accounts.
 
+### Sign in with Google
+
+Android signs in to a KrewBot account with Google, where the iPhone uses Apple. The two are separate accounts.
+The device key stays in the Android Keystore and the account record is encrypted on the phone. A build has no
+Google sign-in until it's given a web client ID, in `~/.gradle/gradle.properties` or with `-P`:
+
+```
+krewbot.googleWebClientId=<web client ID>
+krewbot.accountsUrl=<accounts service, if not production>
+```
+
+Google also needs an Android client ID for the package name and each signing certificate. The accounts service must
+accept the web client ID. Joining a hosted assistant from the account isn't built yet, so pair with a code.
+
 ## Reproduce the checks
 
 Install the server dependencies with `(cd ../../server && bun install --frozen-lockfile)`.
@@ -46,7 +60,8 @@ The smoke harness starts a temporary server, uses adb reverse for pinned TLS, ru
 instrumentation journey separately, then checks the server's state. Gradle connected tests
 alone skip flows requiring pairing arguments. The real engines use scripted model responses.
 Browser input goes through a test bridge to a local Chromium WebView. Hosting and
-checkout use an instrumentation-only store. Production builds omit hosted acquisition
+checkout use an instrumentation-only store. The account journeys use a stand-in Google and accounts service
+(`src/fakes`) with the phone's real Keystore. Production builds omit hosted acquisition
 until an account and payment service is configured. Local model tests pair with the same signed test catalogs and stand-in model server
 as iPhone. They exercise 24 GB and 64 GB simulated Macs and supplement the isolated UI test. The call test needs API 33+ with installed offline US English recognition and speech synthesis.
 It routes synthesized speech into the local recognizer, plays the reply through Android TTS
@@ -77,14 +92,14 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 
 | Area | Available in this build | Outstanding |
 | --- | --- | --- |
-| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector | Hosted accounts, relay, device attestation, physical QR and tailnet tests |
+| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector, Google account with device approval | Real Google sign-in, joining hosted assistants, relay, device attestation, physical QR and tailnet tests |
 | Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs, in-chat questions and Mac sleep recovery | General offline recovery, rich media, all card types and full worker recovery |
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
 | Feed and To-do | Read, swipe to hide, quote, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |
 | Library | Sort by title or date, browse System files, edit text with a revision check, discard, download, open with another app, share and confirm deletion | External viewer and share targets need device testing. iOS Quick Look and swipe to delete differ. |
 | Spaces | Pin, unpin, sandboxed interactive WebView and acknowledged state saves | Broader script compatibility, accessibility and isolation review |
 | Alerts | Generic connected notification, deferred routing after unlock | Encrypted background delivery and exact task and friend targets |
-| Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, full account sign-in, friends and connectors |
+| Tools | Search, file download, share text into draft, browser view and controls, schedules, Memory, Vault, Connections and Skills | Desktop browser integration, rich media previews, friends and connectors |
 | Settings | First-run name and privacy, subscription sign-in, appearance, model catalog, API key forms, passcode, sharing consent, alpha options | Live provider onboarding, local runtimes, usage uploads and purchasing |
 | Voice | Android dictation, speech playback and alpha voice conversation | Physical microphone and speaker testing |
 
