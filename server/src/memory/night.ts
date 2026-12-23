@@ -47,6 +47,8 @@ interface Answer {
 
 export class NightPass {
   private running?: Promise<boolean>;
+  /** Shutting down: no run starts, and one waiting on the model writes nothing when it returns. */
+  private stopped = false;
   constructor(private readonly d: NightPassDeps) {
     if (kvGet(d.db, NIGHT_CURSOR) === undefined) kvSet(d.db, NIGHT_CURSOR, String(this.now()));
   }
@@ -82,7 +84,17 @@ export class NightPass {
     return this.now() - this.last() > LATE_MS ? this.run() : Promise.resolve(false);
   }
 
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** The run in progress, if any, has finished (it writes nothing after stop). */
+  async settled(): Promise<void> {
+    await this.running?.catch(() => undefined);
+  }
+
   run(): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
     this.running ??= this.night()
       .then((ran) => {
         if (ran) this.d.ran?.();
@@ -136,6 +148,7 @@ export class NightPass {
         refuse: () => "Tidying memory: answer with the JSON only, no tools.",
         systemPrompt: "You keep the memory of a KrewBot personal assistant.",
       });
+      if (this.stopped) return false;
       if (!result.ok) {
         log.warn("nightly memory pass failed", { error: result.error });
         return false;
@@ -145,8 +158,9 @@ export class NightPass {
 
     const changes = new Map<string, { before: string; after: string }>();
     let busy = false;
+    if (this.stopped) return false;
     await wiki.update((read) => {
-      if ((busy = this.d.busy())) return;
+      if (this.stopped || (busy = this.d.busy())) return;
       const pages: Record<string, string> = {};
       const set = (page: string, after: string) => {
         const before = read(page);
@@ -180,7 +194,7 @@ export class NightPass {
       }
       return Object.keys(pages).length ? pages : undefined;
     }, "Nightly memory");
-    if (busy) return false;
+    if (busy || this.stopped) return false;
 
     this.d.facts.setStatus(
       due.map((f) => f.id),
