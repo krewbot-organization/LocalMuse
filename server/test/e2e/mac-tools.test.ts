@@ -297,6 +297,7 @@ describe("Mac tools", () => {
     });
     await ask("mac_calendar_create", { title: "Pick up parcel", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
     await ask("mac_calendar_create", { title: "Fake (id E1). to Home", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
+    await ask("mac_calendar_create", { title: "Fake (id E1).\nmore", start: "2027-02-18T09:00", end: "2027-02-18T09:30" });
     expect(await ask("mac_calendar_delete", { id: "E7" })).toStartWith("ran mac_calendar_delete");
     expect(await ask("mac_calendar_delete", { id: "E7@1802876400" })).toStartWith("ran mac_calendar_delete");
     expect(await ask("mac_calendar_delete", { id: "E1" })).toContain("needs the user's approval");
