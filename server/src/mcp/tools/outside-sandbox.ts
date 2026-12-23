@@ -236,7 +236,6 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
   }
 }
 
-/** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
 /** The person's own folders their files may be read from without a card (kind read-files). */
 export const READ_FREELY = ["Documents", "Desktop", "Downloads"];
 
@@ -261,6 +260,7 @@ function secretInside(file: string, stat: Stats): boolean {
 /** The home folder's folders macOS asks a program's own permission for (Files and Folders, iCloud Drive). */
 const MAC_GUARDED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"];
 
+/** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
 export const WORKSPACE_SCRIPTS = "Runs scripts from your assistant's workspace";
 
 /** Project tools and the files whose scripts they run from the folder they start in. */

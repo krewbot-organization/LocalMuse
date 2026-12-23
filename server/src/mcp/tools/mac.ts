@@ -263,8 +263,9 @@ export function macTools(
     if (only && !r.isError && !r.needs) {
       // A Mac app that searches only those folders (onlyIn) answers with them alone; an older one searched the whole
       // Mac, so its other paths are dropped here, and nothing is said of them (that would answer for files elsewhere).
-      const homes = ["/Users/(?!Shared/)[^/]+", ...(home ? [home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [])];
-      const inside = new RegExp(`^(?:${homes.join("|")})/(?:${only.folders.join("|")})/`);
+      // This Mac's own home only (another account's files aren't the person's); any home in /Users when it isn't known.
+      const mine = home ? home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "/Users/(?!Shared/)[^/]+";
+      const inside = new RegExp(`^${mine}/(?:${only.folders.join("|")})/`);
       const kept = r.text
         .split("\n")
         .filter((l) => inside.test(l))

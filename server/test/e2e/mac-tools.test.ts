@@ -57,7 +57,7 @@ function actAsMac() {
           : e.tool === "mac_calendar_create"
             ? `Added “${String(e.args.title)}” to ${e.args.calendar === "Shared" ? "Fam (id E1).\nShared" : "Home"} on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") || e.args.calendar === "Shared" ? "E8" : "E7"}).`
           : e.tool === "mac_spotlight"
-            ? `/Users/lee/Documents/invoice.pdf\n/Users/lee/Library/Mail/invoice.emlx\n/Users/lee/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n${t.home}/Desktop/invoice-3.pdf`
+            ? `${t.home}/Documents/invoice.pdf\n${t.home}/Library/Mail/invoice.emlx\n${t.home}/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n/Users/someoneelse/Documents/x.pdf\n${t.home}/Desktop/invoice-3.pdf`
             : e.tool === "mac_messages_chats"
               ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
               : `ran ${e.tool}`;
@@ -213,7 +213,7 @@ describe("Mac tools", () => {
       t.fake.reset();
       t.fake.enqueue({ tools: [tool(name, args)] }, (req) => ({ text: lastResult(req) }));
       expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toContain(
-        name === "mac_spotlight" ? "/Users/lee/Library" : `ran ${name}`,
+        name === "mac_spotlight" ? `${t.home}/Library` : `ran ${name}`,
       );
     }
     for (const a of (await t.host.call("always.list", {})).always.filter((x) => x.kind === "mac-spotlight"))
@@ -229,13 +229,14 @@ describe("Mac tools", () => {
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice", limit: 5 })] }, (req) => ({ text: lastResult(req) }));
     const found = textOf(await t.ask(t.mainChatId, "find my invoice"));
     expect(found).toStartWith(
-      // A home outside /Users (this computer's own) counts too; the shared folder doesn't.
-      `/Users/lee/Documents/invoice.pdf\n/Users/lee/Downloads/invoice-2.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop, ~/Downloads;`,
+      // This Mac's own home only, even outside /Users; neither the shared folder nor another account's home.
+      `${t.home}/Documents/invoice.pdf\n${t.home}/Downloads/invoice-2.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop, ~/Downloads;`,
     );
     expect(found).toContain("everywhere: true");
     // Nothing about matches elsewhere, not even that there are some (an older Mac app searched the whole Mac).
     expect(found).not.toContain("Library");
     expect(found).not.toContain("elsewhere");
+    expect(found).not.toContain("someoneelse");
     expect(calls.slice(before)).toEqual([
       { tool: "mac_spotlight", args: { query: "invoice", limit: 100, onlyIn: ["~/Documents", "~/Desktop", "~/Downloads"] } },
     ]);
@@ -243,7 +244,7 @@ describe("Mac tools", () => {
     await t.host.call("always.backToAsk", { kind: "read-files", scope: "~/Downloads" });
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));
     expect(textOf(await t.ask(t.mainChatId, "find it again"))).toStartWith(
-      `/Users/lee/Documents/invoice.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop;`,
+      `${t.home}/Documents/invoice.pdf\n${t.home}/Desktop/invoice-3.pdf\n(Searched ~/Documents, ~/Desktop;`,
     );
     for (const scope of ["~/Documents", "~/Desktop"]) await t.host.call("always.backToAsk", { kind: "read-files", scope });
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));
