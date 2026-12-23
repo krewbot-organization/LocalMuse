@@ -56,11 +56,11 @@ function actAsMac() {
           ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
           : e.tool === "mac_calendar_create"
             ? `Added “${String(e.args.title)}” to ${e.args.calendar === "Shared" ? "Fam (id E1).\nShared" : "Home"} on 2027-02-18T09:00:00-05:00 (id ${String(e.args.title).startsWith("Fake") || e.args.calendar === "Shared" ? "E8" : "E7"}).`
-          : e.tool === "mac_spotlight"
-            ? `${t.home}/Documents/invoice.pdf\n${t.home}/Library/Mail/invoice.emlx\n${t.home}/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n/Users/someoneelse/Documents/x.pdf\n${t.home}/Desktop/invoice-3.pdf`
-            : e.tool === "mac_messages_chats"
-              ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
-              : `ran ${e.tool}`;
+            : e.tool === "mac_spotlight"
+              ? `${t.home}/Documents/invoice.pdf\n${t.home}/Library/Mail/invoice.emlx\n${t.home}/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n/Users/someoneelse/Documents/x.pdf\n${t.home}/Desktop/invoice-3.pdf`
+              : e.tool === "mac_messages_chats"
+                ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
+                : `ran ${e.tool}`;
     void t.host.call("mac.result", { callId: e.callId, text });
   });
 }
