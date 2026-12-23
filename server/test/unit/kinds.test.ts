@@ -439,6 +439,7 @@ describe("settings the assistant can never change (decisions of 2026-11-15)", ()
       "the KrewBot account settings changed",
     ]);
     expect(forbiddenChanges({ account: { audiences: ["com.krewbot.ios"] } }, {})).toHaveLength(1);
+    expect(forbiddenChanges({}, { account: { googleAudiences: ["evil.apps.googleusercontent.com"] } })).toHaveLength(1);
     expect(forbiddenChanges({}, { model: { provider: "openai" } } as never)).toEqual([]);
   });
 });

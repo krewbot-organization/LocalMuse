@@ -212,7 +212,7 @@ test("hosted, a repeating task less than 15 minutes after the previous scheduled
 test("hosted, `krewbot pair` says devices are added from a paired Mac, and status never suggests it", async () => {
   const pair = await cli(hosted, ["pair"]);
   expect(pair.code).toBe(1);
-  expect(pair.err.trim()).toBe("On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.");
+  expect(pair.err.trim()).toBe("On a hosted assistant, sign in to KrewBot on the new device, or use Devices → Add device on a paired Mac.");
   const status = await cli(hosted, ["status"]);
   expect(status.code).toBe(0);
   expect(status.out).not.toContain("krewbot pair");

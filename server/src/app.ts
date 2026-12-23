@@ -187,7 +187,15 @@ import { accessibilityTrusted, debuggingOn, SWITCH_PORT, type PortFileReader } f
 import { loadIdentity } from "./relay/identity.ts";
 import { RelayGate } from "./relay/gate.ts";
 import { Account } from "./account/account.ts";
-import { APPLE_AUDIENCES, APPLE_KEYS_URL, AppleTokens, TOKEN_MAX_AGE_SECONDS } from "./account/apple.ts";
+import {
+  APPLE_AUDIENCES,
+  APPLE_KEYS_URL,
+  GOOGLE_ANDROID_CLIENTS,
+  GOOGLE_AUDIENCES,
+  GOOGLE_KEYS_URL,
+  IdentityTokens,
+  TOKEN_MAX_AGE_SECONDS,
+} from "./account/identity-tokens.ts";
 import { RelayLink } from "./relay/link.ts";
 import { DELETED_WITH_ACCOUNT, Gateway, monthlyLimitText, readGeneration } from "./relay/gateway.ts";
 import { friendKeysFrom, GatewayMirror, spentFriendTicketsFrom } from "./relay/gateway-mirror.ts";
@@ -486,7 +494,7 @@ export interface Services {
   relayLink: RelayLink;
   relayGate: RelayGate;
   relaySessions: RelaySessions;
-  /** The KrewBot account (Sign in with Apple): owner, guests, joins and the account log. */
+  /** The KrewBot account (Sign in with Apple or Google): owner, guests, joins and the account log. */
   account: Account;
   gatewayMirror: GatewayMirror;
   /** A hosted assistant's parking: its last use, park date and parked state. */
@@ -829,17 +837,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
       deviceId: d.id,
     });
   });
-  // The KrewBot account (the cloud's protocol): who may join through Sign in with Apple. Apple's keys are
+  // The KrewBot account (the cloud's protocol): who may join through Sign in with Apple or Google. Their keys are
   // fetched by this server itself; a hosted assistant's owner comes from the policy only.
   const accountSettings = () => settingsFile.value.account ?? {};
   const account = new Account({
     db,
     devices,
     identity,
-    tokens: new AppleTokens({
+    tokens: new IdentityTokens({
       db,
-      keysUrl: () => accountSettings().appleKeysUrl ?? APPLE_KEYS_URL,
-      audiences: () => accountSettings().audiences ?? APPLE_AUDIENCES,
+      apple: {
+        keysUrl: () => accountSettings().appleKeysUrl ?? APPLE_KEYS_URL,
+        audiences: () => accountSettings().audiences ?? APPLE_AUDIENCES,
+      },
+      google: {
+        keysUrl: () => accountSettings().googleKeysUrl ?? GOOGLE_KEYS_URL,
+        audiences: () => accountSettings().googleAudiences ?? GOOGLE_AUDIENCES,
+        androidClients: () => accountSettings().googleAndroidClients ?? GOOGLE_ANDROID_CLIENTS,
+      },
       maxAgeSeconds: () => accountSettings().tokenMaxAgeSeconds ?? TOKEN_MAX_AGE_SECONDS,
       now: opts.clock,
     }),

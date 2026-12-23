@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APPLE_AUDIENCES } from "../../src/account/apple.ts";
+import { APPLE_AUDIENCES } from "../../src/account/identity-tokens.ts";
 import { PUBLISHED_TOPIC } from "../../src/push/relay-push.ts";
 
 const TEAM = "6AQ67LPTC4";

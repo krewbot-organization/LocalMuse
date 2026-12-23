@@ -490,11 +490,37 @@ export const SettingsSchema = Type.Object(
                 "The app bundle IDs an Apple identity token may be for (its aud), and the Services ID the Mac signs in with on Apple's web page. Absent: the published apps' (com.krewbot.ios, com.krewbot.mac, com.krewbot.web.signin)",
             }),
           ),
+          googleKeysUrl: Type.Optional(
+            Type.String({
+              pattern: "^(https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s]*)?)$",
+              description:
+                "Where Google's Sign in with Google keys are fetched from, by this server itself (https://…; http:// only to localhost). Absent: https://www.googleapis.com/oauth2/v3/certs",
+            }),
+          ),
+          googleAudiences: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+              minItems: 1,
+              maxItems: 8,
+              uniqueItems: true,
+              description:
+                "The web client IDs a Google identity token may be for (its aud). Absent: KrewBot's own; until it has one, Google sign-ins are refused",
+            }),
+          ),
+          googleAndroidClients: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+              minItems: 1,
+              maxItems: 8,
+              uniqueItems: true,
+              description:
+                "The Android app's client IDs, one of which a Google identity token must have been asked for by (its azp). Absent: the published app's; until there is one, Google sign-ins are refused",
+            }),
+          ),
           tokenMaxAgeSeconds: Type.Optional(
             Type.Integer({
               minimum: 60,
               maximum: 3600,
-              description: "How old an Apple identity token may be (since Apple issued it) when a device joins with it (default 600)",
+              description:
+                "How old an Apple or Google identity token may be (since it was issued) when a device joins with it (default 600)",
             }),
           ),
           pendingJoinMinutes: Type.Optional(
@@ -542,7 +568,7 @@ export const SettingsSchema = Type.Object(
         {
           additionalProperties: false,
           description:
-            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account; for staging and tests. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
+            "The KrewBot account (Sign in with Apple or Google): how this assistant checks the devices that join it through their account; for staging and tests. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
         },
       ),
     ),
