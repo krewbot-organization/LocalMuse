@@ -2,8 +2,8 @@ import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "..
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { maskDeep } from "../../vault/vault.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { maskDeep, maskText } from "../../vault/vault.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -96,6 +96,11 @@ export class ClaudeEngine implements ModelRuntime {
     return this.opts.desktopImages?.output(chat, text) ?? text;
   }
   private readonly executable: string;
+
+  /** CLAUDE_CONFIG_DIR, unless a turn has its own (stateDir). */
+  get configDir(): string {
+    return this.opts.configDir;
+  }
 
   constructor(private readonly opts: ClaudeEngineOptions) {
     mkdirSync(opts.configDir, { recursive: true, mode: 0o700 });
@@ -460,6 +465,20 @@ class Live {
   private exited: Promise<unknown> | undefined;
   private stderrTail = "";
   private readonly masks = new Map<string, string[]>();
+  /** A vault command's masks, kept until its result comes: the file Claude Code saved its whole output to is masked too. */
+  private readonly savedMasks = new Map<string, string[]>();
+
+  /** The tool results in a message whose vault command's output the engine saved to a file: that file masked too. */
+  private maskSaved(content: unknown, configDir: string) {
+    if (!Array.isArray(content)) return;
+    for (const block of content as Array<Record<string, any>>) {
+      if (block.type !== "tool_result") continue;
+      const mask = this.savedMasks.get(block.tool_use_id);
+      if (!mask) continue;
+      this.savedMasks.delete(block.tool_use_id);
+      maskSavedOutput(resultText(block.content), mask, configDir);
+    }
+  }
   /** Plain vault sends the server runs for this process's Bash calls, by tool call id; `main`: the main agent's. */
   private readonly runs = new Map<string, { run: PlainRun; main: boolean }>();
   private readonly workers?: WorkerHost;
@@ -732,6 +751,8 @@ class Live {
         if (parent) {
           const w = this.byToolUse.get(parent);
           if (w) await this.handle(w.turn, m);
+          // Any other subagent's vault command: its saved long output is masked here, as handle() does for the rest.
+          else if (m.type === "user") this.maskSaved(m.message.content, this.cur?.req.stateDir ?? this.engine.configDir);
           continue;
         }
         // The main agent speaking with no turn of ours: a background task's result woke it. It's the person's whose
@@ -957,6 +978,7 @@ class Live {
         if (!Array.isArray(content)) break;
         for (const block of content as Array<Record<string, any>>) {
           if (block.type === "tool_result") {
+            this.maskSaved([block], t.req.stateDir ?? this.engine.configDir);
             // Stopped, timed out or failed to run: a send still running stops with it.
             if (block.is_error) this.endRun(block.tool_use_id);
             else this.runs.delete(block.tool_use_id);
@@ -1073,6 +1095,7 @@ class Live {
     }
     const mask = this.masks.get(input.tool_use_id);
     this.masks.delete(input.tool_use_id);
+    if (mask) this.savedMasks.set(input.tool_use_id, mask);
     // A sandbox block in a command's output gets its next step (decisions of 2026-11-15).
     const hint = [input.tool_name === "Bash" ? req.afterShell?.(shellOutput(input.tool_response)) : undefined, fix]
       .filter(Boolean)
@@ -1112,6 +1135,35 @@ export function webSearchFound(response: unknown): { query: string; results: Sea
     }
   }
   return { query: r.query, results };
+}
+
+/**
+ * A vault command's output too long for the reply: Claude Code saves the whole of it, as the command printed it, in its
+ * session's tool-results folder and tells the agent where, which can read it. Masked there as in the reply. Only files
+ * in `configDir`'s tool-results folders: a command's output names the path, and could name any file.
+ */
+export function maskSavedOutput(result: string, mask: string[], configDir: string) {
+  let root: string;
+  try {
+    root = realpathSync(configDir);
+  } catch {
+    return;
+  }
+  for (const [, path] of result.matchAll(/saved to:? (\/[^\n]+?\.txt)\b/g)) {
+    try {
+      const real = realpathSync(path!);
+      if (!real.startsWith(`${root}/`) || !real.includes("/tool-results/")) continue;
+      // Bytes kept as they are: an output that isn't UTF-8 is read byte for byte, the values as their UTF-8 bytes.
+      const bytes = readFileSync(real);
+      const utf8 = bytes.toString("utf8");
+      const asBytes = utf8.includes("\uFFFD");
+      const text = asBytes ? bytes.toString("latin1") : utf8;
+      const masked = maskText(text, asBytes ? mask.map((m) => Buffer.from(m, "utf8").toString("latin1")) : mask);
+      if (masked !== text) writeFileSync(real, asBytes ? Buffer.from(masked, "latin1") : masked);
+    } catch (err) {
+      log.warn("couldn't mask a saved output", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
 }
 
 /** A Bash tool response's text: its stdout and stderr. */

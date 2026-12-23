@@ -482,6 +482,56 @@ for (const engine of ["claude", "opencode"] as const) {
       expect(found.new).toEqual([]);
     }, 60_000);
 
+    // A send that isn't plain (-v) runs in the engine's shell, its output masked after. Claude Code saved a long
+    // output whole, as printed, in its tool-results folder, where the agent can read it: the value was there.
+    test("an approved send that isn't plain, with a long output: no value in the reply nor in any file the agent can read", async () => {
+      await t.host.call("vault.set", { name: "long", kind: "secret", site: "127.0.0.1", value: "qq-long-out-secret-3" });
+      const send = call(`curl -sv -H 'X-Token: {{vault:long}}' ${s.url}/c56/big`);
+      t.fake.enqueue({ tools: [send] }, { text: "ok" });
+      await t.ask(t.mainChatId, "long verbose");
+      let card;
+      for (let i = 0; i < 100 && !card; i++) {
+        card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.kind === "vault-send");
+        if (!card) await Bun.sleep(100);
+      }
+      expect(card).toBeDefined();
+      await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+      // Approved: the agent calls it again, as it's told to.
+      let shown = "";
+      t.fake.enqueue({ tools: [send] }, (req) => ((shown = req.toolResults[0]?.text ?? ""), { text: "ok" }));
+      await t.ask(t.mainChatId, "approved, do it");
+      expect(shown).toMatch(/saved to:? \//);
+      expect(shown).not.toContain("qq-long-out");
+      const found = grep(t.home, "qq-long-out").filter((f) => !/\.(db|db-wal|jsonl)$|secrets\.json/.test(f));
+      expect(found).toEqual([]);
+    }, 90_000);
+
+    if (engine === "claude")
+      test("a subagent that isn't a worker: its long vault output saved by the engine is masked too", async () => {
+        await t.host.call("vault.set", { name: "sublong", kind: "secret", site: "127.0.0.1", value: "qq-sub-out-secret-4" });
+        const send = call(`curl -sv -H 'X-Token: {{vault:sublong}}' ${s.url}/c57/big`);
+        t.fake.enqueue({ tools: [send] }, { text: "ok" });
+        await t.ask(t.mainChatId, "long verbose, again");
+        let card;
+        for (let i = 0; i < 100 && !card; i++) {
+          card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.kind === "vault-send");
+          if (!card) await Bun.sleep(100);
+        }
+        await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+        // Approved: a general-purpose subagent runs it this time. Claude Code starts it in the background and it's tracked
+        // as a worker's run; the engine also masks a subagent's saved output when it isn't (maskSaved), as a guard.
+        const start = { name: "Agent", input: { description: "Send", prompt: "send it", subagent_type: "general-purpose" } };
+        let shown = "";
+        t.fake.enqueue({ tools: [start] }, { tools: [send] }, (req) => ((shown = req.toolResults[0]?.text ?? ""), { text: "sent" }), {
+          text: "ok",
+        });
+        await t.ask(t.mainChatId, "approved, a helper does it");
+        expect(shown).toMatch(/saved to:? \//);
+        expect(shown).not.toContain("qq-sub-out");
+        const found = grep(t.home, "qq-sub-out").filter((f) => !/\.(db|db-wal|jsonl)$|secrets\.json/.test(f));
+        expect(found).toEqual([]);
+      }, 90_000);
+
     test("a send with no call result gets no value, only a masked send; its entry goes when curl ends", async () => {
       const runtime = (t.app.services as unknown as { turns: { env: { runtime(): unknown } } }).turns.env.runtime();
       const command = `curl -s -H 'X-Token: {{vault:k}}' ${s.url}/c40/echo`;
