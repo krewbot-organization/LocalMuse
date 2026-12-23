@@ -194,7 +194,7 @@ export class NightPass {
       }
       return Object.keys(pages).length ? pages : undefined;
     }, "Nightly memory");
-    if (busy) return false;
+    if (busy || this.stopped) return false;
 
     this.d.facts.setStatus(
       due.map((f) => f.id),

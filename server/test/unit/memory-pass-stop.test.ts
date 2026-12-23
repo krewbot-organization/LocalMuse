@@ -83,45 +83,47 @@ test("stopped while waiting for the wiki: nothing is written and the cursor stay
   db.close();
 });
 
-test("the nightly pass: stopped while the model answers, it writes nothing; stopped, it doesn't start", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "krewbot-night-stop-"));
-  dirs.push(dir);
-  const db = openDatabase(join(dir, "test.sqlite"));
-  let answer!: (r: HiddenTurnResult) => void;
-  let asked = 0;
-  let wrote = 0;
-  const night = new NightPass({
-    db,
-    wiki: {
-      read: () => "",
-      pagePaths: () => [],
-      userLines: async () => new Set<string>(),
-      update: async (change: (read: (page: string) => string) => unknown) => {
-        if (change(() => "")) wrote++;
-      },
-    } as never,
-    facts: {
-      addedSince: () => [{ page: "USER.md", text: "Locker code is 4417", at: Date.now(), type: "fact", valid_until: null }],
-      due: () => [],
-    } as never,
-    runHidden: () => (asked++, new Promise<HiddenTurnResult>((r) => (answer = r))),
-    model: () => undefined,
-    modelReady: () => true,
-    timeZone: () => "UTC",
-    busy: () => false,
-    chatId: () => "chat",
+for (const stopWhile of ["model", "wiki"] as const)
+  test(`the nightly pass, stopped while waiting on the ${stopWhile}: it writes nothing; stopped, it doesn't start`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "krewbot-night-stop-"));
+    dirs.push(dir);
+    const db = openDatabase(join(dir, "test.sqlite"));
+    let answer!: (r: HiddenTurnResult) => void;
+    let asked = 0;
+    let wrote = 0;
+    let expired = 0;
+    const fact = { id: "f1", page: "USER.md", text: "Locker code is 4417", at: Date.now(), type: "fact", valid_until: null };
+    const night: NightPass = new NightPass({
+      db,
+      wiki: {
+        read: () => "",
+        pagePaths: () => [],
+        userLines: async () => new Set<string>(),
+        update: async (change: (read: (page: string) => string) => unknown) => {
+          if (stopWhile === "wiki") night.stop();
+          if (change(() => "")) wrote++;
+        },
+      } as never,
+      facts: { addedSince: () => [fact], due: () => [fact], setStatus: () => void expired++ } as never,
+      runHidden: () => (asked++, new Promise<HiddenTurnResult>((r) => (answer = r))),
+      model: () => undefined,
+      modelReady: () => true,
+      timeZone: () => "UTC",
+      busy: () => false,
+      chatId: () => "chat",
+    });
+    const before = kvGet(db, NIGHT_CURSOR);
+    const running = night.run();
+    await Bun.sleep(5);
+    expect(asked).toBe(1);
+    if (stopWhile === "model") night.stop();
+    answer({ ok: true, text: JSON.stringify({ now: "- Locker code is 4417" }), toolCalls: [] } as unknown as HiddenTurnResult);
+    await night.settled();
+    expect(await running).toBe(false);
+    expect(wrote).toBe(0);
+    expect(expired).toBe(0);
+    expect(kvGet(db, NIGHT_CURSOR)).toBe(before);
+    expect(await night.run()).toBe(false);
+    expect(asked).toBe(1);
+    db.close();
   });
-  const before = kvGet(db, NIGHT_CURSOR);
-  const running = night.run();
-  await Bun.sleep(5);
-  expect(asked).toBe(1);
-  night.stop();
-  answer({ ok: true, text: JSON.stringify({ now: "- Locker code is 4417" }), toolCalls: [] } as unknown as HiddenTurnResult);
-  await night.settled();
-  expect(await running).toBe(false);
-  expect(wrote).toBe(0);
-  expect(kvGet(db, NIGHT_CURSOR)).toBe(before);
-  expect(await night.run()).toBe(false);
-  expect(asked).toBe(1);
-  db.close();
-});
