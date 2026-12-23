@@ -133,7 +133,7 @@ export function browserTools(
   const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
     log.info("asked the user to look at a browser", { id, chatId: ctx.chatId });
     const m = chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "browser", browser: { id, reason, ...more } }]);
-    browsers.hold(id, m.id);
+    browsers.hold(id, m.id, !more.botCheck && !more.signup);
     events.publish({
       type: "alert",
       chatId: chats.parentOf(ctx.chatId) ?? ctx.chatId,

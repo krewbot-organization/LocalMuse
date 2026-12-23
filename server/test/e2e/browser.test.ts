@@ -1140,6 +1140,15 @@ describe("new passwords", () => {
       m.parts.some((p) => p.type === "card" && p.card === "browser"),
     )!;
     expect(signup.parts[0]).toMatchObject({ card: "browser", browser: { id, signup: "localhost" } });
+    // A sign-up is the person's own, on the page: a chat reply doesn't hand it to the agent.
+    let note = "";
+    t.fake.enqueue((req) => {
+      note = req.lastUser;
+      return { text: "ok" };
+    });
+    await t.ask(t.mainChatId, "ok, go ahead");
+    expect(note).not.toContain("is still open");
+    expect(t.app.services.browsers.canContinueShown(id, t.mainChatId)).toBe(false);
     await t.host.call("browser.close", { id });
   }, 90_000);
 

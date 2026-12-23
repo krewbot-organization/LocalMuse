@@ -760,13 +760,15 @@ export class Browsers {
   }
 
   /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent uses it next. */
-  hold(id: string, cardMessageId?: string): void {
+  /** `reply`: a chat reply may continue on the page (an ordinary card). A sign-up or a bot check is the person's own,
+   *  on the page itself. */
+  hold(id: string, cardMessageId?: string, reply = true): void {
     const b = this.open.get(id);
     if (!b) return;
     b.heldUntil = this.now() + HOLD_MS;
     if (cardMessageId) {
       (b.cards ??= []).push(cardMessageId);
-      b.shown = { asker: this.o.asker?.(b.chatId) ?? "", until: this.now() + HOLD_MS, replied: false };
+      b.shown = reply ? { asker: this.o.asker?.(b.chatId) ?? "", until: this.now() + HOLD_MS, replied: false } : undefined;
     }
   }
 
