@@ -191,7 +191,9 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           folder &&
           d.askerOf(ctx.chatId) === "" &&
           d.approvals.isAlways([{ kind: "read-files", scope: `~/${folder}` }]) &&
-          [given, file].every((p) => evaluate({ kind: "read", path: p }, { ...g, sandboxRoots: undefined }).tier === "allow")
+          [given, file].every((p) => evaluate({ kind: "read", path: p }, { ...g, sandboxRoots: undefined }).tier === "allow") &&
+          ![given, file].some(secretByName) &&
+          !secretInside(file, stat)
         )
           return act();
         if (free(ctx.chatId, USE_FILE_TOOL, { path, reason }))
@@ -237,6 +239,24 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
 /** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
 /** The person's own folders their files may be read from without a card (kind read-files). */
 export const READ_FREELY = ["Documents", "Desktop", "Downloads"];
+
+/**
+ * A key, a credential or a browser's saved data by its name or place, wherever it sits: read freely from the person's
+ * folders, it keeps its card (the forbidden list only knows the usual places in the home folder).
+ */
+const SECRET_PLACES = /\/\.(?:ssh|aws|gnupg|kube|docker|azure|config\/gcloud|password-store)\//i;
+const SECRET_NAMES =
+  /(?:^|\/)(?:id_[a-z0-9_-]+(?:\.pub)?|\.env(?:rc|\..*)?|[^/]*\.env|[^/]*\.(?:pem|p8|p12|pfx|key|keystore|jks|kdbx|keychain(?:-db)?|ovpn|gpg|asc|ppk)|(?:Cookies|Login Data|Web Data|Local State|Secure Preferences|key[34]\.db|logins\.json|cert9\.db)(?:-journal)?|[^/]*(?:credential|secret|service[-_]?account|token|password)[^/]*)$/i;
+export const secretByName = (path: string) => SECRET_PLACES.test(path) || SECRET_NAMES.test(path);
+
+/** A private key, a cloud key or a service account's credentials in the file's first 64 KB. */
+const SECRET_TEXT =
+  /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|"private_key"\s*:|\bAKIA[0-9A-Z]{16}\b|\bsk-(?:ant-|live_|proj-)[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abpr]-[A-Za-z0-9-]{10,}/;
+function secretInside(file: string, stat: Stats): boolean {
+  const data = readSame(file, stat);
+  if (!data) return true; // changed or unreadable: the card decides
+  return SECRET_TEXT.test(data.subarray(0, 65_536).toString("latin1"));
+}
 
 /** The home folder's folders macOS asks a program's own permission for (Files and Folders, iCloud Drive). */
 const MAC_GUARDED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"];

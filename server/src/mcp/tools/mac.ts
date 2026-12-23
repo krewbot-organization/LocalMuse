@@ -259,12 +259,15 @@ export function macTools(
     const r = await bridge.call(tool, macTimes(args, ctx.timeZone), CHANGES.has(tool), undefined, account);
     let searched = "";
     if (only && !r.isError && !r.needs) {
-      const inside = new RegExp(`^/Users/[^/]+/(?:${only.folders.join("|")})/`);
-      const lines = r.text.split("\n");
-      const kept = lines.filter((l) => inside.test(l)).slice(0, only.limit);
-      const others = lines.some((l) => l.startsWith("/") && !inside.test(l));
+      // A Mac app that searches only those folders (onlyIn) answers with them alone; an older one searched the whole
+      // Mac, so its other paths are dropped here, and nothing is said of them (that would answer for files elsewhere).
+      const inside = new RegExp(`^/Users/(?!Shared/)[^/]+/(?:${only.folders.join("|")})/`);
+      const kept = r.text
+        .split("\n")
+        .filter((l) => inside.test(l))
+        .slice(0, only.limit);
       r.text = kept.length ? kept.join("\n") : "Nothing found.";
-      searched = `\n(Searched ${only.folders.map((f) => `~/${f}`).join(", ")}.${others ? " There are matches elsewhere on the Mac: to see them, call again with everywhere: true, which asks the user first." : ""})`;
+      searched = `\n(Searched ${only.folders.map((f) => `~/${f}`).join(", ")}; for the whole Mac, call again with everywhere: true, which asks the user first.)`;
     }
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
@@ -435,7 +438,7 @@ export function macTools(
       ctx,
       "mac_spotlight",
       title,
-      { query: args.query, limit: 100 },
+      { query: args.query, limit: 100, onlyIn: folders.map((f) => `~/${f}`) },
       { folders, limit: typeof args.limit === "number" ? args.limit : 20 },
     );
   /**

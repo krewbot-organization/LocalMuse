@@ -558,3 +558,9 @@ test("reading files in ~/Documents, ~/Desktop and ~/Downloads is on by default; 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reading freely can only be Always for ~/Documents, ~/Desktop, ~/Downloads or inside them", () => {
+  for (const scope of ["~/Documents", "~/Desktop", "~/Downloads", "~/Documents/taxes"]) expect(canAlways("read-files", scope)).toBe(true);
+  for (const scope of ["~/", "~", "/", "/Users", "~/Library", "~/Projects", "~/.ssh", "~/Documents/../.ssh", ""])
+    expect(canAlways("read-files", scope)).toBe(false);
+});

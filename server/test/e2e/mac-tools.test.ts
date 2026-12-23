@@ -229,16 +229,20 @@ describe("Mac tools", () => {
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice", limit: 5 })] }, (req) => ({ text: lastResult(req) }));
     const found = textOf(await t.ask(t.mainChatId, "find my invoice"));
     expect(found).toStartWith(
-      "/Users/lee/Documents/invoice.pdf\n/Users/lee/Downloads/invoice-2.pdf\n(Searched ~/Documents, ~/Desktop, ~/Downloads.",
+      "/Users/lee/Documents/invoice.pdf\n/Users/lee/Downloads/invoice-2.pdf\n(Searched ~/Documents, ~/Desktop, ~/Downloads;",
     );
     expect(found).toContain("everywhere: true");
+    // Nothing about matches elsewhere, not even that there are some (an older Mac app searched the whole Mac).
     expect(found).not.toContain("Library");
-    expect(calls.slice(before)).toEqual([{ tool: "mac_spotlight", args: { query: "invoice", limit: 100 } }]);
+    expect(found).not.toContain("elsewhere");
+    expect(calls.slice(before)).toEqual([
+      { tool: "mac_spotlight", args: { query: "invoice", limit: 100, onlyIn: ["~/Documents", "~/Desktop", "~/Downloads"] } },
+    ]);
     // One folder back to Ask: it's left out of the search; all three, and the card is back.
     await t.host.call("always.backToAsk", { kind: "read-files", scope: "~/Downloads" });
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));
     expect(textOf(await t.ask(t.mainChatId, "find it again"))).toStartWith(
-      "/Users/lee/Documents/invoice.pdf\n(Searched ~/Documents, ~/Desktop.",
+      "/Users/lee/Documents/invoice.pdf\n(Searched ~/Documents, ~/Desktop;",
     );
     for (const scope of ["~/Documents", "~/Desktop"]) await t.host.call("always.backToAsk", { kind: "read-files", scope });
     t.fake.enqueue({ tools: [tool("mac_spotlight", { query: "invoice" })] }, (req) => ({ text: lastResult(req) }));

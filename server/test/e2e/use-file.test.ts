@@ -124,7 +124,20 @@ describe("use_file in the person's own folders", () => {
       return (await pending()).length > before || reply.includes("Refused");
     };
     expect(await asks(place("Projects", "plan.txt", "elsewhere"))).toBe(true);
-    expect(await asks(place("Documents", ".env", "TOKEN=x"))).toBe(true);
+    // Keys, credentials and a browser's saved data keep their card wherever they sit, by name or by what's inside.
+    for (const [folder, name, text] of <Array<[string, string, string]>>[
+      ["Documents", ".env", "TOKEN=x"],
+      ["Documents", "prod.ENV", "TOKEN=x"],
+      ["Documents/.ssh", "id_ed25519", "key"],
+      ["Documents/.aws", "credentials", "[default]"],
+      ["Downloads", "AuthKey_ABC.p8", "key"],
+      ["Downloads", "server.pem", "cert"],
+      ["Documents/Chrome/Default", "Web Data", "autofill"],
+      ["Downloads", "gcp-sa.json", '{"type": "service_account", "private_key": "x"}'],
+      ["Downloads", "notes.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc"],
+      ["Desktop", "setup.txt", "aws key AKIAABCDEFGHIJKLMNOP"],
+    ])
+      expect(await asks(place(folder, name, text)), `${folder}/${name}`).toBe(true);
     // A link in ~/Documents to a file outside the three folders.
     const away = place("Projects", "away.txt", "away");
     symlinkSync(away, join(home(), "Documents", "away-link.txt"));

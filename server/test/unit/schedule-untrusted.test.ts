@@ -30,8 +30,10 @@ function server() {
     addMessage: () => ({}),
   } as unknown as ChatStore;
   const runs: boolean[] = [];
-  const next = { readsOutside: false, report: "" };
+  const next = { readsOutside: false, report: "", history: true };
   const turns = {
+    // As the turn runner: a repeating task's next run is shown what its earlier runs did.
+    earlierRuns: () => (next.history && runs.length ? "\n\nEarlier runs: done." : ""),
     runScheduled: async (...a: unknown[]) => {
       runs.push(a[7] === true);
       return { result: "done", untrusted: next.readsOutside || a[7] === true, ...(next.report ? { reported: next.report } : {}) };
@@ -53,6 +55,7 @@ function server() {
 
 test("a task written after its chat read something from outside runs as having read it, until the person rewrites it", async () => {
   const s = server();
+  s.next.history = false; // its earlier runs aren't shown (their mark is the next test's)
   s.outside.read = true;
   await s.call("create_schedule", { kind: "task", title: "Morning check", prompt: "Look at the shop", cron: "0 9 * * *" });
   const id = s.schedules.list()[0]!.id;
@@ -93,4 +96,15 @@ test("a task written in a clean turn runs clean; a watch is shown reports of run
   s.next.report = "";
   await s.day();
   expect(s.runs).toEqual([false, false, true]);
+});
+
+// A repeating task's next run is shown its earlier runs' results: one that read something from outside marks it.
+test("a repeating task's run that read something from outside marks the runs after it", async () => {
+  const s = server();
+  await s.call("create_schedule", { kind: "task", title: "Inbox summary", prompt: "Summarise my inbox", cron: "0 9 * * *" });
+  s.next.readsOutside = true;
+  await s.day();
+  s.next.readsOutside = false;
+  await s.day();
+  expect(s.runs).toEqual([false, true]);
 });

@@ -194,7 +194,8 @@ final class MacToolsHost: MacHost {
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
         case "mac_note_edit": return MacToolResult(text: try await Notes.edit(id: try a.string("id"), append: a.optional("append"), body: a.optional("body")))
-        case "mac_spotlight": return MacToolResult(text: try await spotlight(try a.string("query"), limit: a.int("limit") ?? 20))
+        case "mac_spotlight":
+            return MacToolResult(text: try await spotlight(try a.string("query"), limit: a.int("limit") ?? 20, onlyIn: Self.strings(a.values["onlyIn"])))
         case "mac_window_screenshot":
             let (jpeg, title) = try await Screenshot.frontWindow(app: a.optional("app"))
             return .jpeg(jpeg, text: "Screenshot of \(title)")
@@ -671,11 +672,23 @@ final class MacToolsHost: MacHost {
 
     // MARK: Spotlight
 
-    private func spotlight(_ query: String, limit: Int) async throws -> String {
+    /// `onlyIn`: folders of the person's own home ("~/Documents"), searched one by one; nothing else is looked at.
+    private func spotlight(_ query: String, limit: Int, onlyIn: [String] = []) async throws -> String {
         // mdfind has no "--" (it failed every search); a leading space keeps a query starting with "-" a query.
-        let out = try await Process.output("/usr/bin/mdfind", [" " + query], timeout: 20, maxLines: limit)
-        let paths = out.split(separator: "\n").prefix(limit)
-        return paths.isEmpty ? "Nothing found." : paths.joined(separator: "\n")
+        guard !onlyIn.isEmpty else {
+            let out = try await Process.output("/usr/bin/mdfind", [" " + query], timeout: 20, maxLines: limit)
+            let paths = out.split(separator: "\n").prefix(limit)
+            return paths.isEmpty ? "Nothing found." : paths.joined(separator: "\n")
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var paths: [Substring] = []
+        for folder in onlyIn where folder.hasPrefix("~/") && !folder.contains("..") {
+            let dir = home + folder.dropFirst()
+            let out = try await Process.output("/usr/bin/mdfind", ["-onlyin", dir, " " + query], timeout: 20, maxLines: limit)
+            paths += out.split(separator: "\n").filter { $0.hasPrefix(dir + "/") }
+            if paths.count >= limit { break }
+        }
+        return paths.isEmpty ? "Nothing found." : paths.prefix(limit).joined(separator: "\n")
     }
 }
 

@@ -357,7 +357,8 @@ export class Schedules {
     // New words for its brief: marked as they were written; the reports it was shown are gone with a new prompt.
     if (reworded || (change.title !== undefined && change.title !== current.title)) {
       const before = this.row(id).untrusted;
-      const runs = reworded ? 0 : before & 2;
+      // Earlier runs' results are still shown after a rewrite (earlierRuns): their mark stays.
+      const runs = before & 2;
       const words = change.untrusted ? 1 : reworded ? 0 : before & 1;
       this.db.query("UPDATE schedules SET untrusted = ? WHERE id = ?").run(words | runs, id);
     }
@@ -627,10 +628,13 @@ export class Schedules {
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,
-          // Only what reaches this brief: its words, and the earlier reports it's shown (an ongoing watch's).
-          (this.row(s.id).untrusted & 1) === 1 || (before.length > 0 && (this.row(s.id).untrusted & 2) === 2),
+          // Only what reaches this brief: its words, and what earlier runs said (a watch's reports, a repeating task's
+          // last results).
+          (this.row(s.id).untrusted & 1) === 1 || ((before.length > 0 || earlier !== "") && (this.row(s.id).untrusted & 2) === 2),
         );
         if (this.stopped) return;
+        // A run that read something from outside: what it said reaches the next runs (earlier runs, reports).
+        if (untrusted) this.db.query("UPDATE schedules SET untrusted = untrusted | 2 WHERE id = ?").run(s.id);
         // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
         if (!opts.now && this.limitLiftsAt() !== undefined && result.startsWith("failed") && !run.ownDelete && current())
           this.oweForLimit(s.id);

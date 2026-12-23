@@ -443,7 +443,11 @@ function describeElement(el: Element): ElementInfo {
         visibleText++;
         if (ft === "email" || /username|email/.test(f.autocomplete || "") || /user|login|email/i.test(f.name)) userField = true;
       }
-      const value = ft === "password" ? (f.value ? "••••" : "") : String(f.value ?? "").slice(0, 500);
+      // What the person or the agent filled in is kept whole (up to 20,000 characters) for the card; what the page
+      // set, 500; a value cut says so.
+      const full = String(f.value ?? "");
+      const cap = ft !== "hidden" && changed(f) ? 20_000 : 500;
+      const value = ft === "password" ? (f.value ? "••••" : "") : full.length > cap ? `${full.slice(0, cap)}…` : full;
       if (!value) continue;
       if (ft === "hidden") fields.push({ name: f.name, value, hidden: true });
       else

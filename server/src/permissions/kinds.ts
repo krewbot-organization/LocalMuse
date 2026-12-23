@@ -136,6 +136,8 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
   // A folder: below the home folder or elsewhere, never the home folder, a parent of it, or ~/Library (cookies,
   // keychains and app data live there).
   if (id === "delete-user-files") return FULL_ACCESS_KEEP.some((f) => scope === `~/${f}`);
+  // Reading freely: only the person's own Documents, Desktop and Downloads, or a folder inside them.
+  if (id === "read-files") return /^~\/(?:Documents|Desktop|Downloads)(?:\/[^/]+)*$/.test(scope) && !scope.includes("/..");
   if (k.scope === "folder") return scope.startsWith("~/") ? !/^~\/Library(\/|$)/.test(scope) : scope.startsWith("/") && scope !== "/";
   // A host: a real name, not a bare top-level domain (an Always for "com" would cover every .com host).
   if (k.scope === "host" || k.scope === "site") return scope.includes(".");
