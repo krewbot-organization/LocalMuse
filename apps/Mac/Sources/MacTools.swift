@@ -333,6 +333,7 @@ final class MacToolsHost: MacHost {
             var line = "- \(e.title ?? "(no title)"): \(e.isAllDay ? "all day \(Format.day(e.startDate))" : "\(Format.time(e.startDate)) to \(Format.time(e.endDate))") [\(e.calendar.title)]"
             if let l = e.location, !l.isEmpty { line += " at \(l)" }
             if e.hasAttendees { line += " (\(e.attendees?.count ?? 0) guests)" }
+            if let notes = MacEventNotes.line(e.notes) { line += " notes: “\(notes)”" }
             return line + " (id \(Self.eventID(e).text))"
         }.joined(separator: "\n")
     }

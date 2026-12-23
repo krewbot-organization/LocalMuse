@@ -475,7 +475,7 @@ export function macTools(
       untrusted: true,
       title: "Read Apple Calendar",
       description:
-        "Events in the user's Apple Calendar (every calendar set up on the Mac, including iCloud and Exchange) between two times, with their ids. To change or delete one: mac_calendar_update, mac_calendar_delete.",
+        "Events in the user's Apple Calendar (every calendar set up on the Mac, including iCloud and Exchange) between two times, with their ids and the start of their notes. To change or delete one: mac_calendar_update, mac_calendar_delete.",
       input: {
         from: iso,
         to: iso,
