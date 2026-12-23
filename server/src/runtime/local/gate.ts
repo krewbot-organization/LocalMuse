@@ -99,6 +99,9 @@ export interface GateDeps {
   used(): void;
 }
 
+/** oMLX's memory guard refused the request: the engine is healthy, so it is neither restarted again nor marked broken. */
+class MemoryRefusal extends Error {}
+const MEMORY_REFUSAL = "There isn't enough free memory for this request. Close other apps or choose a smaller model in Settings → Model.";
 const STOPPED_AGAIN = "The model on this Mac stopped again. Try a shorter conversation or close other apps.";
 
 interface Waiter {
@@ -354,7 +357,7 @@ export class LocalGate {
                 )))
           ) {
             await res.body?.cancel();
-            throw new Error("oMLX memory guard");
+            throw new MemoryRefusal(MEMORY_REFUSAL);
           }
           // An engine that serves one request at a time (lamq) may still be ending one a person's turn just stopped
           // (it stops within a chunk): busy for a moment, so the call waits and is sent again (D87).
@@ -371,6 +374,9 @@ export class LocalGate {
           this.d.activity(session, true);
           release();
           if (retried) {
+            // Refused again by the guard: marking a healthy engine broken would also fail the next turn, even after
+            // the person freed memory.
+            if (err instanceof MemoryRefusal) throw err;
             this.d.broken?.(target);
             throw new Error(STOPPED_AGAIN, { cause: err });
           }
@@ -485,7 +491,7 @@ export class LocalGate {
             }
             if (memoryRefusal(data)) {
               if (run.reading && !retried) throw new Error("oMLX memory guard during prefill");
-              this.d.broken?.(target);
+              if (turn) turn.terminalError = MEMORY_REFUSAL;
             }
           }
         }
@@ -513,7 +519,7 @@ export class LocalGate {
     // A provider can retry outside this gate. Keep a truncated reply from being joined
     // to the output of a second attempt, even if another slot restarted the engine.
     const interrupted = () => {
-      if (!omlxStream || !turn || finished || ended || req.signal.aborted) return;
+      if (!omlxStream || !turn || turn.terminalError || finished || ended || req.signal.aborted) return;
       if (!run.reading || pending.trim()) turn.terminalError = "The local model stopped partway through this reply. Please retry.";
       else if (retried) turn.terminalError = STOPPED_AGAIN;
     };
