@@ -1,3 +1,4 @@
+import type { OwnNotes } from "./own-notes.ts";
 import { EXPECTS_ANSWER, type SentHook } from "../endpoint.ts";
 import { z } from "zod";
 import { widen } from "../../search/search-words.ts";
@@ -40,6 +41,9 @@ export function macTimes(args: Record<string, unknown>, timeZone: string): Recor
 
 const eventId = z.string().min(1).max(300);
 const future = z.boolean().optional().describe("A repeating event: true changes this one and every later one; otherwise only this one");
+
+/** The longest text of its own note KrewBot replaces without a card: the undo keeps it whole. */
+const OWN_NOTE_UNDO = 20_000;
 
 /** Tools that do something on the Mac (rather than read). */
 const CHANGES = new Set([
@@ -221,6 +225,8 @@ export function macTools(
   invites: () => boolean = () => false,
   /** A text sent for the person: followed for replies. */
   sent?: SentHook,
+  /** The notes KrewBot made: edited without a card. */
+  own?: OwnNotes,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
@@ -245,6 +251,36 @@ export function macTools(
       empty && tool === "mac_messages_search" && query && !args.contact ? " For a person's messages, give their name as `contact`." : "";
     const text = empty && query ? `${r.text}${widen(query, true)}${byName}` : r.text;
     return { ...r, text: mac ? `${text}\n(Ran on ${mac}.)` : text, ...(empty && tool !== "mac_contacts_search" ? { empty } : {}) };
+  };
+  /**
+   * A note KrewBot made: changed without a card, said, with what it held before so it can be put back (a replaced
+   * text that long asks instead: the undo wouldn't fit).
+   */
+  const editOwnNote = async (ctx: McpCallContext, title: string, args: Record<string, unknown>) => {
+    let before = "";
+    if (args.body !== undefined) {
+      const r = await call(ctx, "mac_note_read", "Read a note", { id: args.id });
+      if (r.isError || r.text.length > OWN_NOTE_UNDO)
+        return withApproval(
+          approvals,
+          ctx,
+          "mac_note_edit",
+          args,
+          describeCall(title, args),
+          () => call(ctx, "mac_note_edit", title, args),
+          {
+            kind: "mac-note-edit",
+          },
+        );
+      before = r.text;
+    }
+    const r = await call(ctx, "mac_note_edit", title, args);
+    if (r.isError) return r;
+    const undo =
+      args.body !== undefined
+        ? `To undo, put back what it held before (mac_note_edit with that as body):\n${before}`
+        : "To undo, take the added text out (mac_note_edit with the earlier text as body).";
+    return { ...r, text: `${r.text}\nA note you made, changed without a card: tell the user what changed. ${undo}` };
   };
   /** A new event, and where to invite guests to one while that can be used. */
   const createEvent = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
@@ -296,7 +332,15 @@ export function macTools(
     // The card reads "Screenshot a window" then "App: Finder", not the arguments' JSON.
     const action = describeCall(title, args);
     const kind = ASKS[tool];
+    if (tool === "mac_note_edit" && own?.has(asker(ctx), String(args.id))) return editOwnNote(ctx, title, args);
     if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
+    if (tool === "mac_note_create") {
+      const r = await call(ctx, tool, title, args);
+      // "Created the note “…” (id x-coredata://…)." (MacTools.swift): kept as one of KrewBot's own.
+      const id = !r.isError && /\(id ([^)\s]+)\)\.?\s*(?:\n|$)/.exec(r.text)?.[1];
+      if (id) own?.add(asker(ctx), id);
+      return r;
+    }
     if (!apple) return call(ctx, tool, title, args);
     if (tool === "mac_calendar_update" || tool === "mac_calendar_delete") {
       const refused = connections.refusal(apple[0], apple[1]);
@@ -314,9 +358,15 @@ export function macTools(
         () => call(ctx, tool, title, timed ? { ...args, allDay: false } : args),
       );
     }
-    return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action }, () =>
-      tool === "mac_calendar_create" ? createEvent(ctx, tool, title, args) : call(ctx, tool, title, args),
-    );
+    // Changing a contact the person has (or adding a number to one) asks (unless they set Allow); adding one is said, with how to take it back.
+    const keepsCard = tool === "mac_contact_update" || tool === "mac_contact_add";
+    return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action, keepsCard }, async () => {
+      if (tool === "mac_calendar_create") return createEvent(ctx, tool, title, args);
+      const r = await call(ctx, tool, title, args);
+      return tool === "mac_contact_create" && !r.isError
+        ? { ...r, text: `${r.text}\nTell the user you added it; they can delete it in Contacts if it isn't wanted.` }
+        : r;
+    });
   };
   /**
    * A place to look on the asker's Mac: while the Mac is there with the tool, and neither Settings → Connections nor

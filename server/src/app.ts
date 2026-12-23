@@ -1,4 +1,5 @@
 // The composition root: builds every service, wires them together and starts the listeners.
+import { ownNotes } from "./mcp/tools/own-notes.ts";
 import { Pictures } from "./runtime/pictures.ts";
 import { Database } from "bun:sqlite";
 import { Directory } from "./apps/directory.ts";
@@ -2627,6 +2628,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         () => settings.assistantName,
         () => services.accountsApi.list().some(hasCalendar) && services.connections.usable(["imap"], "create_events"),
         followSent(services.follows, chats),
+        ownNotes(services.db),
       ),
     ),
     ...setupTools(chats, () => setupDone(services), services),

@@ -24,6 +24,8 @@ test("message ids from mail_search and mail_read are the ids mail_flag and mail_
       return id;
     };
 
+    // The ids are what's checked here: with the person's own Ask, each step waits on its card as before.
+    await t.host.call("connections.setPermission", { id: "imap", permission: "organize", value: "ask" });
     // Search, then flag the message by the id the search showed.
     let fromSearch = "";
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_search", input: { query: "from:billing@power.example" } }] }, (req) => {

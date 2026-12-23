@@ -61,11 +61,11 @@ of personal information is complete.
 
 | Tool group | Allow | Ask |
 | --- | --- | --- |
-| Email | search, read, draft | send, reply, forward |
+| Email | search, read, draft; move to a folder, mark read or flagged (said, with how to undo) | send, reply, forward; move to the trash or junk |
 | Calendar | read; create events with no guests | invites, answers to invites, or changes to events that have attendees |
 | Messages | read | send |
-| Notes, files, reminders | create and edit | — |
-| Contacts | read | changes |
+| Notes, files, reminders | create; edit a note KrewBot made (said, with the old text) | editing a note the person wrote |
+| Contacts | read; add (said) | changing a contact the person has |
 | Browser | ordinary navigation and search | sensitive searches, form submissions, posting and purchases subject to the applicable policy |
 | Remote connectors | read-only tools the user allow-listed | everything else, by default |
 
