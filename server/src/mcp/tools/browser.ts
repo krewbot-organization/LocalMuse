@@ -18,6 +18,7 @@ import {
   pressKey,
   pageLinks,
   snapshot,
+  FilledCarts,
 } from "../../browser/actions.ts";
 import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
 import { logger } from "../../core/log.ts";
@@ -128,6 +129,8 @@ export function browserTools(
   /** Browsing is a worker's job (Muse's way, owner 2026-12-13); tests that drive the browser from a chat turn it off. */
   workersBrowse: () => boolean = () => true,
 ) {
+  /** What KrewBot added to carts (FilledCarts), for as long as the server runs. */
+  const carts = new FilledCarts();
   const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
   /** A card and a notification: the agent needs the user in this browser. */
   const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
@@ -562,10 +565,14 @@ export function browserTools(
           const info = await inspect(p, args.ref);
           const wait = buttons.check(ctx, args.browser, p, info, "click");
           if (wait) return { text: wait };
-          const asks = !!clickNeedsApproval(info);
+          const where = `${args.browser ?? ""} ${hostOf(p.url())}`;
+          const own = carts.removesOwn(where, info);
+          const asks = !own && !!clickNeedsApproval(info);
           const click = async () => {
             await p.click(byRef(args.ref));
-            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`, asks);
+            carts.ran(where, info);
+            const said = own ? " Something you added to the cart, taken out without a card: tell the user; to undo, add it again." : "";
+            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.${said}`, asks);
           };
           if (!asks) return click();
           // An option of a closed drop-down isn't drawn: nothing to uncover, the click chooses it once approved.

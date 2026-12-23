@@ -774,6 +774,38 @@ export function clickNeedsApproval(info: ElementInfo): string | undefined {
   return undefined;
 }
 
+/**
+ * What KrewBot put in carts, per browser and site: the text around each "Add to cart" it clicked. Taking one of those
+ * out again, before the checkout, needs no card (owner, 2026-12-22: a cart it filled is emptied without asking);
+ * anything the person put there keeps the card.
+ */
+export class FilledCarts {
+  private readonly added = new Map<string, string[]>();
+
+  /** A click that ran: an add to a cart is remembered (the last 50 per site). */
+  ran(where: string, info: ElementInfo): void {
+    if (!ADDS_TO_CART.test(info.name) || !info.context) return;
+    const list = [...(this.added.get(where) ?? []), plainText(info.context)].slice(-50);
+    this.added.set(where, list);
+  }
+
+  /** A "Remove …" of something KrewBot added here, away from the checkout, that otherwise only asks as a form. */
+  removesOwn(where: string, info: ElementInfo): boolean {
+    if (clickNeedsApproval(info) !== "submits a form" || AT_CHECKOUT.test(info.context ?? "")) return false;
+    const m = REMOVES.exec(info.name);
+    if (!m) return false;
+    // The item: named on the button ("Remove Blue mug"), or else the text before the button's own label around it.
+    const ctx = plainText(info.context ?? "");
+    const item = plainText(m[1] || ctx.split(/\s(?:×|(?:x\s*\d|qty|quantity|remove)\b)/i)[0]!.slice(0, 120));
+    if (item.length < 4) return false;
+    return (this.added.get(where) ?? []).some((a) => a.includes(item));
+  }
+}
+
+const ADDS_TO_CART = /^\s*add (?:it |this |them )?to (?:(?:the|my|your) )?(?:cart|basket|bag)\b/i;
+const REMOVES = /^\s*remove(?: item)?(?: from (?:(?:the|my|your) )?(?:cart|basket|bag))?:?\s*(.*?)\s*$/i;
+const plainText = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+
 /** The keys that press a button, whatever modifiers come with them. */
 export function pressKey(key: string): "Enter" | "Space" | undefined {
   const main = key.split("+").at(-1)!.trim().toLowerCase();
