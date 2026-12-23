@@ -257,8 +257,18 @@ describe("Run on this Mac", () => {
     );
     await Bun.write(join(modelsDir(), "summary-overflow"), "");
     const calls = llamaLog().length;
+    // The chat as a person waiting on it sees it: "summarizing" while the summary is asked and asked again, then nothing.
+    const waits: (string | undefined)[] = [];
+    const off = t.host.onEvent((e) => {
+      if (e.type === "chat.upserted" && e.chat.id === t.mainChatId && e.chat.modelWait !== waits.at(-1)) waits.push(e.chat.modelWait);
+    });
+    t.app.services.chats.setBusy(t.mainChatId, true);
     await t.host.call("localModel.setContext", { tokens: 65_536 });
     await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    // Cleared when the summary's answer is in, not only when the turn ends.
+    expect(waits).toEqual(["summarizing", undefined]);
+    t.app.services.chats.setBusy(t.mainChatId, false);
+    off();
     expect(t.app.services.localModel.info().contextError).toBeUndefined();
     const summaries = llamaLog()
       .slice(calls)
