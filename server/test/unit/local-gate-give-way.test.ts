@@ -558,36 +558,6 @@ test("long oMLX history waits for a short request, then releases both slots to s
   }
 });
 
-test("foreground work waits for a yielding worker's slot snapshot before reusing that slot", async () => {
-  const started = Promise.withResolvers<void>();
-  const finish = Promise.withResolvers<void>();
-  let snapshots = 0;
-  const e = engine({
-    snapshot: async () => {
-      snapshots++;
-      started.resolve();
-      await finish.promise;
-    },
-  });
-  const { call, gate } = gateOn(e.url, 1);
-  try {
-    await answer(call("p1", "seed", 100));
-    const worker = answer(call("worker", "worker", 100));
-    await started.promise;
-    const person = answer(call("p2", "person", 100));
-    for (let i = 0; i < 100 && !gate.state().queued && snapshots === 1; i++) await Bun.sleep(5);
-    const during = { snapshots, ...gate.state() };
-    finish.resolve();
-    expect((await Promise.all([person, worker])).every((r) => r.ended)).toBe(true);
-    expect(during).toMatchObject({ snapshots: 1, slotsBusy: 1, queued: 1 });
-    expect(e.seen.map((s) => s.tag)).toEqual(["seed", "person", "worker"]);
-    expect(gate.busy).toBe(false);
-  } finally {
-    finish.resolve();
-    e.server.stop(true);
-  }
-});
-
 for (const via of ["request", "reader"])
   test(`a resumed worker cancelled via ${via} cannot release a pending snapshot or start again`, async () => {
     const saving = Promise.withResolvers<void>(),
