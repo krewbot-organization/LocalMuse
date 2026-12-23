@@ -1315,6 +1315,7 @@ export class OpenCodeEngine implements ModelRuntime {
         // A send still running when its call failed (stopped) stops too; one that went on in the background doesn't.
         if (e.type === "session.tool.failed") this.endRun(e.data.id);
         else this.runs.delete(e.data.id);
+        turn.inputs.delete(e.data.id);
         if (turn.tools.get(e.data.id) !== "started") break;
         turn.tools.set(e.data.id, "finished");
         const text = (e.data.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("");
@@ -1539,8 +1540,19 @@ export class OpenCodeEngine implements ModelRuntime {
         return Response.json({ body: await check.use.text(), contentType: check.use.headers.get("content-type") ?? "application/json" });
       }
       case "/after": {
-        const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
-        return Response.json({ hint: hint ?? null });
+        if (!turn || typeof body.output !== "string") return Response.json({ hint: null });
+        const shell = body.shell === true ? turn.req.afterShell?.(body.output) : undefined;
+        const again =
+          typeof body.tool === "string"
+            ? (turn.worker?.afterTool ?? turn.req.afterTool)?.({
+                toolCallId: typeof body.callID === "string" ? body.callID : "",
+                rawName: body.tool,
+                input: body.args ?? {},
+                output: body.output,
+              })
+            : undefined;
+        const hint = [shell, again].filter(Boolean).join("\n\n");
+        return Response.json({ hint: hint || null });
       }
       case "/ready": {
         // Only the process it was started with, and once: a stale plugin can't vouch for a new OpenCode.

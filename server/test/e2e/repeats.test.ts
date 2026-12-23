@@ -7,13 +7,15 @@ import { join } from "node:path";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule, ToolPart } from "../../src/protocol/models.ts";
 import type { MainRequest } from "../../src/runtime/scripted-model.ts";
-import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, STOP_SAME } from "../../src/turns/repeats.ts";
+import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, STOP_QUICK, STOP_SAME } from "../../src/turns/repeats.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 let t: TestServer;
+/** The server's clock: scheduled runs come due when it's moved on. */
+let now = Date.now();
 beforeAll(async () => {
-  t = await startTestServer({});
+  t = await startTestServer({ clock: () => now });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();
@@ -62,6 +64,22 @@ describe("repeated failing calls", () => {
     expect(tools(reply).length).toBeLessThanOrEqual(2 * STOP_SAME);
   }, 120_000);
 
+  test("the same answer again and again within seconds: a line from the fifth, the turn stopped at twenty", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Same page" });
+    t.fake.route = loop({ name: "Bash", input: { command: "echo still the same page", description: "Look again" } });
+    const reply = await t.ask(chat.id, "watch the page");
+    expect(textOf(reply)).toContain(LAST);
+    const calls = tools(reply);
+    expect(calls.length).toBeGreaterThanOrEqual(STOP_QUICK + 1);
+    expect(calls.length).toBeLessThanOrEqual(STOP_QUICK + 2);
+    // Every look ran; from the fifth the model was told nothing had changed.
+    expect(calls.every((c) => !String(c.output ?? "").includes("Not run"))).toBe(true);
+    // Claude Code passes the line on after the call's result.
+    const told = t.fake.mainRequests.map((r) => JSON.stringify(r.body.messages.slice(-2)).includes("nothing has changed"));
+    expect(told.slice(0, 4)).toEqual([false, false, false, false]);
+    expect(told[5]).toBe(true);
+  }, 120_000);
+
   test("a call that waits on a card, five times, isn't counted: it runs each time and the turn ends as usual", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Cards" });
     const push = { name: "Bash", input: { command: "git push origin main" } };
@@ -103,7 +121,7 @@ describe("repeated failing calls", () => {
     expect(run.error).toBe(REPEAT_NOTE);
   }, 120_000);
 
-  test("a scheduled run stopped for repeating is told once, not on every run", async () => {
+  test("a scheduled run stopped for repeating is told once, not on every run; Run now is told", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Scheduled loop" });
     t.fake.enqueue({
       tools: [
@@ -114,18 +132,29 @@ describe("repeated failing calls", () => {
     await t.ask(chat.id, "every day, read the file");
     const s = ((await created) as Extract<EventEnvelope, { type: "schedule.upserted" }>).schedule as Schedule;
     const told = () => t.fake.mainRequests.filter((r) => r.lastUser.includes('The scheduled task "Daily read"')).length;
-    for (const run of [1, 2]) {
+    // Its first run, the next one when it's due, then the person's Run now.
+    for (const [run, tells] of [
+      ["due", 1],
+      ["due", 0],
+      ["now", 1],
+    ] as const) {
       t.fake.reset();
       const step = loop(missing("s"));
       t.fake.enqueueWorker(...Array.from({ length: 2 * STOP_SAME }, () => step));
-      await t.host.call("schedules.runNow", { id: s.id });
+      const before = told();
+      if (run === "now") await t.host.call("schedules.runNow", { id: s.id });
+      else {
+        const due = t.app.services.db.query("SELECT next_run_at FROM schedules WHERE id = ?").get(s.id) as { next_run_at: number };
+        now = due.next_run_at + 1_000;
+        await t.app.services.schedules.tick();
+      }
       await until("the run's end", () => !t.app.services.chats.workers().some((w) => w.state === "running"), 60_000);
       await t.app.services.turns.idle(chat.id);
       await Bun.sleep(500);
       await t.app.services.turns.idle(chat.id);
       const row = t.app.services.db.query("SELECT last_result FROM schedules WHERE id = ?").get(s.id) as { last_result: string };
       expect(row.last_result).toBe(REPEAT_RESULT);
-      expect(told()).toBe(run === 1 ? 1 : 0);
+      expect(told() - before).toBe(tells);
     }
   }, 180_000);
 });

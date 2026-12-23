@@ -10,7 +10,7 @@ import type { OpenCodeClient } from "@opencode/client";
 import { CONTEXT_CAP } from "../../src/runtime/opencode/guard-plugin.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { OPENCODE_TOOL_ARGS } from "../../src/runtime/tool-args.ts";
-import { REPEAT_LAST_WORDS, STOP_SAME } from "../../src/turns/repeats.ts";
+import { REPEAT_LAST_WORDS, STOP_QUICK, STOP_SAME } from "../../src/turns/repeats.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -353,6 +353,22 @@ describe("OpenCode engine", () => {
 // names, as KrewBot knows them, are the ones it lists to the model; a wrong one is named with the right one; the same
 // wrong call over and over stops the turn, which ends in the model's own words.
 describe("OpenCode: repeated failing calls", () => {
+  test("the same answer within seconds gets a line from the fifth look, and the turn stops at twenty", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Same answer" });
+    const look = { name: "shell", input: { command: "echo still the same page" } };
+    t.fake.route = (req) => (req.lastUser.includes(REPEAT_LAST_WORDS) ? { text: "Nothing changed on the page." } : { tools: [look] });
+    try {
+      const reply = await t.ask(chat.id, "watch the page");
+      expect(textOf(reply)).toContain("Nothing changed on the page.");
+      expect(tools(reply).length).toBeGreaterThanOrEqual(STOP_QUICK + 1);
+      const told = t.fake.mainRequests.map((r) => r.toolResults.some((x) => x.text.includes("nothing has changed")));
+      expect(told.slice(0, 5)).toEqual([false, false, false, false, false]);
+      expect(told[5]).toBe(true);
+    } finally {
+      t.fake.route = undefined;
+    }
+  }, 120_000);
+
   test("a wrong argument name is named with the right one, and the call repeated stops the turn", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Wrong name" });
     const bad = { name: "read", input: { file_path: "notes.txt" } };

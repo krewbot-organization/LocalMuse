@@ -57,6 +57,8 @@ export interface TurnRequest {
   stateDir?: string;
   /** Asked before every tool call. */
   guard: (call: GuardRequest) => Promise<GuardDecision>;
+  /** Given a call that worked, a line to add for the model (it came back as it did a moment ago: turns/repeats.ts). */
+  afterTool?: AfterTool;
   /**
    * Set while sandboxed: given a shell command's output, a line to add for the agent (the next step after a
    * sandbox block), or undefined. Engines add it to the output the model sees.
@@ -121,11 +123,15 @@ export interface StartedWorker {
   /** Its transcript. */
   sink: TurnSink;
   guard(call: GuardRequest): Promise<GuardDecision>;
+  /** As TurnRequest.afterTool, for the worker's calls. */
+  afterTool?: AfterTool;
   /** The engine's own end for it. */
   end(status: "completed" | "failed" | "stopped", summary: string): void;
   /** Its process ended under it (closed, crashed): it never got an end. */
   cutOff(): void;
 }
+
+export type AfterTool = (t: { toolCallId: string; rawName: string; input: unknown; output: string }) => string | undefined;
 
 export interface GuardRequest {
   chatId: string;

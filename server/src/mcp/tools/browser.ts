@@ -231,7 +231,7 @@ export function browserTools(
       r = {
         text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""),
         isError: true,
-        ...(err instanceof WaitError ? { wait: true } : {}),
+        ...(err instanceof WaitError ? { wait: err.ms ?? "moment" } : {}),
       };
     }
     // Nothing typed from the vault comes back to the agent.

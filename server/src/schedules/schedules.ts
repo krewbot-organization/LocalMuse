@@ -610,7 +610,8 @@ export class Schedules {
         }
         run.chatId = chat();
         run.started = true;
-        const lastResult = this.row(s.id).last_result;
+        // "Run now" is the person's: its result is told whatever the run before it was.
+        const lastResult = opts.now ? null : this.row(s.id).last_result;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
         const resumed = opts.resumed

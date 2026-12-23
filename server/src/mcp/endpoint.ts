@@ -13,6 +13,10 @@ import { bareTool } from "../permissions/guard.ts";
 import { fitResult } from "./fit-result.ts";
 import { argNamesProblem } from "../runtime/tool-args.ts";
 import { WaitError } from "../core/wait-error.ts";
+import { callIdentity, type Wait } from "../turns/repeats.ts";
+
+/** A wait mark its run never took (the engine gave up on the call) is dropped after this. */
+const WAIT_MARK_MS = 10 * 60_000;
 
 const log = logger("mcp");
 export const MCP_PATH = "/mcp";
@@ -69,10 +73,10 @@ export interface ToolResult {
   /** A search that found nothing: the reply names the other places the user's things can be in (McpTool.place). */
   empty?: boolean;
   /**
-   * Not the model's failure but something to wait on (make the same call again in a moment, a card the user hasn't
-   * answered, a connection coming back): a run's repeat count (turns/repeats.ts) skips it.
+   * Not the model's failure but something to wait on (turns/repeats.ts Wait): a card the user hasn't answered, the
+   * time its words name (ms), or "in a moment".
    */
-  wait?: boolean;
+  wait?: Wait;
 }
 
 /** A tool's input that doesn't parse: what's wrong, naming unknown and missing arguments and the ones it takes. */
@@ -753,8 +757,16 @@ export class McpEndpoint {
         args = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {};
       }
       let waitFor = ctx.chatId;
+      // Marked by the call as the model made it (its name and arguments), for its run to find (tookWait).
+      const asked = callIdentity(request.params.name, given);
       const result = (r: ToolResult) => {
-        if (r.wait && waitFor) this.waited.set(waitFor, (this.waited.get(waitFor) ?? 0) + 1);
+        if (r.wait !== undefined && waitFor) {
+          const key = `${waitFor} ${asked}`;
+          this.waited.set(key, [
+            ...(this.waited.get(key) ?? []).filter((m) => m.at > Date.now() - WAIT_MARK_MS),
+            { wait: r.wait, at: Date.now() },
+          ]);
+        }
         return shown(r);
       };
       const shown = (r: ToolResult) => ({
@@ -812,23 +824,29 @@ export class McpEndpoint {
         return result({
           text: `Error: ${err instanceof Error ? err.message : String(err)}`,
           isError: true,
-          wait: err instanceof WaitError,
+          ...(err instanceof WaitError ? { wait: err.ms ?? "moment" } : {}),
         });
       }
     });
     return server;
   }
 
-  /** Results marked to wait on (ToolResult.wait), by chat, not yet taken by its run. */
-  private readonly waited = new Map<string, number>();
+  /** Results marked to wait on (ToolResult.wait), by chat and call, not yet taken by its run. */
+  private readonly waited = new Map<string, Array<{ wait: Wait; at: number }>>();
 
-  /** Whether the chat's last finished call of ours was one to wait on (ToolResult.wait); taken once. */
-  tookWait(chatId: string): boolean {
-    const n = this.waited.get(chatId);
-    if (!n) return false;
-    if (n > 1) this.waited.set(chatId, n - 1);
-    else this.waited.delete(chatId);
-    return true;
+  /** What this call of the chat's is to wait on, if marked (left for tookWait). */
+  waitOf(chatId: string, name: string, input: unknown): Wait | undefined {
+    return this.waited.get(`${chatId} ${callIdentity(name, input)}`)?.find((m) => m.at > Date.now() - WAIT_MARK_MS)?.wait;
+  }
+
+  /** What this call of the chat's, finished, was to wait on (ToolResult.wait); taken once. Its name and input as the model gave them. */
+  tookWait(chatId: string, name: string, input: unknown): Wait | undefined {
+    const key = `${chatId} ${callIdentity(name, input)}`;
+    const list = this.waited.get(key)?.filter((m) => m.at > Date.now() - WAIT_MARK_MS);
+    const w = list?.shift();
+    if (list?.length) this.waited.set(key, list);
+    else this.waited.delete(key);
+    return w?.wait;
   }
 
   /** After a search that found nothing: the other connected places it could be, those this run can call. */

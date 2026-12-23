@@ -28,6 +28,7 @@ import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
 import type {
+  AfterTool,
   BackgroundResult,
   EngineId,
   GuardDecision,
@@ -840,6 +841,7 @@ export class TurnRunner {
               modelEndpoint: this.env.modelEndpoint(),
               sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),
               afterShell: this.afterShell(),
+              afterTool: this.afterTool(watched, t.chatId),
               guard: (g) =>
                 this.counted(watched, g, () => {
                   const refusal = t.refuse?.(g.call, g.rawName);
@@ -946,12 +948,13 @@ export class TurnRunner {
     if (!w) return sink;
     const sign = () => w.watch.sign(Date.now());
     // Our own tools' calls, whose results may be marked to wait on (ToolResult.wait).
-    const ours = new Set<string>();
+    const ours = new Map<string, { name: string; input: unknown }>();
     return {
       textDelta: (k, t) => (sign(), sink.textDelta(k, t)),
       toolStarted: (t) => {
         w.repeats.started(t.toolCallId, t.rawName, t.input);
-        if (bareTool(t.rawName) !== t.rawName || this.mcp.hasTool(t.rawName)) ours.add(t.toolCallId);
+        if (bareTool(t.rawName) !== t.rawName || this.mcp.hasTool(t.rawName))
+          ours.set(t.toolCallId, { name: bareTool(t.rawName), input: t.input });
         // Its last words take no tools: a call ends them.
         if (w.wordsOnly) w.stop();
         w.watch.toolStarted(
@@ -964,12 +967,10 @@ export class TurnRunner {
       toolFinished: (t) => {
         w.watch.toolFinished(t.toolCallId, Date.now());
         sink.toolFinished(t);
-        const wait = ours.delete(t.toolCallId) && this.mcp.tookWait(chatId);
-        if (w.repeats.finished(t.toolCallId, t.ok, t.output, wait) && !w.repeated) {
-          w.repeated = true;
-          log.warn("stopping a task that repeats a failing call", { chatId });
-          w.stop();
-        }
+        const call = ours.get(t.toolCallId);
+        ours.delete(t.toolCallId);
+        const wait = call ? this.mcp.tookWait(chatId, call.name, call.input) : undefined;
+        if (w.repeats.finished(t.toolCallId, t.ok, t.output, wait)) this.stopRepeating(w, chatId);
       },
       checkpoint: (x) => (sign(), sink.checkpoint(x)),
       session: (x) => ((w.session = x), sign(), sink.session(x)),
@@ -1281,6 +1282,7 @@ export class TurnRunner {
         waiting: (on) => stream.waiting(on),
       }),
       guard: (g) => this.counted(watched, g, () => this.guard(g, stream)),
+      afterTool: this.afterTool(watched, worker.id),
       cutOff: () => {
         finishDesktop(true);
         this.unwatch(watched);
@@ -1653,7 +1655,7 @@ export class TurnRunner {
     // tell stays quiet too. A failure always reports, but a stop for repeating only when the run before it wasn't one.
     const quiet =
       ((!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
-      (repeated && lastResult === REPEAT_RESULT);
+      (repeated && !first && lastResult === REPEAT_RESULT);
     // It ends only once its finding is told, never on a quiet run or a failure.
     const found = ends && !quiet && ended.state === "done" && lines.found;
     const note =
@@ -2093,7 +2095,8 @@ export class TurnRunner {
           ) => {
             const mcp = mcpFor();
             const guard = (g: GuardRequest) => this.counted(watched, g, () => this.guard(g, stream));
-            const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
+            const afterTool = this.afterTool(watched, chatId);
+            const req = { ...base, guard, afterTool, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
             const o = await runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
             if (o.ok || !o.unsent) sent = true;
             return o;
@@ -2277,8 +2280,27 @@ export class TurnRunner {
     if (refusal) return { decision: "deny", reason: refusal };
     if (w && g.input !== undefined) w.repeats.started(g.toolCallId, g.rawName, g.input);
     const d = await next();
-    if (w && (d.decision === "queued" || (d.decision === "deny" && d.wait))) w.repeats.wait(g.toolCallId);
+    if (w && (d.decision === "queued" || (d.decision === "deny" && d.wait))) w.repeats.wait(g.toolCallId, "card");
     return d;
+  }
+
+  /** A watched run's after-call line: its call came back just as it did a moment ago (turns/repeats.ts). */
+  private afterTool(w: Watched | undefined, chatId: string): AfterTool | undefined {
+    if (!w) return undefined;
+    return (t) => {
+      const ours = bareTool(t.rawName) !== t.rawName || this.mcp.hasTool(t.rawName);
+      const wait = ours ? this.mcp.waitOf(chatId, bareTool(t.rawName), t.input) : undefined;
+      const line = w.repeats.worked(t.toolCallId, t.rawName, t.input, t.output, wait);
+      if (w.repeats.stopped) this.stopRepeating(w, chatId);
+      return line;
+    };
+  }
+
+  private stopRepeating(w: Watched, chatId: string) {
+    if (w.repeated) return;
+    w.repeated = true;
+    log.warn("stopping a task that repeats the same call", { chatId });
+    w.stop();
   }
 
   private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {

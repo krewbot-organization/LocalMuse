@@ -210,7 +210,7 @@ export class MacBridge {
             ? `${waited} It may still go through once they do, so don't call it again: tell the user, and check later whether it happened before retrying.`
             : `${waited} Try again in a moment.`,
           isError: true,
-          ...(changes ? {} : { wait: true }),
+          ...(changes ? {} : { wait: "moment" as const }),
         });
       }, timeoutMs);
       this.pending.set(callId, { pinned: deviceId !== undefined, connectionId: p.connectionId, resolve, timer });
