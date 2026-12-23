@@ -284,17 +284,23 @@ export function macTools(
         : "To undo, take the added text out (mac_note_edit with the earlier text as body).";
     return { ...r, text: `${r.text}\nA note you made, changed without a card: tell the user what changed. ${undo}` };
   };
+  /** What the Mac answered, without the "(Ran on <Mac>.)" call adds (the Mac's name is the person's to choose). */
+  const macAnswer = (ctx: McpCallContext, text: string) => {
+    const mac = bridge.nameOf(asker(ctx));
+    const ran = mac ? `\n(Ran on ${mac}.)` : "";
+    return (ran && text.endsWith(ran) ? text.slice(0, -ran.length) : text).trimEnd();
+  };
   /** A new event, and where to invite guests to one while that can be used. */
   const createEvent = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const r = await call(ctx, tool, title, args);
-    // "Added “<title>” to <calendar> on <time> (id <id>)." (MacTools.swift): the id is the last one in the Mac's answer (a
+    // "Added “<title>” to <calendar> on <time> (id <id>)." (MacTools.swift): the id ends the Mac's own answer (a
     // calendar's name, which others can choose on a shared one, comes before it), and the title has no line break and
     // no "(id " in it, so neither can name another event.
     const name = typeof args.title === "string" ? args.title : "";
     const made =
       r.isError || /[\n\r]|\(id /.test(name) || !r.text.startsWith(`Added “${name}” to `)
         ? undefined
-        : [...r.text.matchAll(/\(id ([^\s()]+)\)\./g)].at(-1)?.[1];
+        : /\(id ([^\s()]+)\)\.$/.exec(macAnswer(ctx, r.text))?.[1];
     if (made && own) own.madeEvent(`mac:${asker(ctx)}`, itemOf(made));
     if (r.isError || !invites()) return r;
     return { ...r, text: `${r.text}\nIt has no guests: calendar_create makes one that invites people.` };
