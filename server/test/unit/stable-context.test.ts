@@ -250,6 +250,9 @@ test("the stable instructions: no memory, no device of the moment, a capability 
   expect(howTo("workers_list")).toBeUndefined();
   // Off: the old instructions, memory in them.
   expect(buildSystemInstructions({ ...base, writingFrom: "iphone" })).toContain("USER-MARKER");
+  // A message sent for the person is in their name: the model signed texts with the assistant's name.
+  for (const text of [stable, buildSystemInstructions({ ...base, writingFrom: "iphone" })])
+    expect(text).toContain("sign it with their name or not at all, never with yours");
 });
 
 // The free models' gateway refuses a request with no environment block ("Free models work in OpenCode"): the date
