@@ -260,12 +260,39 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: outside }] }, (req) => ({ text: req.toolResults[0]!.text }));
     expect(textOf(await t.ask(t.mainChatId, "send it"))).toContain("is outside your sandbox: bring it in with use_file");
 
+    // The card shows the whole mail, however long: cut, the end of it would go unseen.
+    const long = { to: [anna.email], subject: "Notes", body: `${"Notes from the week. ".repeat(40)}The last line.` };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: long }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const longId = Number(textOf(await t.ask(t.mainChatId, "send my notes to Anna")).match(/#(\d+)/)![1]);
+    const longCard = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === longId)!;
+    expect(longCard.action).toEndWith("The last line.");
+    await t.host.call("approvals.decide", { id: longId, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+
+    // An invite's place and notes go to the people invited: on its card too.
+    const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const invite = {
+      summary: "Planning",
+      start: `${day}T09:00`,
+      end: `${day}T10:00`,
+      attendees: [anna.email],
+      location: "Room 4",
+      description: `${"Agenda item. ".repeat(30)}Bring the numbers.`,
+    };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__calendar_create", input: invite }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const inviteId = Number(textOf(await t.ask(t.mainChatId, "invite Anna to planning")).match(/#(\d+)/)![1]);
+    const inviteCard = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === inviteId)!;
+    expect(inviteCard.action).toContain("\nWhere: Room 4\nNotes: Agenda item.");
+    expect(inviteCard.action).toEndWith("Bring the numbers.");
+    await t.host.call("approvals.decide", { id: inviteId, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+
     const send = { to: [anna.email], subject: "Hive plan", body: "Here is the hive plan.", attachments: ["files/Hive-plan.pdf"] };
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
     const reply = await t.ask(t.mainChatId, "send the plan to Anna");
     const id = Number(textOf(reply).match(/#(\d+)/)![1]);
     const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === id)!;
-    expect(card.action).toContain("Attached: Hive-plan.pdf (1 KB)");
+    expect(card.action).toContain("Attached: files/Hive-plan.pdf (1 KB)");
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
     const done = t.host.waitFor(
       (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("Sent from"),

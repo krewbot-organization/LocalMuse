@@ -64,6 +64,8 @@ export function mailCalendarTools(
     if (!workspace) return { text: "Attachments aren't available here.", isError: true };
     const root = realpathSync(workspace);
     const files: Array<{ filename: string; content: Buffer }> = [];
+    // Each file as the card names it: its path in the workspace, or in full elsewhere.
+    const shownPaths: string[] = [];
     let total = 0;
     for (const p of paths) {
       let real: string;
@@ -80,9 +82,10 @@ export function mailCalendarTools(
       total += stat.size;
       if (total > MAX_BYTES) return { text: `Attachments over ${MAX_BYTES / 1024 / 1024} MB in all are too big to send.`, isError: true };
       files.push({ filename: basename(real), content: readFileSync(real) });
+      shownPaths.push(real.startsWith(root + "/") ? real.slice(root.length + 1) : real);
     }
     const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-    return { files, names: files.map((f) => `${f.filename} (${size(f.content.length)})`).join(", ") };
+    return { files, names: files.map((f, i) => `${shownPaths[i]} (${size(f.content.length)})`).join(", ") };
   };
   const account = z.string().optional().describe("Account email; default: all accounts (reads) or the only account (writes)");
   /** The accounts with mail, or with a calendar. */
@@ -336,7 +339,8 @@ export function mailCalendarTools(
         const { account: _, expectsAnswer, ...mail } = args;
         const files = attach(mail.attachments);
         if ("text" in files) return files;
-        const action = `Send email from ${a.email} to ${[...mail.to, ...(mail.cc ?? [])].join(", ")}${mail.subject ? ` “${mail.subject}”` : mail.threadId ? " (reply)" : ""}: ${oneLine(mail.body, 200)}${files.names ? ` · Attached: ${files.names}` : ""}`;
+        // The whole mail, and each file by its path: the card shows everything that goes.
+        const action = `Send email from ${a.email} to ${[...mail.to, ...(mail.cc ?? [])].join(", ")}${mail.subject ? ` “${mail.subject}”` : mail.threadId ? " (reply)" : ""}:\n${mail.body.trim()}${files.names ? `\nAttached: ${files.names}` : ""}`;
         // Like the other writes: the connection's Send level decides (Ask by default; Always if the user set it).
         return connections.gate(
           ctx,
@@ -529,9 +533,14 @@ export function mailCalendarTools(
           return { text: `Created ${eventLine(a, ev, ctx.timeZone)}` };
         };
         const others = (e.attendees ?? []).filter((x) => x.toLowerCase() !== a.email);
+        // Everything the invite carries: its place and its notes go to the people invited too.
+        const more = [e.location?.trim() && `Where: ${e.location.trim()}`, e.description?.trim() && `Notes: ${e.description.trim()}`]
+          .filter(Boolean)
+          .map((l) => `\n${l}`)
+          .join("");
         const action = others.length
-          ? `Invite ${others.join(", ")} to “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) from ${a.email}`
-          : `Add “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) to ${a.email}`;
+          ? `Invite ${others.join(", ")} to “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) from ${a.email}${more}`
+          : `Add “${e.summary}” (${span(e.start, e.end, ctx.timeZone)}) to ${a.email}${more}`;
         return connections.gate(
           ctx,
           connectionOf(a, "calendar"),

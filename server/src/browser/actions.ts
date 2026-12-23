@@ -846,12 +846,14 @@ export function describeAction(page: Tab, verb: string, info: ElementInfo): stri
   const lines = [`${verb} “${info.name || info.tag}” on ${siteOf(page.url(), info.siteName)}`];
   const around = shownAround(info).line;
   if (around) lines.push(around);
+  // What was filled in (typed, chosen, or set in a hidden field) is shown whole, wherever it is: it's what goes out
+  // of the person's. What the page gave the form is cut short, and its machinery left out.
   const shown = info.fields.filter(
-    (f) => !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
+    (f) => f.changed || !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
   );
   if (shown.length)
     lines.push(
-      `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.value.length > 60 ? `${f.value.slice(0, 60)}…` : f.value}`).join(", ")}`,
+      `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.changed || f.value.length <= 60 ? f.value : `${f.value.slice(0, 60)}…`}`).join(", ")}`,
     );
   // The card's "KrewBot says" line is the assistant's (Approval.says): the page's text can't pass for it.
   const text = lines.join("\n");
