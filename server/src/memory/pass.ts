@@ -72,6 +72,8 @@ export class MemoryPass {
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private failures = 0;
+  /** Shutting down: nothing more is scheduled, and a pass still waiting on the model writes nothing when it returns. */
+  private stopped = false;
 
   constructor(private readonly d: MemoryPassDeps) {
     // The first start on this version: facts come from chats from now on, not from the whole history.
@@ -83,6 +85,7 @@ export class MemoryPass {
 
   /** After every turn (and at start): the pass runs once things have been quiet for a while. */
   schedule(): void {
+    if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -91,8 +94,14 @@ export class MemoryPass {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+  }
+
+  /** The pass that is running, if one is, has finished (it writes nothing after stop). */
+  async settled(): Promise<void> {
+    await this.running?.catch(() => undefined);
   }
 
   /** Reads every chat with user messages newer than the cursor. Missed runs (a restart) are the same path. */
@@ -102,7 +111,7 @@ export class MemoryPass {
   }
 
   private async pass(): Promise<void> {
-    if (!this.d.modelReady() || this.d.parked?.()) return;
+    if (this.stopped || !this.d.modelReady() || this.d.parked?.()) return;
     if (this.d.busy()) return this.schedule();
     const newest = (this.d.db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
     if (!newest) return;
@@ -114,6 +123,7 @@ export class MemoryPass {
       .all(cursor, newest) as Array<{ chat_id: string }>;
     for (const { chat_id } of chats) {
       const outcome = await this.chat(chat_id, cursor, newest, forgets);
+      if (this.stopped) return;
       if (this.d.wiki.forgets !== forgets) return;
       if (outcome === "busy") return this.schedule();
       if (outcome === "failed") {
@@ -144,6 +154,7 @@ export class MemoryPass {
       // Its own prompt only: the pass gets the pages it needs in its message.
       systemPrompt: "You keep the memory of a KrewBot personal assistant.",
     });
+    if (this.stopped) return "busy";
     if (!result.ok) {
       log.warn("memory pass failed", { chatId, error: result.error });
       return "failed";
@@ -154,7 +165,7 @@ export class MemoryPass {
     // Read, change and write under the wiki's lock; a turn that started meanwhile wins, and the pass comes back later.
     let busy = false;
     await this.d.wiki.update((read) => {
-      if (this.d.wiki.forgets !== forgets || (busy = this.d.busy())) return;
+      if (this.stopped || this.d.wiki.forgets !== forgets || (busy = this.d.busy())) return;
       return this.apply(chatId, facts, read, [USER, MEMORY, ...named]);
     }, `Memory from "${title}"`);
     return busy ? "busy" : "done";
