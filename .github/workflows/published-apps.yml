@@ -1,0 +1,51 @@
+# Published app builds against a chosen server, by hand: the same check as ci.yml's published-apps job, with the
+# server and the list of builds given. Before offering a version to more people, check both directions:
+#
+#   # the version's server against the apps people run today
+#   gh workflow run published-apps.yml -f server_ref=v1.7.25 -f builds='iPhone 104, Mac 1.7.5  ab3e21acb8'
+#   # the version's iPhone app against the Mac server people run today
+#   gh workflow run published-apps.yml -f server_ref=v1.7.5 -f builds='iPhone 124 (candidate)  1ebb3ae726'
+#
+# builds is one "<what> <commit>" per line (protocol/published-apps/builds.txt's format); empty keeps the server
+# ref's own list. Each build's Swift protocol types decode the server's fixtures, and the requests it makes pass the
+# server's schemas (server/scripts/published-apps.ts at server_ref).
+name: Published apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_ref:
+        description: "The server: a tag or commit"
+        required: true
+      builds:
+        description: "The app builds, one '<what> <commit>' per line; empty: the server ref's builds.txt"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  published-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.server_ref }}
+          persist-credentials: false
+          # The builds' commits, read with git show.
+          fetch-depth: 0
+      - name: The builds to check
+        if: inputs.builds != ''
+        env:
+          BUILDS: ${{ inputs.builds }}
+        run: printf '%s\n' "$BUILDS" > ../protocol/published-apps/builds.txt && cat ../protocol/published-apps/builds.txt
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: swift --version
+      - run: bun scripts/published-apps.ts

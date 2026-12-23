@@ -79,7 +79,10 @@ installs an older version.
 
 ## Promoting: beta, then prod (by hand)
 
-After testing on dev (the maintainers' fresh-install and browser checks):
+After testing on dev (the maintainers' fresh-install and browser checks), check compatibility both ways against
+the builds people run today ([`protocol/published-apps/builds.txt`](../protocol/published-apps/builds.txt)): the
+version's server against those apps, and the version's iPhone app against the Mac server they run
+(`published-apps.yml`, examples in its header). Promoting changes that set: update `builds.txt` afterwards.
 
 ```sh
 gh workflow run publish-update.yml -f tag=v0.2.0 -f channel=beta   # later: -f channel=prod
