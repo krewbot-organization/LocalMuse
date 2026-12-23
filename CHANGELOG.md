@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.7.25](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.24...v1.7.25) (2026-12-23)
+
+
+### Features
+
+* a chat says "Summarizing this long chat…" while the local model summarizes it ([#338](https://github.com/krewbot-organization/LocalMuse/issues/338)) ([bcf093a](https://github.com/krewbot-organization/LocalMuse/commit/bcf093aa1180c02cb410fb3a5c3eb65896e4272f))
+* cards show everything that goes out; files in your own folders are read without a card ([cbd35e2](https://github.com/krewbot-organization/LocalMuse/commit/cbd35e227f1f6bbaf0a1aad5c32dc935ea4cffa1))
+* deleting a calendar event asks, unless KrewBot made it ([20e7613](https://github.com/krewbot-organization/LocalMuse/commit/20e7613b182ca00d7d879b071d27bb34e85a9ea7))
+* small changes that can be undone run without a card ([6fb27cf](https://github.com/krewbot-organization/LocalMuse/commit/6fb27cf5ab93a4ef196267e01f775a04317e74bb))
+* the one search looks in Contacts too ([#337](https://github.com/krewbot-organization/LocalMuse/issues/337)) ([ae112bf](https://github.com/krewbot-organization/LocalMuse/commit/ae112bfd15ca20864bffc1e783773dce35665a77))
+
+
+### Bug Fixes
+
+* a chat reply continues on a page the assistant showed ([#331](https://github.com/krewbot-organization/LocalMuse/issues/331)) ([495e288](https://github.com/krewbot-organization/LocalMuse/commit/495e2883eaae267d00fa72e545ac9a8b5e5c415d))
+* a look at a page held for a card keeps it open ([105d952](https://github.com/krewbot-organization/LocalMuse/commit/105d952a5a13ac24914d83e6ba55547cc338a2de))
+* A photo is made one the model can see: HEIC and big photos become a JPEG under 5 MB ([#325](https://github.com/krewbot-organization/LocalMuse/issues/325)) ([503ae82](https://github.com/krewbot-organization/LocalMuse/commit/503ae823aa825cfa367c900df26c8c171d4d8311))
+* a vault command's long output saved by the engine is masked too ([#343](https://github.com/krewbot-organization/LocalMuse/issues/343)) ([a09423d](https://github.com/krewbot-organization/LocalMuse/commit/a09423d86afafe86477101783fc43eff1b1e8960))
+* iCloud mail signs in with the mailbox name, then the full address ([#329](https://github.com/krewbot-organization/LocalMuse/issues/329)) ([2e609a1](https://github.com/krewbot-organization/LocalMuse/commit/2e609a17f40da1bad74e5011c686b1a80ce1eaf0))
+* memory passes write nothing after shutdown begins ([de9b051](https://github.com/krewbot-organization/LocalMuse/commit/de9b05182d60617eac7ebd349003e42cbd827ae6))
+* messages sent for the person are signed with their name or not at all ([76d7fbb](https://github.com/krewbot-organization/LocalMuse/commit/76d7fbbc1876025116444673a519bc41177e44f7))
+
 ## [1.7.24](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.23...v1.7.24) (2026-12-23)
 
 
