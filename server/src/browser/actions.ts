@@ -874,7 +874,8 @@ function aroundLine(context: string, buying: boolean, unchosen: string[] = []): 
       line: [line, ...added.map((m) => m.written), ...offAdded.map((o) => `not chosen: ${name(o)} ${o.written}`)].join(" · "),
       amounts: [
         ...all.filter((m) => !cut.includes(m) || added.includes(m)).map((m) => m.amount),
-        ...off.filter((o) => inLine.includes(o.amount) || offAdded.includes(o)).map((o) => o.amount),
+        // Every one, shown or not: a misread charge is still bound.
+        ...off.map((o) => o.amount),
       ],
     };
   }
