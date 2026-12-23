@@ -2638,6 +2638,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         () => services.accountsApi.list().some(hasCalendar) && services.connections.usable(["imap"], "create_events"),
         followSent(services.follows, chats),
         ownNotes(services.db),
+        onMac ? policy.home : undefined,
       ),
     ),
     ...setupTools(chats, () => setupDone(services), services),

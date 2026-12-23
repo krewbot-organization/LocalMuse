@@ -237,6 +237,8 @@ export function macTools(
   sent?: SentHook,
   /** The notes KrewBot made: edited without a card. */
   own?: OwnNotes,
+  /** This computer's home folder, when KrewBot runs on the person's Mac (their folders may not be under /Users). */
+  home?: string,
 ) {
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
@@ -261,7 +263,8 @@ export function macTools(
     if (only && !r.isError && !r.needs) {
       // A Mac app that searches only those folders (onlyIn) answers with them alone; an older one searched the whole
       // Mac, so its other paths are dropped here, and nothing is said of them (that would answer for files elsewhere).
-      const inside = new RegExp(`^/Users/(?!Shared/)[^/]+/(?:${only.folders.join("|")})/`);
+      const homes = ["/Users/(?!Shared/)[^/]+", ...(home ? [home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [])];
+      const inside = new RegExp(`^(?:${homes.join("|")})/(?:${only.folders.join("|")})/`);
       const kept = r.text
         .split("\n")
         .filter((l) => inside.test(l))
