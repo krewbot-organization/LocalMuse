@@ -262,7 +262,7 @@ export function macTools(
       withApproval(approvals, ctx, "mac_note_edit", args, describeCall(title, args), () => call(ctx, "mac_note_edit", title, args), {
         kind: "mac-note-edit",
       });
-    if (!own) return card();
+    if (!own || connections.askEveryChange()) return card();
     const before = await readNote(ctx, args.id);
     if (before.isError || before.text.length > OWN_NOTE_UNDO || !own.unchanged(asker(ctx), String(args.id), before.text)) return card();
     const r = await call(ctx, "mac_note_edit", title, args);

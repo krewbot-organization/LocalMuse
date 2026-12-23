@@ -53,6 +53,18 @@ test("mail moved to a folder runs at once; to the trash it asks, unless the pers
     }
     expect(box.moved.length).toBe(1);
 
+    // "Ask before every change": a move to a folder asks too.
+    t.app.services.settings.file.update((x) => {
+      x.apps = { askEveryChange: true };
+    });
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_move", input: { ids: ["INBOX:2"], to: "Receipts" } }] }, { text: "Waiting" });
+    await t.ask(t.mainChatId, "File it");
+    const strict = await pending();
+    expect(strict.map((c) => c.tool)).toEqual(["mail_move"]);
+    await t.host.call("approvals.decide", { id: strict[0]!.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(box.moved.length).toBe(1);
+
     // The person's own Allow (stored, though it's the default) lets the trash through too.
     await t.host.call("connections.setPermission", { id: "imap", permission: "organize", value: "allow" });
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_move", input: { ids: ["INBOX:2"], to: "trash" } }] }, { text: "Done" });
@@ -137,6 +149,20 @@ test("a note KrewBot made is edited without a card, with the old text for undo; 
       { text: "Waiting" },
     );
     await t.ask(t.mainChatId, "Tidy the packing list");
+    expect((await pending()).map((c) => c.tool)).toEqual(["mac_note_edit"]);
+    await reject();
+
+    // "Ask before every change": KrewBot's own untouched note asks too.
+    t.app.services.settings.file.update((x) => {
+      x.apps = { askEveryChange: true };
+    });
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mac_note_create", input: { title: "Errands", body: "bank" } }] }, { text: "Made" });
+    await t.ask(t.mainChatId, "Start an errands note");
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__mac_note_edit", input: { id: `x-coredata://N${made}`, append: "post" } }] },
+      { text: "Waiting" },
+    );
+    await t.ask(t.mainChatId, "Add the post office");
     expect((await pending()).map((c) => c.tool)).toEqual(["mac_note_edit"]);
     expect(edits()).toEqual(["x-coredata://N1"]);
   } finally {

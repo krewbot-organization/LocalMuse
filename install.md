@@ -468,7 +468,7 @@ full JSON Schema with each key's description.
 | `connectors.feed` | on for mail and calendar apps and the tested apps | Per connector slug: whether check-ins may read it for the To-do list and the Feed (read tools only) |
 | `connections.off` | `[]` | Apple apps turned off (`apple_calendar`, `apple_reminders`, `apple_contacts`): their tools disappear |
 | `connections.permissions` | reading, drafts, new events, moving and flagging mail (`organize`) and adding contacts (`change_contacts`) allowed; sending asks, and so do moving mail to the trash or junk and editing a contact unless `organize` / `change_contacts` is set to `"allow"` explicitly | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
-| `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
+| `apps.askEveryChange` | `false` | Ask before every change, not only the consequential ones above: apps, and also mail moved or flagged, contacts added and KrewBot's own notes edited (unless `organize` / `change_contacts` is set explicitly) |
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: no conversation traces are sent |
 | `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |

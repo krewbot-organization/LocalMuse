@@ -403,7 +403,7 @@ export const SettingsSchema = Type.Object(
           askEveryChange: Type.Optional(
             Type.Boolean({
               description:
-                "Apps (connectors, Composio): ask before every change, not only deleting, sending, posting, sharing, paying and deploying (default false)",
+                "Ask before every change, not only deleting, sending, posting, sharing, paying and deploying: apps (connectors, Composio), and mail moved or flagged, contacts added and KrewBot's own notes edited (default false)",
             }),
           ),
         },

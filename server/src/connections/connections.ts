@@ -213,6 +213,11 @@ export class Connections {
   }
 
   /** Whether the person set this capability's level themselves (Settings or a card's Always), not left its default. */
+  /** The person asked to be asked before every change (Settings: apps.askEveryChange). */
+  askEveryChange(): boolean {
+    return this.d.settings.value.apps?.askEveryChange === true;
+  }
+
   /** The person set this level themselves (kept for KEEP_CHOICE capabilities even when it's the default). */
   chosen(id: ConnectionId, capability: string): boolean {
     return this.d.settings.value.connections?.permissions?.[id]?.[capability] !== undefined;
@@ -296,7 +301,10 @@ export class Connections {
   ): Promise<ToolResult> {
     const refused = this.refusal(id, capability);
     if (refused) return refused;
-    const level = call.keepsCard && !this.chosen(id, capability) ? "ask" : this.permission(id, capability);
+    // The person's "ask before every change" covers the small changes that otherwise go without a card, unless they
+    // chose a level for this one themselves.
+    const strict = this.askEveryChange() && KEEP_CHOICE.has(capability);
+    const level = (call.keepsCard || strict) && !this.chosen(id, capability) ? "ask" : this.permission(id, capability);
     // search_everywhere asks nothing: whatever would ask (a card) says so instead.
     if (ctx.quiet && (call.askAnyway || capability === "send" || level === "ask"))
       return { text: "needs the person's OK to read it (a card when asked for directly)", isError: true };
