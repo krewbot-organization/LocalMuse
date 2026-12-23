@@ -1,3 +1,4 @@
+import { UNSHOWN_PHOTO } from "../../src/turns/turn-runner.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { decodePairingLink, pairDevice } from "../../src/client/client.ts";
@@ -128,6 +129,27 @@ describe("attachments", () => {
       headers: { authorization: `Bearer ${readFileSync(t.app.hostTokenPath, "utf8")}` },
     });
     expect(Buffer.from(await back.arrayBuffer()).equals(png)).toBe(true);
+  }, 60_000);
+
+  // People thought a photo was seen when it wasn't: from an older app, a HEIC or a photo over 5 MB reached the model
+  // as a saved file only. The model is told it hasn't seen it, so it says so rather than pretend.
+  test("a photo the model isn't shown (HEIC, over 5 MB): the model is told it hasn't seen it; an SVG is a plain file", async () => {
+    const heic = await upload(new Blob([new Uint8Array(64)]), "IMG_0042.HEIC", "image/heic");
+    const big = await upload(new Blob([new Uint8Array(6 * 1024 * 1024)]), "IMG_0043.jpg", "image/jpeg");
+    const svg = await upload(new Blob(["<svg/>"]), "logo.svg", "image/svg+xml");
+    t.fake.enqueue({ text: "I couldn't see those." });
+    const { chat } = await t.host.call("chats.create", { title: "Photos" });
+    await t.ask(chat.id, "what's in these?", {
+      attachmentIds: [heic.body.attachment.id, big.body.attachment.id, svg.body.attachment.id],
+    });
+    const req = t.fake.mainRequests.at(-1)!;
+    expect(req.hasImage).toBe(false);
+    for (const name of ["IMG_0042.HEIC", "IMG_0043.jpg"]) {
+      expect(req.lastUser).toContain(
+        `[Attached photo: ${name}, saved at ${join(t.dirs.userDir, "workspace/attachments", name)}. ${UNSHOWN_PHOTO}]`,
+      );
+    }
+    expect(req.lastUser).toContain(`[Attached file: logo.svg, saved at `);
   }, 60_000);
 
   test("files over 25 MB are refused", async () => {

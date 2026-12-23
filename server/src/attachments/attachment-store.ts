@@ -10,6 +10,7 @@ import type { Attachment } from "../protocol/models.ts";
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const log = logger("attachments");
 const MODEL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const PHOTO_TYPES = new Set([...MODEL_IMAGE_TYPES, "image/jpg", "image/heic", "image/heif"]);
 
 /** Whether a file of this type and size reaches the model as a picture (else it's a workspace file for its tools). */
 export function reachesModelAsPicture(mime: string, size: number): boolean {
@@ -72,6 +73,14 @@ export class AttachmentStore {
   /** Whether the model can take this attachment as an image input. */
   isModelImage(a: Attachment): boolean {
     return a.kind === "image" && reachesModelAsPicture(a.mime, a.size);
+  }
+
+  /**
+   * A photo the model isn't shown (a HEIC, or over 5 MB, from an app before photos were made smaller): the person may
+   * think it was seen. An SVG is text, a file for the agent's tools.
+   */
+  isUnshownPhoto(a: Attachment): boolean {
+    return a.kind === "image" && PHOTO_TYPES.has(a.mime.toLowerCase()) && !this.isModelImage(a);
   }
 
   readBase64(id: string): string {

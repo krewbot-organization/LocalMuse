@@ -2071,8 +2071,11 @@ public final class Session {
 
     /// `progress`: how far it's got, 0 to 1 (from any thread). A busy assistant (429) is asked again; a dropped
     /// connection says so in plain words.
+    /// A photo is first made one the model can be shown (PhotoPrep): every way a picture is added comes through here.
     public func upload(data: Data, name: String, mime: String, progress: TransferProgress? = nil) async throws -> Attachment {
-        try await transfer(upload: true) {
+        let photo = await Task.detached(priority: .userInitiated) { PhotoPrep.prepared(data: data, name: name, mime: mime) }.value
+        let (data, name, mime) = (photo.data, photo.name, photo.mime)
+        return try await transfer(upload: true) {
             switch try await fileRoute() {
             case .http(let endpoint): try await AttachmentUploader.upload(data: data, name: name, mime: mime, endpoint: endpoint, progress: progress)
             case .relay(let c): try await c.relayUpload(data, name: name, mime: mime, progress: progress)

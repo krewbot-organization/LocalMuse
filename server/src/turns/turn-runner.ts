@@ -2473,9 +2473,16 @@ export class TurnRunner {
       images.push({ mime: a.mime, base64: this.attachments.readBase64(a.id) });
       return `[Attached image: ${a.name}]`;
     }
+    // A photo the model isn't shown: told so, so it says so rather than pretend it saw it.
+    if (this.attachments.isUnshownPhoto(a))
+      return `[Attached photo: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}. ${UNSHOWN_PHOTO}]`;
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
+
+/** What the model reads with a photo it isn't shown (too big, or a format it can't be shown). */
+export const UNSHOWN_PHOTO =
+  "It was saved, but you haven't seen it: it's too big or in a format you can't be shown. Don't describe it; tell the person plainly that you couldn't see this photo and ask them to send it again as a JPEG or a screenshot.";
 
 /** Ids sort by when they were made. */
 const oldest = (ids: string[]): string | undefined => ids.reduce<string | undefined>((a, b) => (a && a < b ? a : b), undefined);
