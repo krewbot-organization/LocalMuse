@@ -725,6 +725,8 @@ export class TurnRunner {
     for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const id of this.queues.keys()) this.discardQueue(id);
     for (const ctl of this.running.values()) ctl.abort();
+    // Hidden turns (the background passes) stop too: what waits on one returns now, not when the model answers.
+    for (const ctl of this.hiddenStops) ctl.abort();
     await Promise.all([...this.running.keys()].map((id) => this.idle(id)));
     this.env.runtime()?.closeAll?.();
   }
@@ -744,6 +746,7 @@ export class TurnRunner {
 
   private async runHiddenHeld(t: HiddenTurn): Promise<HiddenTurnResult> {
     if (this.frozen) return { ok: false, text: "", error: this.frozen, toolCalls: [] };
+    if (this.shuttingDown) return { ok: false, text: "", error: "The server is stopping", toolCalls: [] };
     const runtime = this.env.runtime();
     if (!runtime) return { ok: false, text: "", error: "No model is set up", toolCalls: [] };
     const blocks = new Map<string, string>();

@@ -3112,6 +3112,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("news pass", () => services.newsPass.stop());
       await step("ideas pass", () => services.ideasPass.stop());
       services.memoryPass?.stop();
+      services.nightPass?.stop();
       if (nightTimer) clearInterval(nightTimer);
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
@@ -3119,8 +3120,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
       memoryWatchdog.stop();
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
-      // A memory pass that was waiting on a turn returns now; it writes nothing after stop, and the database closes after it.
-      await step("memory pass", () => Promise.race([services.memoryPass?.settled(), Bun.sleep(5_000)]));
+      // The memory passes: a hidden turn they waited on was stopped above, they write nothing after stop, and the
+      // database closes after them.
+      await step("memory passes", () =>
+        Promise.race([Promise.all([services.memoryPass?.settled(), services.nightPass?.settled()]), Bun.sleep(5_000)]),
+      );
       await step("Cua Driver", () => cua.stop());
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
