@@ -204,6 +204,39 @@ class PhoneTest {
         check(!again.signedIn && EncryptedFile(ui.activity.applicationContext, "account-test").read() == null)
     }
 
+    @Test fun accountServers() {
+        val app = ui.activity.applicationContext
+        EncryptedFile(app, "account-test").delete()
+        val cloud = FakeAccounts()
+        for (name in listOf("Malu", "Joey")) cloud.assistants.put(obj("aid" to name, "place" to "hosted", "name" to name))
+        var opened = 0
+        val account = testAccount(cloud) { nonce -> opened++; fakeGoogleToken(nonce) }
+        val answers = java.util.concurrent.ConcurrentHashMap(mapOf("Malu" to "not_fresh", "Joey" to "asleep"))
+        val proofs = java.util.concurrent.ConcurrentHashMap<String, org.json.JSONObject>()
+        val join = AccountJoin(account, kotlinx.coroutines.MainScope(), { emptySet() }, { error("Nothing to keep") }) { assistant, proof, _, _, _ ->
+            proofs[assistant.name] = proof
+            throw RelayError(answers.getValue(assistant.name))
+        }
+        ui.runOnUiThread { ui.activity.use(PrivateServers(PrivateServers.create(app, null).client, join), account); ui.activity.previewBuild = false }
+        find("Already have an account? Sign in").performClick()
+        find("Sign in with Google").performClick()
+        // Each server says for itself what it waits for. Only the one that asks for Google opens its sheet.
+        find("Waking your assistant…")
+        find("Sign in with Google again to add Malu")
+        captureSetup("PrivateServers")
+        check(opened == 1 && !proofs.getValue("Malu").has("idToken"))
+        answers["Malu"] = "too_many_devices"
+        find("Sign in with Google").performScrollTo().performClick()
+        ui.waitUntil(5000) { proofs.getValue("Malu").has("idToken") }
+        check(opened == 2)
+        find(RelayError("too_many_devices").message!!)
+        // Signing out leaves nothing waiting.
+        find("Sign out").performScrollTo().performClick()
+        ui.onNode(hasText("Sign out") and hasAnyAncestor(isDialog())).performClick()
+        find("Use it with your Mac")
+        ui.waitUntil(5000) { join.row("Malu") == null && join.row("Joey") == null }
+    }
+
     @Test fun googleApproval() {
         EncryptedFile(ui.activity.applicationContext, "account-test").delete()
         val cloud = FakeAccounts(autoJoin = false)

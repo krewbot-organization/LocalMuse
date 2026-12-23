@@ -15,6 +15,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
@@ -108,9 +111,9 @@ fun SignInPage(account: KrewBotAccount, pair: () -> Unit, back: () -> Unit) {
     }
 }
 
-/** Signed in with no assistant on this phone: waiting for approval, or what the account has. */
+/** Signed in with no assistant open: waiting for approval, or what the account has. `open`: opens one that is on this phone. */
 @Composable
-fun SignedInPage(account: KrewBotAccount, pair: () -> Unit) {
+fun SignedInPage(account: KrewBotAccount, join: AccountJoin?, open: (aid: String) -> (() -> Unit)?, pair: () -> Unit) {
     // Keeps watching the account for an approval or a new private server.
     LaunchedEffect(account) { while (true) { account.resume(maxAge = 14_000); delay(15_000) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -134,13 +137,40 @@ fun SignedInPage(account: KrewBotAccount, pair: () -> Unit) {
             Detail("Your private server appears here once it's on your account. For an assistant on a Mac, pair with the code it shows.")
         } else {
             Heading(joinedNames(status.assistants.map { it.name }))
-            Detail("On your account. This version of KrewBot for Android can't connect to a private server yet.")
+            for (assistant in status.assistants) {
+                val here = open(assistant.aid)
+                if (here == null) JoinRow(join, assistant) else Button(onClick = here) { Text("Open ${assistant.name}") }
+            }
         }
         account.email?.let { Detail("Signed in as $it") }
         ApprovalCards(account)
         Button(onClick = pair) { Text("Pair with a code") }
         SignOut(account)
         if (status?.approvals.isNullOrEmpty()) Failure(account.error)
+    }
+}
+
+/** Brings the account's private servers here while the app is in front, and again those that were asleep. */
+@Composable
+fun JoinAssistants(account: KrewBotAccount?, join: AccountJoin, joined: () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(join, account?.approved, account?.status) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { join.start(); delay(30_000) } }
+    }
+    LaunchedEffect(join.joined) { if (join.joined > 0) joined() }
+}
+
+/** How far this phone is with one of the account's assistants. */
+@Composable
+private fun JoinRow(join: AccountJoin?, assistant: AccountStatus.Assistant) {
+    val row = join?.row(assistant.aid)
+    if (row == null || row.state == AccountJoin.State.Joining || row.state == AccountJoin.State.Waking) CircularProgressIndicator()
+    Text(row?.text ?: "Connecting…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    if (row?.tappable == true) {
+        OutlinedButton(enabled = !join.busy, onClick = { join.add(assistant) }) {
+            Text(if (row.state == AccountJoin.State.NeedsGoogle) GOOGLE else "Try again")
+        }
+        Failure(join.error)
     }
 }
 
@@ -196,8 +226,8 @@ fun ApprovalBanner(account: KrewBotAccount) {
 
 /** Settings → Account. */
 @Composable
-fun AccountSection(account: KrewBotAccount) {
-    if (account.signedIn) SignedInAccount(account) else {
+fun AccountSection(account: KrewBotAccount, join: AccountJoin?) {
+    if (account.signedIn) SignedInAccount(account, join) else {
         if (account.deleted) FormGroup { Text(account.notice.orEmpty(), color = scheme.error) }
         GroupTitle("KrewBot account")
         FormGroup { GoogleButton(account) }
@@ -206,7 +236,7 @@ fun AccountSection(account: KrewBotAccount) {
 }
 
 @Composable
-private fun SignedInAccount(account: KrewBotAccount) {
+private fun SignedInAccount(account: KrewBotAccount, join: AccountJoin?) {
     val context = LocalContext.current
     val status = account.status
     LaunchedEffect(account) { account.perform { refresh() } }
@@ -252,9 +282,9 @@ private fun SignedInAccount(account: KrewBotAccount) {
                     Text(assistant.name)
                     Text(if (assistant.ended) "Hosted by KrewBot · subscription ended" else "Hosted by KrewBot",
                         color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    if (join?.row(assistant.aid) != null) JoinRow(join, assistant)
                 }
             }
-            HelpText("This version of KrewBot for Android can't connect to a private server yet.")
         }
         FormGroup {
             Row(Modifier.fillMaxWidth().toggleable(status.autoJoin, !account.busy, Role.Switch) { on -> account.perform { setAutoJoin(on) } },

@@ -171,6 +171,7 @@ try {
     "offlineForget",
     "cloudAndPlan",
     "googleAccount",
+    "accountServers",
     "googleApproval",
     "privateServer",
     "subscriptionReturn",

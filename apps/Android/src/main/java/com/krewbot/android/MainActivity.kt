@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     var hosting by mutableStateOf<Hosting?>(null)
     /** Null in a build without Sign in with Google. */
     var account by mutableStateOf<KrewBotAccount?>(null)
+    private var privateServers by mutableStateOf<PrivateServers?>(null)
     private var signingIn by mutableStateOf(false)
     var previewBuild by mutableStateOf(BuildConfig.DEBUG)
     private val vault by lazy { Vault(this) }
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
         resumeSubscription = savedInstanceState?.getBundle("subscription")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         account = KrewBotAccount.shared(this, googleSheet(this, BuildConfig.GOOGLE_WEB_CLIENT_ID))
+        use(PrivateServers.shared(this, account), account)
         setContent {
             val dark = when (info.optJSONObject("appearance")?.optString("theme")) {
                 "dark" -> true
@@ -233,6 +235,31 @@ class MainActivity : ComponentActivity() {
         }
         assistants = vault.names()
         if (data == null) status = "Pair" else connect(data)
+    }
+
+    fun use(servers: PrivateServers, person: KrewBotAccount?) {
+        account = person
+        privateServers = servers
+        person?.onLeft = ::leftAccount
+    }
+
+    /** An assistant from the account came to this phone. With none open, the one used last opens. */
+    private fun assistantJoined() {
+        if (status != "Pair" || pairFormOpen || addingAssistant) {
+            assistants = vault.names()
+            return
+        }
+        val here = vault.privateServers()
+        val last = account?.status?.assistants.orEmpty().filter { it.aid in here }.maxByOrNull { it.lastUsedAt } ?: return
+        switch(here.getValue(last.aid))
+    }
+
+    /** Its private servers leave this phone with the account. Assistants paired with a code stay. */
+    private fun leftAccount(oh: String) {
+        privateServers?.join?.reset()
+        val open = runCatching { vault.read() }.getOrNull()?.optString("serverId")
+        val gone = runCatching { vault.leaveAccount(oh) }.getOrElse { return }
+        if (open in gone) switch(vault.names().keys.firstOrNull()) else assistants = vault.names()
     }
 
     private fun persistDrafts() {
@@ -281,7 +308,8 @@ class MainActivity : ComponentActivity() {
     private fun connect(data: JSONObject) {
         disconnect()
         if (sleeping) status = "Your Mac is asleep"
-        connection = Connection(data, paired = {
+        connection = Connection(data, relay = privateServers?.client, automatic = retrySeconds > 1,
+            renewed = { pass -> runCatching { vault.renew(data.getString("serverId"), pass) } }, paired = {
             it.put("name", data.optString("name", "KrewBot"))
             vault.save(it)
             assistants = vault.names()
@@ -357,12 +385,14 @@ class MainActivity : ComponentActivity() {
             busy = false
             loading = false
             if (connection?.closed == true || status == "Connecting") {
+                val relayed = connection?.relayError
                 disconnect()
                 sleeping = it == "Your Mac is asleep"
                 status = it
-                if (data.has("token") && it in listOf("Your Mac is asleep", "Can't reach KrewBot. Check Wi-Fi or Tailscale.",
+                if (relayed?.terminal == false || (data.has("token") || data.has("relay")) && it in listOf("Your Mac is asleep", "Can't reach KrewBot. Check Wi-Fi or Tailscale.",
                     "Disconnected. Check recent actions before retrying.", "Server closed the connection.", "Connection lost.")) {
                     if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
+                    if (relayed?.slow == true) retrySeconds = SLOW_RETRY_SECONDS
                     retry.postDelayed({ resumePairing() }, retrySeconds * 1000L)
                     retrySeconds = minOf(retrySeconds * 2, 30)
                 }
@@ -405,6 +435,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val ASK = "com.krewbot.android.ASK"
+    private val SLOW_RETRY_SECONDS = 120
     private var asking by mutableStateOf(false)
     private var pendingAsk by mutableStateOf<Pair<String,String>?>(null)
 
@@ -848,6 +879,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     private fun Screen() {
         AskShortcut()
+        privateServers?.join?.let { JoinAssistants(account, it, ::assistantJoined) }
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val recovery=fileDraft?.takeIf { it.server==activeServer }
@@ -1106,7 +1138,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                         DrawerRow("Refresh") { menu=false;refresh() }
                                         if(android.os.Build.VERSION.SDK_INT>=33) DrawerRow("Enable alerts") { menu=false;permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
-                                        DrawerRow("Forget device") { menu=false;confirmForget=true }
+                                        // The account would bring a private server straight back.
+                                        if(!info.optBoolean("hosted")) DrawerRow("Forget device") { menu=false;confirmForget=true }
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -1543,7 +1576,10 @@ class MainActivity : ComponentActivity() {
         val store = hosting
         val person = account
         if (person?.signedIn == true) LaunchedEffect(person) { signingIn=false }
-        if (person?.signedIn == true && !pairFormOpen) SignedInPage(person) { pairFormOpen=true }
+        if (person?.signedIn == true && !pairFormOpen) {
+            val here = remember(assistants) { runCatching { vault.privateServers() }.getOrDefault(emptyMap()) }
+            SignedInPage(person, privateServers?.join, { aid -> here[aid]?.let { id -> { switch(id) } } }) { pairFormOpen=true }
+        }
         else if (store == null || person?.signedIn == true) {
             if (pairFormOpen) DirectPair { pairFormOpen=false }
             else if (person != null && signingIn) SignInPage(person, { pairFormOpen=true }) { signingIn=false }
@@ -2237,7 +2273,7 @@ class MainActivity : ComponentActivity() {
                         GroupTitle("KrewBot account")
                         FormGroup { Text("This build of KrewBot can’t sign in with Google. Pair your devices with a code instead.") }
                         HelpText("KrewBot account access is unavailable in this build. Use a pairing code to connect another device.")
-                    } else AccountSection(person)
+                    } else AccountSection(person, privateServers?.join)
                     FormGroup { TextButton(onClick={switch(null)}) { Text("⊕  Add an assistant…") } }
                     HelpText("Another Mac, a server or KrewBot Cloud. With two or more, they show side by side to switch between.")
                     hosting?.let { HostingScreen(it,null,true,{ raw -> link=raw }) {} }

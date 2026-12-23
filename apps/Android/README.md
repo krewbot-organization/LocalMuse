@@ -36,7 +36,19 @@ krewbot.accountsUrl=<accounts service, if not production>
 ```
 
 Google also needs an Android client ID for the package name and each signing certificate. The accounts service must
-accept the web client ID. Joining a hosted assistant from the account isn't built yet, so pair with a code.
+accept the web client ID.
+
+An approved phone joins the account's hosted assistants by itself, through the KrewBot relay. The relay only introduces
+the two: the phone checks the assistant's own key before it answers, and chats and files travel over WebRTC data channels
+encrypted between the phone and the assistant. An assistant that needs a newer sign-in asks for one tap on Google's sheet.
+When a relay asks for device attestation the phone uses Play Integrity, which needs the Cloud project's number:
+
+```
+krewbot.playIntegrityProject=<Google Cloud project number>
+```
+
+The server and the relay must know Google accounts, the `android` platform and Play Integrity. Not built yet: pairing by
+relay-only codes, guest invitations, live browser video (the server sends pictures instead) and push through the relay.
 
 ## Reproduce the checks
 
@@ -92,7 +104,7 @@ catches missing rows and unscheduled Android journeys. It cannot prove equivalen
 
 | Area | Available in this build | Outstanding |
 | --- | --- | --- |
-| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector, Google account with device approval | Real Google sign-in, joining hosted assistants, relay, device attestation, physical QR and tailnet tests |
+| Connect | Direct QR and link, server identity check, passcode, timed lock, reconnect, encrypted assistant selector, Google account with device approval, hosted assistants through the relay | Relay-only codes and guests, attestation with real Play Integrity, physical QR and tailnet tests |
 | Chats and work | Create and manage chats, history, text deltas, attachments, per-chat drafts, worker logs, in-chat questions and Mac sleep recovery | General offline recovery, rich media, all card types and full worker recovery |
 | Requests | Approve once, decline, edit draft, scoped always option, permission reset | Retry, extended grants and full withdrawal coverage |
 | Feed and To-do | Read, swipe to hide, quote, feedback, track, complete, reopen, snooze, dismiss and source links | Gesture parity and all source actions |

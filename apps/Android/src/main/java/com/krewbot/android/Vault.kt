@@ -73,7 +73,8 @@ class Vault(context: Context) {
         return existing.getString("fingerprint").equals(data.getString("fingerprint"), ignoreCase = true)
     }
 
-    fun save(credentials: JSONObject) {
+    /** `activate`: open it. Otherwise it only joins the list. */
+    fun save(credentials: JSONObject, activate: Boolean = true) {
         val data = all()
         val id = credentials.getString("serverId")
         val previous = data.getJSONObject("servers").optJSONObject(id)
@@ -84,7 +85,36 @@ class Vault(context: Context) {
             previous.optJSONObject("drafts")?.let { credentials.put("drafts", it) }
         }
         data.getJSONObject("servers").put(id, credentials)
-        write(data.put("active", id))
+        write(if (activate) data.put("active", id) else data)
+    }
+
+    /** The assistant's new pass, which each connection brings. */
+    fun renew(id: String, pass: String) {
+        val data = all()
+        val relay = data.getJSONObject("servers").optJSONObject(id)?.optJSONObject("relay") ?: return
+        if (relay.optString("pass") == pass) return
+        relay.put("pass", pass)
+        write(data)
+    }
+
+    /** The private servers on this phone: each one's key ID and its server ID. */
+    fun privateServers(): Map<String, String> {
+        val servers = all().getJSONObject("servers")
+        return servers.keys().asSequence().mapNotNull { id -> servers.getJSONObject(id).optJSONObject("relay")?.let { it.getString("aid") to id } }.toMap()
+    }
+
+    /** Forgets the assistants reached through this account, and returns their IDs. */
+    fun leaveAccount(oh: String): Set<String> {
+        val data = all()
+        val servers = data.getJSONObject("servers")
+        val gone = servers.keys().asSequence().filter { servers.getJSONObject(it).optString("joinedAccount") == oh }.toSet()
+        if (gone.isEmpty()) return gone
+        gone.forEach(servers::remove)
+        if (servers.length() == 0) file.delete() else {
+            if (data.optString("active") in gone) data.put("active", "")
+            write(data.put("order", org.json.JSONArray(assistantOrder(data))))
+        }
+        return gone
     }
 
     fun drafts(id: String, drafts: Map<String, Pair<String, String>>) {

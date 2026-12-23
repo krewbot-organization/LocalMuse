@@ -42,7 +42,7 @@ private fun BigInteger.bytes32(): ByteArray = toByteArray().let { raw ->
 internal fun publicJwk(key: ECPublicKey) = obj("kty" to "EC", "crv" to "P-256",
     "x" to key.w.affineX.bytes32().base64url(), "y" to key.w.affineY.bytes32().base64url())
 
-private fun p256(x: ByteArray, y: ByteArray): ECPublicKey {
+internal fun p256(x: ByteArray, y: ByteArray): ECPublicKey {
     val curve = AlgorithmParameters.getInstance("EC").run {
         init(ECGenParameterSpec("secp256r1"))
         getParameterSpec(ECParameterSpec::class.java)
@@ -57,6 +57,10 @@ class DeviceKey(private val secret: PrivateKey, val public: ECPublicKey) {
 
     /** The account sign-in's nonce, only ever sent to the accounts service. */
     val joinNonce: String get() = sha256("krewbot-join".toByteArray() + public.encoded).base64url()
+
+    /** The nonce of a sign-in sent to the assistant `aid`. It is no use anywhere else. */
+    fun assistantNonce(aid: String): String =
+        sha256("krewbot-assistant".toByteArray() + public.encoded + aid.toByteArray()).base64url()
 
     /** A compact JWS, ES256 only. `kind` names what is signed and the header carries the signer's public key. */
     fun sign(kind: String, claims: JSONObject): String {

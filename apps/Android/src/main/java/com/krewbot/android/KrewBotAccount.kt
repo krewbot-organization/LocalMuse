@@ -45,6 +45,9 @@ class AccountStatus(data: JSONObject) {
         private val subscription = data.optJSONObject("subscription")
         val ended = subscription?.optString("state") == "ended"
         val stripe = subscription?.optString("store") == "stripe" && !ended
+        val lastUsedAt = data.optLong("lastUsedAt")
+        /** How to reach it, or null when the answer has no key for it. */
+        val route = data.optJSONObject("publicJwk")?.let { key -> data.text("relayUrl")?.let { RelayRoute(it, aid, key) } }
     }
     class Hosted(data: JSONObject) {
         val aid: String = data.getString("aid")
@@ -134,7 +137,16 @@ class KrewBotAccount(
     private var lastRead = 0L
     private var key: DeviceKey? = null
 
+    /** Told the account's hash when this phone leaves it. */
+    var onLeft: (oh: String) -> Unit = {}
+    private val joinTokens = mutableMapOf<String, Pair<String, Long>>()
+
     val signedIn get() = saved != null
+    val accountHash get() = saved?.oh
+    /** This phone's approvals. Empty for the account's first device, and for one that isn't approved. */
+    val chain get() = saved?.chain.orEmpty()
+    /** The account token's ID, which lets no one in by itself. */
+    val tokenId get() = saved?.let { runCatching { unverifiedClaims(it.token).text("jti") }.getOrNull() }
     val approved get() = saved?.chain != null
     val email get() = status?.email ?: saved?.email
     val code get() = status?.code?.ifBlank { null } ?: saved?.code?.ifBlank { null }
@@ -202,6 +214,17 @@ class KrewBotAccount(
         refusal = null
         // Signed in either way. The status is read again when the app comes back to the front.
         quietly { refresh() }
+    }
+
+    /** A new Google sign-in made for one assistant. It takes one for 10 minutes. */
+    suspend fun joinToken(aid: String): String {
+        joinTokens[aid]?.let { (token, made) -> if (now() - made < 540_000) return token }
+        val started = generation
+        val token = google(key().assistantNonce(aid))
+        if (started != generation) throw AccountError("cancelled")
+        if (googleAccountHash(unverifiedClaims(token).getString("sub")) != accountHash) throw AccountError("wrong_account")
+        joinTokens[aid] = token to now()
+        return token
     }
 
     /** The device key's proof over a token, so that someone who only saw the token can't use it. */
@@ -376,13 +399,16 @@ class KrewBotAccount(
     }
 
     private fun leave() {
+        val left = saved?.oh
         generation++
+        joinTokens.clear()
         stopAsking()
         store.delete()
         saved = null
         status = null
         refusal = null
         lastRead = 0
+        left?.let(onLeft)
     }
 
     companion object {
