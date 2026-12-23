@@ -1649,7 +1649,8 @@ export class TurnRunner {
     const report = lines.report;
     // Stopped for repeating a failing call (turns/repeats.ts): its row says so.
     const repeated = reply?.status === "error" && reply.error === REPEAT_NOTE;
-    const result = repeated ? REPEAT_RESULT : (ended.result ?? "done"); // the same as its Schedules row (chat-store runResult)
+    // Its Schedules row (chat-store runResult's, or the stop's).
+    const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
     // tell stays quiet too. A failure always reports, but a stop for repeating only when the run before it wasn't one.
@@ -1801,6 +1802,7 @@ export class TurnRunner {
             sandboxProfile: this.env.sandboxProfile(),
             guard: (g) =>
               gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.counted(watched, g, () => this.guard(g, out())),
+            afterTool: this.afterTool(watched, chatId),
             signal,
             // One being stopped is no one's: results landing in it are answered apart (the engine stops it).
             ...(gone ? {} : { asker: this.chats.askerOf(chatId) }),

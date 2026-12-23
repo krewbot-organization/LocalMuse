@@ -12,6 +12,9 @@
 //     SAME_WITHIN_MS.
 // A new message starts a new run, so the count starts afresh.
 
+import { createHash } from "node:crypto";
+import { WORKER_ARG } from "../mcp/worker-arg.ts";
+
 /** Failures of one call before it's refused with the reason. */
 export const HINT_AFTER = 3;
 /** Failures of one call that stop the run. */
@@ -39,9 +42,16 @@ export const REPEAT_LAST_WORDS =
  */
 export type Wait = "card" | "moment" | number;
 
-/** A call's identity: its tool and its arguments, keys in any order. */
+/**
+ * A call's identity: its tool and its arguments, keys in any order, without the worker's tag an engine adds. Hashed:
+ * a command with vault values filled in (the after-call hook's) is never kept as text.
+ */
 export function callIdentity(tool: string, input: unknown): string {
-  return `${tool} ${stable(input)}`;
+  const { [WORKER_ARG]: _, ...args } =
+    input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : { input };
+  return createHash("sha256")
+    .update(`${tool} ${stable(args)}`)
+    .digest("base64");
 }
 
 function stable(v: unknown): string {
@@ -121,8 +131,9 @@ export class Repeats {
     this.seen.set(key, s);
     const now = this.now();
     const since = s.at === undefined ? Infinity : now - s.at;
+    // Further apart, or changed: watching, not repeating; the count starts again.
     if (s.result === output && since < SAME_WITHIN_MS) s.quick++;
-    else if (s.result !== output) s.quick = 0;
+    else s.quick = 0;
     s.result = output;
     s.at = now;
     s.waitFrom = undefined;
@@ -158,7 +169,7 @@ export class Repeats {
     } else if (w === "moment") {
       // "Again in a moment": counted only when it comes back the same this soon.
       if (s.result === output && s.at !== undefined && now - s.at < SAME_WITHIN_MS) s.quick++;
-      else if (s.result !== output) s.quick = 0;
+      else s.quick = 0;
       s.result = output;
       s.at = now;
     } else {
