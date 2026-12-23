@@ -1316,7 +1316,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     localTurn: (session) => opencode.localTurn(session),
     stage: (session, stage) => {
       const id = services.turns?.chatForSession(session);
-      if (id) chats.setModelWait(id, stage);
+      if (id) chats.setModelWait(id, ChatStore.shownWait(stage, opencode.isCompacting(session)));
     },
     stableStart: stableContext,
     warmMemory: () => memoryText(memorySection(wiki)),

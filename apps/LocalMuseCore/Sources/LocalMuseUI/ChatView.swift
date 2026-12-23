@@ -668,6 +668,7 @@ struct ChatView: View {
             case "queued": waitLabel = "Waiting for a model slot…"
             case "recovering": waitLabel = "Restarting the local model…"
             case "prefill": waitLabel = "Reading chat context…"
+            case "summarizing": waitLabel = "Summarizing this long chat…"
             default: break
             }
         }

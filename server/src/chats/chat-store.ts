@@ -419,6 +419,14 @@ export class ChatStore {
     return this.publishChat(chatId);
   }
 
+  /**
+   * What the chat shows while the local model works on a summary of it (OpenCode's compaction): "summarizing" from the
+   * start of its reading to the end of its answer, so the wait has a reason. A queue or a restart still says so.
+   */
+  static shownWait(stage: Chat["modelWait"], summarizing: boolean): Chat["modelWait"] {
+    return summarizing && stage !== "queued" && stage !== "recovering" ? "summarizing" : stage;
+  }
+
   private modelWait = new Map<string, NonNullable<Chat["modelWait"]>>();
   setModelWait(chatId: string, stage: Chat["modelWait"]): void {
     if (!this.busy.has(chatId) || this.modelWait.get(chatId) === stage || !this.exists(chatId)) return;
