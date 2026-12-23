@@ -129,6 +129,8 @@ export function browserTools(
   workersBrowse: () => boolean = () => true,
 ) {
   const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
+  /** Reading the page (a snapshot, a screenshot, a scroll, a wait): a card it waits on keeps it held. */
+  const look = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId, true);
   /** A card and a notification: the agent needs the user in this browser. */
   const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
     log.info("asked the user to look at a browser", { id, chatId: ctx.chatId });
@@ -256,7 +258,7 @@ export function browserTools(
       if (!moved) return fn();
       // The page as it is now, when it can be read (the user may have it, or it's still loading): the note either way.
       const now =
-        id && browsers.get(id) ? await (async () => snapshot(page(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
+        id && browsers.get(id) ? await (async () => snapshot(look(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
       return { text: now ? `${moved}\n\n${id}:\n${now}` : moved };
     });
   };
@@ -529,7 +531,7 @@ export function browserTools(
       readOnly: true,
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
-          const p = page(ctx, args.browser);
+          const p = look(ctx, args.browser);
           return (await botCheck(ctx, args.browser, p)) ?? { text: await snapshot(p) };
         }),
     }),
@@ -542,7 +544,7 @@ export function browserTools(
       readOnly: true,
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
-          const p = page(ctx, args.browser);
+          const p = look(ctx, args.browser);
           const blocked = await botCheck(ctx, args.browser, p);
           if (blocked) return blocked;
           const shot = await p.screenshot(70);
@@ -708,7 +710,7 @@ export function browserTools(
       },
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => ({
-          text: buttons.answer(ctx, args.browser, page(ctx, args.browser), args.held, args.does, args.pays, args.total),
+          text: buttons.answer(ctx, args.browser, look(ctx, args.browser), args.held, args.does, args.pays, args.total),
         })),
     }),
     defineTool({
@@ -720,7 +722,7 @@ export function browserTools(
       input: { browser, intent, direction: z.enum(["down", "up"]).default("down") },
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
-          const p = page(ctx, args.browser);
+          const p = look(ctx, args.browser);
           await p.wheel(args.direction === "up" ? -700 : 700);
           await Bun.sleep(300);
           return after(ctx, args.browser, p, `Scrolled ${args.direction}.`);
@@ -741,7 +743,7 @@ export function browserTools(
       readOnly: true,
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
-          const p = page(ctx, args.browser);
+          const p = look(ctx, args.browser);
           const timeout = args.seconds * 1000;
           const found = args.text ? await p.waitForText(args.text, timeout) : await p.waitForLoad("networkidle", timeout);
           const what = args.text

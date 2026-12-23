@@ -726,7 +726,9 @@ export class Browsers {
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
-  forAgent(id: string, chatId: string): Tab {
+  /** `look`: the agent only looks (a snapshot, a screenshot, a scroll): a page held for a card the person hasn't answered
+   *  stays held. */
+  forAgent(id: string, chatId: string, look = false): Tab {
     const b = this.open.get(id);
     const why = this.closedWhy.get(id);
     if (!b && why)
@@ -744,7 +746,8 @@ export class Browsers {
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
-    b.heldUntil = undefined;
+    // Acting on the page takes it back from a card waiting on the person; a look doesn't, while the card still waits.
+    if (b.heldUntil !== undefined && (!look || !this.o.waitingOnUser?.(b.id, b.chatId))) b.heldUntil = undefined;
     if (b.inherited) b.inherited.unused = false;
     b.retained = false;
     b.finished = false;
@@ -759,7 +762,7 @@ export class Browsers {
     return b.page;
   }
 
-  /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent uses it next. */
+  /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent acts on it next (not a look). */
   /** `reply`: a chat reply may continue on the page (an ordinary card). A sign-up or a bot check is the person's own,
    *  on the page itself. */
   hold(id: string, cardMessageId?: string, reply = true): void {
