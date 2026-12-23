@@ -102,6 +102,7 @@ import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
 import { DesktopImages } from "./runtime/claude/desktop-images.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
+import { usageOf } from "./runtime/unreadable-calls.ts";
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
@@ -249,6 +250,8 @@ export interface Interfaces {
     summaryContext?: (req: Request) => number | undefined;
     /** Whether KrewBot has a tool by this name: a call to one the model wasn't offered goes through run_tool. */
     hasTool?: (name: string) => boolean;
+    /** A dropped model reply's usage (OpenAI's fields): counted in the day's totals, not as a chat's context. */
+    counted?: (model: string, usage: Record<string, unknown>) => void;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -281,8 +284,8 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool),
+  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -1359,6 +1362,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     hasTool: (name) => mcp.hasTool(name),
+    // A reply dropped for its unreadable tool call: its tokens were used, so they count for the day (no chat: the
+    // chat's context is the next call's).
+    counted: (model, usage) => {
+      const now = new Date();
+      services.usage?.generation("opencode", { model, startedAt: now, endedAt: now, usage: usageOf(usage), text: "", toolCalls: [] });
+    },
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
     // no memory message. A compaction keeps its turns' start (its cache is read) and gets the summary note at its end.

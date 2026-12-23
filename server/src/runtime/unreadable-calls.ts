@@ -1,0 +1,443 @@
+// A model sometimes writes a tool call as text in a form its engine can't read (its own XML mixed with another model's,
+// say): the person would see raw markup, and that text, fed back with the chat, teaches the model to do it again.
+// Such markup never reaches the chat. It's held back as it streams, dropped, and never turned into a call (a model
+// quoting a mail or page that contains markup must not run it). When the reply's other calls were read, they run and
+// the model learns with their result that the unreadable one didn't; when nothing was read, the model is asked once
+// more with a short note; a second unreadable reply ends in a plain error. Only complete markup that names tools this
+// request offers counts, outside code; an answer that explains such markup, or quotes it in code, passes unchanged.
+
+/** What the model is told when its reply had nothing but an unreadable call. Never the markup itself. */
+export const RETRY_NOTE =
+  "(Note from KrewBot: your last reply had a tool call that couldn't be read, so nothing ran. Make the call again.)";
+/** What the model is told, with a readable call's result, when the same reply's other call couldn't be read. */
+export const SKIPPED_NOTE =
+  "(Note from KrewBot: your other tool call in that reply couldn't be read, so it didn't run. Make it again if you still need it.)";
+/** What the person sees after the second unreadable reply. */
+export const UNREADABLE_ERROR = "The model's reply couldn't be read. Try again, or choose another model in Settings → Model.";
+
+const OPENERS = ["<tool_call>", "<function_calls>", "<invoke name=", "<function="];
+const OPEN = /<tool_call>|<function_calls>|<invoke\s+name\s*=|<function\s*=/g;
+const TAG = /<tool_call>|<function_calls>|<invoke\s+name\s*=|<function\s*=|<\/(?:tool_call|function_calls|invoke|function)>/g;
+const CLOSE = /^<\/(?:tool_call|function_calls|invoke|function)>$/;
+
+/** Whether position `at` of `text` is inside code: a ``` block, or `inline` code on its line. */
+function inCode(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  if ((before.match(/```/g) ?? []).length % 2 === 1) return true;
+  const line = before.slice(before.lastIndexOf("\n") + 1).replace(/```/g, "");
+  return (line.match(/`/g) ?? []).length % 2 === 1;
+}
+
+type Region = "open" | "closed" | "prose";
+
+/**
+ * The text from an opening tag on: still `open` (no closing tag yet, or more markup may follow), `closed` (ends with
+ * a closing tag, nothing but markup between its blocks) or `prose` (text came after a closing tag: not a call).
+ */
+function region(text: string): Region {
+  if (text.includes("```")) return "prose";
+  let afterClose: number | undefined;
+  let closed = false;
+  for (const m of text.matchAll(TAG)) {
+    if (afterClose !== undefined && text.slice(afterClose, m.index).trim()) return "prose";
+    closed = CLOSE.test(m[0]);
+    afterClose = closed ? m.index! + m[0].length : undefined;
+  }
+  if (afterClose === undefined || !closed) return "open";
+  const tail = text.slice(afterClose);
+  if (!tail.trim()) return "closed";
+  // A tag may be on its way: "<" and what could still become one.
+  const rest = tail.trimStart();
+  return rest.length < 18 && /^<\/?[a-z_]*$/i.test(rest) ? "open" : "prose";
+}
+
+/** The tools a markup region names (each must be offered for it to count). */
+function named(text: string): string[] {
+  const names: string[] = [];
+  for (const m of text.matchAll(/<invoke\s+name\s*=\s*["']([^"']+)["']/g)) names.push(m[1]!);
+  for (const m of text.matchAll(/<function\s*=\s*["']?([^"'>\s]+)["']?\s*>/g)) names.push(m[1]!);
+  for (const m of text.matchAll(/<tool_call>\s*\{\s*"name"\s*:\s*"([^"]+)"/g)) names.push(m[1]!);
+  return names;
+}
+
+/**
+ * Where to stop showing the reply's text so far: the start of call markup that's still being written (or of what could
+ * become its opening tag), else its end. `from`: what was shown already (never taken back).
+ */
+export function holdFrom(text: string, from: number): number {
+  const open = new RegExp(OPEN.source, "g");
+  open.lastIndex = from;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    if (inCode(text, m.index)) continue;
+    if (region(text.slice(m.index)) !== "prose") return m.index;
+  }
+  const lt = text.lastIndexOf("<");
+  if (lt >= from) {
+    const tail = text.slice(lt);
+    if (OPENERS.some((o) => o.length > tail.length && o.startsWith(tail)) && !inCode(text, lt)) return lt;
+  }
+  return text.length;
+}
+
+/** Whether the held text (from holdFrom, once the reply is whole) is complete call markup naming only offered tools. */
+export function isUnreadableCall(held: string, offered: Set<string>): boolean {
+  if (!held.trim() || region(held) !== "closed") return false;
+  const names = named(held);
+  return names.length > 0 && names.every((n) => offered.has(n));
+}
+
+/** The tool names a chat-completions request offers; undefined when it offers none (nothing to check). */
+export function toolNames(body: unknown): Set<string> | undefined {
+  const tools = (body as { tools?: Array<{ function?: { name?: unknown }; name?: unknown }> } | undefined)?.tools;
+  const names = new Set((tools ?? []).map((t) => String(t.function?.name ?? t.name ?? "")).filter(Boolean));
+  return names.size ? names : undefined;
+}
+
+type Message = { role?: string; content?: unknown; tool_call_id?: string };
+
+/** `note` added to a message's text: a plain string, or the last of its parts. */
+function withNote(m: Message, note: string): Message {
+  if (typeof m.content === "string" || m.content == null) return { ...m, content: `${m.content ?? ""}\n\n${note}`.trimStart() };
+  if (Array.isArray(m.content)) return { ...m, content: [...m.content, { type: "text", text: note }] };
+  return m;
+}
+
+/** The request asked again: the same, with the note on its last message (a user turn or a tool result). */
+export function retryBody(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = [...((body.messages as Message[] | undefined) ?? [])];
+  const last = messages.at(-1);
+  if (last && (last.role === "user" || last.role === "tool")) messages[messages.length - 1] = withNote(last, RETRY_NOTE);
+  else messages.push({ role: "user", content: RETRY_NOTE });
+  return { ...body, messages };
+}
+
+type Usage = Record<string, unknown>;
+type Choice = {
+  index?: number;
+  delta?: { content?: unknown; tool_calls?: Array<{ id?: string }> } & Record<string, unknown>;
+  finish_reason?: unknown;
+};
+type Chunk = { choices?: Choice[]; usage?: Usage } & Record<string, unknown>;
+
+export interface UnreadableDeps {
+  /** The request asked again (the same call, its body replaced), as the first was sent. */
+  again: (body: string, signal: AbortSignal) => Promise<Response>;
+  /** A dropped reply's usage (OpenAI's fields), counted in the day's totals, not as the chat's context. */
+  counted?: (model: string, usage: Usage) => void;
+}
+
+/**
+ * Keeps unreadable call markup out of the chat for one proxy. Its only state: the readable calls whose result carries
+ * the note that their reply's other call didn't run, until that result is sent.
+ */
+export class UnreadableCalls {
+  private readonly pending = new Set<string>();
+
+  /** The request with the note on each tool result whose reply also had an unreadable call; undefined: unchanged. */
+  withNotes(body: Record<string, unknown>): Record<string, unknown> | undefined {
+    if (!this.pending.size || !Array.isArray(body.messages)) return undefined;
+    let changed = false;
+    const messages = (body.messages as Message[]).map((m) => {
+      if (m.role !== "tool" || !m.tool_call_id || !this.pending.has(m.tool_call_id)) return m;
+      this.pending.delete(m.tool_call_id);
+      changed = true;
+      return withNote(m, SKIPPED_NOTE);
+    });
+    return changed ? { ...body, messages } : undefined;
+  }
+
+  private remember(ids: string[]) {
+    for (const id of ids) this.pending.add(id);
+    // Results that never came (a stopped turn): only the latest few are kept.
+    for (const id of this.pending) if (this.pending.size > 64) this.pending.delete(id);
+  }
+
+  /** The model's answer to `body` (which offers `offered`), with unreadable call markup handled. */
+  async answer(
+    res: Response,
+    body: Record<string, unknown>,
+    offered: Set<string>,
+    deps: UnreadableDeps,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    if (!res.ok || !res.body) return res;
+    const type = res.headers.get("content-type") ?? "";
+    if (type.includes("text/event-stream")) return this.stream(res, body, offered, deps, signal);
+    if (!type.includes("json")) return res;
+    return this.whole(res, body, offered, deps, signal, 1);
+  }
+
+  private async whole(
+    res: Response,
+    body: Record<string, unknown>,
+    offered: Set<string>,
+    deps: UnreadableDeps,
+    signal: AbortSignal,
+    attempt: number,
+  ): Promise<Response> {
+    const text = await res.text();
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    const same = () => new Response(text, { status: res.status, headers });
+    let whole: { choices?: Array<{ message?: { content?: unknown; tool_calls?: Array<{ id?: string }> } }>; usage?: Usage };
+    try {
+      whole = JSON.parse(text);
+    } catch {
+      return same();
+    }
+    const message = whole.choices?.[0]?.message;
+    const content = typeof message?.content === "string" ? message.content : "";
+    const at = holdFrom(content, 0);
+    if (!isUnreadableCall(content.slice(at), offered)) return same();
+    const calls = (message!.tool_calls ?? []).map((c) => c.id).filter((id): id is string => !!id);
+    if (calls.length) {
+      this.remember(calls);
+      message!.content = content.slice(0, at).trimEnd() || null;
+      return new Response(JSON.stringify(whole), { status: res.status, headers });
+    }
+    if (whole.usage) deps.counted?.(String(body.model ?? ""), whole.usage);
+    if (attempt > 1) return unreadable();
+    const next = await deps.again(JSON.stringify(retryBody(body)), signal);
+    if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("json")) return next;
+    return this.whole(next, body, offered, deps, signal, attempt + 1);
+  }
+
+  private stream(first: Response, body: Record<string, unknown>, offered: Set<string>, deps: UnreadableDeps, outer: AbortSignal): Response {
+    const encoder = new TextEncoder();
+    const stop = new AbortController();
+    const gone = () => stop.abort(outer.reason);
+    if (outer.aborted) gone();
+    else outer.addEventListener("abort", gone, { once: true });
+    let reader = first.body!.getReader();
+    let decoder = new TextDecoder();
+    let buffer = "";
+    let attempt = 1;
+    // This attempt's content, how much of it went out, its readable calls, and whether its end was handled.
+    let text = "";
+    let shown = 0;
+    let calls: string[] = [];
+    let ended = false;
+    // A reply dropped for a retry: the rest of its events are read (for its usage), not sent.
+    let dropping = false;
+    let dropped: Usage | undefined;
+    let finished = false;
+    const sseEvent = (chunk: unknown) => `data: ${JSON.stringify(chunk)}\n\n`;
+
+    /** The held text, once the content is whole: shown, dropped, or the reason to ask again. */
+    const end = (template: Chunk): { out: string; retry: boolean } => {
+      ended = true;
+      const held = text.slice(shown);
+      if (!held) return { out: "", retry: false };
+      if (!isUnreadableCall(held, offered)) {
+        shown = text.length;
+        const { usage: _, ...meta } = template;
+        return { out: sseEvent({ ...meta, choices: [{ index: 0, delta: { content: held }, finish_reason: null }] }), retry: false };
+      }
+      shown = text.length;
+      if (calls.length) {
+        this.remember(calls);
+        return { out: "", retry: false };
+      }
+      return { out: "", retry: true };
+    };
+
+    /** One event of the current attempt: what goes out (possibly nothing), and whether to ask again after it. */
+    const event = (raw: string): { out: string; retry: boolean } => {
+      const data = raw
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (dropping) {
+        if (data && data !== "[DONE]")
+          try {
+            dropped = (JSON.parse(data) as Chunk).usage ?? dropped;
+          } catch {
+            // Not an event we read: nothing to count.
+          }
+        return { out: "", retry: false };
+      }
+      if (!data) return { out: `${raw}\n\n`, retry: false };
+      if (data === "[DONE]") {
+        if (!ended) {
+          const r = end({});
+          if (r.retry) {
+            dropping = true;
+            return r;
+          }
+          return { out: `${r.out}${raw}\n\n`, retry: false };
+        }
+        return { out: `${raw}\n\n`, retry: false };
+      }
+      let chunk: Chunk;
+      try {
+        chunk = JSON.parse(data) as Chunk;
+      } catch {
+        return { out: `${raw}\n\n`, retry: false };
+      }
+      const choice = chunk.choices?.[0];
+      let out = "";
+      let changed = false;
+      if (choice?.delta) {
+        for (const c of choice.delta.tool_calls ?? []) if (c.id) calls.push(c.id);
+        if (typeof choice.delta.content === "string" && choice.delta.content) {
+          text += choice.delta.content;
+          const until = holdFrom(text, shown);
+          changed = until !== text.length || shown !== text.length - choice.delta.content.length;
+          choice.delta.content = text.slice(shown, until);
+          shown = until;
+        }
+      }
+      // Nothing held, nothing changed: the event as it came.
+      if (!changed && shown === text.length) {
+        if (choice?.finish_reason) ended = true;
+        return { out: `${raw}\n\n`, retry: false };
+      }
+      if (choice?.finish_reason) {
+        // The content is whole: the delta goes first, then the held text (or not), then the finish.
+        const { finish_reason, ...rest } = choice;
+        const keep = (rest.delta && Object.values(rest.delta).some((v) => v !== "" && v != null)) || false;
+        if (keep) out += sseEvent({ ...chunk, usage: undefined, choices: [{ ...rest, finish_reason: null }] });
+        const r = end(chunk);
+        if (r.retry) {
+          dropping = true;
+          dropped = chunk.usage ?? dropped;
+          return r;
+        }
+        out += r.out + sseEvent({ ...chunk, choices: [{ index: choice.index ?? 0, delta: {}, finish_reason }] });
+        return { out, retry: false };
+      }
+      // A delta whose only text is now held goes out later, or not at all.
+      if (
+        choice?.delta?.content === "" &&
+        !chunk.usage &&
+        Object.entries(choice.delta).every(([k, v]) => k === "content" || v == null || v === "")
+      )
+        return { out: "", retry: false };
+      return { out: sseEvent(chunk), retry: false };
+    };
+
+    /** The next attempt, its events read from here on; or, after the second, the plain error. */
+    const retry = async (): Promise<string> => {
+      if (dropped) deps.counted?.(String(body.model ?? ""), dropped);
+      dropped = undefined;
+      await reader.cancel().catch(() => {});
+      if (attempt > 1 || stop.signal.aborted) return attempt > 1 ? errorEvent(UNREADABLE_ERROR) : "";
+      attempt++;
+      const next = await deps.again(JSON.stringify(retryBody(body)), stop.signal);
+      if (stop.signal.aborted) {
+        await next.body?.cancel().catch(() => {});
+        return "";
+      }
+      if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        const message = await next.text().then(errorMessage, () => undefined);
+        return errorEvent(message ?? UNREADABLE_ERROR);
+      }
+      reader = next.body.getReader();
+      decoder = new TextDecoder();
+      buffer = "";
+      text = "";
+      shown = 0;
+      calls = [];
+      ended = false;
+      dropping = false;
+      return "";
+    };
+
+    const body$ = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        for (;;) {
+          if (finished) return controller.close();
+          let read: { done: boolean; value?: Uint8Array };
+          try {
+            read = await reader.read();
+          } catch (err) {
+            if (stop.signal.aborted) return controller.close();
+            return controller.error(err);
+          }
+          let out = "";
+          let again = false;
+          if (read.done) {
+            const rest = buffer + decoder.decode();
+            buffer = "";
+            if (rest.trim()) {
+              const r = event(rest.replace(/\s+$/, ""));
+              out += r.out;
+              again ||= r.retry;
+            }
+            if (!dropping && !ended && !again) {
+              const r = end({});
+              out += r.out;
+              again ||= r.retry;
+            }
+            if (!again && !dropping) finished = true;
+            if (dropping && !again) again = true;
+          } else {
+            buffer += decoder.decode(read.value!, { stream: true });
+            for (let at = buffer.search(/\r?\n\r?\n/); at >= 0; at = buffer.search(/\r?\n\r?\n/)) {
+              const sep = buffer.slice(at).match(/^\r?\n\r?\n/)![0];
+              const r = event(buffer.slice(0, at));
+              buffer = buffer.slice(at + sep.length);
+              out += r.out;
+              if (r.retry) again = true;
+            }
+          }
+          // A dropped reply is read to its end (its usage) before asking again.
+          if (again && !read.done) {
+            if (out) controller.enqueue(encoder.encode(out));
+            continue;
+          }
+          if (again) {
+            const tail = await retry();
+            out += tail;
+            if (tail || stop.signal.aborted) finished = true;
+          }
+          if (out) {
+            controller.enqueue(encoder.encode(out));
+            return;
+          }
+          if (finished) return controller.close();
+        }
+      },
+      cancel: async (reason) => {
+        stop.abort(reason);
+        await reader.cancel(reason).catch(() => {});
+      },
+    });
+    const headers = new Headers(first.headers);
+    headers.delete("content-length");
+    return new Response(body$, { status: first.status, headers });
+  }
+}
+
+/** The answer a whole (non-streamed) call gets after a second unreadable reply. */
+function unreadable(): Response {
+  return Response.json({ type: "error", error: { type: "api_error", message: UNREADABLE_ERROR } }, { status: 502 });
+}
+
+/** An error event in the stream, as OpenAI-compatible clients read one; the answer ends after it. */
+function errorEvent(message: string): string {
+  return `data: ${JSON.stringify({ error: { message, type: "api_error" } })}\n\n`;
+}
+
+function errorMessage(text: string): string | undefined {
+  try {
+    const e = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
+    return typeof e === "string" ? e : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A dropped reply's usage (OpenAI's fields) in the keys OpenCode reports a call's tokens with. */
+export function usageOf(u: Record<string, unknown>): Record<string, number> {
+  const n = (v: unknown) => (typeof v === "number" && v >= 0 ? v : 0);
+  const cached = n((u.prompt_tokens_details as Record<string, unknown> | undefined)?.cached_tokens);
+  const reasoning = n((u.completion_tokens_details as Record<string, unknown> | undefined)?.reasoning_tokens);
+  return {
+    input: Math.max(0, n(u.prompt_tokens) - cached),
+    output: Math.max(0, n(u.completion_tokens) - reasoning),
+    reasoning,
+    cache_read_input_tokens: cached,
+  };
+}
