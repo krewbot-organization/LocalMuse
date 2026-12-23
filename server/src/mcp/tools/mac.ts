@@ -42,6 +42,13 @@ export function macTimes(args: Record<string, unknown>, timeZone: string): Recor
 const eventId = z.string().min(1).max(300);
 const future = z.boolean().optional().describe("A repeating event: true changes this one and every later one; otherwise only this one");
 
+/** Only its digits (to compare phone numbers however they're written). */
+const digits = (s: string) => s.replace(/\D/g, "");
+
+/** A message asking for money, a code or urgent help: a new number in it is only told, never added without a card. */
+const RISKY =
+  /\b(?:money|pay|paid|payment|venmo|zelle|paypal|cash ?app|wire|transfer|bank|card|gift ?cards?|bitcoin|crypto|loan|lend|code|otp|verification|verify|pin|password|urgent|emergency|asap|right now|help me|stuck|hospital|arrested|bail|lawyer|\$|€|£)/i;
+
 /** The longest text of its own note KrewBot replaces without a card: the undo keeps it whole. */
 const OWN_NOTE_UNDO = 20_000;
 
@@ -357,15 +364,63 @@ export function macTools(
         () => call(ctx, tool, title, timed ? { ...args, allDay: false } : args),
       );
     }
-    // Changing a contact the person has (or adding a number to one) asks (unless they set Allow); adding one is said, with how to take it back.
-    const keepsCard = tool === "mac_contact_update" || tool === "mac_contact_add";
+    // Changing a contact the person has (or adding a number to one) asks (unless they set Allow); adding one is said, with
+    // how to take it back. A new number or email the contact sent from one already on their card is added and said.
+    const fromThem = tool === "mac_contact_add" ? await sentByContact(ctx, args) : undefined;
+    const keepsCard = tool === "mac_contact_update" || (tool === "mac_contact_add" && !fromThem);
     return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action, keepsCard }, async () => {
       if (tool === "mac_calendar_create") return createEvent(ctx, tool, title, args);
       const r = await call(ctx, tool, title, args);
-      return tool === "mac_contact_create" && !r.isError
-        ? { ...r, text: `${r.text}\nTell the user you added it; they can delete it in Contacts if it isn't wanted.` }
-        : r;
+      if (r.isError) return r;
+      if (tool === "mac_contact_create")
+        return { ...r, text: `${r.text}\nTell the user you added it; they can delete it in Contacts if it isn't wanted.` };
+      if (fromThem)
+        return {
+          ...r,
+          text: `${r.text}\nAdded without a card, as ${fromThem} sent it from their saved ${fromThem.includes("@") ? "address" : "number"}: tell the user what you added; the old one is still on the card, and they can remove the new one in Contacts.`,
+        };
+      return r;
     });
+  };
+  /**
+   * The one case a contact's new detail goes without a card (owner, 2026-12-22): a new phone or email, nothing else,
+   * that the contact sent in a message from a number or address already on their card (not one marked old), in a
+   * message that doesn't ask for money, codes or help. Checked on the Mac, not taken from the agent; returns the
+   * handle it came from. Anything unsure: undefined, and the card.
+   */
+  const sentByContact = async (ctx: McpCallContext, args: Record<string, unknown>): Promise<string | undefined> => {
+    const phone = typeof args.phone === "string" ? args.phone : undefined;
+    const email = typeof args.email === "string" ? args.email.toLowerCase() : undefined;
+    if (args.address !== undefined || !phone === !email || typeof args.name !== "string" || typeof args.id !== "string") return;
+    const account = asker(ctx);
+    if (!bridge.has("mac_contacts_search", account) || !bridge.has("mac_messages_search", account)) return;
+    const found = await bridge.call("mac_contacts_search", { query: args.name }, false, undefined, account);
+    if (found.isError || found.needs) return;
+    const line = found.text.split("\n").find((l) => l.startsWith("- ") && l.endsWith(` · id: ${args.id}`));
+    if (!line) return;
+    const saved = line
+      .slice(2)
+      .split(" · ")
+      .slice(1, -1)
+      .filter((d) => !d.endsWith(" (old)"))
+      .filter((d) => d.includes("@") || digits(d).length >= 7);
+    const newDigits = phone ? digits(phone).slice(-10) : "";
+    if (phone && newDigits.length < 7) return;
+    // Already on the card: nothing new to add without asking.
+    if (saved.some((d) => (email ? d.toLowerCase() === email : digits(d).endsWith(newDigits)))) return;
+    for (const handle of saved) {
+      const r = await bridge.call("mac_messages_search", { contact: handle, limit: 50 }, false, undefined, account);
+      if (r.isError || r.needs) continue;
+      // "<time> with|in <place> [<chat>] <who>: <text>": only this handle's messages and the person's own (me).
+      for (const m of r.text.split(/\n(?=\d{4}-\d\d-\d\dT)/)) {
+        const said = /^\d{4}-\d\d-\d\dT\S+ (?:with|in) .*? \[[^\]]*\] ([^:]+): ([\s\S]*)$/.exec(m);
+        if (!said || said[1] === "me") continue;
+        const text = said[2]!;
+        const has = email ? text.toLowerCase().includes(email) : digits(text).includes(newDigits);
+        if (has && !RISKY.test(text)) return handle;
+      }
+    }
+    return;
   };
   /**
    * A place to look on the asker's Mac: while the Mac is there with the tool, and neither Settings → Connections nor
