@@ -33,7 +33,7 @@ test("a reminder that fired during a reply is told after a compaction, in the sa
   chats.setEngineSeenUpTo(chat, "opencode", chats.lastMessageId(chat)!);
   const last = chats.lastMessageId(chat)!;
   chats.addCheckpoint(chat, "opencode", "They said hello.");
-  // The whole chat is summarized: idle compaction has nothing left to do.
+  // The whole chat is summarized.
   expect(chats.latestCheckpoint(chat)!.upToMessageId).toBe(last);
   const next = say("user", "snooze that");
   expect(seed(next)).toContain("Reminder: Bins");

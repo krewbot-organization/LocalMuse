@@ -362,8 +362,6 @@ export class TurnRunner {
   private ownerTurns = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
-  /** Idle compactions under way, by chat (compactIdle). */
-  private idleCompactions = new Map<string, AbortController>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
   private stopNotes = new Map<string, string>();
   private shuttingDown = false;
@@ -422,8 +420,6 @@ export class TurnRunner {
     const notes = this.env.userMessageAccepted(chatId, asker, idea?.brief);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform, asker);
-    // A person's message: an idle compaction of this chat under way stops (tried again later).
-    this.idleCompactions.get(chatId)?.abort();
     this.enqueue(chatId, { kind: "user", watch: options.watch?.(message), message, timeZone, asker, via, notes });
     return message;
   }
@@ -1321,36 +1317,16 @@ export class TurnRunner {
     // A reply under way first: its turn would record the same summary again.
     while (this.running.has(chatId) || this.queues.get(chatId)?.length) await this.idle(chatId);
     if (this.frozen || this.shuttingDown) throw new Error(this.frozen ?? "KrewBot is stopping.");
-    await this.runCompaction(chatId, false);
+    await this.runCompaction(chatId);
   }
 
-  /**
-   * Idle compaction (the stable context): the chat is compacted in the background while nothing runs in it, the chat
-   * held meanwhile (a message waits for it). A person's message stops it (send); it's tried again later. Whether it ran.
-   */
-  async compactIdle(chatId: string): Promise<boolean> {
-    if (this.running.has(chatId) || this.queues.get(chatId)?.length || this.frozen || this.shuttingDown) return false;
-    if (this.chats.workers().some((w) => w.chatId === chatId && w.state === "running")) return false;
-    return this.runCompaction(chatId, true);
-  }
-
-  private async runCompaction(chatId: string, background: boolean): Promise<boolean> {
+  private async runCompaction(chatId: string): Promise<boolean> {
     const ctl = new AbortController();
     this.running.set(chatId, ctl);
-    if (background) this.idleCompactions.set(chatId, ctl);
     try {
       this.chats.assertOpen(chatId);
-      if (background) {
-        const last = this.chats.lastMessageId(chatId);
-        if (!last || this.chats.latestCheckpoint(chatId)?.upToMessageId === last) return false;
-      }
       return await this.compactNow(chatId, ctl.signal);
-    } catch (err) {
-      if (!background) throw err;
-      if (!ctl.signal.aborted) log.warn("idle compaction failed", { chatId, error: String(err) });
-      return false;
     } finally {
-      this.idleCompactions.delete(chatId);
       this.running.delete(chatId);
       // What came meanwhile runs now.
       if (this.queues.get(chatId)?.length) void this.drain(chatId);

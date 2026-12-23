@@ -5,7 +5,6 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MEMORY } from "../../src/memory/wiki.ts";
 import { ownsOmlx } from "../../src/runtime/local/llama-server.ts";
 import { startTestServer, textOf } from "../support/harness.ts";
 
@@ -285,35 +284,6 @@ test.skipIf(!fixture)(
         }
         expect(reloaded.gate.lastRequest(firstSession)).toBeUndefined();
         expect(reloaded.gate.lastRequest(firstSession, true)).toBeDefined();
-        const notes = Array.from({ length: 95 }, (_, i) => "- Project " + i + " is in the blue folder.").join("\n");
-        await services.wiki.write(MEMORY, services.wiki.read(MEMORY) + "\n- Enjoys jasmine tea\n" + notes, "test");
-        let hydrated = false;
-        const reads: Promise<boolean>[] = [];
-        const prefill = reloaded.prefill.bind(reloaded);
-        reloaded.prefill = (session, body) => {
-          const prefix = JSON.stringify(body.messages);
-          hydrated = session === firstSession && prefix.includes("Enjoys jasmine tea") && prefix.includes("<conversation-checkpoint>");
-          const read = prefill(session, body);
-          reads.push(read);
-          return read;
-        };
-        const idle = services.idleCompaction!;
-        idle["d"].now = () => Date.now() + 31 * 60000;
-        const current = services.usage.context(ids[0]!)!;
-        console.log("before-compact", current.tokens, current.compactAt);
-        expect(idle.due().some((c) => c.chatId === ids[0])).toBe(true);
-        const begin = performance.now();
-        expect(await idle.check()).toContain(ids[0]!);
-        expect(services.chats.latestCheckpoint(ids[0]!)?.summary.length).toBeGreaterThan(0);
-        console.log("summary-ms", Math.round(performance.now() - begin));
-        expect(hydrated).toBe(true);
-        expect(reads.length).toBe(1);
-        expect(await reads[0]).toBe(true);
-        console.log("summary-ready-ms", Math.round(performance.now() - begin));
-        expect(await idle.check()).not.toContain(ids[0]!);
-        await probe(ids[0]!, "after-summary", short);
-        // A shared system prefix alone does not demonstrate reuse of the updated memory.
-        expect(metrics(ids[0]!).matched).toBeGreaterThan(shared.matched + 512);
         return;
       }
       if (preload) {

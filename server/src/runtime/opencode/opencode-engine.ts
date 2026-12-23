@@ -10,7 +10,7 @@ import { lowPriority } from "../../core/low-priority.ts";
 import { bareTool, krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
-import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
+import { DEFAULT_CONTEXT, SMALL_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -349,7 +349,7 @@ export class OpenCodeEngine implements ModelRuntime {
   private compacting = new Map<string, string>();
   /** Sessions OpenCode is summarizing on its own (a full context mid-turn), from its compaction hook to the summary's end. */
   private summarizing = new Set<string>();
-  /** An idle compaction's request, by session: its summary request starts as the chat's turns do. */
+  /** A compaction KrewBot asked for, its request by session: its summary request starts as the chat's turns do. */
   private compactReqs = new Map<string, TurnRequest>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
@@ -748,7 +748,7 @@ export class OpenCodeEngine implements ModelRuntime {
       this.compacting.set(sessionID, req.chatId);
       this.compactReqs.set(sessionID, req);
     }
-    // Stopped (an idle compaction a person's message interrupts): OpenCode stops it, and it ends as not done.
+    // Stopped: OpenCode stops it, and it ends as not done.
     const onAbort = () => {
       void oc.client.session.interrupt({ sessionID }).catch(() => {});
       this.compactions.get(sessionID)?.resolve({ ok: false, error: "Cancelled" });
@@ -918,7 +918,8 @@ export class OpenCodeEngine implements ModelRuntime {
       providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast], this.opts.localContext?.()),
       // A model the person runs reads one call at a time: OpenCode's background summary (sent beside a step as a chat
       // nears compaction, without KrewBot's prompt) would make the step wait while the whole chat is read again.
-      ...(provider.local ? { compaction: { background: false } } : {}),
+      // At a 48K window, a summary keeps less of the latest chat word for word (keptTokens).
+      ...(provider.local ? { compaction: { background: false, ...keptTokens(this.opts.localContext?.()) } } : {}),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {
@@ -1797,6 +1798,23 @@ interface ModelLimit {
   context: number;
   input?: number;
   output: number;
+}
+
+/** What OpenCode 2.3.2 keeps of the latest chat word for word at a summary, by default (its own token estimate). */
+export const OPENCODE_KEEP_TOKENS = 15_000;
+/** About what a chat starts with on a local model (instructions, tools, memory): a summary can't shorten it. */
+const LOCAL_START_TOKENS = 15_000;
+
+/**
+ * What a summary keeps word for word on a model the person runs: a third of the room the chat has (its compaction
+ * point less its start), on a window between SMALL_CONTEXT and 64K. There (48K) OpenCode's default left a chat at its
+ * compaction point after a summary, so the next reply was summarized again. From 64K, and at SMALL_CONTEXT and below
+ * (where it already keeps about the last turn, and less made summaries more often): OpenCode's default.
+ */
+export function keptTokens(context: number | undefined): { keep?: { tokens: number } } {
+  if (context === undefined || context <= SMALL_CONTEXT || context >= DEFAULT_CONTEXT) return {};
+  const room = (opencodeCompactPoint(localModelLimits(context)) ?? 0) - LOCAL_START_TOKENS;
+  return { keep: { tokens: Math.min(OPENCODE_KEEP_TOKENS, Math.max(1_000, Math.round(room / 3))) } };
 }
 
 /**
