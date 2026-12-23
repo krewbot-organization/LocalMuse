@@ -172,7 +172,7 @@ export class MemoryPass {
     }
   }
 
-  private prompt(messages: Said[], named: string[]): string {
+  private prompt(messages: Said[], named: string[] = []): string {
     const index = this.d.wiki.indexLines().slice(0, 30);
     const tz = this.d.timeZone();
     return [

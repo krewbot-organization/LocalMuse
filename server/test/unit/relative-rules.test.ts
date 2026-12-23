@@ -9,7 +9,9 @@ test("the summary notes and the memory pass keep a relative rule itself, not onl
     expect(note).toContain('("one bottle for every four people") as the rule itself, not only what it works out to now');
   }
   const wiki = { indexLines: () => [], read: () => "" };
-  const pass = Object.assign(Object.create(MemoryPass.prototype), { d: { wiki } }) as { prompt(m: unknown[]): string };
+  const pass = Object.assign(Object.create(MemoryPass.prototype), { d: { wiki, timeZone: () => "UTC" } }) as {
+    prompt(m: unknown[]): string;
+  };
   expect(pass.prompt([]).replace(/\s+/g, " ")).toContain(
     '("one bottle for every four people") is a fact, even for one occasion: keep the rule itself, not only what it works out to now',
   );

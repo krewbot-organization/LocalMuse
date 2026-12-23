@@ -130,7 +130,7 @@ export class NightPass {
       const result = await this.d.runHidden({
         chatId,
         passId: "memory night",
-        prompt: this.prompt(fresh, due, condense, refresh, keep),
+        prompt: this.prompt(fresh, condense, refresh, keep, due),
         model: this.d.model(),
         timeZone: this.d.timeZone(),
         refuse: () => "Tidying memory: answer with the JSON only, no tools.",
@@ -194,7 +194,7 @@ export class NightPass {
     return true;
   }
 
-  private prompt(fresh: Fact[], due: Fact[], condense: string[], refresh: string[], keep: Map<string, Set<string>>): string {
+  private prompt(fresh: Fact[], condense: string[], refresh: string[], keep: Map<string, Set<string>>, due: Fact[] = []): string {
     const wiki = this.d.wiki;
     const day = (at: number) => withOffset(at, this.d.timeZone()).slice(0, 10);
     const page = (p: string) => {
