@@ -13,6 +13,7 @@ import type { ScreenVideo } from "./screen-video.ts";
 import { HIDDEN_WINDOWS, type Tab } from "./tab.ts";
 import { connectUserChrome, type AllowResult, type PortFileReader } from "./user-chrome.ts";
 import { CHROME_DATA } from "./profile-import.ts";
+import { WaitError } from "../core/wait-error.ts";
 
 /** What runs the pages: KrewBot's own Chrome, a downloaded Chromium, or the user's own Chrome. */
 export type BrowserEngine = "chrome" | "chromium" | "your-chrome";
@@ -277,7 +278,8 @@ export class Browsers {
     const until = Date.now() + MOVE_WAIT_MS;
     while (this.moving) {
       const left = until - Date.now();
-      if (left <= 0) throw new Error("KrewBot is moving the browser to a faster machine right now. Make the same call again in a moment.");
+      if (left <= 0)
+        throw new WaitError("KrewBot is moving the browser to a faster machine right now. Make the same call again in a moment.");
       await Promise.race([this.moving.catch(() => {}), Bun.sleep(left)]);
     }
   }

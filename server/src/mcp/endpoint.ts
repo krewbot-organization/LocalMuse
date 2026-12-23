@@ -11,6 +11,8 @@ import { WORKER_ARG } from "./worker-arg.ts";
 import { VERSION } from "../core/version.ts";
 import { bareTool } from "../permissions/guard.ts";
 import { fitResult } from "./fit-result.ts";
+import { argNamesProblem } from "../runtime/tool-args.ts";
+import { WaitError } from "../core/wait-error.ts";
 
 const log = logger("mcp");
 export const MCP_PATH = "/mcp";
@@ -66,6 +68,23 @@ export interface ToolResult {
   needs?: MacAccessKind;
   /** A search that found nothing: the reply names the other places the user's things can be in (McpTool.place). */
   empty?: boolean;
+  /**
+   * Not the model's failure but something to wait on (make the same call again in a moment, a card the user hasn't
+   * answered, a connection coming back): a run's repeat count (turns/repeats.ts) skips it.
+   */
+  wait?: boolean;
+}
+
+/** A tool's input that doesn't parse: what's wrong, naming unknown and missing arguments and the ones it takes. */
+export function invalidArgs(name: string, input: ZodRawShape, args: unknown, error: z.ZodError): string {
+  const about: Record<string, string> = {};
+  const required: string[] = [];
+  for (const [k, v] of Object.entries(input) as Array<[string, z.ZodType]>) {
+    if (!v.safeParse(undefined).success) required.push(k);
+    if (v.description) about[k] = v.description;
+  }
+  const names = argNamesProblem(name, args, { known: Object.keys(input), required, about });
+  return names ?? `Invalid arguments for ${name}: ${z.prettifyError(error)}`;
 }
 
 /**
@@ -278,7 +297,7 @@ export class McpEndpoint {
     const tool = this.tools.find((t) => t.name === name && (t.available?.() ?? true));
     if (!tool || tool.passOnly || (ctx.only && !ctx.only.includes(name)) || (ctx.krewbotTools && !ctx.krewbotTools.has(name))) return;
     const parsed = z.object(tool.input).safeParse(args);
-    if (!parsed.success) return { text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`, isError: true };
+    if (!parsed.success) return { text: invalidArgs(name, tool.input, args, parsed.error), isError: true };
     const r = await tool.handler({ ...ctx, quiet: true }, parsed.data);
     if (tool.untrusted && !r.isError) this.readUntrusted?.(ctx.chatId);
     return r;
@@ -733,7 +752,12 @@ export class McpEndpoint {
         name = inner!;
         args = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {};
       }
-      const result = (r: ToolResult) => ({
+      let waitFor = ctx.chatId;
+      const result = (r: ToolResult) => {
+        if (r.wait && waitFor) this.waited.set(waitFor, (this.waited.get(waitFor) ?? 0) + 1);
+        return shown(r);
+      };
+      const shown = (r: ToolResult) => ({
         content: [
           { type: "text" as const, text: r.text },
           ...(r.images ?? []).map((image) => ({ type: "image" as const, ...image })),
@@ -748,6 +772,7 @@ export class McpEndpoint {
         return result({ text: "Error: that worker isn't this chat's", isError: true });
       const base = worker === undefined ? ctx : { ...ctx, chatId: worker };
       const callCtx = base.ownerTurn === undefined && this.ownerTurnOf ? { ...base, ownerTurn: this.ownerTurnOf(base.chatId) } : base;
+      waitFor = callCtx.chatId;
       // The stable context: the call after a find_tools search, logged with it (a miss: none of what it found).
       const searched = ctx.stable ? this.lastFound.get(callCtx.chatId) : undefined;
       if (searched) {
@@ -767,7 +792,7 @@ export class McpEndpoint {
           if (!parsed.success) {
             // Through run_tool the model has no schema in its list: it gets it back to try again.
             const schema = viaRun ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
-            return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
+            return result({ text: `${invalidArgs(name, tool.input, args, parsed.error)}${schema}`, isError: true });
           }
           // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
           if (this.reveals && !ctx.stable && this.onDemandOwn().includes(tool)) {
@@ -784,10 +809,26 @@ export class McpEndpoint {
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {
         log.warn("tool failed", { tool: name, error: String(err) });
-        return result({ text: `Error: ${err instanceof Error ? err.message : String(err)}`, isError: true });
+        return result({
+          text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+          wait: err instanceof WaitError,
+        });
       }
     });
     return server;
+  }
+
+  /** Results marked to wait on (ToolResult.wait), by chat, not yet taken by its run. */
+  private readonly waited = new Map<string, number>();
+
+  /** Whether the chat's last finished call of ours was one to wait on (ToolResult.wait); taken once. */
+  tookWait(chatId: string): boolean {
+    const n = this.waited.get(chatId);
+    if (!n) return false;
+    if (n > 1) this.waited.set(chatId, n - 1);
+    else this.waited.delete(chatId);
+    return true;
   }
 
   /** After a search that found nothing: the other connected places it could be, those this run can call. */

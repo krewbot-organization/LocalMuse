@@ -113,6 +113,8 @@ export interface TaskTurns {
     ends?: boolean,
     /** Its brief carries what was read from outside: the run starts as having read it. */
     untrusted?: boolean,
+    /** The previous run's result (a run stopped for repeating a failing call is told once, not every run). */
+    lastResult?: string | null,
   ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string; untrusted?: boolean }>;
 }
 
@@ -608,6 +610,7 @@ export class Schedules {
         }
         run.chatId = chat();
         run.started = true;
+        const lastResult = this.row(s.id).last_result;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
         const resumed = opts.resumed
@@ -631,6 +634,7 @@ export class Schedules {
           // Only what reaches this brief: its words, and what earlier runs said (a watch's reports, a repeating task's
           // last results).
           (this.row(s.id).untrusted & 1) === 1 || ((before.length > 0 || earlier !== "") && (this.row(s.id).untrusted & 2) === 2),
+          lastResult,
         );
         if (this.stopped) return;
         // A run that read something from outside: what it said reaches the next runs (earlier runs, reports).

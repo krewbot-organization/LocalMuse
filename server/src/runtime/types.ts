@@ -132,12 +132,15 @@ export interface GuardRequest {
   toolCallId: string;
   rawName: string;
   call: NeutralCall;
+  /** The call's arguments as the model sent them (a run's repeat count, turns/repeats.ts). */
+  input?: unknown;
 }
 
 export type GuardDecision =
   /** `vault`: the command uses vault values (design §15); run it filled in and hide the values in its output. */
   | { decision: "allow"; vault?: VaultRewrite }
-  | { decision: "deny"; reason: string }
+  /** `wait`: not the model's failure (a full worker slot), so a run's repeat count skips it. */
+  | { decision: "deny"; reason: string; wait?: boolean }
   | { decision: "queued"; approvalId: number; reason: string };
 
 /** What an engine reports while a turn runs. Calls arrive in order. */

@@ -1773,6 +1773,17 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   After the last try the reply's error says "This stopped responding, so I ended it. Send your message again to
   retry." (no card), and the next queued message runs. Stop ends an OpenCode turn within 5 seconds even when
   OpenCode never says it stopped.
+- **Repeated failing calls (every engine and model, 2026-12-23):** in a chat turn, worker, scheduled run or
+  background pass, the same call (tool and arguments) that failed, or came back with exactly its earlier result, is
+  counted (`turns/repeats.ts`). From 3 such results it isn't run again: its result says so, with its last answer. 8
+  of one call, or 20 failed calls of any kind in a row, stop the run: a chat's reply ends with the model's own last
+  words (one more model call with no tools) or "I kept getting the same error, so I stopped. Send a message to carry
+  on, or tell me another way to do it."; the next message starts afresh. A worker's run fails with that note; a
+  scheduled run stopped this way is told once, not after every run. Waiting isn't counted, as marked in code (never
+  by wording): a card waiting on the person, "make the same call again in a moment", an app or Mac that can't be
+  reached right now, a full worker slot. A call with wrong argument names is answered with what was sent that the
+  tool doesn't take, the likely right name, what's missing and every name it takes, for KrewBot's tools and
+  OpenCode's own. No prompt text on normal turns.
 - **Free models refused (2026-11-23):** when OpenCode Zen refuses the free models (its free usage limit,
   told by OpenCode's error type `provider.free-limit` or Zen's `FreeUsageLimitError`, never by text), on a hosted
   assistant or a Mac alike, the reply's error says the free models' messages are used up, that they may not be back

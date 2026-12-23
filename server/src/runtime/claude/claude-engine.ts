@@ -1030,7 +1030,13 @@ class Live {
           permissionDecisionReason: "Workers can't start workers: do it yourself.",
         },
       };
-    const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
+    const d = await (w?.guard ?? req.guard)({
+      chatId,
+      toolCallId: input.tool_use_id,
+      rawName: input.tool_name,
+      call,
+      input: input.tool_input,
+    });
     if (d.decision === "allow") {
       // The stable context: the worker note opens a worker's brief (its instructions are the chat's).
       if (req.stable && input.tool_name === "Agent") {

@@ -1243,7 +1243,7 @@ export class Connectors {
   private async callRemote(id: string, tool: string, args: Record<string, unknown>): Promise<ToolResult> {
     const broken = this.broken.get(id);
     if (broken && broken.until > this.now())
-      return { text: `${this.row(id).name} isn't answering right now; try again in a minute.`, isError: true };
+      return { text: `${this.row(id).name} isn't answering right now; try again in a minute.`, isError: true, wait: true };
     let provider: ConnectorAuth | undefined;
     try {
       const r = await this.withPooled(id, (c, p) => {
@@ -1272,7 +1272,9 @@ export class Connectors {
       const failures = (this.broken.get(id)?.failures ?? 0) + 1;
       this.broken.set(id, { failures, until: failures >= FAILURES_TO_BREAK ? this.now() + BREAK_MS : 0 });
       log.warn("connector call failed", { id, tool, failures, error: message(err) });
-      return { text: `${this.row(id).name} failed: ${message(err)}`, isError: true };
+      // The app couldn't be reached: not the model's failure (a run's repeat count skips it; the break above
+      // keeps it from being called on and on).
+      return { text: `${this.row(id).name} failed: ${message(err)}`, isError: true, wait: true };
     }
   }
 

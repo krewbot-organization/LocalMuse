@@ -9,6 +9,8 @@ import { type OpenCodeEngine, opencodeCompactPoint } from "../../src/runtime/ope
 import type { OpenCodeClient } from "@opencode/client";
 import { CONTEXT_CAP } from "../../src/runtime/opencode/guard-plugin.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { OPENCODE_TOOL_ARGS } from "../../src/runtime/tool-args.ts";
+import { REPEAT_LAST_WORDS, STOP_SAME } from "../../src/turns/repeats.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -345,6 +347,43 @@ describe("OpenCode engine", () => {
     expect(JSON.stringify(t.fake.mainRequests.map((r) => r.body))).not.toContain("oc-SECRET");
     expect(JSON.stringify((await t.host.call("messages.list", { chatId: chat.id })).messages)).not.toContain("oc-SECRET");
   }, 90_000);
+});
+
+// Repeated failing calls (turns/repeats.ts, runtime/tool-args.ts; owner 2026-12-23): OpenCode's own tools' argument
+// names, as KrewBot knows them, are the ones it lists to the model; a wrong one is named with the right one; the same
+// wrong call over and over stops the turn, which ends in the model's own words.
+describe("OpenCode: repeated failing calls", () => {
+  test("a wrong argument name is named with the right one, and the call repeated stops the turn", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Wrong name" });
+    const bad = { name: "read", input: { file_path: "notes.txt" } };
+    t.fake.route = (req) => (req.lastUser.includes(REPEAT_LAST_WORDS) ? { text: "I couldn't open the notes." } : { tools: [bad] });
+    try {
+      const reply = await t.ask(chat.id, "open my notes");
+      expect(textOf(reply)).toContain("I couldn't open the notes.");
+      const calls = tools(reply);
+      expect(calls.length).toBeGreaterThanOrEqual(STOP_SAME);
+      expect(calls.length).toBeLessThanOrEqual(STOP_SAME + 1);
+      const first = t.fake.mainRequests.find((r) => r.toolResults.length)!.toolResults[0]!.text;
+      expect(first).toContain("- file_path: read has no argument by that name; use path.");
+      expect(first).toContain("read takes: path (required), offset, limit.");
+      // What KrewBot knows of OpenCode's tools is what OpenCode lists.
+      const listed = new Map<string, { input_schema?: { properties?: object; required?: string[] } }>(
+        (t.fake.mainRequests[0]!.body.tools ?? []).map((x: { name: string }) => [x.name, x]),
+      );
+      for (const [name, shape] of Object.entries(OPENCODE_TOOL_ARGS)) {
+        const tool = listed.get(name);
+        if (!tool) continue;
+        expect({ name, known: Object.keys(tool.input_schema?.properties ?? {}), required: tool.input_schema?.required ?? [] }).toEqual({
+          name,
+          known: shape.known,
+          required: shape.required,
+        });
+      }
+      expect(listed.has("read")).toBe(true);
+    } finally {
+      t.fake.route = undefined;
+    }
+  }, 120_000);
 });
 
 // Security audit 2026-12-03, #8: the guard plugin can't be swapped for the agent's, and its check-in secret never

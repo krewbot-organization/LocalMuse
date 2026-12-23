@@ -51,7 +51,7 @@ export function connectorTools(connectors: Connectors, chats: ChatStore, logos: 
               if (t) hit = { slug: t.toolkit, name: t.name };
             } else composioFirst = true;
           } catch {
-            return { text: `Composio couldn't be searched just now; try again in a minute.`, isError: true };
+            return { text: `Composio couldn't be searched just now; try again in a minute.`, isError: true, wait: true };
           }
           if (hit) {
             target = `composio:${hit.slug}`;
