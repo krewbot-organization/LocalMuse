@@ -132,7 +132,9 @@ export interface NewSchedule {
   untrusted?: boolean;
 }
 
-export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "endsWhenFound" | "untrusted">> & {
+export type ScheduleChange = Partial<
+  Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone" | "watch" | "endsWhenFound" | "untrusted">
+> & {
   paused?: boolean;
   /** Null: no end any more. */
   endsAt?: number | null;
