@@ -9,7 +9,7 @@ import type { Account } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import { CalDavCalendar } from "./caldav-calendar.ts";
 import { fileTexts } from "./mail-files.ts";
-import { ImapMail } from "./imap-mail.ts";
+import { ImapMail, MailCheckError } from "./imap-mail.ts";
 import { presetFor, PRESETS, unencryptedServers, type PresetId, type ServerConfig } from "./presets.ts";
 import type { AccountProvider, CalendarEvent } from "./types.ts";
 
@@ -22,6 +22,7 @@ interface Row {
 }
 
 interface Stored {
+  imapUsername?: string;
   username: string;
   servers: ServerConfig;
 }
@@ -68,25 +69,48 @@ export class MailAccounts {
     if (!servers) throw RpcError.invalidParams("Pick a provider or give the servers");
     const unencrypted = unencryptedServers(servers);
     if (unencrypted) throw RpcError.invalidParams(unencrypted);
-    const stored: Stored = { username: input.username?.trim() || email, servers };
-    const login = { email, username: stored.username, password: input.password, servers };
-    try {
-      await new ImapMail(login).verify();
-    } catch (err) {
+    // The published iPhone app may send a hidden username from the Other provider form.
+    const explicit = input.preset === "icloud" ? undefined : input.username?.trim();
+    const stored: Stored = { username: explicit || email, servers };
+    const apple = presetFor(email) === "icloud";
+    if (input.preset === "icloud" && /@(gmail|googlemail)\.com$/.test(email))
       throw RpcError.invalidParams(
-        `Couldn't sign in to the mail server: ${message(err)}. Check the address and the app-specific password.`,
+        "For iCloud Mail, enter your iCloud mailbox address. Your Apple Account sign-in can be a different address.",
       );
+    const password = apple ? input.password.trim() : input.password;
+    if (apple && !password) throw RpcError.invalidParams("Enter an app-specific password for iCloud Mail.");
+    // Apple documents the mailbox name for IMAP and the full address for SMTP.
+    // Only try the second form after an explicit login refusal on the built-in preset.
+    if (apple && !explicit && /^[^@]+@[^@]+$/.test(email)) stored.imapUsername = email.slice(0, email.indexOf("@"));
+    for (;;) {
+      try {
+        await new ImapMail({ email, ...stored, password }).verify();
+        break;
+      } catch (err) {
+        if (!(err instanceof MailCheckError)) throw err;
+        if (err.rejected && stored.imapUsername) {
+          delete stored.imapUsername;
+          continue;
+        }
+        if (err.rejected && (apple || input.preset === "icloud"))
+          throw RpcError.invalidParams(
+            "iCloud Mail rejected the incoming login (IMAP). Check that iCloud Mail is enabled and use its primary mailbox address and an app-specific password.",
+          );
+        throw RpcError.invalidParams(err.message);
+      }
     }
     if (servers.caldav) {
       try {
-        await new CalDavCalendar({ serverUrl: servers.caldav, username: stored.username, password: input.password, email }).verify();
-      } catch (err) {
-        throw RpcError.invalidParams(`Mail works, but the calendar server refused: ${message(err)}`);
+        await new CalDavCalendar({ serverUrl: servers.caldav, username: stored.username, password, email }).verify();
+      } catch (error) {
+        if (error instanceof Error && error.message === "No calendars found on the CalDAV server")
+          throw RpcError.invalidParams("Mail works. No calendars found on the CalDAV server.");
+        throw RpcError.invalidParams("Mail works, but calendar verification failed (CalDAV). Check the calendar account and server.");
       }
     }
     const existing = this.db.query("SELECT id FROM accounts WHERE provider = 'imap' AND email = ?").get(email) as { id: string } | null;
     const id = existing?.id ?? newId();
-    await this.secrets.set(passwordKey(id), input.password);
+    await this.secrets.set(passwordKey(id), password);
     kvSet(this.db, serversKey(id), JSON.stringify(stored));
     this.db
       .query(
@@ -128,8 +152,8 @@ export class MailAccounts {
     const password = await this.secrets.get(passwordKey(id));
     const email = this.list().find((a) => a.id === id)?.email;
     if (!raw || !password || !email) throw RpcError.notFound("Account");
-    const { username, servers } = JSON.parse(raw) as Stored;
-    const mail = new ImapMail({ email, username, password, servers });
+    const { username, imapUsername, servers } = JSON.parse(raw) as Stored;
+    const mail = new ImapMail({ email, username, imapUsername, password, servers });
     const calendar = servers.caldav ? new CalDavCalendar({ serverUrl: servers.caldav, username, password, email }) : undefined;
     const noCalendar = (): never => {
       throw new Error(`${email} has no calendar connected`);
@@ -162,8 +186,4 @@ export class MailAccounts {
 
 function stripLabel(p: (typeof PRESETS)[PresetId]): ServerConfig {
   return { imap: p.imap, smtp: p.smtp, ...(p.caldav ? { caldav: p.caldav } : {}) };
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
