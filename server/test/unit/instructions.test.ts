@@ -344,3 +344,13 @@ test("a list item or a note with no app named: the Apple list or note there is, 
   expect(track.description).not.toContain("shopping list");
   expect(track.description).toContain("to add to a list no Apple app has");
 });
+
+test("both browser paths distinguish a supplied verification code from payment approval", async () => {
+  const { wiki, dir } = await memory();
+  for (const harness of [true, false]) {
+    const text = build(wiki, dir, { harness });
+    expect(text).toContain("Never solicit verification codes in chat");
+    expect(text).toContain("same site and tab");
+    expect(text).toContain("payment approval");
+  }
+});

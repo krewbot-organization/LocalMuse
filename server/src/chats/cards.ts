@@ -107,7 +107,12 @@ const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_pr
 // the optional launch-at-login suggestion belong to the app.
 const WORKER_CARDS = [...Object.keys(SKIPPABLE).filter((k) => k !== "bug_report"), "browser", "browser_access"];
 export function workerRequest(chats: ChatStore, chatId: string) {
-  return chats.openCardsIn(chatId, WORKER_CARDS).find(({ card }) => !optionalCard(card))?.message;
+  // Showing a page offers a view. Let the finished worker pass it to the parent.
+  // Active takeover is checked separately by pauseForInput.
+  return chats
+    .openCardsIn(chatId, WORKER_CARDS)
+    .find(({ card }) => !optionalCard(card) && !(card.card === "browser" && card.browser && !card.browser.botCheck && !card.browser.signup))
+    ?.message;
 }
 
 /** Retire pending worker controls without attributing a decision to the user or waking the agent. */

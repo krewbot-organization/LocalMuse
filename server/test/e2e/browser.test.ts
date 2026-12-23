@@ -26,6 +26,9 @@ const site = {
         });
       const user = /session=([a-z]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
       switch (u.pathname) {
+        case "/verify":
+          return html(`<label>Verification code<input autocomplete="one-time-code"></label>
+          <button type="button" onclick="if(document.querySelector('input').value==='012345')document.body.innerHTML='<h1>Verified</h1><button>Place order</button>'">Verify code</button>`);
         case "/shop":
           return html(`<h1>Grippers</h1>
             <button onclick="document.getElementById('more').textContent='More items: soft gripper'">Show more</button>
@@ -532,6 +535,83 @@ describe("browser", () => {
     expect((await t.host.call("browsers.list", {})).browsers).toEqual([]);
     off();
   }, 90_000);
+
+  test("a reply after showing a verification page can continue on the same tab without take-over", async () => {
+    let id = "";
+    let note = "";
+    let result = "";
+    const before = site.orders.length;
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/verify") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_show_user", { browser: id, reason: "Verification needed" })] };
+      },
+      { text: "Verification needed." },
+    );
+    await t.ask(t.mainChatId, "Sign me in to the test shop");
+    expect(t.app.services.browsers.get(id)?.takenOver).toBe(false);
+    t.fake.enqueue(
+      (req) => {
+        note = req.lastUser;
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      (req) => ({
+        tools: [tool("browser_type", { browser: id, ref: refOf(lastResult(req), "textbox", "Verification code"), text: "012345" })],
+      }),
+      (req) => ({ tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Verify code") })] }),
+      (req) => {
+        result = lastResult(req);
+        return { text: "Verified." };
+      },
+    );
+    await t.ask(t.mainChatId, "012345");
+    expect(note).toContain(`Browser ${id} is still open`);
+    expect(note).toContain("fresh snapshot");
+    expect(note.split("012345")).toHaveLength(2);
+    expect(result).toContain("Verified");
+    expect(site.orders.length).toBe(before);
+  }, 60000);
+
+  test("a reply to a shown checkout page continues there, but the order still waits for its card", async () => {
+    let id = "";
+    let note = "";
+    let clicked = "";
+    const before = site.orders.length;
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        id = browserIn(lastResult(req));
+        return { tools: [tool("browser_show_user", { browser: id, reason: "Check the order before it's placed" })] };
+      },
+      { text: "Have a look at the order." },
+    );
+    await t.ask(t.mainChatId, "order a gripper");
+    t.fake.enqueue(
+      (req) => {
+        note = req.lastUser;
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      (req) => ({ tools: [tool("browser_click", { browser: id, ref: refOf(lastResult(req), "button", "Place order") })] }),
+      (req) => {
+        clicked = lastResult(req);
+        return { text: "Waiting for your OK." };
+      },
+    );
+    await t.ask(t.mainChatId, "yes, place the order");
+    expect(note).toContain(`Browser ${id} is still open`);
+    expect(note).toContain("proves no step was completed");
+    // The chat message is not the approval: the click waits for its card, and nothing is ordered.
+    const queued = Number(/queued as #(\d+)/.exec(clicked)?.[1]);
+    expect(queued).toBeGreaterThan(0);
+    expect(site.orders.length).toBe(before);
+    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    const order = pending.find((a) => a.id === queued)!;
+    expect(order.action).toContain("Place order");
+    await t.host.call("approvals.decide", { id: order.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(site.orders.length).toBe(before);
+  }, 60000);
 
   test("a pop-up at the end of a long page comes first in the snapshot; a chat message hands the browser back", async () => {
     let id = "";
@@ -1060,6 +1140,15 @@ describe("new passwords", () => {
       m.parts.some((p) => p.type === "card" && p.card === "browser"),
     )!;
     expect(signup.parts[0]).toMatchObject({ card: "browser", browser: { id, signup: "localhost" } });
+    // A sign-up is the person's own, on the page: a chat reply doesn't hand it to the agent.
+    let note = "";
+    t.fake.enqueue((req) => {
+      note = req.lastUser;
+      return { text: "ok" };
+    });
+    await t.ask(t.mainChatId, "ok, go ahead");
+    expect(note).not.toContain("is still open");
+    expect(t.app.services.browsers.canContinueShown(id, t.mainChatId)).toBe(false);
     await t.host.call("browser.close", { id });
   }, 90_000);
 

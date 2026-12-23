@@ -2099,6 +2099,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const handBacks = browsers
         .handBackForMessage(chatId, asker)
         .map(({ note }) => note + " They did so by sending the message below; take a fresh snapshot before using it.");
+      handBacks.push(...browsers.shownForMessage(chatId, asker));
       return { skipped: notes, handBacks, ideaBrief };
     },
     agentNotes: (chatId, asker, messages) => {
