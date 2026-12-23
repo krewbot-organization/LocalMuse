@@ -75,7 +75,7 @@ export async function withApproval(
       else approvals.hold(ctx.chatId, key);
     }
   }
-  return { text: queuedText(approvals.queue(ctx.chatId, tool, key, action, what).id) };
+  return { text: queuedText(approvals.queue(ctx.chatId, tool, key, action, what).id), wait: "card" };
 }
 
 /** What the agent is told when a call is queued for the user's approval: by our own tools and by the engine's hook. */

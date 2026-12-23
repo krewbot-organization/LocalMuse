@@ -1,6 +1,7 @@
 import { serial } from "../core/serial.ts";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Approvals } from "../approvals/approvals.ts";
 import { displayFailure, failureDetail, RpcError } from "../core/errors.ts";
@@ -1243,7 +1244,7 @@ export class Connectors {
   private async callRemote(id: string, tool: string, args: Record<string, unknown>): Promise<ToolResult> {
     const broken = this.broken.get(id);
     if (broken && broken.until > this.now())
-      return { text: `${this.row(id).name} isn't answering right now; try again in a minute.`, isError: true };
+      return { text: `${this.row(id).name} isn't answering right now; try again in a minute.`, isError: true, wait: 60_000 };
     let provider: ConnectorAuth | undefined;
     try {
       const r = await this.withPooled(id, (c, p) => {
@@ -1272,7 +1273,10 @@ export class Connectors {
       const failures = (this.broken.get(id)?.failures ?? 0) + 1;
       this.broken.set(id, { failures, until: failures >= FAILURES_TO_BREAK ? this.now() + BREAK_MS : 0 });
       log.warn("connector call failed", { id, tool, failures, error: message(err) });
-      return { text: `${this.row(id).name} failed: ${message(err)}`, isError: true };
+      // The app couldn't be reached (no answer, a closed connection): not the model's failure, a wait (turns/repeats.ts).
+      // An answer refusing the call (wrong arguments, an unknown tool) is the model's.
+      const unreachable = !(err instanceof McpError) || err.code === ErrorCode.RequestTimeout || err.code === ErrorCode.ConnectionClosed;
+      return { text: `${this.row(id).name} failed: ${message(err)}`, isError: true, ...(unreachable ? { wait: "moment" as const } : {}) };
     }
   }
 

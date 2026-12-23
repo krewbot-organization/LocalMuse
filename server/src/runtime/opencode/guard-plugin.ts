@@ -199,14 +199,14 @@ export default {
         e.result.content = hide(e.result.content, mask);
         e.result.metadata = hide(e.result.metadata, mask);
       }
-      // A sandbox block in a command's output: KrewBot adds the next step (decisions of 2026-11-15).
+      // A sandbox block in a command's output: KrewBot adds the next step (decisions of 2026-11-15). A result just as
+      // it was a moment ago: a line saying so (turns/repeats.ts).
       const text = (e.result.content || []).map((c) => (c.type === "text" ? c.text : "")).join("");
-      if (e.tool === "shell" && text.includes("Operation not permitted")) {
-        try {
-          const { hint } = await ask("/after", { sessionID: e.sessionID, output: text });
-          if (hint) e.result.content = [...e.result.content, { type: "text", text: "\\n" + hint }];
-        } catch {}
-      }
+      try {
+        const shell = e.tool === "shell" && text.includes("Operation not permitted");
+        const { hint } = await ask("/after", { sessionID: e.sessionID, callID: e.id, tool: e.tool, args: e.input, output: text, shell });
+        if (hint) e.result.content = [...e.result.content, { type: "text", text: "\\n" + hint }];
+      } catch {}
     });
     // A provider OpenCode reaches itself (free models, a ChatGPT plan) bypasses KrewBot's model proxy, which adds the
     // stable context's memory message: it goes in here, first, on every request (never stored, so no compaction

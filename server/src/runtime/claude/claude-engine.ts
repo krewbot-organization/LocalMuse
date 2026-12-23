@@ -1030,7 +1030,13 @@ class Live {
           permissionDecisionReason: "Workers can't start workers: do it yourself.",
         },
       };
-    const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
+    const d = await (w?.guard ?? req.guard)({
+      chatId,
+      toolCallId: input.tool_use_id,
+      rawName: input.tool_name,
+      call,
+      input: input.tool_input,
+    });
     if (d.decision === "allow") {
       // The stable context: the worker note opens a worker's brief (its instructions are the chat's).
       if (req.stable && input.tool_name === "Agent") {
@@ -1096,8 +1102,16 @@ class Live {
     const mask = this.masks.get(input.tool_use_id);
     this.masks.delete(input.tool_use_id);
     if (mask) this.savedMasks.set(input.tool_use_id, mask);
-    // A sandbox block in a command's output gets its next step (decisions of 2026-11-15).
-    const hint = [input.tool_name === "Bash" ? req.afterShell?.(shellOutput(input.tool_response)) : undefined, fix]
+    // A sandbox block in a command's output gets its next step (decisions of 2026-11-15); a result just as it was a
+    // moment ago, a line saying so (turns/repeats.ts).
+    const w = input.agent_id ? this.running.get(input.agent_id)?.worker : undefined;
+    const again = (w?.afterTool ?? req.afterTool)?.({
+      toolCallId: input.tool_use_id,
+      rawName: input.tool_name,
+      input: input.tool_input,
+      output: typeof input.tool_response === "string" ? input.tool_response : JSON.stringify(input.tool_response),
+    });
+    const hint = [input.tool_name === "Bash" ? req.afterShell?.(shellOutput(input.tool_response)) : undefined, fix, again]
       .filter(Boolean)
       .join("\n\n");
     if (!mask && !hint) return {};

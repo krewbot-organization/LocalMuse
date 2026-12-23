@@ -1773,6 +1773,21 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   After the last try the reply's error says "This stopped responding, so I ended it. Send your message again to
   retry." (no card), and the next queued message runs. Stop ends an OpenCode turn within 5 seconds even when
   OpenCode never says it stopped.
+- **Repeated calls (every engine and model, 2026-12-23):** in a chat turn, worker, scheduled run or background
+  pass, KrewBot counts repeats of the same call (tool and arguments), and waiting means that time passes
+  (`turns/repeats.ts`). The same call failing: from the 4th time it isn't run, its result saying why with its last
+  answer; 8 failures of one call, or 20 failed calls of any kind in a row, stop the run. The same call coming back
+  with the same result within 30 seconds of the last: from the 5th look its result gets a line saying nothing has
+  changed, and 20 such repeats stop the run; looks further apart never count, so watching a page keeps working. A
+  card waiting on the person never counts. An answer that names a time ("try again in a minute") isn't run again
+  before it (its result says to leave it for now), each such call counting towards the 20; "again in a moment" runs,
+  counted only when it comes back the same within 30 seconds. These are marked in code, never told by wording. At a
+  stop a chat's reply ends with the model's own last words (one more model call with no tools) or "I kept getting
+  the same answer, so I stopped. Send a message to carry on, or tell me another way to do it."; the next message
+  starts afresh. A worker's run fails with that note; a scheduled run stopped this way is told once (a first run
+  after a change, and Run now, are always told). A call with wrong argument names is answered with what was sent
+  that the tool doesn't take, the likely right name, what's missing and every name it takes, for KrewBot's tools
+  and OpenCode's own. No prompt text on normal turns.
 - **Free models refused (2026-11-23):** when OpenCode Zen refuses the free models (its free usage limit,
   told by OpenCode's error type `provider.free-limit` or Zen's `FreeUsageLimitError`, never by text), on a hosted
   assistant or a Mac alike, the reply's error says the free models' messages are used up, that they may not be back

@@ -11,6 +11,12 @@ import { WORKER_ARG } from "./worker-arg.ts";
 import { VERSION } from "../core/version.ts";
 import { bareTool } from "../permissions/guard.ts";
 import { fitResult } from "./fit-result.ts";
+import { argNamesProblem } from "../runtime/tool-args.ts";
+import { WaitError } from "../core/wait-error.ts";
+import { callIdentity, type Wait } from "../turns/repeats.ts";
+
+/** A wait mark its run never took (the engine gave up on the call) is dropped after this. */
+const WAIT_MARK_MS = 10 * 60_000;
 
 const log = logger("mcp");
 export const MCP_PATH = "/mcp";
@@ -66,6 +72,23 @@ export interface ToolResult {
   needs?: MacAccessKind;
   /** A search that found nothing: the reply names the other places the user's things can be in (McpTool.place). */
   empty?: boolean;
+  /**
+   * Not the model's failure but something to wait on (turns/repeats.ts Wait): a card the user hasn't answered, the
+   * time its words name (ms), or "in a moment".
+   */
+  wait?: Wait;
+}
+
+/** A tool's input that doesn't parse: what's wrong, naming unknown and missing arguments and the ones it takes. */
+export function invalidArgs(name: string, input: ZodRawShape, args: unknown, error: z.ZodError): string {
+  const about: Record<string, string> = {};
+  const required: string[] = [];
+  for (const [k, v] of Object.entries(input) as Array<[string, z.ZodType]>) {
+    if (!v.safeParse(undefined).success) required.push(k);
+    if (v.description) about[k] = v.description;
+  }
+  const names = argNamesProblem(name, args, { known: Object.keys(input), required, about });
+  return names ?? `Invalid arguments for ${name}: ${z.prettifyError(error)}`;
 }
 
 /**
@@ -278,7 +301,7 @@ export class McpEndpoint {
     const tool = this.tools.find((t) => t.name === name && (t.available?.() ?? true));
     if (!tool || tool.passOnly || (ctx.only && !ctx.only.includes(name)) || (ctx.krewbotTools && !ctx.krewbotTools.has(name))) return;
     const parsed = z.object(tool.input).safeParse(args);
-    if (!parsed.success) return { text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`, isError: true };
+    if (!parsed.success) return { text: invalidArgs(name, tool.input, args, parsed.error), isError: true };
     const r = await tool.handler({ ...ctx, quiet: true }, parsed.data);
     if (tool.untrusted && !r.isError) this.readUntrusted?.(ctx.chatId);
     return r;
@@ -733,7 +756,20 @@ export class McpEndpoint {
         name = inner!;
         args = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {};
       }
-      const result = (r: ToolResult) => ({
+      let waitFor = ctx.chatId;
+      // Marked by the call as the model made it (its name and arguments), for its run to find (tookWait).
+      const asked = callIdentity(request.params.name, given);
+      const result = (r: ToolResult) => {
+        if (r.wait !== undefined && waitFor) {
+          const key = `${waitFor} ${asked}`;
+          this.waited.set(key, [
+            ...(this.waited.get(key) ?? []).filter((m) => m.at > Date.now() - WAIT_MARK_MS),
+            { wait: r.wait, at: Date.now() },
+          ]);
+        }
+        return shown(r);
+      };
+      const shown = (r: ToolResult) => ({
         content: [
           { type: "text" as const, text: r.text },
           ...(r.images ?? []).map((image) => ({ type: "image" as const, ...image })),
@@ -748,6 +784,7 @@ export class McpEndpoint {
         return result({ text: "Error: that worker isn't this chat's", isError: true });
       const base = worker === undefined ? ctx : { ...ctx, chatId: worker };
       const callCtx = base.ownerTurn === undefined && this.ownerTurnOf ? { ...base, ownerTurn: this.ownerTurnOf(base.chatId) } : base;
+      waitFor = callCtx.chatId;
       // The stable context: the call after a find_tools search, logged with it (a miss: none of what it found).
       const searched = ctx.stable ? this.lastFound.get(callCtx.chatId) : undefined;
       if (searched) {
@@ -767,7 +804,7 @@ export class McpEndpoint {
           if (!parsed.success) {
             // Through run_tool the model has no schema in its list: it gets it back to try again.
             const schema = viaRun ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
-            return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
+            return result({ text: `${invalidArgs(name, tool.input, args, parsed.error)}${schema}`, isError: true });
           }
           // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
           if (this.reveals && !ctx.stable && this.onDemandOwn().includes(tool)) {
@@ -784,10 +821,32 @@ export class McpEndpoint {
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {
         log.warn("tool failed", { tool: name, error: String(err) });
-        return result({ text: `Error: ${err instanceof Error ? err.message : String(err)}`, isError: true });
+        return result({
+          text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+          ...(err instanceof WaitError ? { wait: err.ms ?? "moment" } : {}),
+        });
       }
     });
     return server;
+  }
+
+  /** Results marked to wait on (ToolResult.wait), by chat and call, not yet taken by its run. */
+  private readonly waited = new Map<string, Array<{ wait: Wait; at: number }>>();
+
+  /** What this call of the chat's is to wait on, if marked (left for tookWait). */
+  waitOf(chatId: string, name: string, input: unknown): Wait | undefined {
+    return this.waited.get(`${chatId} ${callIdentity(name, input)}`)?.find((m) => m.at > Date.now() - WAIT_MARK_MS)?.wait;
+  }
+
+  /** What this call of the chat's, finished, was to wait on (ToolResult.wait); taken once. Its name and input as the model gave them. */
+  tookWait(chatId: string, name: string, input: unknown): Wait | undefined {
+    const key = `${chatId} ${callIdentity(name, input)}`;
+    const list = this.waited.get(key)?.filter((m) => m.at > Date.now() - WAIT_MARK_MS);
+    const w = list?.shift();
+    if (list?.length) this.waited.set(key, list);
+    else this.waited.delete(key);
+    return w?.wait;
   }
 
   /** After a search that found nothing: the other connected places it could be, those this run can call. */

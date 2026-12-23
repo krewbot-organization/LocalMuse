@@ -36,6 +36,7 @@ import { challengeOn } from "../../browser/challenge.ts";
 import { ButtonAnswers } from "../../browser/pays.ts";
 import type { HarnessGate } from "../../browser/harness-gate.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
+import { WaitError } from "../../core/wait-error.ts";
 
 const log = logger("browser");
 
@@ -227,7 +228,11 @@ export function browserTools(
       r = await browsers.step(fn);
     } catch (err) {
       const hint = err instanceof StaleRef ? await err.tab.sameElementNow(err.ref).catch(() => undefined) : undefined;
-      r = { text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""), isError: true };
+      r = {
+        text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""),
+        isError: true,
+        ...(err instanceof WaitError ? { wait: err.ms ?? "moment" } : {}),
+      };
     }
     // Nothing typed from the vault comes back to the agent.
     return vault.list().length ? { ...r, text: maskText(r.text, await vaultMasks()) } : r;

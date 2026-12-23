@@ -14,11 +14,21 @@ import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
 import { namedSites, privateQuery, privateSearch, publicSearchLink } from "../permissions/search.ts";
-import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
+import {
+  bareTool,
+  callKey,
+  dataLinks,
+  evaluate,
+  readsUntrusted,
+  type GuardContext,
+  type NeutralCall,
+  type Verdict,
+} from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
 import type {
+  AfterTool,
   BackgroundResult,
   EngineId,
   GuardDecision,
@@ -48,6 +58,7 @@ import {
   type CpuReader,
 } from "./stuck.ts";
 import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
+import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
@@ -184,6 +195,12 @@ interface Watched {
   session?: string;
   /** A worker's: its own events only, never the process it shares. */
   cpu?: CpuReader;
+  /** Its calls, counted for repeats (turns/repeats.ts). */
+  repeats: Repeats;
+  /** Stopped for repeating the same failing call. */
+  repeated?: boolean;
+  /** Its last words after that stop: no tool runs, and a call stops it again. */
+  wordsOnly?: boolean;
 }
 
 /** A turn with no chat transcript (design §11: the background check-in runs as a hidden session). */
@@ -824,11 +841,13 @@ export class TurnRunner {
               modelEndpoint: this.env.modelEndpoint(),
               sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),
               afterShell: this.afterShell(),
-              guard: (g) => {
-                const refusal = t.refuse?.(g.call, g.rawName);
-                if (refusal) return Promise.resolve({ decision: "deny", reason: refusal });
-                return this.guard(g);
-              },
+              afterTool: this.afterTool(watched, t.chatId),
+              guard: (g) =>
+                this.counted(watched, g, () => {
+                  const refusal = t.refuse?.(g.call, g.rawName);
+                  if (refusal) return Promise.resolve({ decision: "deny", reason: refusal });
+                  return this.guard(g);
+                }),
               signal: ctl.signal,
               onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
             },
@@ -879,7 +898,7 @@ export class TurnRunner {
   private watch(stop: () => void, cpu?: CpuReader): Watched | undefined {
     const stuck = this.env.stuck;
     if (!stuck) return undefined;
-    const w: Watched = { watch: new TaskWatch(Date.now()), stop, cpu, stuckRule: stuck.on() };
+    const w: Watched = { watch: new TaskWatch(Date.now()), stop, cpu, stuckRule: stuck.on(), repeats: new Repeats() };
     this.watched.add(w);
     this.watchTimer ??= setInterval(() => this.lookAtWatched(), Math.min(stuck.checkEveryMs ?? STUCK_CHECK_MS, SILENT_CHECK_MS));
     return w;
@@ -888,6 +907,7 @@ export class TurnRunner {
   /** What a watched task that was stopped says, or undefined when it wasn't. */
   private stoppedNote(w: Watched | undefined): string | undefined {
     if (w?.silent) return SILENT_NOTE;
+    if (w?.repeated) return REPEAT_NOTE;
     return w?.stuckOn ? stuckNote(w.stuckOn, this.stuckAfterMs) : undefined;
   }
 
@@ -927,9 +947,16 @@ export class TurnRunner {
     sink = { ...sink, toolFinished: (t) => (this.approvals.sawLinks(chatId, t.output), finished(t)) };
     if (!w) return sink;
     const sign = () => w.watch.sign(Date.now());
+    // Our own tools' calls, whose results may be marked to wait on (ToolResult.wait).
+    const ours = new Map<string, { name: string; input: unknown }>();
     return {
       textDelta: (k, t) => (sign(), sink.textDelta(k, t)),
       toolStarted: (t) => {
+        w.repeats.started(t.toolCallId, t.rawName, t.input);
+        if (bareTool(t.rawName) !== t.rawName || this.mcp.hasTool(t.rawName))
+          ours.set(t.toolCallId, { name: bareTool(t.rawName), input: t.input });
+        // Its last words take no tools: a call ends them.
+        if (w.wordsOnly) w.stop();
         w.watch.toolStarted(
           t.toolCallId,
           `${friendlyToolName(t.rawName, (n) => this.mcp.title(n), t.input)}: ${toolSummary(t.rawName, t.input)}`,
@@ -940,6 +967,10 @@ export class TurnRunner {
       toolFinished: (t) => {
         w.watch.toolFinished(t.toolCallId, Date.now());
         sink.toolFinished(t);
+        const call = ours.get(t.toolCallId);
+        ours.delete(t.toolCallId);
+        const wait = call ? this.mcp.tookWait(chatId, call.name, call.input) : undefined;
+        if (w.repeats.finished(t.toolCallId, t.ok, t.output, wait)) this.stopRepeating(w, chatId);
       },
       checkpoint: (x) => (sign(), sink.checkpoint(x)),
       session: (x) => ((w.session = x), sign(), sink.session(x)),
@@ -1250,7 +1281,8 @@ export class TurnRunner {
         generation: (g) => this.env.usage?.generation(engine, g, worker.id),
         waiting: (on) => stream.waiting(on),
       }),
-      guard: (g) => this.guard(g, stream),
+      guard: (g) => this.counted(watched, g, () => this.guard(g, stream)),
+      afterTool: this.afterTool(watched, worker.id),
       cutOff: () => {
         finishDesktop(true);
         this.unwatch(watched);
@@ -1597,6 +1629,7 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
+    lastResult?: string | null,
   ) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
@@ -1614,11 +1647,16 @@ export class TurnRunner {
     const text = reply ? textOf(reply) || reply.error || "" : "";
     const lines = runLines(text);
     const report = lines.report;
-    const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
+    // Stopped for repeating a failing call (turns/repeats.ts): its row says so.
+    const repeated = reply?.status === "error" && reply.error === REPEAT_NOTE;
+    // Its Schedules row (chat-store runResult's, or the stop's).
+    const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
-    // tell stays quiet too. A failure always reports.
-    const quiet = (!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined));
+    // tell stays quiet too. A failure always reports, but a stop for repeating only when the run before it wasn't one.
+    const quiet =
+      ((!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
+      (repeated && !first && lastResult === REPEAT_RESULT);
     // It ends only once its finding is told, never on a quiet run or a failure.
     const found = ends && !quiet && ended.state === "done" && lines.found;
     const note =
@@ -1762,7 +1800,9 @@ export class TurnRunner {
             mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId, stable) },
             modelEndpoint: this.env.modelEndpoint(),
             sandboxProfile: this.env.sandboxProfile(),
-            guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
+            guard: (g) =>
+              gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.counted(watched, g, () => this.guard(g, out())),
+            afterTool: this.afterTool(watched, chatId),
             signal,
             // One being stopped is no one's: results landing in it are answered apart (the engine stops it).
             ...(gone ? {} : { asker: this.chats.askerOf(chatId) }),
@@ -1788,6 +1828,7 @@ export class TurnRunner {
       if (!stream) return;
       if (!this.unsent.has(chatId) && this.chats.engineSession(chatId, runtime.engine)) this.markSeen(chatId, runtime.engine);
       if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
+      else if (watched?.repeated) stream.finish("complete", REPEAT_NOTE);
       else if (o.ok) stream.finish("complete");
       else if (o.cancelled) stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
       else this.finishFailure(chatId, stream, o);
@@ -1954,6 +1995,8 @@ export class TurnRunner {
     let told: string | undefined;
     /** The engine got its messages (not when it was stopped behind a reply of the engine's own). */
     let sent = false;
+    /** After a stop for repeating: the model said in its own words where it got (turns/repeats.ts). */
+    let lastWords = false;
 
     try {
       const base = {
@@ -2053,8 +2096,9 @@ export class TurnRunner {
             images = [...missed, ...base.images],
           ) => {
             const mcp = mcpFor();
-            const guard = (g: GuardRequest) => this.guard(g, stream);
-            const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
+            const guard = (g: GuardRequest) => this.counted(watched, g, () => this.guard(g, stream));
+            const afterTool = this.afterTool(watched, chatId);
+            const req = { ...base, guard, afterTool, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
             const o = await runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
             if (o.ok || !o.unsent) sent = true;
             return o;
@@ -2084,6 +2128,15 @@ export class TurnRunner {
             else o = sent ? await attempt(now, undefined, SILENT_CONTINUE, []) : await attempt(now, seed);
           }
           stream.retrying(undefined);
+          // Stopped for repeating a failing call: the model's last words, no tools, in the session it was in.
+          const now = this.chats.engineSession(chatId, runtime.engine);
+          if (watched?.repeated && sent && now && !signal.aborted) {
+            watched.wordsOnly = true;
+            attemptCtl = new AbortController();
+            const before = textOf(reply).length;
+            await attempt(now, undefined, REPEAT_LAST_WORDS, []);
+            lastWords = textOf(reply).length > before;
+          }
           return o;
         },
         // The reply as streamed (ReplyStream builds it on `reply`; the copy on disk lags a little).
@@ -2143,6 +2196,11 @@ export class TurnRunner {
         // started has no message to send again: a stuck card offers Retry.
         if (asked.length) stream.finish("error", SILENT_NOTE);
         else this.endSilentSystemTurn(chatId, stream);
+      } else if (watched?.repeated) {
+        // Stopped for repeating a failing call: a run of a worker or schedule failed; a chat's reply ends with the
+        // model's own words, or the note. A new message starts afresh.
+        if (worker) stream.finish("error", REPEAT_NOTE);
+        else stream.finish("complete", lastWords ? undefined : REPEAT_NOTE);
       } else if (watched?.stuckOn) {
         // Stopped as stuck: the reply says so, and a card offers Retry (cards.retry).
         stream.finish("error", stuckNote(watched.stuckOn, this.stuckAfterMs));
@@ -2214,6 +2272,39 @@ export class TurnRunner {
    * secret going to a host other than its site (or, with no site, to a host it hasn't been used with) asks
    * first (decisions of 2026-11-15).
    */
+  /**
+   * The guard, for a watched run: a call it already made over and over to no effect isn't run again (turns/repeats.ts),
+   * and after a stop for that, none is. A card's call is one to wait on, not a failure.
+   */
+  private async counted(w: Watched | undefined, g: GuardRequest, next: () => Promise<GuardDecision>): Promise<GuardDecision> {
+    if (w?.wordsOnly) return { decision: "deny", reason: "No tools now: answer in words." };
+    const refusal = w && g.input !== undefined ? w.repeats.refusal(g.toolCallId, g.rawName, g.input) : undefined;
+    if (refusal) return { decision: "deny", reason: refusal };
+    if (w && g.input !== undefined) w.repeats.started(g.toolCallId, g.rawName, g.input);
+    const d = await next();
+    if (w && (d.decision === "queued" || (d.decision === "deny" && d.wait))) w.repeats.wait(g.toolCallId, "card");
+    return d;
+  }
+
+  /** A watched run's after-call line: its call came back just as it did a moment ago (turns/repeats.ts). */
+  private afterTool(w: Watched | undefined, chatId: string): AfterTool | undefined {
+    if (!w) return undefined;
+    return (t) => {
+      const ours = bareTool(t.rawName) !== t.rawName || this.mcp.hasTool(t.rawName);
+      const wait = ours ? this.mcp.waitOf(chatId, bareTool(t.rawName), t.input) : undefined;
+      const line = w.repeats.worked(t.toolCallId, t.rawName, t.input, t.output, wait);
+      if (w.repeats.stopped) this.stopRepeating(w, chatId);
+      return line;
+    };
+  }
+
+  private stopRepeating(w: Watched, chatId: string) {
+    if (w.repeated) return;
+    w.repeated = true;
+    log.warn("stopping a task that repeats the same call", { chatId });
+    w.stop();
+  }
+
   private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
     const d = await this.check(g, stream);
     // Keep outside-input tracking for app changes, independently of web query review.
@@ -2262,6 +2353,7 @@ export class TurnRunner {
       stream?.toolStatus(g.toolCallId, g.rawName, "done");
       return {
         decision: "deny",
+        wait: true,
         reason: `All ${max} worker slots for chats are in use (one more is kept for scheduled tasks), so "${g.call.title}" is saved and waits its turn: it starts by itself when a slot frees, and you'll get its report like any worker's. Don't start it again. Carry on, and tell the user it's waiting its turn.`,
       };
     }

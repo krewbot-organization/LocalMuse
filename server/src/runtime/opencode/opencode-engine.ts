@@ -14,6 +14,7 @@ import { DEFAULT_CONTEXT, SMALL_CONTEXT, localModelLimits } from "../local/model
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { argNamesProblem, OPENCODE_TOOL_ARGS } from "../tool-args.ts";
 import { checkedSummary } from "../local/summary.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
@@ -220,6 +221,8 @@ interface ActiveTurn {
   /** Tool names by call id (the call itself doesn't name its tool). */
   toolNames: Map<string, string>;
   tools: Map<string, "started" | "finished">;
+  /** Calls' arguments as the model sent them, by call id (the guard gets them with unknown names dropped). */
+  inputs: Map<string, unknown>;
   steps: Map<string, Step>;
   /** Settles when OpenCode says the turn's run is over: succeeded, failed or interrupted. */
   ended: Promise<Ended>;
@@ -1301,6 +1304,7 @@ export class OpenCodeEngine implements ModelRuntime {
         turn.steps.get(e.data.assistantMessageID)?.tools.push({ id: e.data.id, name: e.data.name });
         break;
       case "session.tool.called":
+        turn.inputs.set(e.data.id, e.data.input);
         if (!turn.tools.has(e.data.id)) {
           turn.tools.set(e.data.id, "started");
           turn.sink.toolStarted({ toolCallId: e.data.id, rawName: turn.toolNames.get(e.data.id) ?? "unknown", input: e.data.input });
@@ -1311,6 +1315,7 @@ export class OpenCodeEngine implements ModelRuntime {
         // A send still running when its call failed (stopped) stops too; one that went on in the background doesn't.
         if (e.type === "session.tool.failed") this.endRun(e.data.id);
         else this.runs.delete(e.data.id);
+        turn.inputs.delete(e.data.id);
         if (turn.tools.get(e.data.id) !== "started") break;
         turn.tools.set(e.data.id, "finished");
         const text = (e.data.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("");
@@ -1535,8 +1540,19 @@ export class OpenCodeEngine implements ModelRuntime {
         return Response.json({ body: await check.use.text(), contentType: check.use.headers.get("content-type") ?? "application/json" });
       }
       case "/after": {
-        const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
-        return Response.json({ hint: hint ?? null });
+        if (!turn || typeof body.output !== "string") return Response.json({ hint: null });
+        const shell = body.shell === true ? turn.req.afterShell?.(body.output) : undefined;
+        const again =
+          typeof body.tool === "string"
+            ? (turn.worker?.afterTool ?? turn.req.afterTool)?.({
+                toolCallId: typeof body.callID === "string" ? body.callID : "",
+                rawName: body.tool,
+                input: body.args ?? {},
+                output: body.output,
+              })
+            : undefined;
+        const hint = [shell, again].filter(Boolean).join("\n\n");
+        return Response.json({ hint: hint || null });
       }
       case "/ready": {
         // Only the process it was started with, and once: a stale plugin can't vouch for a new OpenCode.
@@ -1575,6 +1591,16 @@ export class OpenCodeEngine implements ModelRuntime {
     await turn.envReady;
     // The stable context lists it for workers too (one tool list): they can't start workers.
     if (c.tool === "subagent" && turn.worker) return { allow: false, reason: "Workers can't start workers: do it yourself." };
+    // OpenCode would refuse it for a missing argument, naming only that: KrewBot names what was sent wrong too. The
+    // guard gets the arguments with names OpenCode doesn't know dropped; the call's event has them as sent.
+    const shape = OPENCODE_TOOL_ARGS[c.tool];
+    if (shape && argNamesProblem(c.tool, c.args, shape)) {
+      for (const until = Date.now() + 500; !turn.inputs.has(c.callID) && Date.now() < until;) await Bun.sleep(20);
+      const sent = turn.inputs.get(c.callID);
+      turn.inputs.delete(c.callID);
+      return { allow: false, reason: argNamesProblem(c.tool, sent ?? c.args, shape) ?? argNamesProblem(c.tool, c.args, shape) };
+    }
+    turn.inputs.delete(c.callID);
     let d: GuardDecision;
     try {
       // A worker's call acts for its chat.
@@ -1583,6 +1609,7 @@ export class OpenCodeEngine implements ModelRuntime {
         toolCallId: c.callID,
         rawName: c.tool,
         call: toNeutralCall(c.tool, c.args as Record<string, unknown>, turn.req.cwd),
+        input: c.args ?? {},
       });
     } catch (err) {
       log.error("guard failed", { error: String(err) });
@@ -1849,5 +1876,16 @@ async function sessionFound(client: OpenCodeClient, sessionID: string): Promise<
 function newTurn(req: TurnRequest, sink: TurnSink): ActiveTurn {
   let end: (e: Ended) => void = () => {};
   const ended = new Promise<Ended>((r) => (end = r));
-  return { req, sink, emitted: new Map(), toolNames: new Map(), tools: new Map(), steps: new Map(), ended, end, person: req.asker };
+  return {
+    req,
+    sink,
+    emitted: new Map(),
+    toolNames: new Map(),
+    tools: new Map(),
+    inputs: new Map(),
+    steps: new Map(),
+    ended,
+    end,
+    person: req.asker,
+  };
 }

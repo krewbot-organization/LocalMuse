@@ -57,6 +57,8 @@ export interface TurnRequest {
   stateDir?: string;
   /** Asked before every tool call. */
   guard: (call: GuardRequest) => Promise<GuardDecision>;
+  /** Given a call that worked, a line to add for the model (it came back as it did a moment ago: turns/repeats.ts). */
+  afterTool?: AfterTool;
   /**
    * Set while sandboxed: given a shell command's output, a line to add for the agent (the next step after a
    * sandbox block), or undefined. Engines add it to the output the model sees.
@@ -121,23 +123,30 @@ export interface StartedWorker {
   /** Its transcript. */
   sink: TurnSink;
   guard(call: GuardRequest): Promise<GuardDecision>;
+  /** As TurnRequest.afterTool, for the worker's calls. */
+  afterTool?: AfterTool;
   /** The engine's own end for it. */
   end(status: "completed" | "failed" | "stopped", summary: string): void;
   /** Its process ended under it (closed, crashed): it never got an end. */
   cutOff(): void;
 }
 
+export type AfterTool = (t: { toolCallId: string; rawName: string; input: unknown; output: string }) => string | undefined;
+
 export interface GuardRequest {
   chatId: string;
   toolCallId: string;
   rawName: string;
   call: NeutralCall;
+  /** The call's arguments as the model sent them (a run's repeat count, turns/repeats.ts). */
+  input?: unknown;
 }
 
 export type GuardDecision =
   /** `vault`: the command uses vault values (design §15); run it filled in and hide the values in its output. */
   | { decision: "allow"; vault?: VaultRewrite }
-  | { decision: "deny"; reason: string }
+  /** `wait`: not the model's failure (a full worker slot), so a run's repeat count skips it. */
+  | { decision: "deny"; reason: string; wait?: boolean }
   | { decision: "queued"; approvalId: number; reason: string };
 
 /** What an engine reports while a turn runs. Calls arrive in order. */
