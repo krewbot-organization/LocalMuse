@@ -97,6 +97,10 @@ export const KINDS = {
   "mac-screenshot": { name: "See a window on your Mac", scope: "none" },
   "mac-clipboard": { name: "Read your Mac's clipboard", scope: "none" },
   "mac-spotlight": { name: "Search your Mac with Spotlight", scope: "none" },
+  // Reading the person's files in their own folders (owner, 2026-12-22): on by default for ~/Documents, ~/Desktop and
+  // ~/Downloads (an Always row each, set once by a migration), the owner's chats only; Back to Ask in Settings
+  // turns a folder back to a card. Spotlight then searches those folders without a card too.
+  "read-files": { name: "Read your files", scope: "folder" },
   "mac-note-edit": { name: "Change your Apple Notes", scope: "none" },
   // The person's attachments: each deletion is asked, never Always (decided 2026-11-25).
   "delete-attachments": { name: "Delete attachments", noAlways: true, scope: "none" },
@@ -328,6 +332,8 @@ export function describeKind(kind: string, scope: string): string {
     return `Send your ${what} to ${where}`;
   }
   if (kind === "open-apps") return `Open ${scope}`;
+  if (kind === "read-files")
+    return `Read your files in ${scope} without asking (what KrewBot reads there can end up in what it sends or posts)`;
   if (kind === "browser-details") return `Send “${scope}” in forms on any site`;
   if (kind === "calendar-reply") {
     const at = scope.lastIndexOf("/");

@@ -149,7 +149,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
       name: USE_FILE_TOOL,
       title: "Use a file from outside the sandbox",
       description:
-        "Ask the user to let you use one file from outside your sandbox (a PDF in ~/Documents, a video in ~/Downloads): the card says \"Use this file\", and approving copies it into your workspace (files/), with one tap on the Mac or the iPhone; the card can also turn full access on. One file, not a folder; credentials and KrewBot's own files are refused. When it's approved, call this again with the same arguments: it copies the file and gives you the path to read.",
+        "Ask the user to let you use one file from outside your sandbox (a PDF in ~/Documents, a video in ~/Downloads): the card says \"Use this file\", and approving copies it into your workspace (files/), with one tap on the Mac or the iPhone; the card can also turn full access on. One file, not a folder; credentials and KrewBot's own files are refused. A file of the user's in ~/Documents, ~/Desktop or ~/Downloads usually comes at once, without a card. When it's approved, call this again with the same arguments: it copies the file and gives you the path to read.",
       input: {
         path: z.string().min(1).max(1000).describe("The file's full path, e.g. ~/Documents/report.pdf"),
         reason: z.string().min(1).max(300).describe("One line for the card: what you'll do with it"),
@@ -184,6 +184,16 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           if (!copy) return { text: "Your workspace's files folder isn't a plain folder: the file wasn't copied.", isError: true };
           return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
         };
+        // The owner's own files in their own folders: read without a card while that's on (Settings → Privacy & Security).
+        const home = g.policy.home;
+        const folder = READ_FREELY.find((f) => [given, file].every((p) => p.startsWith(`${home}/${f}/`)));
+        if (
+          folder &&
+          d.askerOf(ctx.chatId) === "" &&
+          d.approvals.isAlways([{ kind: "read-files", scope: `~/${folder}` }]) &&
+          [given, file].every((p) => evaluate({ kind: "read", path: p }, { ...g, sandboxRoots: undefined }).tier === "allow")
+        )
+          return act();
         if (free(ctx.chatId, USE_FILE_TOOL, { path, reason }))
           return macGuarded(file) ? act() : { text: `You have full access: read ${file} where it is.` };
         // The approval is for this very file: another one put at the same path before the copy isn't.
@@ -225,6 +235,9 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
 }
 
 /** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
+/** The person's own folders their files may be read from without a card (kind read-files). */
+export const READ_FREELY = ["Documents", "Desktop", "Downloads"];
+
 /** The home folder's folders macOS asks a program's own permission for (Files and Folders, iCloud Drive). */
 const MAC_GUARDED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"];
 

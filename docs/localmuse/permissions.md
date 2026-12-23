@@ -65,6 +65,7 @@ of personal information is complete.
 | Calendar | read; create events with no guests; move or change one with no guests (said, with what it was); delete one KrewBot made | deleting an event KrewBot didn't make; invites, answers to invites, or changes to events that have attendees |
 | Messages | read | send |
 | Notes, files, reminders | create; edit a note KrewBot made (said, with the old text) | editing a note the person wrote |
+| The person's files | in the owner's chats: Spotlight search and `use_file` in ~/Documents, ~/Desktop and ~/Downloads (each folder can be set back to Ask in Settings → Privacy & Security) | Spotlight over the whole Mac; `use_file` elsewhere, for a secrets file, or in a guest's chat |
 | Contacts | read; add (said) | changing a contact the person has |
 | Browser | ordinary navigation and search | sensitive searches, form submissions, posting and purchases subject to the applicable policy |
 | Remote connectors | read-only tools the user allow-listed | everything else, by default |
