@@ -329,6 +329,45 @@ describe("the Buy card for a button without a label", () => {
     expect(await presses()).toBe(1);
   });
 
+  test("an extra that isn't ticked is marked not chosen, and its amount isn't added as if bought; one that is, or a fee, shows as it is", async () => {
+    const order = (extra: string) =>
+      `<section><h2>Your order</h2><p>Notebook computer, 14-inch, silver, 16 GB memory · €799.00</p><p>Order total: €${extra ? "888.00" : "799.00"}</p>
+        ${extra}<button type="button" data-hit>Place order and pay</button></section>`;
+    const warranty = (on: boolean) =>
+      `<div class="opt"><label><input type="checkbox" name="care"${on ? " checked" : ""}> Extended care, three more years of repair and replacement</label> <span>€89.00</span></div>`;
+    const click = async () =>
+      queued(
+        await say("browser_click", { ref: /- button "Place order and pay".*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]! }),
+      );
+    await show(order(warranty(false)).replace("€888.00", "€799.00"));
+    const off = await click();
+    expect(off.kind).toBe("purchase");
+    expect(off.action).toContain("€799.00");
+    expect(off.action).not.toContain("€89.00");
+    approvals.decide(off.id, "reject");
+    // Where the line has room for it, it says so.
+    await show(
+      `<section><p>Lamp €40.00</p><label><input type="checkbox"> Care plan €9.00</label><button type="button">Place order and pay</button></section>`,
+    );
+    const short = await click();
+    expect(short.action).toContain("Lamp €40.00 (not chosen) Care plan €9.00");
+    expect(short.action.split("\n")[1]!.match(/€9\.00/g)).toHaveLength(1);
+    approvals.decide(short.id, "reject");
+    // Ticked, it's part of the order: shown as the page says it.
+    await show(order(warranty(true)));
+    const on = await click();
+    expect(on.action).not.toContain("not chosen");
+    expect(on.action).toContain("€888.00");
+    approvals.decide(on.id, "reject");
+    // A fee that isn't a choice is always shown, next to an extra that is off.
+    await show(order(`<p>Delivery fee · €12.00</p>${warranty(false)}`).replace("€888.00", "€811.00"));
+    const fee = await click();
+    expect(fee.action).toContain("€12.00");
+    expect(fee.action).toContain("€811.00");
+    expect(fee.action).not.toContain("€89.00");
+    approvals.decide(fee.id, "reject");
+  });
+
   test("a button with a label has none, though the assistant was asked about it", async () => {
     await show(`${PAYMENT}<button type="button" data-hit>Dokončit</button>`);
     const r = await ref();

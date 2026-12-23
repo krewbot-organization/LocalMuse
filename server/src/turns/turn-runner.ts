@@ -962,7 +962,7 @@ export class TurnRunner {
     const parent = a.parentChatId;
     const text =
       a.status === "approved"
-        ? `#${a.id} approved, do it now: ${this.approvals.forAgent(a.action)}${a.says ? ` (you said: ${a.says})` : ""}. Only perform the exact action once if still needed. Check the original page for browser actions.`
+        ? approvedNote(a.id, this.approvals.forAgent(a.action), a.says)
         : `#${a.id} ${REJECTED} Continue independent work.`;
     if (parent && !this.chats.worker(a.chatId).scheduleId) {
       // A tool waiting on this exact decision already has its own continuation.
@@ -2728,4 +2728,17 @@ export function stableLayout(others: string[], body: string, facts: string[], lo
 /** A note's text, unable to close or open its <context> block (stable context); `local`: nor to carry special tokens. */
 export function escapeNote(text: string, local = false): string {
   return (local ? neutralise(text) : text).replace(/<(\/?)context>/gi, "‹$1context›");
+}
+
+/**
+ * What the agent is told when a card is approved. The approved action comes last, on its own lines, with nothing
+ * after it: a full stop or a note right after it was copied as part of it, and the copy no longer matched the approval.
+ */
+export function approvedNote(id: number, action: string, says?: string): string {
+  return [
+    `#${id} approved, do it now. Only perform the exact action once if still needed. Check the original page for browser actions.`,
+    ...(says?.trim() ? [`You said on the card: ${says.replace(/\s+/g, " ").trim()}`] : []),
+    "The approved action is everything below this line, exactly as written:",
+    action,
+  ].join("\n");
 }

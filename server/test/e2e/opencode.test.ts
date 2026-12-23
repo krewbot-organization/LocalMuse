@@ -121,7 +121,8 @@ describe("OpenCode engine", () => {
       // Approving posts "#N approved, do it now" and the exact call is allowed once.
       t.fake.enqueue(
         (req) => {
-          expect(req.lastUser).toContain(`#${push!.approvalId} approved, do it now: git push origin main`);
+          expect(req.lastUser).toContain(`#${push!.approvalId} approved, do it now`);
+          expect(req.lastUser).toContain("exactly as written:\ngit push origin main");
           return { tools: [{ name: "shell", input: { command: "git push origin main", description: "push" } }] };
         },
         (req) => ({ text: `Pushed: ${req.toolResults[0]!.text.slice(0, 80)}` }),
