@@ -33,7 +33,12 @@ Google sign-in until it's given a web client ID, in `~/.gradle/gradle.properties
 ```
 krewbot.googleWebClientId=<web client ID>
 krewbot.accountsUrl=<accounts service, if not production>
+krewbot.store=stripe
 ```
+
+`krewbot.store` is only for the APK from our own site. Without it a build sells nothing, and a Play Store build must
+leave it out. Payment and plan changes happen on Stripe's pages in the phone's browser, which come back through
+`krewbot://stripe`. The app never sees a card. Stripe itself is set up in the accounts service.
 
 Google also needs an Android client ID for the package name and each signing certificate. The accounts service must
 accept the web client ID.

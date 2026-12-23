@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         account = KrewBotAccount.shared(this, googleSheet(this, BuildConfig.GOOGLE_WEB_CLIENT_ID))
         use(PrivateServers.shared(this, account), account)
+        hosting = StripeStore.shared(this, account)
+        if (savedInstanceState == null) hosting?.checkout?.returned(intent.dataString)
         setContent {
             val dark = when (info.optJSONObject("appearance")?.optString("theme")) {
                 "dark" -> true
@@ -251,12 +253,15 @@ class MainActivity : ComponentActivity() {
         }
         val here = vault.privateServers()
         val last = account?.status?.assistants.orEmpty().filter { it.aid in here }.maxByOrNull { it.lastUsedAt } ?: return
+        // The one just bought opens by itself here, so nothing is left to say about it.
+        if (hosting?.checkout?.phase is Checkout.Phase.Ready) hosting?.checkout?.leave()
         switch(here.getValue(last.aid))
     }
 
     /** Its private servers leave this phone with the account. Assistants paired with a code stay. */
     private fun leftAccount(oh: String) {
         privateServers?.join?.reset()
+        hosting?.checkout?.reset()
         val open = runCatching { vault.read() }.getOrNull()?.optString("serverId")
         val gone = runCatching { vault.leaveAccount(oh) }.getOrElse { return }
         if (open in gone) switch(vault.names().keys.firstOrNull()) else assistants = vault.names()
@@ -277,6 +282,7 @@ class MainActivity : ComponentActivity() {
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
         confirmForget = false
+        hosting?.checkout?.wentBehind()
         super.onStop()
     }
 
@@ -424,8 +430,19 @@ class MainActivity : ComponentActivity() {
             .setContentIntent(intent).setAutoCancel(true).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("New activity in KrewBot").build())
     }
 
+    // After onNewIntent, which brings Stripe's answer when there is one.
+    override fun onResume() {
+        super.onResume()
+        hosting?.checkout?.cameBack()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        // Its link is only for the purchase. Nothing else reads it.
+        if (StripeReturn.read(intent.dataString) != null) {
+            hosting?.checkout?.returned(intent.dataString)
+            return
+        }
         if (intent.action == ASK) {
             asking = true
             return
@@ -880,6 +897,7 @@ class MainActivity : ComponentActivity() {
     private fun Screen() {
         AskShortcut()
         privateServers?.join?.let { JoinAssistants(account, it, ::assistantJoined) }
+        Purchase()
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val recovery=fileDraft?.takeIf { it.server==activeServer }
@@ -1560,6 +1578,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The plans are open. */
+    private var buying by mutableStateOf(false)
+
+    private fun opener(aid: String): (() -> Unit)? =
+        runCatching { vault.privateServers()[aid] }.getOrNull()?.let { id -> { if (id != activeServer || status != "Ready") switch(id) } }
+
+    /** The plans, and a purchase under way, over whatever is open. The first screen shows a purchase itself. */
+    @Composable
+    private fun Purchase() {
+        val store = hosting
+        val checkout = store?.checkout ?: return
+        val person = account ?: return
+        // The plans don't come back once the purchase is over.
+        if (checkout.phase != Checkout.Phase.Idle) LaunchedEffect(checkout) { buying = false }
+        if (status == "Locked") return
+        if (checkout.phase != Checkout.Phase.Idle) {
+            if (status != "Pair" && !checkout.hidden) AssistantSheet("Private server", true, checkout::leave) {
+                CheckoutPage(checkout, person, privateServers?.join, ::opener)
+            }
+        } else if (buying) AssistantSheet("Private server", true, { buying = false }) {
+            HostingScreen(store, null, false, {}, closePlans = { buying = false }) {}
+        }
+    }
+
     private var addingAssistant by mutableStateOf(false)
     private var pairFormOpen by mutableStateOf(false)
 
@@ -1575,10 +1617,16 @@ class MainActivity : ComponentActivity() {
         }
         val store = hosting
         val person = account
+        val checkout = store?.checkout
         if (person?.signedIn == true) LaunchedEffect(person) { signingIn=false }
+        if (person != null && checkout != null && checkout.phase != Checkout.Phase.Idle) {
+            CheckoutPage(checkout, person, privateServers?.join, ::opener)
+            return
+        }
         if (person?.signedIn == true && !pairFormOpen) {
             val here = remember(assistants) { runCatching { vault.privateServers() }.getOrDefault(emptyMap()) }
-            SignedInPage(person, privateServers?.join, { aid -> here[aid]?.let { id -> { switch(id) } } }) { pairFormOpen=true }
+            SignedInPage(person, privateServers?.join, { aid -> here[aid]?.let { id -> { switch(id) } } },
+                if (checkout == null) null else ({ buying = true })) { pairFormOpen=true }
         }
         else if (store == null || person?.signedIn == true) {
             if (pairFormOpen) DirectPair { pairFormOpen=false }
@@ -2273,10 +2321,10 @@ class MainActivity : ComponentActivity() {
                         GroupTitle("KrewBot account")
                         FormGroup { Text("This build of KrewBot can’t sign in with Google. Pair your devices with a code instead.") }
                         HelpText("KrewBot account access is unavailable in this build. Use a pairing code to connect another device.")
-                    } else AccountSection(person, privateServers?.join)
+                    } else AccountSection(person, privateServers?.join, hosting?.checkout, if (hosting?.checkout == null) null else ({ buying = true }))
                     FormGroup { TextButton(onClick={switch(null)}) { Text("⊕  Add an assistant…") } }
                     HelpText("Another Mac, a server or KrewBot Cloud. With two or more, they show side by side to switch between.")
-                    hosting?.let { HostingScreen(it,null,true,{ raw -> link=raw }) {} }
+                    hosting?.takeIf { it.checkout==null }?.let { HostingScreen(it,null,true,{ raw -> link=raw }) {} }
                     if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null,true,true) }
                 }
                 "Advanced" -> {

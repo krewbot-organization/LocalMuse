@@ -29,6 +29,10 @@ interface Hosting {
     suspend fun restore(): String?
     suspend fun purchase(plan: String): String?
     fun legal(privacy: Boolean)
+    /** Why a plan can't be bought here now. */
+    fun unavailable(plan: String): String? = null
+    /** A purchase that leaves the app and shows its own progress. Its server comes with the account, so nothing is restored. */
+    val checkout: Checkout? get() = null
 }
 
 @Composable
@@ -55,6 +59,7 @@ fun HostingScreen(host: Hosting, account: KrewBotAccount?, settings: Boolean, pa
                     }
                 }
                 if (link != null) paired(link)
+                else if (host.checkout != null && closePlans != null) closePlans()
                 else screen = if (closePlans != null) "plans" else if (settings) "settings" else "welcome"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { error = "Could not finish. Check your account before trying again." }
@@ -92,10 +97,11 @@ fun HostingScreen(host: Hosting, account: KrewBotAccount?, settings: Boolean, pa
             for (offer in host.offers) {
                 val current = offer.id == host.currentPlan && settings
                 val chosen = if(settings) current else selected == offer.id
+                val unavailable = host.unavailable(offer.id)
                 val radius=RoundedCornerShape(14.dp)
                 val card=Modifier.fillMaxWidth().clip(radius).background(scheme.surface)
                     .border(if(chosen) 2.dp else 1.dp,if(chosen) scheme.primary else scheme.outlineVariant,radius)
-                Row((if(settings) card else card.selectable(chosen,role=Role.RadioButton) { selected=offer.id }
+                Row((if(settings) card else card.selectable(chosen,enabled=unavailable==null,role=Role.RadioButton) { selected=offer.id }
                     .semantics { contentDescription="Select "+offer.name }).padding(14.dp),
                     horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -106,6 +112,7 @@ fun HostingScreen(host: Hosting, account: KrewBotAccount?, settings: Boolean, pa
                         }
                         Text("${offer.cpus} CPUs · ${offer.memoryGB} GB memory",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp,letterSpacing=.05.sp)
                         Text("${offer.storage} · ${offer.hours} hours a month",color=scheme.onSurfaceVariant,fontSize=17.sp,lineHeight=21.sp,letterSpacing=.05.sp)
+                        if(unavailable!=null) Text(unavailable,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                     }
                     Column(horizontalAlignment=Alignment.End) {
                         if(!settings && offer.freeWeek) Text("1 week free, then",style=MaterialTheme.typography.titleMedium)
@@ -115,7 +122,7 @@ fun HostingScreen(host: Hosting, account: KrewBotAccount?, settings: Boolean, pa
                 }
             }
             if (!settings) {
-                Button(enabled=selected!=null,modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
+                Button(enabled=selected?.let(host::unavailable)==null && selected!=null,modifier=Modifier.padding(top=8.dp).height(44.dp),onClick={ authorizing=true; pending=selected }) {
                     Text(if(host.offers.any { it.id==selected && it.freeWeek }) "Start your free week" else "Subscribe",fontSize=17.sp)
                 }
                 PlanTerms(host) { pending="restore" }

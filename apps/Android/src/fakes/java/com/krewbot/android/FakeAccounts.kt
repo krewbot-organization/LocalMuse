@@ -63,6 +63,23 @@ class FakeAccounts(var autoJoin: Boolean = true) : AccountPost {
     val refuse = mutableMapOf<String, String>()
     var renewed: String? = null
     var deleted = false
+    /** The plans Stripe sells, or null as an older cloud. */
+    var sellable: List<String>? = listOf("base", "plus", "pro")
+    /** Checkout's sessions and their plans, those paid, and how often a paid one is asked for before its server is there. */
+    val sessions = linkedMapOf<String, String>()
+    val paid = mutableSetOf<String>()
+    var placedAfter = 0
+
+    /** The person pays on Stripe's page, which sends them back with this link. */
+    fun pay(session: String = sessions.keys.last()): String {
+        paid.add(session)
+        return "krewbot://stripe?session=$session"
+    }
+    /** Stripe's webhook puts the server on the account by itself. */
+    fun place(session: String = sessions.keys.last()) {
+        if (assistants.length() == 0) assistants.put(obj("aid" to "bought", "place" to "hosted", "name" to "KrewBot", "size" to sessions.getValue(session),
+            "subscription" to obj("store" to "stripe", "tier" to sessions.getValue(session), "state" to "active", "autoRenew" to true, "endsAt" to 1796342400L)))
+    }
 
     private class Refused(val code: String) : Exception()
     private fun check(ok: Boolean, code: String) { if (!ok) throw Refused(code) }
@@ -144,6 +161,32 @@ class FakeAccounts(var autoJoin: Boolean = true) : AccountPost {
                 autoJoin = logged(body, "setting", me).getJSONObject("value").getBoolean("autoJoin")
                 obj() to false
             }
+            "cloud/checkout" -> {
+                check(me.chain != null, "not_approved")
+                check((0 until assistants.length()).none { assistants.getJSONObject(it).optJSONObject("subscription")?.optString("state") != "ended" }, "one_per_account")
+                check(body.getString("tier") in sellable.orEmpty(), "unknown_tier")
+                val session = "cs_test_${++next}"
+                sessions[session] = body.getString("tier")
+                obj("url" to "https://checkout.stripe.com/c/pay/$session") to true
+            }
+            "cloud/checkout/done" -> {
+                val session = body.getString("session")
+                check(session in sessions, "other_account")
+                if (session !in paid || placedAfter-- > 0) return obj() to false
+                place(session)
+                obj("aid" to "bought") to false
+            }
+            "cloud/portal" -> {
+                check((0 until assistants.length()).any { assistants.getJSONObject(it).optJSONObject("subscription")?.optString("store") == "stripe" }, "no_subscription")
+                obj("url" to "https://billing.stripe.com/p/session/test") to true
+            }
+            "cloud/apply-tier" -> {
+                val mine = (0 until assistants.length()).map(assistants::getJSONObject).find { it.getString("aid") == body.getString("aid") } ?: throw Refused("not_owner")
+                val tier = mine.getJSONObject("subscription").getString("tier")
+                check(mine.getString("size") != tier, "no_change")
+                mine.put("size", tier)
+                obj() to false
+            }
             "delete" -> {
                 identity(body, "delete", me.jwk)
                 check(assistants.length() == 0 || assistants.getJSONObject(0).optJSONObject("subscription")?.optString("store") != "play", "subscription_active")
@@ -205,7 +248,7 @@ class FakeAccounts(var autoJoin: Boolean = true) : AccountPost {
                 else obj("did" to "pending-${i + 1}", "name" to "Android phone", "platform" to d.platform, "approvedAt" to 0) }),
             "approvals" to JSONArray(if (!approved) emptyList() else asks.map { (id, d) ->
                 obj("id" to id, "did" to d.did, "name" to d.name, "platform" to d.platform) })
-        ).apply { renewed?.let { put("token", it); me.token = it; renewed = null } }
+        ).apply { sellable?.let { put("sellable", obj("stripe" to JSONArray(it))) } }.apply { renewed?.let { put("token", it); me.token = it; renewed = null } }
     }
 
     private fun strings(array: JSONArray) = List(array.length()) { array.getString(it) }

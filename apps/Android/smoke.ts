@@ -172,6 +172,8 @@ try {
     "cloudAndPlan",
     "googleAccount",
     "accountServers",
+    "stripeCheckout",
+    "stripePlan",
     "googleApproval",
     "privateServer",
     "subscriptionReturn",

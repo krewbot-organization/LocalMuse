@@ -225,8 +225,9 @@ fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, c
 @Composable
 fun PlanTerms(host: Hosting, restore: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (title in listOf("Restore purchases","Terms","Privacy")) {
-            if (title != "Restore purchases") Text("·", color = scheme.onSurfaceVariant)
+        val titles = listOf("Restore purchases","Terms","Privacy").drop(if (host.checkout == null) 0 else 1)
+        for (title in titles) {
+            if (title != titles.first()) Text("·", color = scheme.onSurfaceVariant)
             Text(title, Modifier.clickable {
                 if (title == "Restore purchases") restore() else host.legal(title == "Privacy")
             }.padding(vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)

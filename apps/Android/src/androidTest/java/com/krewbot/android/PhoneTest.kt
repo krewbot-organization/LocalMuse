@@ -11,8 +11,8 @@ import org.junit.Assume.assumeNotNull
 class PhoneTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    private fun find(label: String): SemanticsNodeInteraction {
-        val matcher = hasText(label) or hasContentDescription(label)
+    private fun find(label: String, part: Boolean = false): SemanticsNodeInteraction {
+        val matcher = hasText(label, substring = part) or hasContentDescription(label)
         ui.waitUntil(15000) { ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNode(matcher)
     }
@@ -235,6 +235,118 @@ class PhoneTest {
         ui.onNode(hasText("Sign out") and hasAnyAncestor(isDialog())).performClick()
         find("Use it with your Mac")
         ui.waitUntil(5000) { join.row("Malu") == null && join.row("Joey") == null }
+    }
+
+    /** Stripe's pages are stand-ins: the link they open is kept, and Android delivers their answer as the browser would. */
+    private fun stripe(account: KrewBotAccount, opened: MutableList<String>): StripeStore {
+        val app = ui.activity.applicationContext
+        val store = EncryptedFile(app, "checkout-test").apply { delete() }
+        val open: (String) -> Unit = { opened.add(it) }
+        return StripeStore(account, Checkout(account, kotlinx.coroutines.MainScope(), store, open), open)
+    }
+    private fun follow(link: String) {
+        ui.activity.applicationContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE).setPackage(ui.activity.packageName).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    @Test fun stripeCheckout() {
+        EncryptedFile(ui.activity.applicationContext, "account-test").delete()
+        val cloud = FakeAccounts().apply { placedAfter = 1; sellable = listOf("base", "plus") }
+        val account = testAccount(cloud)
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val store = stripe(account, opened)
+        ui.runOnUiThread { ui.activity.account = account; ui.activity.hosting = store; ui.activity.previewBuild = false }
+        find("Get a private, secure server").performClick()
+        find("Choose your plan")
+        ui.onNodeWithText("Restore purchases").assertDoesNotExist()
+        find("Terms")
+        find("Select Plus").performScrollTo().performClick()
+        captureSetup("StripePlans")
+        find("Start your free week").performScrollTo().performClick()
+        find("Finish in your browser")
+        ui.waitUntil(5000) { opened.size == 1 }
+        check(opened.single().startsWith("https://checkout.stripe.com/") && cloud.sessions.values.toList() == listOf("plus"))
+        captureSetup("StripePaying")
+        // Closed without paying: nothing bought, and the plans can be opened again.
+        follow("krewbot://stripe?cancelled=1")
+        find("No assistant yet")
+        captureSetup("StripeOffer")
+        find("Get a private server").performScrollTo().performClick()
+        find("Choose your plan")
+        find("Start your free week").performScrollTo().performClick()
+        ui.waitUntil(5000) { opened.size == 2 }
+        follow("krewbot://stripe?cancelled=1")
+        find("No assistant yet")
+        ui.waitForIdle()
+        ui.onNodeWithText("Choose your plan").assertDoesNotExist()
+        find("Get a private server").performScrollTo().performClick()
+        find("Choose your plan")
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Not available right now").fetchSemanticsNodes().isNotEmpty() }
+        find("Start your free week").performScrollTo().performClick()
+        ui.waitUntil(5000) { opened.size == 3 }
+        follow(cloud.pay())
+        find("Creating your private server…")
+        captureSetup("StripeCreating")
+        find("Your private server is ready")
+        captureSetup("StripeReady")
+        check(cloud.sessions.size == 3 && cloud.assistants.length() == 1)
+        find("OK").performScrollTo().performClick()
+        find("Signed in as ann@example.com")
+        ui.onNodeWithText("Get a private server").assertDoesNotExist()
+    }
+
+    @Test fun stripePlan() {
+        val link = InstrumentationRegistry.getArguments().getString("syntheticLink")
+        assumeNotNull(link)
+        EncryptedFile(ui.activity.applicationContext, "account-test").delete()
+        val cloud = FakeAccounts()
+        val subscription = obj("store" to "stripe", "tier" to "plus", "state" to "active", "autoRenew" to true, "endsAt" to 1796342400L)
+        cloud.assistants.put(obj("aid" to "bought", "place" to "hosted", "name" to "Malu", "size" to "base", "subscription" to subscription,
+            "storage" to obj("usedBytes" to 42 * 1_073_741_824L, "quotaBytes" to 100 * 1_073_741_824L)))
+        val account = testAccount(cloud)
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val store = stripe(account, opened)
+        ui.runOnUiThread { ui.activity.account = account; ui.activity.hosting = store; ui.activity.previewBuild = false; account.perform { signIn() } }
+        ui.waitUntil(10000) { account.approved && !account.busy }
+        find("Pair with a code").performScrollTo().performClick()
+        find("Pairing link").performTextInput(link!!)
+        connectPairingLink()
+        enterCode("2468")
+        // One private server per account, said on the purchase's own page.
+        find("Menu").performClick()
+        find("Add an assistant").performClick()
+        find("Get a private server").performClick()
+        find("Subscribe").performScrollTo().performClick()
+        find("You have a private server")
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Another assistant, with its own chats, memory and devices.").fetchSemanticsNodes().isEmpty() }
+        find("OK").performScrollTo().performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("You have a private server").fetchSemanticsNodes().isEmpty() }
+        check(opened.isEmpty())
+        find("Close sidebar").performClick()
+        menu("Settings")
+        find("Account").performScrollTo().performClick()
+        find("42 GB of 100 GB").performScrollTo()
+        find("Takes effect at the next sleep.")
+        captureSetup("StripePlan")
+        find("Apply now").performScrollTo().performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Takes effect at the next sleep.").fetchSemanticsNodes().isEmpty() }
+        find("Plus · Current").performScrollTo()
+        // Smaller than what is stored: said before Stripe's page opens.
+        find("Downgrade to Base").performScrollTo().performClick()
+        find("You store 42 GB; Base holds 10 GB", true)
+        check(opened.isEmpty())
+        find("Continue").performClick()
+        ui.waitUntil(5000) { opened.size == 1 }
+        check(opened.single().startsWith("https://billing.stripe.com/"))
+        subscription.put("pendingTier", "base").put("pendingAt", 1796342400L)
+        follow("krewbot://stripe")
+        find("Changes to Base on", true).performScrollTo()
+        find("Upgrade to Pro").performScrollTo().performClick()
+        ui.waitUntil(5000) { opened.size == 2 }
+        find("Manage subscription").performScrollTo().assertIsDisplayed()
+        menu("Forget device")
+        find("Forget").performClick()
+        find("Signed in as ann@example.com")
     }
 
     @Test fun googleApproval() {

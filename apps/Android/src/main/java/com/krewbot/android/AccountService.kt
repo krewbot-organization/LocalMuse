@@ -40,6 +40,13 @@ private fun accountMessage(code: String) = when (code) {
     "suspended" -> "Your KrewBot account is suspended."
     "move_running" -> "A move to the cloud is running. Wait for it to finish."
     "subscription_active" -> "Your KrewBot Cloud subscription still renews. Cancel it first, then delete your account."
+    "one_per_account" -> "At the moment you can only have one hosted server."
+    "no_subscription" -> "There's no KrewBot Cloud subscription paid by card on this account."
+    "other_account" -> "That payment belongs to a different KrewBot account. Sign in to the one you used when you subscribed."
+    "unknown_tier" -> "That plan isn't available yet."
+    "not_owner" -> "Only the account that pays for this assistant can change its plan."
+    "no_change" -> "Your assistant already runs on this plan."
+    "no_browser" -> "Paying needs a web browser. Install or turn one on, then try again."
     "try_later" -> "KrewBot didn't answer in time. Try again in a minute."
     else -> "Couldn't do that right now. Try again later."
 }

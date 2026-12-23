@@ -29,6 +29,13 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <!-- Back from Stripe's Checkout and Customer Portal. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="krewbot" android:host="stripe"/>
+            </intent-filter>
         </activity>
     </application>
 </manifest>

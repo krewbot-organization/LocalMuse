@@ -113,7 +113,7 @@ fun SignInPage(account: KrewBotAccount, pair: () -> Unit, back: () -> Unit) {
 
 /** Signed in with no assistant open: waiting for approval, or what the account has. `open`: opens one that is on this phone. */
 @Composable
-fun SignedInPage(account: KrewBotAccount, join: AccountJoin?, open: (aid: String) -> (() -> Unit)?, pair: () -> Unit) {
+fun SignedInPage(account: KrewBotAccount, join: AccountJoin?, open: (aid: String) -> (() -> Unit)?, buy: (() -> Unit)? = null, pair: () -> Unit) {
     // Keeps watching the account for an approval or a new private server.
     LaunchedEffect(account) { while (true) { account.resume(maxAge = 14_000); delay(15_000) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -135,11 +135,15 @@ fun SignedInPage(account: KrewBotAccount, join: AccountJoin?, open: (aid: String
         } else if (status.assistants.isEmpty()) {
             Heading("No assistant yet")
             Detail("Your private server appears here once it's on your account. For an assistant on a Mac, pair with the code it shows.")
+            if (buy != null) {
+                Button(onClick = buy) { Text("Get a private server") }
+                Detail("From ${Tier.Base.price}/month")
+            }
         } else {
             Heading(joinedNames(status.assistants.map { it.name }))
             for (assistant in status.assistants) {
                 val here = open(assistant.aid)
-                if (here == null) JoinRow(join, assistant) else Button(onClick = here) { Text("Open ${assistant.name}") }
+                if (here == null) JoinRow(join, assistant, buy) else Button(onClick = here) { Text("Open ${assistant.name}") }
             }
         }
         account.email?.let { Detail("Signed in as $it") }
@@ -162,7 +166,7 @@ fun JoinAssistants(account: KrewBotAccount?, join: AccountJoin, joined: () -> Un
 
 /** How far this phone is with one of the account's assistants. */
 @Composable
-private fun JoinRow(join: AccountJoin?, assistant: AccountStatus.Assistant) {
+internal fun JoinRow(join: AccountJoin?, assistant: AccountStatus.Assistant, resubscribe: (() -> Unit)? = null) {
     val row = join?.row(assistant.aid)
     if (row == null || row.state == AccountJoin.State.Joining || row.state == AccountJoin.State.Waking) CircularProgressIndicator()
     Text(row?.text ?: "Connecting…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -172,6 +176,7 @@ private fun JoinRow(join: AccountJoin?, assistant: AccountStatus.Assistant) {
         }
         Failure(join.error)
     }
+    if (row?.state == AccountJoin.State.Paused && resubscribe != null) Button(onClick = resubscribe) { Text("Resubscribe") }
 }
 
 @Composable
@@ -226,8 +231,8 @@ fun ApprovalBanner(account: KrewBotAccount) {
 
 /** Settings → Account. */
 @Composable
-fun AccountSection(account: KrewBotAccount, join: AccountJoin?) {
-    if (account.signedIn) SignedInAccount(account, join) else {
+fun AccountSection(account: KrewBotAccount, join: AccountJoin?, checkout: Checkout? = null, buy: (() -> Unit)? = null) {
+    if (account.signedIn) SignedInAccount(account, join, checkout, buy) else {
         if (account.deleted) FormGroup { Text(account.notice.orEmpty(), color = scheme.error) }
         GroupTitle("KrewBot account")
         FormGroup { GoogleButton(account) }
@@ -236,7 +241,7 @@ fun AccountSection(account: KrewBotAccount, join: AccountJoin?) {
 }
 
 @Composable
-private fun SignedInAccount(account: KrewBotAccount, join: AccountJoin?) {
+private fun SignedInAccount(account: KrewBotAccount, join: AccountJoin?, checkout: Checkout?, buy: (() -> Unit)?) {
     val context = LocalContext.current
     val status = account.status
     LaunchedEffect(account) { account.perform { refresh() } }
@@ -285,6 +290,7 @@ private fun SignedInAccount(account: KrewBotAccount, join: AccountJoin?) {
                     if (join?.row(assistant.aid) != null) JoinRow(join, assistant)
                 }
             }
+            for (assistant in status.assistants) key(assistant.aid) { CloudPlan(account, status, assistant, checkout, buy) }
         }
         FormGroup {
             Row(Modifier.fillMaxWidth().toggleable(status.autoJoin, !account.busy, Role.Switch) { on -> account.perform { setAutoJoin(on) } },

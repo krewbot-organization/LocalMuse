@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -39,12 +40,30 @@ class AccountStatus(data: JSONObject) {
         val name: String = data.getString("name")
         val platform: String = data.getString("platform")
     }
+    /** KrewBot Cloud's subscription paying for a private server. */
+    class Subscription(data: JSONObject) {
+        val stripe = data.optString("store") == "stripe"
+        val tier = data.text("tier")
+        val ended = data.optString("state") == "ended"
+        /** The last payment failed, and the store tries again. */
+        val grace = data.optString("state") == "grace"
+        val renews = data.optBoolean("autoRenew")
+        val endsAt = data.optLong("endsAt")
+        /** The smaller plan it changes to when the period ends. */
+        val pendingTier = data.text("pendingTier")
+        val pendingAt = data.optLong("pendingAt")
+    }
     class Assistant(data: JSONObject) {
         val aid: String = data.getString("aid")
         val name: String = data.text("name") ?: "Your assistant"
-        private val subscription = data.optJSONObject("subscription")
-        val ended = subscription?.optString("state") == "ended"
-        val stripe = subscription?.optString("store") == "stripe" && !ended
+        /** Null for one that came with an invite. */
+        val subscription = data.optJSONObject("subscription")?.let(::Subscription)
+        val ended = subscription?.ended == true
+        val stripe = subscription?.stripe == true && !ended
+        /** The plan its server runs now. */
+        val size = Tier.of(data.text("size"))
+        /** Bytes used, and the plan's quota. */
+        val storage = data.optJSONObject("storage")?.let { it.optLong("usedBytes") to it.optLong("quotaBytes") }
         val lastUsedAt = data.optLong("lastUsedAt")
         /** How to reach it, or null when the answer has no key for it. */
         val route = data.optJSONObject("publicJwk")?.let { key -> data.text("relayUrl")?.let { RelayRoute(it, aid, key) } }
@@ -66,6 +85,10 @@ class AccountStatus(data: JSONObject) {
     // Only a hosted assistant is on an account. An older cloud may still list others.
     val assistants = data.rows("assistants").filter { it.optString("place") == "hosted" }.map(::Assistant)
     val hosted = data.rows("hosted").map(::Hosted)
+    /** The plans Stripe sells here, or null from a cloud that doesn't say. */
+    val sellable = data.optJSONObject("sellable")?.optJSONArray("stripe")?.strings()
+    /** It had a subscription before, so there is no second free week. */
+    val subscribed = assistants.any { it.subscription != null }
 }
 
 private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).ifBlank { null }
@@ -357,6 +380,38 @@ class KrewBotAccount(
         val filed = entry("setting", obj("value" to obj("autoJoin" to on)))
         accounts.call("v1/account/settings", obj("token" to signedInOrThrow().token, "entry" to filed))
         refresh()
+    }
+
+    // KrewBot Cloud through Stripe
+
+    /** Stripe's page to pay for `tier`. Its link lets anyone in, so it comes encrypted to this phone. */
+    suspend fun checkoutUrl(tier: Tier) =
+        accounts.secret("v1/account/cloud/checkout", obj("token" to signedInOrThrow().token, "tier" to tier.id)).getString("url")
+
+    /** The new server's key ID once it is there, or null while it isn't. */
+    suspend fun checkoutDone(session: String) =
+        accounts.call("v1/account/cloud/checkout/done", obj("token" to signedInOrThrow().token, "session" to session)).result.text("aid")
+
+    /** Stripe's Customer Portal. */
+    suspend fun portalUrl() = accounts.secret("v1/account/cloud/portal", obj("token" to signedInOrThrow().token)).getString("url")
+
+    /** Restarts a private server at its new plan now, instead of at its next sleep. */
+    suspend fun applyTier(aid: String) {
+        accounts.call("v1/account/cloud/apply-tier", obj("token" to signedInOrThrow().token, "aid" to aid))
+        refresh()
+    }
+
+    /** Asks the account's other devices for approval, and returns once one gave it. */
+    suspend fun waitForApproval() {
+        if (!waitingForApproval) askAgain()
+        var waited = 0
+        while (!approved) {
+            signedInOrThrow()
+            refusal?.let { throw it }
+            delay(500)
+            // A request can end unanswered. The next read asks again.
+            if (++waited % 30 == 0) quietly { refresh() }
+        }
     }
 
     // Leaving
