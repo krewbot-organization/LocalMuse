@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { McpCallContext, ToolResult } from "../../src/mcp/endpoint.ts";
-import { searchEverywhereTools, type OwnTools } from "../../src/mcp/tools/search-everywhere.ts";
+import { contactWord, searchEverywhereTools, type OwnTools } from "../../src/mcp/tools/search-everywhere.ts";
 import { keyWord } from "../../src/search/search-words.ts";
 
 const ctx: McpCallContext = { chatId: "c1", timeZone: "America/New_York", turnId: "t1" };
@@ -39,7 +39,7 @@ test("every source is asked at once; hits name their source; nothing found and n
   expect(r.text).toContain("## Mail\n- [Inbox] Dec 2 from Ray: Boiler service on the 9th");
   expect(r.text).toContain("Nothing matched in: Notes, Memory, Past chats.");
   expect(r.text).toContain("Not searched: Messages (Messages is off.");
-  expect(r.text).toContain("Not connected here: Calendar, Apple Calendar.");
+  expect(r.text).toContain("Not connected here: Contacts, Calendar, Apple Calendar.");
   expect(r.empty).toBeUndefined();
   // The Mac's apps match words as written: they get the key word. Each read asks nothing.
   expect(calls.find((c) => c.name === "mac_notes_search")!.args.query).toBe("service");
@@ -88,4 +88,36 @@ test("mail and calendars connected as apps are named as searched elsewhere", asy
 test("the key word is the longest that isn't filler", () => {
   expect(keyWord("the email about roof repair")).toBe("repair");
   expect(keyWord("dentist")).toBe("dentist");
+});
+
+test("Contacts is searched for the person's name: a number asked for finds the card, an old one marked", async () => {
+  const { own, calls } = fake({
+    mac_contacts_search: (a) =>
+      a.query === "Priya"
+        ? { text: "Priya Nair · +1 555 0142 · +1 555 0199 (old) · id: ABC:ABPerson\n(Ran on Studio.)" }
+        : { text: `No contacts match “${String(a.query)}”.` },
+  });
+  const r = await run(own, "Priya's phone number");
+  expect(calls.find((c) => c.name === "mac_contacts_search")!.args.query).toBe("Priya");
+  expect(r.text).toContain("## Contacts\nPriya Nair · +1 555 0142 · +1 555 0199 (old) · id: ABC:ABPerson");
+  expect(r.text).not.toContain("(Ran on");
+
+  const none = await run(fake({ mac_contacts_search: () => ({ text: "No contacts match “Tomas”." }) }).own, "Tomas address");
+  expect(none.text).toContain("Nothing matched in: Contacts.");
+});
+
+test("the word Contacts gets: the name, without detail or question words, a possessive or punctuation", () => {
+  expect(contactWord("Priya's phone number")).toBe("Priya");
+  expect(contactWord("What's the number for Priya?")).toBe("Priya");
+  expect(contactWord("Ana's work phone")).toBe("Ana");
+  expect(contactWord("where does Ana live")).toBe("Ana");
+  expect(contactWord("what's Jo's number")).toBe("Jo");
+  expect(contactWord("Marco Rossi email")).toBe("Marco Rossi");
+  expect(contactWord("ana's home address")).toBe("ana");
+  expect(contactWord("dentist address")).toBe("dentist");
+  expect(contactWord("Show me Ana's number")).toBe("Ana");
+  expect(contactWord("Can you get Ana's number?")).toBe("Ana");
+  expect(contactWord("I need Ana's number")).toBe("Ana");
+  expect(contactWord("Do you have Priya's email")).toBe("Priya");
+  expect(contactWord("Bring up Marco Rossi")).toBe("Marco Rossi");
 });

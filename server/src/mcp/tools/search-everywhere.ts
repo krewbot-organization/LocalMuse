@@ -27,6 +27,33 @@ interface Source {
   recent?: { args: Record<string, unknown>; label: string };
 }
 
+/** Words that say which detail of a person is wanted, or ask for it, not who: Contacts looks up the name. */
+const DETAIL = new Set(
+  (
+    "phone phones number numbers mobile cell address addresses email emails mail birthday contact contacts card details " +
+    "work home new old current latest whats what where who whose when how does did is are the a an my his her their for " +
+    "of to at call text reach find give get tell me please live lives can could would do you have need want show send " +
+    "look know i i'm im"
+  ).split(" "),
+);
+
+/**
+ * What Contacts is searched for: the name in the query. Its capitalized words (a full name stays whole, as Contacts
+ * matches it), else its key word; detail and question words out, a possessive's 's and punctuation off.
+ */
+export function contactWord(query: string): string {
+  const words = query
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/['’]s$/i, ""))
+    .filter((w) => w && !DETAIL.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")));
+  const names = words.filter((w) => /^\p{Lu}/u.test(w));
+  // A sentence's first word is capitalized anyway: with a lowercase word after it ("Show me Ana's"), it isn't a name.
+  const [first, next] = query.trim().split(/\s+/);
+  if (names.length > 1 && first?.startsWith(names[0]!) && next && !/^\p{Lu}/u.test(next)) names.shift();
+  if (names.length) return names.join(" ");
+  return words.length ? keyWord(words.join(" ")) : keyWord(query);
+}
+
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const span = () => ({
   from: `${day(Date.now() - PAST_DAYS * 86_400_000)}T00:00`,
@@ -50,6 +77,8 @@ const SOURCES: Source[] = [
     args: (q) => ({ query: keyWord(q), limit: PER_SOURCE }),
     recent: { args: { limit: RECENT }, label: "the newest texts" },
   },
+  // A detail kept when a newer one was added comes marked (old), so the current number is the one given.
+  { label: "Contacts", tool: "mac_contacts_search", args: (q) => ({ query: contactWord(q) }) },
   { label: "Notes", tool: "mac_notes_search", args: (q) => ({ query: keyWord(q) }) },
   { label: "Calendar", tool: "calendar_list", args: (q) => ({ ...span(), query: keyWord(q) }) },
   { label: "Apple Calendar", tool: "mac_calendar_events", args: (q) => ({ ...span(), query: keyWord(q) }) },
@@ -59,7 +88,7 @@ const SOURCES: Source[] = [
 
 /** A source's answer that means it found nothing (its own words for it). */
 const NONE =
-  /^(No matching email|Nothing in the folders searched|No messages found|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
+  /^(No matching email|Nothing in the folders searched|No messages found|No contacts match|No notes match|Nothing found|No events|No facts match|No matches)\b/i;
 
 type Outcome = { kind: "found"; text: string } | { kind: "none" } | { kind: "off" } | { kind: "failed"; why: string };
 
@@ -75,7 +104,7 @@ const firstLines = (text: string, n: number) =>
     .join("\n");
 
 /**
- * One search over the person's connected sources (decided 2026-12-22): mail, Messages, Notes, calendars, memory and
+ * One search over the person's connected sources (decided 2026-12-22): mail, Messages, Contacts, Notes, calendars, memory and
  * past chats at once, each with its own tool's rules, asking nothing new. When mail or Messages has no match, their
  * newest items come instead. Every answer names its source, and the sources that couldn't be searched, and why.
  */
@@ -98,7 +127,7 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
       core: true,
       // Not untrusted itself: each source it read marks the chat as its own tool does (runOwn).
       title: "Search everywhere",
-      description: `One search over everything the person connected: mail, Messages, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word. When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
+      description: `One search over everything the person connected: mail, Messages, Contacts, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word (Contacts the person's name). When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
       handler: async (ctx, { query }) => {
