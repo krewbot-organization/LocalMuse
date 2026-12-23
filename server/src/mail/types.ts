@@ -128,6 +128,11 @@ export interface AccountProvider {
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
   /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */
   moveMail(id: string, to: string): Promise<{ id: string }>;
+  /**
+   * The folder a move to `to` lands in is one of the person's own, with nothing special about it (not the trash, junk,
+   * sent, drafts or a shared folder): a move there needs no card. Unknown or unsure: false.
+   */
+  plainFolder?(to: string): Promise<boolean>;
   /** Sets or clears one message's flag (IMAP \Flagged: Mail's flag, Gmail's star). */
   flagMail(id: string, flagged: boolean): Promise<void>;
   /** The cursor for `mailAddedSince`. */

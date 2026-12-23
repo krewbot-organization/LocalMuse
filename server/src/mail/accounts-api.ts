@@ -56,6 +56,13 @@ export class AccountsApi {
   async moveMail(accountId: string, id: string, to: string): Promise<{ id: string }> {
     return (await this.of(accountId)).moveMail(id, to);
   }
+  async plainFolder(accountId: string, to: string): Promise<boolean> {
+    try {
+      return (await (await this.of(accountId)).plainFolder?.(to)) === true;
+    } catch {
+      return false;
+    }
+  }
   async flagMail(accountId: string, id: string, flagged: boolean): Promise<void> {
     return (await this.of(accountId)).flagMail(id, flagged);
   }

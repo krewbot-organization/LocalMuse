@@ -1,3 +1,4 @@
+import { specialByName } from "../../src/mail/imap-mail.ts";
 // An in-memory mail account for e2e tests that don't need real servers (the check-in, the Feed, setup
 // cards): a mailbox and a calendar behind the same provider interface IMAP/CalDAV accounts use. It's
 // attached to the real server's MailAccounts as an ordinary IMAP account; imap-caldav.test.ts covers the
@@ -111,6 +112,7 @@ export class FakeMailbox {
       this.moved.push({ id, to });
       return { id: `${to}:${i + 1}` };
     },
+    plainFolder: async (to) => to.toLowerCase() === "inbox" || to.toLowerCase() === "archive" || !specialByName(to),
     flagMail: async (id, flagged) => {
       if (!this.mail.some((m) => m.id === id)) throw new AccountApiError(404, `No message ${id}`);
       this.flagged.push({ id, flagged });

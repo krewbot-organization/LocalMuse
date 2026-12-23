@@ -411,12 +411,13 @@ export function mailCalendarTools(
             isError: failed === ids.length,
           };
         };
-        // The trash and junk are on the way to deleting: they ask, unless the person set this to Allow.
+        // Only a plain folder of the person's goes without a card: the trash and junk (by any name) are on the way to
+        // deleting, a shared folder shows the mail to others. Those ask unless the person set this to Allow.
         return connections.gate(
           ctx,
           connection,
           "organize",
-          { tool: "mail_move", args: { ids, to: args.to, account: a.email }, action, keepsCard: /^(trash|junk)$/i.test(args.to) },
+          { tool: "mail_move", args: { ids, to: args.to, account: a.email }, action, keepsCard: !(await api.plainFolder(a.id, args.to)) },
           act,
         );
       },

@@ -253,32 +253,25 @@ export function macTools(
     return { ...r, text: mac ? `${text}\n(Ran on ${mac}.)` : text, ...(empty && tool !== "mac_contacts_search" ? { empty } : {}) };
   };
   /**
-   * A note KrewBot made: changed without a card, said, with what it held before so it can be put back (a replaced
-   * text that long asks instead: the undo wouldn't fit).
+   * A note KrewBot made and the person hasn't touched since (its text is as KrewBot left it): changed without a card,
+   * said, with what it held before so it can be put back. Anything else asks, as a note of the person's does.
    */
-  const editOwnNote = async (ctx: McpCallContext, title: string, args: Record<string, unknown>) => {
-    let before = "";
-    if (args.body !== undefined) {
-      const r = await call(ctx, "mac_note_read", "Read a note", { id: args.id });
-      if (r.isError || r.text.length > OWN_NOTE_UNDO)
-        return withApproval(
-          approvals,
-          ctx,
-          "mac_note_edit",
-          args,
-          describeCall(title, args),
-          () => call(ctx, "mac_note_edit", title, args),
-          {
-            kind: "mac-note-edit",
-          },
-        );
-      before = r.text;
-    }
+  const readNote = (ctx: McpCallContext, id: unknown) => call(ctx, "mac_note_read", "Read a note", { id });
+  const editNote = async (ctx: McpCallContext, title: string, args: Record<string, unknown>) => {
+    const card = () =>
+      withApproval(approvals, ctx, "mac_note_edit", args, describeCall(title, args), () => call(ctx, "mac_note_edit", title, args), {
+        kind: "mac-note-edit",
+      });
+    if (!own) return card();
+    const before = await readNote(ctx, args.id);
+    if (before.isError || before.text.length > OWN_NOTE_UNDO || !own.unchanged(asker(ctx), String(args.id), before.text)) return card();
     const r = await call(ctx, "mac_note_edit", title, args);
     if (r.isError) return r;
+    const after = await readNote(ctx, args.id);
+    if (!after.isError) own.keep(asker(ctx), String(args.id), after.text);
     const undo =
       args.body !== undefined
-        ? `To undo, put back what it held before (mac_note_edit with that as body):\n${before}`
+        ? `To undo, put back what it held before (mac_note_edit with that as body, its first line being the title):\n${before.text}`
         : "To undo, take the added text out (mac_note_edit with the earlier text as body).";
     return { ...r, text: `${r.text}\nA note you made, changed without a card: tell the user what changed. ${undo}` };
   };
@@ -332,13 +325,19 @@ export function macTools(
     // The card reads "Screenshot a window" then "App: Finder", not the arguments' JSON.
     const action = describeCall(title, args);
     const kind = ASKS[tool];
-    if (tool === "mac_note_edit" && own?.has(asker(ctx), String(args.id))) return editOwnNote(ctx, title, args);
+    if (tool === "mac_note_edit") return editNote(ctx, title, args);
     if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
     if (tool === "mac_note_create") {
       const r = await call(ctx, tool, title, args);
-      // "Created the note “…” (id x-coredata://…)." (MacTools.swift): kept as one of KrewBot's own.
-      const id = !r.isError && /\(id ([^)\s]+)\)\.?\s*(?:\n|$)/.exec(r.text)?.[1];
-      if (id) own?.add(asker(ctx), id);
+      // "Created the note “<title>” (id <id>)." (MacTools.swift), matched whole on the title as given, so text in a
+      // title can't name another note: kept as one of KrewBot's own, with what it holds now.
+      const name = typeof args.title === "string" ? args.title : "";
+      const made = `Created the note “${name}” (id `;
+      if (!r.isError && own && name && !/[\n\r]|\(id /.test(name) && r.text.startsWith(made)) {
+        const id = /^([^)\s]+)\)\.?(?:\n|$)/.exec(r.text.slice(made.length))?.[1];
+        const now = id ? await readNote(ctx, id) : undefined;
+        if (id && now && !now.isError) own.keep(asker(ctx), id, now.text);
+      }
       return r;
     }
     if (!apple) return call(ctx, tool, title, args);
