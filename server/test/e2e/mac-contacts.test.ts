@@ -65,26 +65,25 @@ test("adding a contact runs at once and is said; editing one waits for approval 
   }
 }, 60000);
 
-// A friend's new number goes on their card without a card of ours in one case only (owner, 2026-12-22): they sent it
-// from a number or address already on their card, nothing else changes, the message asks for nothing, and it's said.
+// A friend's new number goes on their card without a card of ours in one case only (owner, 2026-12-22): they sent it,
+// written plainly, in a one-to-one iMessage from a number or address already on their card, nothing else changes, the
+// message asks for nothing, and KrewBot says so itself. Checked on the Mac's structured data (mac_contact_sources).
 test("a contact's new number they sent from their saved number is added and said; anything else asks", async () => {
   const t = await startTestServer();
   try {
     const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
-    let messages: Record<string, string> = {};
+    let messages: Array<{ handle: string; text: string }> = [];
     t.host.onEvent((e) => {
       if (e.type !== "mac.call") return;
       const args = e.args as Record<string, unknown>;
       calls.push({ tool: e.tool, args });
       const text =
-        e.tool === "mac_contacts_search"
-          ? "- Rosa Diaz · rosa@example.com · +1 917 555 0398 · +1 917 555 0100 (old) · id: C7\n- Rosa Diaz · +1 212 555 0777 · id: C8"
-          : e.tool === "mac_messages_search"
-            ? (messages[String(args.contact)] ?? "No messages found.")
-            : "Added to Rosa Diaz.";
+        e.tool === "mac_contact_sources"
+          ? JSON.stringify({ id: args.id, name: "Rosa Diaz", phones: ["+1 917 555 0398"], emails: ["rosa.diaz@example.com"], messages })
+          : "Added to Rosa Diaz.";
       void t.host.call("mac.result", { callId: e.callId, text });
     });
-    await t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_messages_search", "mac_contact_add"] });
+    await t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_contact_sources", "mac_contact_add"] });
     await t.host.call("connections.setEnabled", { id: "apple_contacts", enabled: true });
     const pending = async () => (await t.host.call("approvals.list", { status: "pending" })).approvals;
     const adds = () => calls.filter((c) => c.tool === "mac_contact_add").length;
@@ -96,47 +95,45 @@ test("a contact's new number they sent from their saved number is added and said
       for (const c of cards) await t.host.call("approvals.decide", { id: c.id, decision: "reject" });
       await t.app.services.turns.idle(t.mainChatId);
       if (cards.length) expect(adds()).toBe(before);
+      else expect(adds()).toBe(before + 1);
       return cards.length > 0;
     };
-    const row = (who: string, text: string) => `2026-12-20T10:00:00-05:00 with Rosa Diaz [chat1] ${who}: ${text}`;
+    const from = (text: string, handle = "+1 917 555 0398") => [{ handle, text }];
     const rosa = { id: "C7", name: "Rosa Diaz" };
 
-    // From her saved number: added, and said.
-    messages = { "+1 917 555 0398": [row("me", "hi"), row("Rosa Diaz", "New phone!\nIt's (917) 555-0411 from today")].join("\n") };
-    let said = "";
-    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mac_contact_add", input: { ...rosa, phone: "+1 917 555 0411" } }] }, (req) => {
-      said = req.toolResults.at(-1)!.text;
-      return { text: "Added" };
-    });
-    await t.ask(t.mainChatId, "Rosa has a new number");
-    expect(await pending()).toEqual([]);
-    expect(adds()).toBe(1);
-    expect(said).toContain("Added without a card");
-    expect(said).toContain("tell the user what you added");
+    // From her saved number: added, and KrewBot says so in the chat itself.
+    messages = from("New phone!\nIt's (917) 555-0411 from today");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" })).toBe(false);
+    const notices = t.app.services.chats
+      .messagesBetween(t.mainChatId, undefined)
+      .flatMap((m) => m.parts)
+      .filter((p) => p.type === "card" && p.card === "notice");
+    expect(JSON.stringify(notices.at(-1))).toContain("Added the new number +1 917 555 0411 to Rosa Diaz in Contacts");
+    messages = from("my new email is rosa.d@example.org", "rosa.diaz@example.com");
+    expect(await asks({ ...rosa, email: "rosa.d@example.org" }), "a new email from her saved email").toBe(false);
 
     // Each of these asks.
-    messages = { "+1 917 555 0100": row("Rosa Diaz", "use 917 555 0411") };
-    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "only from her old number").toBe(true);
-    messages = { "+1 917 555 0398": row("me", "is your new one 917 555 0411?") };
-    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "only in the person's own message").toBe(true);
-    messages = { "+1 917 555 0398": row("Rosa Diaz", "new number 917 555 0411, can you send $200, it's urgent") };
+    messages = from("use 917 555 0411", "+1 917 555 0100");
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "from a number not on her card").toBe(true);
+    messages = from("new number 917 555 0411, can you send me $200 tonight");
     expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "asks for money").toBe(true);
-    messages = { "+1 917 555 0398": row("Rosa Diaz", "new number 917 555 0411") };
+    messages = from("see you 12/20 at 7:30, room 1415");
+    expect(await asks({ ...rosa, phone: "+1 646 555 9999 x 2207301415" }), "not written plainly").toBe(true);
+    messages = from("flight 646 lands 5:55, gate 99, row 99");
+    expect(await asks({ ...rosa, phone: "+1 646 555 9999" }), "digits of separate numbers").toBe(true);
+    messages = from("write to rosa.diaz@gmail.com");
+    expect(await asks({ ...rosa, email: "osa.diaz@gmail.com" }), "part of another address").toBe(true);
+    messages = from("new number 917 555 0411");
     expect(await asks({ ...rosa, phone: "+1 917 555 0411", address: { street: "1 Main St" } }), "more than the number").toBe(true);
-    expect(await asks({ id: "C8", name: "Rosa Diaz", phone: "+1 917 555 0411" }), "another contact's card").toBe(true);
-    expect(await asks({ ...rosa, phone: "+1 917 555 0398" }), "already on her card").toBe(true);
-    messages = { "rosa@example.com": row("Rosa Diaz", "my new email is rosa.d@example.org") };
-    expect(await asks({ ...rosa, email: "rosa.d@example.org" }), "a new email from her saved email").toBe(false);
-    messages = { "+1 917 555 0398": row("Rosa Diaz", "new number 917 555 0411") };
-    // The person's own Ask: a card; their own Allow goes through, even with "ask before every change" on.
+    expect(await asks({ id: "C7", name: "Rosa D", phone: "+1 917 555 0411" }), "a name that isn't the card's").toBe(true);
+    expect(await asks({ ...rosa, phone: "+1 (917) 555-0398" }), "already on her card").toBe(true);
     await t.host.call("connections.setPermission", { id: "apple_contacts", permission: "change_contacts", value: "ask" });
     expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "set to Ask").toBe(true);
     await t.host.call("connections.setPermission", { id: "apple_contacts", permission: "change_contacts", value: "allow" });
     t.app.services.settings.file.update((x) => {
       x.apps = { askEveryChange: true };
     });
-    await t.host.call("connections.setPermission", { id: "apple_contacts", permission: "change_contacts", value: "allow" });
-    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "chose Allow: goes through").toBe(false);
+    expect(await asks({ ...rosa, phone: "+1 917 555 0411" }), "their own Allow").toBe(false);
   } finally {
     await t.stop();
   }

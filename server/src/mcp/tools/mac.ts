@@ -45,9 +45,22 @@ const future = z.boolean().optional().describe("A repeating event: true changes 
 /** Only its digits (to compare phone numbers however they're written). */
 const digits = (s: string) => s.replace(/\D/g, "");
 
+/** A phone number as people write one: digits with spaces, dashes, dots, brackets and a leading +, nothing else. */
+const PLAIN_PHONE = /^\+?[\d ().-]{7,24}$/;
+const PLAIN_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+/** Numbers in a message: runs of digits and those separators, with no digit on either side. */
+const PHONE_IN_TEXT = /(?<![\d+])\+?\d[\d ().-]{5,22}\d(?!\d)/g;
+/** Addresses in a message, whole (no address characters on either side). */
+const EMAIL_IN_TEXT = /(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9.-]*[a-z0-9])/g;
+/** The same number, written with or without its country code (1–3 digits) in front. */
+const samePhone = (a: string, b: string) => {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 7 && (short === long || (short.length >= 10 && long.length - short.length <= 3 && long.endsWith(short)));
+};
+
 /** A message asking for money, a code or urgent help: a new number in it is only told, never added without a card. */
 const RISKY =
-  /\b(?:money|pay|paid|payment|venmo|zelle|paypal|cash ?app|wire|transfer|bank|card|gift ?cards?|bitcoin|crypto|loan|lend|code|otp|verification|verify|pin|password|urgent|emergency|asap|right now|help me|stuck|hospital|arrested|bail|lawyer|\$|€|£)/i;
+  /[$€£]|\b(?:money|pay|paid|payment|venmo|zelle|paypal|cash ?app|wire|transfer|bank|card|gift ?cards?|bitcoin|crypto|loan|lend|code|otp|verification|verify|pin|password|urgent|emergency|asap|right now|help me|stuck|hospital|arrested|bail|lawyer|dollars?|euros?|pounds?|broke)/i;
 
 /** The longest text of its own note KrewBot replaces without a card: the undo keeps it whole. */
 const OWN_NOTE_UNDO = 20_000;
@@ -366,7 +379,7 @@ export function macTools(
     }
     // Changing a contact the person has (or adding a number to one) asks (unless they set Allow); adding one is said, with
     // how to take it back. A new number or email the contact sent from one already on their card is added and said.
-    const fromThem = tool === "mac_contact_add" ? await sentByContact(ctx, args) : undefined;
+    const fromThem = tool === "mac_contact_add" && !connections.refusal(apple[0], apple[1]) ? await sentByContact(ctx, args) : undefined;
     const keepsCard = tool === "mac_contact_update" || (tool === "mac_contact_add" && !fromThem);
     return connections.gate(ctx, apple[0], apple[1], { tool, args, action: contactCard(tool, args) ?? action, keepsCard }, async () => {
       if (tool === "mac_calendar_create") return createEvent(ctx, tool, title, args);
@@ -374,51 +387,61 @@ export function macTools(
       if (r.isError) return r;
       if (tool === "mac_contact_create")
         return { ...r, text: `${r.text}\nTell the user you added it; they can delete it in Contacts if it isn't wanted.` };
-      if (fromThem)
-        return {
-          ...r,
-          text: `${r.text}\nAdded without a card, as ${fromThem} sent it from their saved ${fromThem.includes("@") ? "address" : "number"}: tell the user what you added; the old one is still on the card, and they can remove the new one in Contacts.`,
-        };
+      if (fromThem) {
+        // Said by KrewBot itself, whatever the agent says.
+        const what = typeof args.phone === "string" ? `number ${args.phone}` : `email ${String(args.email)}`;
+        chats.addMessage(ctx.chatId, "system", [
+          {
+            type: "card",
+            card: "notice",
+            notice: {
+              text: `Added the new ${what} to ${String(args.name)} in Contacts, as they sent it from their saved ${fromThem.includes("@") ? "address" : "number"}. The earlier one is still there, marked old. Not right? Remove the new one in Contacts and take "old" off the earlier one.`,
+              level: "info",
+            },
+          },
+        ]);
+        return { ...r, text: `${r.text}\nAdded without a card (sent from their saved details); KrewBot told the user too.` };
+      }
       return r;
     });
   };
   /**
    * The one case a contact's new detail goes without a card (owner, 2026-12-22): a new phone or email, nothing else,
-   * that the contact sent in a message from a number or address already on their card (not one marked old), in a
-   * message that doesn't ask for money, codes or help. Checked on the Mac, not taken from the agent; returns the
-   * handle it came from. Anything unsure: undefined, and the card.
+   * written plainly, that the contact sent in a one-to-one iMessage from a number or address already on their card (not
+   * one marked old), in a message that doesn't ask for money, codes or help. Checked on structured data from the Mac
+   * (mac_contact_sources), never on text the agent or a sender shaped; returns the handle it came from. Anything
+   * unsure, or an older Mac app: undefined, and the card.
    */
   const sentByContact = async (ctx: McpCallContext, args: Record<string, unknown>): Promise<string | undefined> => {
-    const phone = typeof args.phone === "string" ? args.phone : undefined;
-    const email = typeof args.email === "string" ? args.email.toLowerCase() : undefined;
-    if (args.address !== undefined || !phone === !email || typeof args.name !== "string" || typeof args.id !== "string") return;
+    const phone = typeof args.phone === "string" ? args.phone.trim() : undefined;
+    const email = typeof args.email === "string" ? args.email.trim().toLowerCase() : undefined;
+    if (args.address !== undefined || !phone === !email || typeof args.id !== "string" || typeof args.name !== "string") return;
+    if (phone && !PLAIN_PHONE.test(phone)) return;
+    if (email && !PLAIN_EMAIL.test(email)) return;
     const account = asker(ctx);
-    if (!bridge.has("mac_contacts_search", account) || !bridge.has("mac_messages_search", account)) return;
-    const found = await bridge.call("mac_contacts_search", { query: args.name }, false, undefined, account);
-    if (found.isError || found.needs) return;
-    const line = found.text.split("\n").find((l) => l.startsWith("- ") && l.endsWith(` · id: ${args.id}`));
-    if (!line) return;
-    const saved = line
-      .slice(2)
-      .split(" · ")
-      .slice(1, -1)
-      .filter((d) => !d.endsWith(" (old)"))
-      .filter((d) => d.includes("@") || digits(d).length >= 7);
-    const newDigits = phone ? digits(phone).slice(-10) : "";
-    if (phone && newDigits.length < 7) return;
+    if (ctx.quiet || !connections.usable(["apple_contacts"], "read_contacts") || !bridge.has("mac_contact_sources", account)) return;
+    const r = await bridge.call("mac_contact_sources", { id: args.id }, false, undefined, account);
+    if (r.isError || r.needs) return;
+    let found: { id?: unknown; name?: unknown; phones?: unknown; emails?: unknown; messages?: unknown };
+    try {
+      found = JSON.parse(r.text) as typeof found;
+    } catch {
+      return;
+    }
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    if (found.id !== args.id || found.name !== args.name) return;
+    const saved = [...strings(found.phones), ...strings(found.emails).map((e) => e.toLowerCase())];
+    const wanted = phone ? digits(phone) : email!;
     // Already on the card: nothing new to add without asking.
-    if (saved.some((d) => (email ? d.toLowerCase() === email : digits(d).endsWith(newDigits)))) return;
-    for (const handle of saved) {
-      const r = await bridge.call("mac_messages_search", { contact: handle, limit: 50 }, false, undefined, account);
-      if (r.isError || r.needs) continue;
-      // "<time> with|in <place> [<chat>] <who>: <text>": only this handle's messages and the person's own (me).
-      for (const m of r.text.split(/\n(?=\d{4}-\d\d-\d\dT)/)) {
-        const said = /^\d{4}-\d\d-\d\dT\S+ (?:with|in) .*? \[[^\]]*\] ([^:]+): ([\s\S]*)$/.exec(m);
-        if (!said || said[1] === "me") continue;
-        const text = said[2]!;
-        const has = email ? text.toLowerCase().includes(email) : digits(text).includes(newDigits);
-        if (has && !RISKY.test(text)) return handle;
-      }
+    if (saved.some((d) => (phone ? samePhone(digits(d), wanted) : d === wanted))) return;
+    const messages = Array.isArray(found.messages) ? (found.messages as Array<{ handle?: unknown; text?: unknown }>) : [];
+    for (const m of messages) {
+      if (typeof m.handle !== "string" || typeof m.text !== "string" || !saved.includes(phone ? m.handle : m.handle.toLowerCase()))
+        continue;
+      const named = phone
+        ? (m.text.match(PHONE_IN_TEXT) ?? ([] as string[])).some((n) => samePhone(digits(n), wanted))
+        : (m.text.toLowerCase().match(EMAIL_IN_TEXT) ?? ([] as string[])).includes(wanted);
+      if (named && !RISKY.test(m.text)) return m.handle;
     }
     return;
   };

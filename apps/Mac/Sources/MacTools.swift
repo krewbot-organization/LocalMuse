@@ -38,6 +38,9 @@ final class MacToolsHost: MacHost {
         // Not an agent tool: how to connect to the user's Chrome (its DevToolsActivePort file), which
         // macOS lets this app read but not the server it starts.
         "mac_chrome_endpoint",
+        // Not an agent tool: a contact's current numbers and addresses, and the one-to-one iMessages they sent from
+        // them, as data, so the server can check a new number came from the contact (mac_contact_add without a card).
+        "mac_contact_sources",
         // Not an agent tool: setting up the user's Chrome (design §14, decisions of 2026-11-14) asks macOS
         // for Accessibility. (The server checks it and clicks Chrome's Allow itself, in a fresh process:
         // this app's own AXIsProcessTrusted stays stale after the user turns it on.)
@@ -190,6 +193,7 @@ final class MacToolsHost: MacHost {
         case "mac_contact_create": return MacToolResult(text: try await contactCreate(a))
         case "mac_contact_update": return MacToolResult(text: try await contactUpdate(a))
         case "mac_contact_add": return MacToolResult(text: try await contactUpdate(a, keepOld: true))
+        case "mac_contact_sources": return MacToolResult(text: try await contactSources(try a.string("id")))
         case "mac_notes_search": return MacToolResult(text: try await Notes.search(try a.string("query")))
         case "mac_note_read": return MacToolResult(text: try await Notes.read(try a.string("id")))
         case "mac_note_create": return MacToolResult(text: try await Notes.create(title: try a.string("title"), body: a.optional("body") ?? "", folder: a.optional("folder")))
@@ -537,6 +541,27 @@ final class MacToolsHost: MacHost {
             parts.append("id: \(c.identifier)")
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
+    }
+
+    /// JSON: the contact's name, its numbers and emails not marked old, and the last one-to-one iMessages each of
+    /// those sent (not the person's own, not groups, not SMS), with the handle each came from.
+    private func contactSources(_ id: String) async throws -> String {
+        try await contactsAccess()
+        guard let c = try? contacts.unifiedContact(withIdentifier: id, keysToFetch: Self.contactKeys) else { throw ToolError("No contact \(id).") }
+        let phones = c.phoneNumbers.filter { $0.label != Self.oldLabel }.map { $0.value.stringValue }
+        let emails = c.emailAddresses.filter { $0.label != Self.oldLabel }.map { String($0.value) }
+        var messages: [[String: String]] = []
+        if Messages.readable {
+            for handle in phones + emails {
+                let rows = (try? Messages.read(limit: 50, handles: [handle], query: nil, names: { _ in nil })) ?? []
+                for r in rows where !r.fromMe && !r.group && r.chat.hasPrefix("iMessage;-;") {
+                    messages.append(["handle": handle, "text": r.text])
+                }
+            }
+        }
+        let out: [String: Any] = ["id": c.identifier, "name": Self.displayName(c), "phones": phones, "emails": emails, "messages": messages]
+        let data = try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// A postal address on one line, as the person's region writes it.
