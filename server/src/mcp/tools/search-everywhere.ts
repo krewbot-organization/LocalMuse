@@ -32,7 +32,8 @@ const DETAIL = new Set(
   (
     "phone phones number numbers mobile cell address addresses email emails mail birthday contact contacts card details " +
     "work home new old current latest whats what where who whose when how does did is are the a an my his her their for " +
-    "of to at call text reach find give get tell me please live lives"
+    "of to at call text reach find give get tell me please live lives can could would do you have need want show send " +
+    "look know i i'm im"
   ).split(" "),
 );
 
@@ -46,6 +47,9 @@ export function contactWord(query: string): string {
     .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/['’]s$/i, ""))
     .filter((w) => w && !DETAIL.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")));
   const names = words.filter((w) => /^\p{Lu}/u.test(w));
+  // A sentence's first word is capitalized anyway: with a lowercase word after it ("Show me Ana's"), it isn't a name.
+  const [first, next] = query.trim().split(/\s+/);
+  if (names.length > 1 && first?.startsWith(names[0]!) && next && !/^\p{Lu}/u.test(next)) names.shift();
   if (names.length) return names.join(" ");
   return words.length ? keyWord(words.join(" ")) : keyWord(query);
 }

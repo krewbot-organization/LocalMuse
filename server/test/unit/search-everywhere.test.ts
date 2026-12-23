@@ -115,4 +115,9 @@ test("the word Contacts gets: the name, without detail or question words, a poss
   expect(contactWord("Marco Rossi email")).toBe("Marco Rossi");
   expect(contactWord("ana's home address")).toBe("ana");
   expect(contactWord("dentist address")).toBe("dentist");
+  expect(contactWord("Show me Ana's number")).toBe("Ana");
+  expect(contactWord("Can you get Ana's number?")).toBe("Ana");
+  expect(contactWord("I need Ana's number")).toBe("Ana");
+  expect(contactWord("Do you have Priya's email")).toBe("Priya");
+  expect(contactWord("Bring up Marco Rossi")).toBe("Marco Rossi");
 });
