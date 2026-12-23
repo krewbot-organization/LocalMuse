@@ -363,7 +363,7 @@ export function mailCalendarTools(
       inUse: () => accountsWith("mail").length > 0,
       title: "Archive, move or delete emails",
       description:
-        "Move emails by message ID (from mail_search or mail_read, never a thread ID) to `archive`, `trash`, `junk`, `inbox` or a folder by its exact name. Usually needs the user's approval: the first call queues it; after approval call again with the same arguments. Move only what the user asked for; keep receipts and anything uncertain, and ask first.",
+        "Move emails by message ID (from mail_search or mail_read, never a thread ID) to `archive`, `trash`, `junk`, `inbox` or a folder by its exact name. Moving to the trash or junk may need the user's approval: the first call queues it; after approval call again with the same arguments. Move only what the user asked for; keep receipts and anything uncertain, and ask first.",
       input: {
         ids: z.array(z.string().min(1).max(300)).min(1).max(50),
         to: z
@@ -401,16 +401,23 @@ export function mailCalendarTools(
             }
           }
           const failed = lines.filter((l) => l.includes("not moved")).length;
+          // Said, with how to take it back: a move needs no card, so the person hears of it from the agent.
+          const back =
+            args.to.toLowerCase() === "inbox"
+              ? ""
+              : " Tell the user what you moved; to undo, move them back with mail_move (the new IDs above, to: inbox).";
           return {
-            text: `Moved ${ids.length - failed} of ${ids.length} to ${folder}:\n${lines.join("\n")}`,
+            text: `Moved ${ids.length - failed} of ${ids.length} to ${folder}:\n${lines.join("\n")}${failed === ids.length ? "" : back}`,
             isError: failed === ids.length,
           };
         };
+        // Only a plain folder of the person's goes without a card: the trash and junk (by any name) are on the way to
+        // deleting, a shared folder shows the mail to others. Those ask unless the person set this to Allow.
         return connections.gate(
           ctx,
           connection,
           "organize",
-          { tool: "mail_move", args: { ids, to: args.to, account: a.email }, action },
+          { tool: "mail_move", args: { ids, to: args.to, account: a.email }, action, keepsCard: !(await api.plainFolder(a.id, args.to)) },
           act,
         );
       },
@@ -421,7 +428,7 @@ export function mailCalendarTools(
       inUse: () => accountsWith("mail").length > 0,
       title: "Flag or unflag emails",
       description:
-        "Flag (`flagged`: true, the default) or unflag emails by message ID (from mail_search or mail_read, never a thread ID). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
+        "Flag (`flagged`: true, the default) or unflag emails by message ID (from mail_search or mail_read, never a thread ID). If it needs the user's approval, the first call queues it; after approval call again with the same arguments.",
       input: { ids: z.array(z.string().min(1).max(300)).min(1).max(50), flagged: z.boolean().default(true), account },
       available: () => connections.usable(mailIds, "organize"),
       handler: async (ctx, args) => {
@@ -447,7 +454,7 @@ export function mailCalendarTools(
             });
           const done = `${args.flagged ? "Flagged" : "Unflagged"} ${ids.length - failed.length} of ${ids.length}`;
           return {
-            text: failed.length ? `${done}; not changed:\n${failed.join("\n")}` : `${done}.`,
+            text: `${failed.length ? `${done}; not changed:\n${failed.join("\n")}` : `${done}.`} Tell the user; to undo, call mail_flag with flagged: ${!args.flagged}.`,
             isError: failed.length === ids.length,
           };
         };

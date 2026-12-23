@@ -38,7 +38,15 @@ interface Capability {
 const MAIL: Capability[] = [
   { id: "read_email", title: "Search and read emails", kind: "read", default: "allow" },
   { id: "drafts", title: "Create drafts", kind: "write", default: "allow" },
-  { id: "organize", title: "Archive, move, delete and flag emails", kind: "write", default: "ask" },
+  // Allow by default (owner, 2026-12-22: small changes that can be undone need no card); moving to the trash or junk
+  // still asks unless the person set this to Allow themselves.
+  {
+    id: "organize",
+    title: "Archive, move, delete and flag emails",
+    kind: "write",
+    default: "allow",
+    note: "Allow: moving to the trash or junk still asks.",
+  },
   {
     id: "send",
     title: "Send emails",
@@ -103,7 +111,14 @@ export const CATALOG: Record<ConnectionId, Definition> = {
     summary: "The contacts on the Mac.",
     capabilities: [
       { id: "read_contacts", title: "Search contacts", kind: "read", default: "allow" },
-      { id: "change_contacts", title: "Add and edit contacts", kind: "write", default: "ask" },
+      // Adding a contact needs no card (owner, 2026-12-22); changing one the person has still asks unless they set Allow.
+      {
+        id: "change_contacts",
+        title: "Add and edit contacts",
+        kind: "write",
+        default: "allow",
+        note: "Allow: changing a contact you have still asks.",
+      },
     ],
   },
   imap: {
@@ -130,6 +145,9 @@ export interface ConnectionsDeps {
   /** The Apple apps can be used (KrewBot runs on a Mac, or one is connected). */
   macAvailable: () => boolean;
 }
+
+/** Capabilities whose Allow lets more through when the person chose it than by default (gate's keepsCard). */
+const KEEP_CHOICE = new Set(["organize", "change_contacts"]);
 
 export class Connections {
   constructor(private readonly d: ConnectionsDeps) {
@@ -194,6 +212,17 @@ export class Connections {
     return chosen && (cap.choices ?? ALL).includes(chosen) ? chosen : cap.default;
   }
 
+  /** Whether the person set this capability's level themselves (Settings or a card's Always), not left its default. */
+  /** The person asked to be asked before every change (Settings: apps.askEveryChange). */
+  askEveryChange(): boolean {
+    return this.d.settings.value.apps?.askEveryChange === true;
+  }
+
+  /** The person set this level themselves (kept for KEEP_CHOICE capabilities even when it's the default). */
+  chosen(id: ConnectionId, capability: string): boolean {
+    return this.d.settings.value.connections?.permissions?.[id]?.[capability] !== undefined;
+  }
+
   /** An Apple app turned off by the user. */
   off(id: ConnectionId): boolean {
     return this.d.settings.value.connections?.off?.includes(id) === true;
@@ -208,7 +237,8 @@ export class Connections {
       const c = (s.connections ??= {});
       const all = { ...c.permissions };
       const mine = { ...all[id] };
-      if (value === cap.default) delete mine[capability];
+      // A level some calls only follow when the person chose it (keepsCard) is kept even when it's the default.
+      if (value === cap.default && !KEEP_CHOICE.has(capability)) delete mine[capability];
       else mine[capability] = value;
       if (Object.keys(mine).length) all[id] = mine;
       else delete all[id];
@@ -258,13 +288,25 @@ export class Connections {
     ctx: McpCallContext,
     id: ConnectionId,
     capability: string,
-    call: { tool: string; args: unknown; action: string; askAnyway?: boolean; account?: string },
+    call: {
+      tool: string;
+      args: unknown;
+      action: string;
+      askAnyway?: boolean;
+      account?: string;
+      /** Deleting or changing what the person has: asks at the default level; only their own Allow lets it through. */
+      keepsCard?: boolean;
+    },
     act: () => Promise<ToolResult>,
   ): Promise<ToolResult> {
     const refused = this.refusal(id, capability);
     if (refused) return refused;
+    // The person's "ask before every change" covers the small changes that otherwise go without a card, unless they
+    // chose a level for this one themselves.
+    const strict = this.askEveryChange() && KEEP_CHOICE.has(capability);
+    const level = (call.keepsCard || strict) && !this.chosen(id, capability) ? "ask" : this.permission(id, capability);
     // search_everywhere asks nothing: whatever would ask (a card) says so instead.
-    if (ctx.quiet && (call.askAnyway || capability === "send" || this.permission(id, capability) === "ask"))
+    if (ctx.quiet && (call.askAnyway || capability === "send" || level === "ask"))
       return { text: "needs the person's OK to read it (a card when asked for directly)", isError: true };
     // A sensitive detail in a mail it sends asks until it has its own Always for those recipients, whatever the level.
     const what = capability === "send" ? sensitiveKinds(JSON.stringify(call.args ?? null)) : [];
@@ -278,7 +320,7 @@ export class Connections {
       return withApproval(this.d.approvals, ctx, call.tool, call.args, call.action, act, {
         kind: call.askAnyway ? "invite" : "connection",
         scope: call.askAnyway ? (call.account ?? CATALOG[id].name) : `${id}/${capability}`,
-        sensitive: { what, to, allowed: !call.askAnyway && this.permission(id, capability) === "allow" },
+        sensitive: { what, to, allowed: !call.askAnyway && level === "allow" },
       });
     }
     // The tool's own rule asks (events with other people): its own kind, whatever the level, so the card's
@@ -289,7 +331,7 @@ export class Connections {
         scope: call.account ?? CATALOG[id].name,
       });
     // The card's Always sets this connection's level (approvals.decide), so Settings → Connections shows it.
-    if (this.permission(id, capability) === "ask")
+    if (level === "ask")
       return withApproval(this.d.approvals, ctx, call.tool, call.args, call.action, act, {
         kind: "connection",
         scope: `${id}/${capability}`,

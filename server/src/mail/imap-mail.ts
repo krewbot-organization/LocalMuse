@@ -62,6 +62,15 @@ interface Hit {
   first?: string;
 }
 
+/**
+ * A folder named like the trash, junk or another special one, or someone else's (shared, public): in any of the
+ * languages mail servers name them in. Used where a server doesn't flag it.
+ */
+export const specialByName = (path: string) =>
+  /trash|junk|spam|\bbin\b|deleted|gelöscht|papierkorb|corbeille|pourriel|indésirable|supprim|papelera|eliminad|basura|cestino|eliminat|indesiderat|prullenbak|verwijderd|lixo|lixeira|exclu[ií]d|ongewenst|sent|drafts?\b|outbox|entwürfe|gesendet|envoy|brouillon|enviad|borrador|shared|public|other users|^#|^user\//i.test(
+    path,
+  );
+
 export class ImapMail {
   constructor(
     private readonly login: MailLogin,
@@ -615,6 +624,18 @@ export class ImapMail {
       } finally {
         lock.release();
       }
+    });
+  }
+
+  /** See MailProvider.plainFolder: resolved as moveMail does, then judged by its flags and its name. */
+  async plainFolder(to: string): Promise<boolean> {
+    if (to.toLowerCase() === "inbox" || to.toLowerCase() === "archive") return true;
+    if (["trash", "junk"].includes(to.toLowerCase())) return false;
+    return this.session(async (c) => {
+      const b = (await c.list()).find((x) => x.path === to || x.name === to);
+      if (!b || [...b.flags].some((f) => f.toLowerCase() === "\\noselect")) return false;
+      if (b.specialUse && !["\\Archive", "\\All", "\\Flagged", "\\Important"].includes(b.specialUse)) return false;
+      return !specialByName(b.path);
     });
   }
 
