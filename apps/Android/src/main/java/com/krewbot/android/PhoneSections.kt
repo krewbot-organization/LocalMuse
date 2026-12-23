@@ -205,7 +205,7 @@ fun MediaTile(connection: Connection?, item: JSONObject, save: () -> Unit, delet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit,
+internal fun AssistantSheet(title: String, adding: Boolean, onClose: () -> Unit,
                            edit: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val height=with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
     ModalBottomSheet(onDismissRequest=onClose, containerColor=scheme.background,
@@ -250,9 +250,12 @@ private fun AssistantWay(icon:String,title:String,detail:String,note:String?,ena
 @Composable
 fun AddAssistantSheet(store:Hosting?,onClose: () -> Unit, onHosted:(String)->Unit, onConnect: () -> Unit) {
     var plans by remember { mutableStateOf(false) }
+    // The purchase has its own page.
+    val buying=store?.checkout?.let { it.phase!=Checkout.Phase.Idle && !it.hidden }==true
+    LaunchedEffect(buying) { if(buying) onClose() }
     if(plans && store!=null) {
         AssistantSheet("Private server",true,{plans=false}) {
-            HostingScreen(store,store.currentPlan!=null,onHosted,closePlans={plans=false}) {}
+            HostingScreen(store,null,store.currentPlan!=null,onHosted,closePlans={plans=false}) {}
         }
     } else AssistantSheet("Add an assistant",true,onClose) {
         Text("Another assistant, with its own chats, memory and devices.",Modifier.fillMaxWidth(),

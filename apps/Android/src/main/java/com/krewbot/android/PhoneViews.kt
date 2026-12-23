@@ -18,18 +18,17 @@ import androidx.compose.ui.unit.*
 
 // LocalMuseUI/AccountSignIn.swift. Only a configured store can supply a price or a purchase.
 @Composable
-fun Welcome(host: Hosting?, mac: () -> Unit, cloud: () -> Unit = {}, signIn: () -> Unit = {}, restore: () -> Unit = {}) {
+fun Welcome(host: Hosting?, notice: String?, mac: () -> Unit, signIn: (() -> Unit)? = null, cloud: () -> Unit = {}, restore: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         MuseFace(sizeDp = 72, smiling = true)
         Text("Say hi to your assistant", fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (notice != null) Text(notice, textAlign = TextAlign.Center)
         WelcomeChoice("Mac", "Use it with your Mac", "Free. KrewBot runs on your Mac: pair with the code it shows.", action = mac)
-        if (host != null) {
-            WelcomeChoice("Privacy & Security", "Get a private, secure server",
-                "No Mac needed. We run your assistant for you, 24/7.", host.offers.first().let { if(it.freeWeek) "1 week free, then "+it.price else it.price }, cloud)
-            TextButton(onClick = signIn) { Text("Already have an account? Sign in", fontSize = 13.sp) }
-            PlanTerms(host,restore)
-        }
+        if (host != null) WelcomeChoice("Privacy & Security", "Get a private, secure server",
+            "No Mac needed. We run your assistant for you, 24/7.", host.offers.first().let { if(it.freeWeek) "1 week free, then "+it.price else it.price }, cloud)
+        if (signIn != null) TextButton(onClick = signIn) { Text("Already have an account? Sign in", fontSize = 13.sp) }
+        if (host != null) PlanTerms(host,restore)
     }
 }
 
@@ -60,20 +59,20 @@ private val keywords = mapOf(
     "Connections" to "apps integrations connectors email",
     "Privacy & Security" to "usage analytics passcode permissions lock sharing conversations",
     "Devices" to "pairing assistant switch",
-    "Account" to "plan subscription apple sign in",
+    "Account" to "plan subscription google sign in out delete email",
     "Advanced" to "server version reset erase schedule",
     "Alpha features" to "beta experimental friends voice calls"
 )
 
 @Composable
-fun ColumnScope.SettingsList(store: Hosting?, notificationsOff: Boolean, notifications: () -> Unit, assistant:@Composable ()->Unit, forget:@Composable ()->Unit, select: (String) -> Unit) {
+fun ColumnScope.SettingsList(account: KrewBotAccount?, notificationsOff: Boolean, notifications: () -> Unit, assistant:@Composable ()->Unit, forget:@Composable ()->Unit, select: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     val needle = query.trim()
     val groups = settingGroups.map { group -> group.filter { ("$it " + keywords[it]).contains(needle,true) } }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement=Arrangement.spacedBy(27.dp)) {
-        if (needle.isEmpty() && store != null) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            AccountSignIn(store)
+        if (needle.isEmpty() && account != null && !account.signedIn) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            SignInCard(account)
             HelpText("Reach your assistants from all your devices.")
         }
         if (notificationsOff && "notifications alerts".contains(needle,true)) {
@@ -226,8 +225,9 @@ fun AssistantHeader(name: String, palette: String, active: Page, waiting: Int, c
 @Composable
 fun PlanTerms(host: Hosting, restore: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (title in listOf("Restore purchases","Terms","Privacy")) {
-            if (title != "Restore purchases") Text("·", color = scheme.onSurfaceVariant)
+        val titles = listOf("Restore purchases","Terms","Privacy").drop(if (host.checkout == null) 0 else 1)
+        for (title in titles) {
+            if (title != titles.first()) Text("·", color = scheme.onSurfaceVariant)
             Text(title, Modifier.clickable {
                 if (title == "Restore purchases") restore() else host.legal(title == "Privacy")
             }.padding(vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)

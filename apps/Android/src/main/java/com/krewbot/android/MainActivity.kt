@@ -48,6 +48,10 @@ import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
     var hosting by mutableStateOf<Hosting?>(null)
+    /** Null in a build without Sign in with Google. */
+    var account by mutableStateOf<KrewBotAccount?>(null)
+    private var privateServers by mutableStateOf<PrivateServers?>(null)
+    private var signingIn by mutableStateOf(false)
     var previewBuild by mutableStateOf(BuildConfig.DEBUG)
     private val vault by lazy { Vault(this) }
     private var connection: Connection? = null
@@ -189,6 +193,10 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) asking = intent.action == ASK
         resumeSubscription = savedInstanceState?.getBundle("subscription")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        account = KrewBotAccount.shared(this, googleSheet(this, BuildConfig.GOOGLE_WEB_CLIENT_ID))
+        use(PrivateServers.shared(this, account), account)
+        hosting = StripeStore.shared(this, account)
+        if (savedInstanceState == null) hosting?.checkout?.returned(intent.dataString)
         setContent {
             val dark = when (info.optJSONObject("appearance")?.optString("theme")) {
                 "dark" -> true
@@ -209,6 +217,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        account?.resume()
         // A camera activity may have stopped this activity. Only the add form is
         // public here. Cancel re-verifies the original session before showing it.
         if (addingAssistant) {
@@ -230,6 +239,34 @@ class MainActivity : ComponentActivity() {
         if (data == null) status = "Pair" else connect(data)
     }
 
+    fun use(servers: PrivateServers, person: KrewBotAccount?) {
+        account = person
+        privateServers = servers
+        person?.onLeft = ::leftAccount
+    }
+
+    /** An assistant from the account came to this phone. With none open, the one used last opens. */
+    private fun assistantJoined() {
+        if (status != "Pair" || pairFormOpen || addingAssistant) {
+            assistants = vault.names()
+            return
+        }
+        val here = vault.privateServers()
+        val last = account?.status?.assistants.orEmpty().filter { it.aid in here }.maxByOrNull { it.lastUsedAt } ?: return
+        // The one just bought opens by itself here, so nothing is left to say about it.
+        if (hosting?.checkout?.phase is Checkout.Phase.Ready) hosting?.checkout?.leave()
+        switch(here.getValue(last.aid))
+    }
+
+    /** Its private servers leave this phone with the account. Assistants paired with a code stay. */
+    private fun leftAccount(oh: String) {
+        privateServers?.join?.reset()
+        hosting?.checkout?.reset()
+        val open = runCatching { vault.read() }.getOrNull()?.optString("serverId")
+        val gone = runCatching { vault.leaveAccount(oh) }.getOrElse { return }
+        if (open in gone) switch(vault.names().keys.firstOrNull()) else assistants = vault.names()
+    }
+
     private fun persistDrafts() {
         if (activeServer.isBlank()) return
         drafts[chat] = draft to draftId
@@ -245,6 +282,7 @@ class MainActivity : ComponentActivity() {
         if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
         disconnect()
         confirmForget = false
+        hosting?.checkout?.wentBehind()
         super.onStop()
     }
 
@@ -276,7 +314,8 @@ class MainActivity : ComponentActivity() {
     private fun connect(data: JSONObject) {
         disconnect()
         if (sleeping) status = "Your Mac is asleep"
-        connection = Connection(data, paired = {
+        connection = Connection(data, relay = privateServers?.client, automatic = retrySeconds > 1,
+            renewed = { pass -> runCatching { vault.renew(data.getString("serverId"), pass) } }, paired = {
             it.put("name", data.optString("name", "KrewBot"))
             vault.save(it)
             assistants = vault.names()
@@ -352,12 +391,14 @@ class MainActivity : ComponentActivity() {
             busy = false
             loading = false
             if (connection?.closed == true || status == "Connecting") {
+                val relayed = connection?.relayError
                 disconnect()
                 sleeping = it == "Your Mac is asleep"
                 status = it
-                if (data.has("token") && it in listOf("Your Mac is asleep", "Can't reach KrewBot. Check Wi-Fi or Tailscale.",
+                if (relayed?.terminal == false || (data.has("token") || data.has("relay")) && it in listOf("Your Mac is asleep", "Can't reach KrewBot. Check Wi-Fi or Tailscale.",
                     "Disconnected. Check recent actions before retrying.", "Server closed the connection.", "Connection lost.")) {
                     if (unlocked && backgrounded == null) backgrounded = android.os.SystemClock.elapsedRealtime()
+                    if (relayed?.slow == true) retrySeconds = SLOW_RETRY_SECONDS
                     retry.postDelayed({ resumePairing() }, retrySeconds * 1000L)
                     retrySeconds = minOf(retrySeconds * 2, 30)
                 }
@@ -389,8 +430,19 @@ class MainActivity : ComponentActivity() {
             .setContentIntent(intent).setAutoCancel(true).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("New activity in KrewBot").build())
     }
 
+    // After onNewIntent, which brings Stripe's answer when there is one.
+    override fun onResume() {
+        super.onResume()
+        hosting?.checkout?.cameBack()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        // Its link is only for the purchase. Nothing else reads it.
+        if (StripeReturn.read(intent.dataString) != null) {
+            hosting?.checkout?.returned(intent.dataString)
+            return
+        }
         if (intent.action == ASK) {
             asking = true
             return
@@ -400,6 +452,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val ASK = "com.krewbot.android.ASK"
+    private val SLOW_RETRY_SECONDS = 120
     private var asking by mutableStateOf(false)
     private var pendingAsk by mutableStateOf<Pair<String,String>?>(null)
 
@@ -813,6 +866,7 @@ class MainActivity : ComponentActivity() {
             intent.replaceExtras(null as Bundle?)
             usage.edit().clear().apply()
             vault.reset()
+            account?.signOutHere()
         } else if (forget) {
             vault.forget()
             vault.names().keys.firstOrNull()?.let { vault.select(it) }
@@ -842,6 +896,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     private fun Screen() {
         AskShortcut()
+        privateServers?.join?.let { JoinAssistants(account, it, ::assistantJoined) }
+        Purchase()
         var menu by remember(status) { mutableStateOf(false) }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val recovery=fileDraft?.takeIf { it.server==activeServer }
@@ -989,6 +1045,7 @@ class MainActivity : ComponentActivity() {
                         Text(page.label,style=MaterialTheme.typography.titleMedium)
                         IconAction("Menu",round=true) { focus.clearFocus(); menu=true }
                     }
+                    if (page != Page.Settings) account?.let { ApprovalBanner(it) }
                     if (menu) androidx.compose.ui.window.Dialog(onDismissRequest={menu=false},
                         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
                         // Edge-to-edge dialogs own their system bars separately from the activity.
@@ -1099,7 +1156,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                         DrawerRow("Refresh") { menu=false;refresh() }
                                         if(android.os.Build.VERSION.SDK_INT>=33) DrawerRow("Enable alerts") { menu=false;permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
-                                        DrawerRow("Forget device") { menu=false;confirmForget=true }
+                                        // The account would bring a private server straight back.
+                                        if(!info.optBoolean("hosted")) DrawerRow("Forget device") { menu=false;confirmForget=true }
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -1520,6 +1578,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The plans are open. */
+    private var buying by mutableStateOf(false)
+
+    private fun opener(aid: String): (() -> Unit)? =
+        runCatching { vault.privateServers()[aid] }.getOrNull()?.let { id -> { if (id != activeServer || status != "Ready") switch(id) } }
+
+    /** The plans, and a purchase under way, over whatever is open. The first screen shows a purchase itself. */
+    @Composable
+    private fun Purchase() {
+        val store = hosting
+        val checkout = store?.checkout ?: return
+        val person = account ?: return
+        // The plans don't come back once the purchase is over.
+        if (checkout.phase != Checkout.Phase.Idle) LaunchedEffect(checkout) { buying = false }
+        if (status == "Locked") return
+        if (checkout.phase != Checkout.Phase.Idle) {
+            if (status != "Pair" && !checkout.hidden) AssistantSheet("Private server", true, checkout::leave) {
+                CheckoutPage(checkout, person, privateServers?.join, ::opener)
+            }
+        } else if (buying) AssistantSheet("Private server", true, { buying = false }) {
+            HostingScreen(store, null, false, {}, closePlans = { buying = false }) {}
+        }
+    }
+
     private var addingAssistant by mutableStateOf(false)
     private var pairFormOpen by mutableStateOf(false)
 
@@ -1534,10 +1616,23 @@ class MainActivity : ComponentActivity() {
             return
         }
         val store = hosting
-        if (store == null) {
+        val person = account
+        val checkout = store?.checkout
+        if (person?.signedIn == true) LaunchedEffect(person) { signingIn=false }
+        if (person != null && checkout != null && checkout.phase != Checkout.Phase.Idle) {
+            CheckoutPage(checkout, person, privateServers?.join, ::opener)
+            return
+        }
+        if (person?.signedIn == true && !pairFormOpen) {
+            val here = remember(assistants) { runCatching { vault.privateServers() }.getOrDefault(emptyMap()) }
+            SignedInPage(person, privateServers?.join, { aid -> here[aid]?.let { id -> { switch(id) } } },
+                if (checkout == null) null else ({ buying = true })) { pairFormOpen=true }
+        }
+        else if (store == null || person?.signedIn == true) {
             if (pairFormOpen) DirectPair { pairFormOpen=false }
-            else Welcome(null, { pairFormOpen=true })
-        } else HostingScreen(store, false, { raw ->
+            else if (person != null && signingIn) SignInPage(person, { pairFormOpen=true }) { signingIn=false }
+            else Welcome(null, person?.notice, { pairFormOpen=true }, person?.let { { signingIn=true } })
+        } else HostingScreen(store, person, false, { raw ->
             val data = pairing(raw)
             require(vault.accepts(data))
             connect(data)
@@ -1633,7 +1728,7 @@ class MainActivity : ComponentActivity() {
         if (category.isEmpty()) Text("Settings",Modifier.padding(top=6.dp,bottom=9.dp),fontSize=35.sp,fontWeight=FontWeight.Bold,lineHeight=41.sp)
         if (category.isEmpty()) {
             Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                SettingsList(hosting, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
+                SettingsList(account, !getSystemService(NotificationManager::class.java).areNotificationsEnabled(), {
                     startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
                 }, assistant={
@@ -2221,18 +2316,15 @@ class MainActivity : ComponentActivity() {
             Page.Settings -> when (category) {
                 "Account" -> {
                     SectionIntro(category,"Your KrewBot account, only for cloud features.")
-                    GroupTitle("KrewBot account")
-                    if(hosting==null) {
-                        FormGroup { Text("This build of KrewBot can’t sign in with Apple. Pair your devices with a code instead.") }
+                    val person=account
+                    if(person==null) {
+                        GroupTitle("KrewBot account")
+                        FormGroup { Text("This build of KrewBot can’t sign in with Google. Pair your devices with a code instead.") }
                         HelpText("KrewBot account access is unavailable in this build. Use a pairing code to connect another device.")
-                    }
-                    hosting?.let { store ->
-                        FormGroup { AccountSignIn(store,primary=true) }
-                        HelpText("Sign in with Apple to get your private server (KrewBot Cloud) on this phone.")
-                    }
+                    } else AccountSection(person, privateServers?.join, hosting?.checkout, if (hosting?.checkout == null) null else ({ buying = true }))
                     FormGroup { TextButton(onClick={switch(null)}) { Text("⊕  Add an assistant…") } }
                     HelpText("Another Mac, a server or KrewBot Cloud. With two or more, they show side by side to switch between.")
-                    hosting?.let { HostingScreen(it,true,{ raw -> link=raw }) {} }
+                    hosting?.takeIf { it.checkout==null }?.let { HostingScreen(it,null,true,{ raw -> link=raw }) {} }
                     if (BuildConfig.DEBUG && previewBuild) ResetDevice { switch(null,true,true) }
                 }
                 "Advanced" -> {

@@ -6,7 +6,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 
 | iPhone test | Status | Android journey | Evidence or gap |
 | --- | --- | --- | --- |
-| `CloudSetupUITests.testGetAPrivateServer` | Covered | privateServer | Choose Plus, authenticate with the test provider, verify one simulated purchase, provision the fixture and open chat. No live checkout |
+| `CloudSetupUITests.testGetAPrivateServer` | Covered | privateServer | Choose Plus, authenticate with the test provider, verify one simulated purchase, provision the fixture and open chat. stripeCheckout covers the first run through Stripe: sign in, leave without paying, pay, wait for the server. Stripe is a stand-in. No live checkout |
 | `CloudSetupUITests.testHostedSetupStartsWithTheAssistantsName` | Covered | subscriptionReturn | Test store returns an unconfigured assistant. Another name generates a different suggestion. Skip preserves it over unsaved text, Continue saves an edited name and Back restores it |
 | `CloudSetupUITests.testYourMacPairsWithACode` | Covered | cloudAndPlan | Mac option shows Scan QR code without account sign-in. invalidLink launches and cancels the scanner. Direct TLS link tested separately. Physical scan unverified |
 | `FirstRunUITests.testTheFirstRunStartsWithTheGeneratedNameToKeepChangeOrDrawAgain` | Covered | subscriptionReturn | Draw, edit, save and keep a suggested name |
@@ -45,7 +45,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testConnectorPageAndBack` | Covered | approvalAndFeed | Open Example Notes, inspect actions and return to the connector list |
 | `PhoneUITests.testPickAnthropicModelOnTheSubscription` | Covered | settingsAndSharing | Choose the catalog model and restore the default |
 | `PhoneUITests.testConnectionsListAndDetail` | Covered | settingsAndSharing | Mail account, Send emails permission, Notion search and Composio key form. External connections untested |
-| `PhoneUITests.testSignInWithAppleCard` | Covered | cloudAndPlan | Verify Apple sign-in in Settings and absent from Chats. Authenticate with an injected provider only |
+| `PhoneUITests.testSignInWithAppleCard` | Covered | cloudAndPlan | Android signs in with Google. Verify its card in Settings and its absence from Chats, the account page, automatic join and account deletion. googleAccount and googleApproval cover the first run, restarts, approvals, removal and sign out. accountServers covers what each of the account's servers waits for. Google, the accounts service and the servers are stand-ins |
 | `PhoneUITests.testMacOnlyCardsSayWhereToDoThem` | Covered | navigationAndQuotes | Messages and cookie import guidance, Mac reminder button |
 | `PhoneUITests.testASideChatOpensAgainAfterTheMainChat` | Covered | navigationAndQuotes | Reopen a side chat and verify its pending request |
 | `PhoneUITests.testSettingsOpensAgainAfterDone` | Covered | navigationAndQuotes | Open and close Settings twice |
@@ -55,7 +55,7 @@ The Android suite also checks backgrounding before a Mac sleeps in `asleepWhileL
 | `PhoneUITests.testTheBrowserTabShowsWhatsOpen` | Covered | liveBrowser | Open-session count and page title in the assistant panel. Empty state covered by pairedJourney |
 | `PhoneUITests.testAnOpenBrowserIsLiveInItsChat` | Covered | liveBrowser | In-chat live frames from a local Chromium WebView with a simulated desktop browser bridge |
 | `PhoneUITests.testLiveBrowserTakeOverAndHandBack` | Covered | liveBrowser | Take control, focus a field, enter text and hand back on a fixture page. Desktop Chrome unverified |
-| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Covered | cloudAndPlan | Tap the name and storage text without purchasing. Verify only Upgrade to Plus buys Plus once. Instrumentation store only |
+| `PlanUITests.testOnlyTheUpgradeButtonBuysAndOnlyItsPlan` | Covered | cloudAndPlan | Tap the name and storage text without purchasing. Verify only Upgrade to Plus buys Plus once. stripePlan covers the plan of an account paid through Stripe: Apply now, the storage warning, a scheduled change and Manage subscription. Stand-in stores only |
 | `ResetThisDeviceUITests.testNotInTheAppStoresBuild` | Covered | cloudAndPlan | Check reset hidden in distribution mode and locally test a release build signed with the test key |
 | `ResetThisDeviceUITests.testResetGoesBackToTheFirstScreen` | Covered | cloudAndPlan | Typed RESET clears local credentials and returns to welcome |
 | `TakeOverUITests.testTakeOverTypeAndHandBackWithAMessage` | Covered | liveBrowser | Verify both ownership cards, keyboard visibility, frame size, handback by message and receipt on the fixture |

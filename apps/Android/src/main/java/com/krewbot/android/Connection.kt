@@ -9,6 +9,10 @@ import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -41,19 +45,30 @@ class Connection(
     private val paired: (JSONObject) -> Unit,
     private val ready: (JSONObject) -> Unit,
     private val event: (JSONObject) -> Unit,
+    /** Reaches a private server, and keeps the new pass each connection to one brings. */
+    private val relay: RelayClient? = null,
+    private val renewed: (String) -> Unit = {},
+    /** Nobody asked for this connection: it follows one that dropped. */
+    private val automatic: Boolean = false,
     private val error: (String) -> Unit
 ) {
-    private val server = Server.read(data)
+    private val route = data.optJSONObject("relay")
+    private val server by lazy { Server.read(data) }
     private val main = Handler(Looper.getMainLooper())
     private var socket: WebSocket? = null
     private var exchange: Call? = null
+    private var session: RelaySession? = null
+    private val opening = MainScope()
+    /** Why a private server's connection ended. */
+    var relayError: RelayError? = null
+        private set
     var closed = false
         private set
     private var serial = 0
     private class Reply(val success: (JSONObject) -> Unit, val failure: (String) -> Unit)
     private val pending = mutableMapOf<Int, Reply>()
 
-    private val exports=mutableSetOf<Call>()
+    private val exports=mutableSetOf<Transfer>()
     private val exportCompletion=Handler(Looper.getMainLooper())
 
     fun close() {
@@ -63,6 +78,8 @@ class Connection(
         main.removeCallbacksAndMessages(null)
         exchange?.cancel()
         socket?.cancel()
+        opening.cancel()
+        session?.end()
         pending.clear()
     }
 
@@ -77,7 +94,36 @@ class Connection(
         error(reason)
     }
 
+    private fun received(message: JSONObject) {
+        if (message.optString("t") == "sleeping") fail("Your Mac is asleep")
+        else if (message.optString("method") == "event") event(message.getJSONObject("params"))
+        else pending.remove(message.getInt("id"))?.let { receive ->
+            if (message.has("error")) receive.failure(message.getJSONObject("error").getString("message"))
+            else receive.success(message.getJSONObject("result"))
+        }
+    }
+
+    private fun relayFailed(e: RelayError) {
+        relayError = e
+        fail(e.message.orEmpty())
+    }
+
+    private fun openRelay(saved: JSONObject) {
+        val client = relay ?: return fail("This copy of KrewBot can't reach a private server.")
+        opening.launch {
+            try {
+                val pass = saved.getString("pass")
+                session = client.connect(RelayRoute.read(saved), { Admission.pass(pass) }, relayHello(android.os.Build.MODEL.take(64)), automatic,
+                    message = { text -> JSONObject(text).let { dispatch { received(it) } } }, ended = { dispatch { relayFailed(it) } })
+                renewed(session!!.pass)
+                call("server.info") { if (it.getString("serverId") == data.getString("serverId")) ready(it) else fail("Wrong server") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { relayFailed(e as? RelayError ?: RelayError("closed")) }
+        }
+    }
+
     fun open(index: Int = 0) {
+        if (route != null) return openRelay(route)
         if (index >= server.addresses.size) return fail("Can't reach KrewBot. Check Wi-Fi or Tailscale.")
         val base = server.addresses[index]
         val builder = Request.Builder().url(base)
@@ -95,13 +141,7 @@ class Connection(
                     }
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) = dispatch {
-                    val message = JSONObject(text)
-                    if (message.optString("t") == "sleeping") fail("Your Mac is asleep")
-                    else if (message.optString("method") == "event") event(message.getJSONObject("params"))
-                    else pending.remove(message.getInt("id"))?.let { receive ->
-                        if (message.has("error")) receive.failure(message.getJSONObject("error").getString("message"))
-                        else receive.success(message.getJSONObject("result"))
-                    }
+                    received(JSONObject(text))
                 }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = dispatch {
                     fail("Server closed the connection.")
@@ -143,14 +183,17 @@ class Connection(
     fun call(method: String, params: JSONObject = obj(), failure: (String) -> Unit = error, receive: (JSONObject) -> Unit = {}) {
         val id = ++serial
         pending[id] = Reply(receive, failure)
-        if (socket?.send(request(id, method, params).toString()) != true) return fail("Connection lost.")
+        val text = request(id, method, params).toString()
+        val open = session
+        if (open != null) open.send(text) else if (socket?.send(text) != true) return fail("Connection lost.")
         main.postDelayed({ if (pending.containsKey(id)) fail("No response. Check recent actions before retrying.") }, 30000)
     }
 
     private lateinit var transport: OkHttpClient
     private lateinit var address: String
+    private val workers = java.util.concurrent.Executors.newCachedThreadPool()
     private fun transfer(block: () -> Unit) {
-        transport.dispatcher.executorService.execute {
+        workers.execute {
             runCatching(block).onFailure { dispatch { error("File transfer failed. Check access and file size.") } }
         }
     }
@@ -158,15 +201,38 @@ class Connection(
     private fun authenticated(url: String) = Request.Builder().url(url)
         .header("Authorization", "Bearer " + data.getString("token"))
 
+    /** One download, by HTTP on the home network or on the private server's channel. It can be cancelled from another thread. */
+    private inner class Transfer(private val id: String, private val systemFile: Boolean) {
+        private val call = if (route != null) null else
+            transport.newCall(authenticated("$address/${if (systemFile) "files" else "library"}/" + android.net.Uri.encode(id)).build())
+
+        fun cancel() { call?.cancel() } // a private server's ends with its session
+
+        fun <T> read(use: (java.io.InputStream) -> T): T {
+            if (call == null) return checkNotNull(session).download(if (systemFile) "file" else "library", id, use)
+            return call.execute().use { response ->
+                check(response.isSuccessful)
+                use(checkNotNull(response.body).byteStream())
+            }
+        }
+    }
+
+    /** All of it, or a failure when it's longer than `most`. */
+    private fun java.io.InputStream.readUpTo(most: Int): ByteArray {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16384)
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) return bytes.toByteArray()
+            require(bytes.size() + count <= most)
+            bytes.write(buffer, 0, count)
+        }
+    }
+
     fun thumbnail(id: String, done: (android.graphics.Bitmap) -> Unit) = transfer {
         // Optional previews fail locally. The original remains available for download.
         val bitmap = runCatching {
-            val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
-            transport.newCall(request).execute().use { result ->
-                check(result.isSuccessful)
-                val source = checkNotNull(result.body).source()
-                check(!source.request(8L * 1024 * 1024 + 1))
-                val bytes = source.readByteArray()
+            Transfer(id, false).read { it.readUpTo(8 * 1024 * 1024) }.let { bytes ->
                 val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 val edge = maxOf(opts.outWidth, opts.outHeight)
@@ -181,33 +247,20 @@ class Connection(
     }
 
     fun preview(id: String, done: (String) -> Unit) = transfer {
-        val request = authenticated("$address/library/" + android.net.Uri.encode(id)).build()
-        transport.newCall(request).execute().use { result ->
-            check(result.isSuccessful)
-            val source = checkNotNull(result.body).source()
-            check(!source.request(512 * 1024L + 1))
-            val text = source.readUtf8()
-            dispatch { done(text) }
-        }
+        val text = String(Transfer(id, false).read { it.readUpTo(512 * 1024) }, Charsets.UTF_8)
+        dispatch { done(text) }
     }
 
     // Stage only a user-selected file in app-private cache. The chooser receives
     // a read-only grant for one URI, never the server URL or credentials.
     fun exportSystemFile(path:String, target:java.io.File, finish:(Boolean)->Unit) {
-        val request=authenticated("$address/files/"+android.net.Uri.encode(path)).build()
-        val call=transport.newCall(request)
-        exports.add(call)
-        transport.dispatcher.executorService.execute {
-            val ok=runCatching {
-                call.execute().use { response ->
-                    check(response.isSuccessful)
-                    val body=checkNotNull(response.body)
-                    target.outputStream().use { body.byteStream().copyTo(it) }
-                }
-            }.isSuccess
+        val export=Transfer(path,true)
+        exports.add(export)
+        workers.execute {
+            val ok=runCatching { export.read { body -> target.outputStream().use { body.copyTo(it) } } }.isSuccess
             // Connection shutdown clears normal callbacks. Always clean up undelivered files.
             exportCompletion.post {
-                exports.remove(call)
+                exports.remove(export)
                 if(closed || !ok) {
                     target.delete()
                     target.parentFile?.delete()
@@ -218,32 +271,22 @@ class Connection(
     }
 
     fun download(id: String, resolver: android.content.ContentResolver, uri: android.net.Uri, systemFile:Boolean=false) = transfer {
-        val route=if(systemFile) "files" else "library"
-        val request = authenticated("$address/$route/" + android.net.Uri.encode(id)).build()
-        transport.newCall(request).execute().use { result ->
-            check(result.isSuccessful)
-            checkNotNull(resolver.openOutputStream(uri)).use { output ->
-                checkNotNull(result.body).byteStream().copyTo(output)
-            }
+        Transfer(id, systemFile).read { body ->
+            checkNotNull(resolver.openOutputStream(uri)).use { output -> body.copyTo(output) }
         }
     }
 
     fun upload(resolver: android.content.ContentResolver, uri: android.net.Uri, done: (String) -> Unit) = transfer {
         val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "attachment"
-        val bytes = java.io.ByteArrayOutputStream()
-        checkNotNull(resolver.openInputStream(uri)).use { input ->
-            val buffer = ByteArray(16384)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                require(bytes.size() + count <= 25 * 1024 * 1024)
-                bytes.write(buffer, 0, count)
-            }
-        }
+        val bytes = checkNotNull(resolver.openInputStream(uri)).use { it.readUpTo(25 * 1024 * 1024) }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
+        if (route != null) {
+            val id = checkNotNull(session).upload(name, mime, bytes)
+            return@transfer dispatch { done(id) }
+        }
         val request = authenticated("$address/attachments").header("x-filename", android.net.Uri.encode(name))
-            .post(bytes.toByteArray().toRequestBody(mime.toMediaType())).build()
+            .post(bytes.toRequestBody(mime.toMediaType())).build()
         transport.newCall(request).execute().use { result ->
             check(result.isSuccessful)
             val id = JSONObject(checkNotNull(result.body).string()).getJSONObject("attachment").getString("id")

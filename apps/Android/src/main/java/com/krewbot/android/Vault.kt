@@ -11,13 +11,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-/** One atomic encrypted record. Previous single-assistant installs migrate on the first write. */
-class Vault(context: Context) {
-    private val file = AtomicFile(context.noBackupFilesDir.resolve("connection"))
-    private val alias = "krewbot-connection"
+/** One atomic encrypted record, its key in the Android Keystore. */
+class EncryptedFile(context: Context, name: String) : AccountStore {
+    private val file = AtomicFile(context.noBackupFilesDir.resolve(name))
+    private val alias = "krewbot-$name"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    private fun write(data: JSONObject) {
+    override fun write(data: JSONObject) {
         val key = store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
@@ -36,12 +36,28 @@ class Vault(context: Context) {
         }
     }
 
-    private fun all(): JSONObject {
-        if (!file.baseFile.exists()) return obj("servers" to obj())
+    override fun read(): JSONObject? {
+        if (!file.baseFile.exists()) return null
         val bytes = file.readFully()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, bytes, 0, 12))
-        val data = JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        return JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+    }
+
+    override fun delete() {
+        file.delete()
+        store.deleteEntry(alias)
+    }
+}
+
+/** The paired assistants. Previous single-assistant installs migrate on the first write. */
+class Vault(context: Context) {
+    private val file = EncryptedFile(context, "connection")
+
+    private fun write(data: JSONObject) = file.write(data)
+
+    private fun all(): JSONObject {
+        val data = file.read() ?: return obj("servers" to obj())
         if (data.has("servers")) return data
         val id = data.getString("serverId")
         return obj("active" to id, "servers" to obj(id to data))
@@ -57,7 +73,8 @@ class Vault(context: Context) {
         return existing.getString("fingerprint").equals(data.getString("fingerprint"), ignoreCase = true)
     }
 
-    fun save(credentials: JSONObject) {
+    /** `activate`: open it. Otherwise it only joins the list. */
+    fun save(credentials: JSONObject, activate: Boolean = true) {
         val data = all()
         val id = credentials.getString("serverId")
         val previous = data.getJSONObject("servers").optJSONObject(id)
@@ -68,7 +85,36 @@ class Vault(context: Context) {
             previous.optJSONObject("drafts")?.let { credentials.put("drafts", it) }
         }
         data.getJSONObject("servers").put(id, credentials)
-        write(data.put("active", id))
+        write(if (activate) data.put("active", id) else data)
+    }
+
+    /** The assistant's new pass, which each connection brings. */
+    fun renew(id: String, pass: String) {
+        val data = all()
+        val relay = data.getJSONObject("servers").optJSONObject(id)?.optJSONObject("relay") ?: return
+        if (relay.optString("pass") == pass) return
+        relay.put("pass", pass)
+        write(data)
+    }
+
+    /** The private servers on this phone: each one's key ID and its server ID. */
+    fun privateServers(): Map<String, String> {
+        val servers = all().getJSONObject("servers")
+        return servers.keys().asSequence().mapNotNull { id -> servers.getJSONObject(id).optJSONObject("relay")?.let { it.getString("aid") to id } }.toMap()
+    }
+
+    /** Forgets the assistants reached through this account, and returns their IDs. */
+    fun leaveAccount(oh: String): Set<String> {
+        val data = all()
+        val servers = data.getJSONObject("servers")
+        val gone = servers.keys().asSequence().filter { servers.getJSONObject(it).optString("joinedAccount") == oh }.toSet()
+        if (gone.isEmpty()) return gone
+        gone.forEach(servers::remove)
+        if (servers.length() == 0) file.delete() else {
+            if (data.optString("active") in gone) data.put("active", "")
+            write(data.put("order", org.json.JSONArray(assistantOrder(data))))
+        }
+        return gone
     }
 
     fun drafts(id: String, drafts: Map<String, Pair<String, String>>) {
@@ -120,10 +166,7 @@ class Vault(context: Context) {
         write(data)
     }
 
-    fun reset() {
-        file.delete()
-        store.deleteEntry(alias)
-    }
+    fun reset() = file.delete()
 
     fun forget() {
         val data = runCatching { all() }.getOrNull()
@@ -131,10 +174,7 @@ class Vault(context: Context) {
         servers?.remove(data?.optString("active").orEmpty())
         if (data != null && servers != null && servers.length() > 0)
             write(data.put("active", "").put("order", org.json.JSONArray(assistantOrder(data))))
-        else {
-            file.delete()
-            store.deleteEntry(alias)
-        }
+        else file.delete()
     }
 }
 
