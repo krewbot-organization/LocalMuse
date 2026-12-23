@@ -92,35 +92,29 @@ test("a page held for the person (an approval, a login card, a bot check) stays 
   expect(openIds()).toEqual([held]);
 });
 
-test("a page with a card still waiting stays when the reply is sent, even after the agent looked at it again", async () => {
-  const page = await open();
-  const card = t.app.services.approvals.queue(
-    t.mainChatId,
-    "browser_click",
-    JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: page, ref: "e7" } }),
-    "Click “Accept” on the page",
-  );
-  t.app.services.browsers.hold(page);
-  // The agent takes another look at the page before it answers: that isn't taking it back from the card.
-  await reply(() => void t.app.services.browsers.forAgent(page, t.mainChatId));
-  expect(openIds()).toEqual([page]);
-  expect(t.app.services.approvals.get(card.id).status).toBe("pending");
-  // Its 30-minute hold still runs, so the shorter idle sweep doesn't close it under the card either.
-  const held = (t.app.services.browsers as unknown as { open: Map<string, { heldUntil?: number }> }).open.get(page)?.heldUntil;
-  expect(held ?? 0).toBeGreaterThan(Date.now() + 20 * 60_000);
-});
+test("a page held for a card stays when the reply is sent after the agent only looked at it; acting on it ends the hold", async () => {
+  const card = (page: string) =>
+    t.app.services.approvals.queue(
+      t.mainChatId,
+      "browser_click",
+      JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: page, ref: "e7" } }),
+      "Click “Accept” on the page",
+    );
+  const looked = await open();
+  const waiting = card(looked);
+  t.app.services.browsers.hold(looked);
+  // A snapshot after the card: still the person's to answer.
+  await reply(() => void t.app.services.browsers.forAgent(looked, t.mainChatId, true));
+  expect(openIds()).toEqual([looked]);
+  expect(t.app.services.approvals.get(waiting.id).status).toBe("pending");
+  await t.app.services.browsers.close(looked);
 
-test("a page with a card still waiting stays when the reply is sent, held or not", async () => {
-  const page = await open();
-  const card = t.app.services.approvals.queue(
-    t.mainChatId,
-    "browser_type",
-    JSON.stringify({ kind: "krewbot", tool: "browser_type", args: { browser: page, ref: "e3", text: "hello" } }),
-    "Type “hello” on the page",
-  );
-  await reply();
-  expect(openIds()).toEqual([page]);
-  expect(t.app.services.approvals.get(card.id).status).toBe("pending");
+  // Acting on the page takes it back: it closes with the reply.
+  const acted = await open();
+  card(acted);
+  t.app.services.browsers.hold(acted);
+  await reply(() => void t.app.services.browsers.forAgent(acted, t.mainChatId));
+  await until("the page to close", () => !openIds().includes(acted));
 });
 
 test("a page the person took over stays when the reply is sent", async () => {

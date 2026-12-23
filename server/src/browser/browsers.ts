@@ -726,7 +726,8 @@ export class Browsers {
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
-  forAgent(id: string, chatId: string): Tab {
+  /** `look`: the agent only looks (a snapshot, a screenshot, a scroll): a page held for the person's card stays held. */
+  forAgent(id: string, chatId: string, look = false): Tab {
     const b = this.open.get(id);
     const why = this.closedWhy.get(id);
     if (!b && why)
@@ -744,8 +745,8 @@ export class Browsers {
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
-    // A look at the page while its card still waits on the user isn't the agent taking it back: the hold stays.
-    if (b.heldUntil !== undefined && !this.waitsOnUser(b)) b.heldUntil = undefined;
+    // Acting on the page takes it back from a card waiting on the person; a look doesn't.
+    if (!look) b.heldUntil = undefined;
     if (b.inherited) b.inherited.unused = false;
     b.retained = false;
     b.finished = false;
@@ -760,7 +761,7 @@ export class Browsers {
     return b.page;
   }
 
-  /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent uses it next. */
+  /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent acts on it next (not a look). */
   /** `reply`: a chat reply may continue on the page (an ordinary card). A sign-up or a bot check is the person's own,
    *  on the page itself. */
   hold(id: string, cardMessageId?: string, reply = true): void {
@@ -846,7 +847,7 @@ export class Browsers {
       if (b.inherited?.unused) return false;
       const kept = b.keep !== undefined;
       b.keep = undefined;
-      const done = !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id) && !this.waitsOnUser(b);
+      const done = !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id);
       b.retained = !done || watched(b);
       return done;
     });
@@ -857,11 +858,6 @@ export class Browsers {
     if (closing.length) log.info("closed the finished task's browsers", { chatId, ids: closing.map((b) => b.id) });
     await this.stopIfUnused();
     return closing.map((b) => b.id);
-  }
-
-  /** An approval or login card for this page still waits on the user, in its chat. */
-  private waitsOnUser(b: Open): boolean {
-    return !!this.o.waitingOnUser?.(b.id, b.chatId);
   }
 
   private async closeIfFinished(b: Open): Promise<void> {
