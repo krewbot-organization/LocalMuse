@@ -908,6 +908,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       events.publish({ type: "server.deleted" });
       await push.settled();
     },
+    // Deleted: no new work from here on (no device reaches it, nothing due starts); the cloud removes it.
+    afterGoodbye: () => clock.handOverNow?.("deleted with its account"),
     // This month's hours are used up: the devices are told as a refused wake tells them, then the hand-over.
     onHandOver: ({ resetsAt }) => {
       outOfHours ??= (async () => {
