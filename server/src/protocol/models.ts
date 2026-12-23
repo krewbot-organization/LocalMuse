@@ -360,10 +360,13 @@ export const CardPart = Type.Object({
         }),
         resetsAt: Type.Optional(Type.Number({ description: "When the provider says it lifts (ms since the epoch)" })),
         overdue: Type.Optional(
-          Type.Boolean({ description: "free_limit: refused again after the time given had passed; they may not be back until tomorrow" }),
+          Type.Boolean({
+            description:
+              "free_limit: no time is known; they may not be back until tomorrow or later (always set: the free models' retry-after isn't a reset time)",
+          }),
         ),
       },
-      { description: "model_limit: who refused and until when; free_limit: when the free models come back, when known" },
+      { description: "model_limit: who refused and until when; free_limit: no time, only overdue" },
     ),
   ),
   undone: Type.Optional(Type.Boolean({ description: "skill_created: the user pressed Undo and the skill was removed" })),

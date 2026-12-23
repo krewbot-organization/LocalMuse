@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { freeLimitOutcome, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
 import type { TurnOutcome } from "../../src/runtime/types.ts";
 import { generateIdentity } from "../../src/relay/signed.ts";
-import { kvGet, kvSet } from "../../src/db/database.ts";
+import { kvGet } from "../../src/db/database.ts";
 import { startFakeGateway, type FakeGateway } from "../support/fake-gateway.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { stays, until } from "../support/wait.ts";
@@ -17,7 +17,7 @@ import { stays, until } from "../support/wait.ts";
 const realRunTurn = OpenCodeEngine.prototype.runTurn;
 let refuse = true;
 /** Zen's retry-after for the next refusal (it can move on: a rolling window). */
-let retryAfterMs = 3_600_000;
+const retryAfterMs = 3_600_000;
 const dirs: string[] = [];
 
 beforeAll(() => {
@@ -97,66 +97,41 @@ describe("on the Mac (not hosted)", () => {
     }
   });
 
-  test("the reply says the free messages are used up and when they come back, with no upsell; the card has the time", async () => {
-    const before = Date.now();
+  test("the first refusal says maybe not until tomorrow or later, with no time from Zen's retry-after and no upsell", async () => {
+    // Zen's Retry-After is about an hour plus jitter on purpose: not when the free models come back.
     const { reply, card } = await refusedTurn(t);
     expect(reply?.status).toBe("error");
-    expect(reply?.error).toMatch(
-      /^The free models' messages are used up for now, so I can't answer\. They should come back around .+ \(in about 1 hour\); if not, try again later\. Your message is kept: once they're back, send anything/,
+    expect(reply?.error).toBe(
+      "The free models' messages are used up, so I can't answer. They may not be back until tomorrow or later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below.",
     );
-    expect(reply?.error).not.toMatch(/OpenCode Go|subscribe|busy/i);
+    expect(reply?.error).not.toMatch(/OpenCode Go|subscribe|busy|come back around|\d:\d\d/i);
     expect(card.author).toBe("system");
-    const part = card.parts[0] as { card: string; limit?: { resetsAt?: number } };
+    const part = card.parts[0] as { card: string; limit?: unknown };
     expect(part.card).toBe("free_limit");
-    expect(part.limit!.resetsAt! - before).toBeGreaterThanOrEqual(3_590_000);
+    expect(part.limit).toEqual({ provider: "Free models", kind: "usage", overdue: true });
   }, 60_000);
-  test("nothing of KrewBot's own calls the free models before their time; a later refusal's later time reaches the earlier card", async () => {
+  test("nothing of KrewBot's own calls the free models before Zen's time, though no card shows it", async () => {
     // The background passes wait, as for any provider's limit (each refused call can push Zen's time back).
     expect(await t.app.services.checkIn!.runMissedMorning()).toEqual({ ran: false, reason: "no_model" });
-    const { chat } = await t.host.call("chats.create", { title: "Twice" });
-    const cards = () =>
-      t.app.services.chats
-        .listMessages(chat.id)
-        .messages.flatMap((m) => m.parts)
-        .filter((p): p is Extract<typeof p, { type: "card" }> => p.type === "card" && p.card === "free_limit");
-    await t.host.call("messages.send", { chatId: chat.id, text: "first" });
-    await t.app.services.turns.idle(chat.id);
-    retryAfterMs = 7_200_000;
-    await t.host.call("messages.send", { chatId: chat.id, text: "second" });
-    await t.app.services.turns.idle(chat.id);
-    const times = cards().map((c) => c.limit!.resetsAt!);
-    expect(times).toHaveLength(2);
-    expect(Math.abs(times[0]! - times[1]!)).toBeLessThan(5_000);
-    expect(times[0]! - Date.now()).toBeGreaterThan(7_100_000);
-    retryAfterMs = 3_600_000;
+    const [, until] = String(kvGet(t.app.services.db, "model.limitedUntil")).split(" ");
+    expect(Number(until) - Date.now()).toBeGreaterThan(3_500_000);
   }, 60_000);
-  test("refused again after the time they gave had passed: maybe not until tomorrow, no time, earlier cards too", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Overdue" });
+  test("a card from before, with a time, loses its time at the next refusal", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Older card" });
     const cards = () =>
       t.app.services.chats
         .listMessages(chat.id)
         .messages.flatMap((m) => m.parts)
         .filter((p): p is Extract<typeof p, { type: "card" }> => p.type === "card" && p.card === "free_limit");
-    await t.host.call("messages.send", { chatId: chat.id, text: "first" });
+    t.app.services.chats.addMessage(chat.id, "system", [
+      { type: "card", card: "free_limit", limit: { provider: "Free models", kind: "usage", resetsAt: Date.now() + 3_600_000 } },
+    ]);
+    await t.host.call("messages.send", { chatId: chat.id, text: "again" });
     await t.app.services.turns.idle(chat.id);
-    expect(cards()[0]!.limit!.overdue).toBeUndefined();
-    // The time that refusal gave has passed.
-    const [provider] = String(kvGet(t.app.services.db, "model.limitedUntil")).split(" ");
-    kvSet(t.app.services.db, "model.limitedUntil", `${provider} ${Date.now() - 60_000}`);
-    await t.host.call("messages.send", { chatId: chat.id, text: "second" });
-    await t.app.services.turns.idle(chat.id);
-    const reply = t.app.services.chats
-      .listMessages(chat.id)
-      .messages.filter((m) => m.author === "agent")
-      .at(-1);
-    expect(reply?.error).toMatch(/They may not be back until tomorrow, so try again later\. Your message is kept/);
-    expect(reply?.error).not.toMatch(/should come back around/);
     expect(cards().map((c) => c.limit)).toEqual([
       { provider: "Free models", kind: "usage", overdue: true },
       { provider: "Free models", kind: "usage", overdue: true },
     ]);
-    // Background passes still wait for the new time.
-    expect(await t.app.services.checkIn!.runMissedMorning()).toEqual({ ran: false, reason: "no_model" });
   }, 60_000);
 });
 
@@ -188,7 +163,7 @@ describe("hosted", () => {
   test("a refusal: the same message and card, and the next heartbeat says freeLimit once", async () => {
     const before = gw.of("lm-heartbeat").length;
     const { reply } = await refusedTurn(t);
-    expect(reply?.error).toContain("The free models' messages are used up for now");
+    expect(reply?.error).toContain("The free models' messages are used up, so I can't answer.");
     await until("a heartbeat with freeLimit", () =>
       gw
         .of("lm-heartbeat")

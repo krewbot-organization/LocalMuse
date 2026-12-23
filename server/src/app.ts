@@ -2200,10 +2200,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     freeLimit: () => gateway.freeLimit(),
     // Background passes (check-ins, the news pass, titles) wait until the limit lifts.
     modelLimit: (limit) => kvSet(db, MODEL_LIMITED_UNTIL, `${settings.model.provider ?? ""} ${limitLiftsAt(limit, now())}`),
-    limitedUntil: () => {
-      const [provider, until] = (kvGet(db, MODEL_LIMITED_UNTIL) ?? "").split(" ");
-      return provider === (settings.model.provider ?? "") && Number(until) > 0 ? Number(until) : undefined;
-    },
     timeZone: () => userTimeZone(),
     sawTimeZone: (tz) => {
       if (kvGet(db, LAST_TIME_ZONE) !== tz) kvSet(db, LAST_TIME_ZONE, tz);

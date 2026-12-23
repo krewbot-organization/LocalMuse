@@ -1,5 +1,5 @@
-// When the free models' messages are used up, the chat shows the server's reply and a card that says when they come
-// back and that the message is kept, and whose buttons start the existing Claude and ChatGPT sign-ins (SignInPanel)
+// When the free models' messages are used up, the chat shows the server's reply and a card that says they may not be
+// back until tomorrow or later (never a time) and that the message is kept, and whose buttons start the existing Claude and ChatGPT sign-ins (SignInPanel)
 // and, on a Mac that can, Run on this Mac; with no OpenCode Go or subscription upsell.
 import SwiftUI
 import XCTest
@@ -18,40 +18,46 @@ final class FreeLimitCardTests: XCTestCase {
         XCTAssertEqual(card.card, .freeLimit)
         XCTAssertEqual(FreeLimitCard.providers, [.claudeSubscription, .chatgptSubscription])
         XCTAssertTrue(FreeLimitCard.providers.allSatisfy(\.signsIn), "each one is a sign-in, as in Settings → Model")
-        for text in [FreeLimitCard.title, FreeLimitCard.note, FreeLimitCard.kept, FreeLimitCard.later, FreeLimitCard.localNote] {
+        for text in [FreeLimitCard.title, FreeLimitCard.note, FreeLimitCard.kept, FreeLimitCard.back, FreeLimitCard.localNote] {
             XCTAssertNil(text.range(of: "OpenCode Go"), text)
             XCTAssertNil(text.range(of: "subscri", options: .caseInsensitive), text)
         }
         XCTAssertTrue(FreeLimitCard.note.contains("Claude") && FreeLimitCard.note.contains("ChatGPT"))
         XCTAssertNil(FreeLimitCard.title.range(of: "busy", options: .caseInsensitive), "used up, not busy: busy is an overload")
-        XCTAssertNil(FreeLimitCard.back(card), "no time from an older server: try again later")
         XCTAssertNil(FreeLimitCard.kept.range(of: "again", options: .caseInsensitive), "never asks to send it again: it'd be in twice")
     }
 
-    func testWhenTheyComeBackIsTheServersTimeWhileItIsAhead() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let at = (now.timeIntervalSince1970 + 3600) * 1000
-        let part = try JSONDecoder().decode(Part.self, from: Data(#"{"type":"card","card":"free_limit","limit":{"provider":"Free models","kind":"usage","resetsAt":\#(at)}}"#.utf8))
-        guard case .card(let card) = part else { return XCTFail("a card") }
-        XCTAssertEqual(FreeLimitCard.back(card, now: now), now.addingTimeInterval(3600))
-        XCTAssertNil(FreeLimitCard.back(card, now: now.addingTimeInterval(3601)), "past: no time to give")
-        let view = FreeLimitCard(session: Session(credentials: creds), card: card).frame(width: 420)
-        XCTAssertNotNil(ImageRenderer(content: view).nsImage)
+    /// Zen's retry-after isn't when they come back: from the first refusal, "maybe not until tomorrow or later", and a
+    /// time an older server still sends is never shown.
+    func testNeverATimeOnlyMaybeNotUntilTomorrowOrLater() throws {
+        XCTAssertEqual(FreeLimitCard.message, "They may not be back until tomorrow or later. Your message is kept: once they're back, send anything and it's answered too.")
+        let at = (Date().timeIntervalSince1970 + 3600) * 1000
+        for json in [
+            #"{"type":"card","card":"free_limit","limit":{"provider":"Free models","kind":"usage","resetsAt":\#(at)}}"#,
+            #"{"type":"card","card":"free_limit","limit":{"provider":"Free models","kind":"usage","overdue":true}}"#,
+            #"{"type":"card","card":"free_limit"}"#,
+        ] {
+            let part = try JSONDecoder().decode(Part.self, from: Data(json.utf8))
+            guard case .card(let card) = part else { return XCTFail("a card") }
+            let view = FreeLimitCard(session: Session(credentials: creds), card: card).frame(width: 420)
+            XCTAssertNotNil(ImageRenderer(content: view).nsImage)
+        }
+        XCTAssertNil(FreeLimitCard.message.range(of: #"\d:\d\d|about 1 hour|come back around"#, options: .regularExpression))
     }
 
-    /// Refused again after the time they gave had passed: no time, "maybe not until tomorrow".
-    func testOverdueSaysMaybeNotUntilTomorrow() throws {
-        let part = try JSONDecoder().decode(Part.self, from: Data(#"{"type":"card","card":"free_limit","limit":{"provider":"Free models","kind":"usage","overdue":true}}"#.utf8))
-        guard case .card(let card) = part else { return XCTFail("a card") }
-        XCTAssertEqual(card.limit?.overdue, true)
-        XCTAssertNil(FreeLimitCard.back(card))
-        XCTAssertTrue(FreeLimitCard.tomorrow.contains("tomorrow"))
-        let view = FreeLimitCard(session: Session(credentials: creds), card: card).frame(width: 420)
+    /// The free option says its limit where it's chosen: the first run's row (its visible line, not the small note) and
+    /// Settings → Model, which show this same sentence.
+    func testTheFreeOptionSaysItsLimitWhereItIsChosen() {
+        XCTAssertEqual(ModelProvider.freeModelsLimit,
+                       "No account needed. Has a daily limit; when it's used up, free models can be unavailable for a day or more.")
+        var choice = ModelChoice()
+        choice.provider = .opencodeFree
+        let view = ModelFields(choice: .constant(choice)).frame(width: 420)
         XCTAssertNotNil(ImageRenderer(content: view).nsImage)
     }
 
     func testTheReplyCarriesTheServersMessage() throws {
-        let text = "The free models' messages are used up for now, so I can't answer. Try again later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below."
+        let text = "The free models' messages are used up, so I can't answer. They may not be back until tomorrow or later. Your message is kept: once they're back, send anything and I'll answer it too. Or keep going now with one of the options below."
         let json = #"{"id":"m1","chatId":"c1","author":"agent","parts":[],"status":"error","createdAt":1,"error":"\#(text)"}"#
         let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
         XCTAssertEqual(m.error, text)
