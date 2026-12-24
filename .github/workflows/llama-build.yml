@@ -14,9 +14,9 @@ permissions:
   contents: read
 
 env:
-  LLAMA_TAG: b13132
-  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
-  PATCH: apps/scripts/patches/llama-b13132-inkling.patch
+  LLAMA_TAG: b13445
+  LLAMA_COMMIT: 7de71dc21235e82cec08abff967df6b1eec3c755
+  PATCH: apps/scripts/patches/llama-b13445-inkling.patch
   # The app's own minimum macOS (apps/project.yml deploymentTarget).
   MACOS_MIN: "14.0"
   BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
