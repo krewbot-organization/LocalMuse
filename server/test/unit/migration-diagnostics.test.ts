@@ -11,7 +11,8 @@ const proc: Record<string, string> = {
   "/proc/mounts": "/dev/vda / ext4 rw 0 0\nvol /data fuse.example rw,default_permissions,allow_other 0 0\n",
 };
 const read = (path: string) => proc[path] ?? "";
-const refused = (code: string, path: string) => Object.assign(new Error(`${code}: operation not permitted, mkdir '${path}'`), { code, path });
+const refused = (code: string, path: string) =>
+  Object.assign(new Error(`${code}: operation not permitted, mkdir '${path}'`), { code, path });
 
 test("an EPERM on Linux: the process, its user and restrictions, the folder's owner and mode, and its mount", () => {
   const dir = mkdtempSync(join(tmpdir(), "refusal-"));
