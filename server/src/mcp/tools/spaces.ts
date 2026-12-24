@@ -25,7 +25,7 @@ export function spaceTools(spaces: Spaces, workspaceDir: string) {
         name: z
           .string()
           .regex(/^[a-z0-9][a-z0-9-]{0,47}$/)
-          .describe("Short id, e.g. reading-list; the same name replaces the page"),
+          .describe("Short id of lowercase letters, digits and dashes, e.g. reading-list; the same name replaces the page"),
         title: z.string().min(1).max(80),
         html: z.string().min(20).optional().describe("The whole page; or give `file` instead"),
         file: z
