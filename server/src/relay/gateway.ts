@@ -65,6 +65,11 @@ export interface GatewayOptions {
    */
   onGoodbye?: () => Promise<void>;
   /**
+   * Once the gateway took `lm-goodbye`: the assistant takes no new work from then on (the hand-over; the cloud removes
+   * it). One the gateway didn't take is sent again on the next heartbeat's answer, so it waits for that.
+   */
+  afterGoodbye?: () => void;
+  /**
    * This month's running hours and the month's budget, when a heartbeat's or up report's answer carries them
    * (`hours: {used, budget}`; older gateways don't send it).
    */
@@ -211,8 +216,10 @@ export class Gateway {
       })();
       await this.told;
       const r = await this.send("lm-goodbye");
-      if (r.ok) this.saidGoodbye = true;
-      else {
+      if (r.ok) {
+        this.saidGoodbye = true;
+        this.o.afterGoodbye?.();
+      } else {
         log.warn("the gateway didn't take the goodbye: sent again on its next answer", { error: r.error });
         this.goodbye = undefined;
       }
