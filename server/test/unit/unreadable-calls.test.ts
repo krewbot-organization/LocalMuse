@@ -7,6 +7,7 @@ import { ModelProxy } from "../../src/runtime/model-proxy.ts";
 import {
   holdFrom,
   isUnreadableCall,
+  missingTools,
   RETRY_NOTE,
   retryNote,
   SKIPPED_NOTE,
@@ -241,6 +242,7 @@ test("a whole reply of call markup counts whatever the name; after text, only a 
     expect(got.text).toBe("Let me look.\n\n");
     expect(got.calls).toHaveLength(1);
     expect(m.sent).toHaveLength(2);
+    expect((m.sent[1]!.messages as Array<{ content: string }>)[0]!.content).toContain(`There's no tool named "krewbot_browser_search"`);
   }
   // A whole (not streamed) answer gets the same note.
   const whole = Response.json({ choices: [{ index: 0, message: { role: "assistant", content: MADE_UP }, finish_reason: "stop" }] });
@@ -255,6 +257,24 @@ test("a whole reply of call markup counts whatever the name; after text, only a 
   expect(isUnreadableCall(other, offered)).toBe(false);
   expect(isUnreadableCall(other, offered, true)).toBe(true);
   expect(isUnreadableCall(MADE_UP, offered)).toBe(true);
+});
+
+test("several markup blocks for tools that aren't offered, streamed in small pieces: none of it shows", async () => {
+  const block = (n: string) => `<invoke name="${n}">\n<parameter name="q">x</parameter>\n</invoke>\n`;
+  for (const text of [`<function_calls>\n${block("lookup")}${block("fetch_page")}</function_calls>`, block("lookup") + block("fetch_page")])
+    for (const size of [1, 3, 7]) {
+      const m = proxy([answer(text, [], size), answer("", [GREP])]);
+      const got = await read(await m.call({ messages: [user] }));
+      expect(got.text).not.toContain("<");
+      expect(got.calls).toHaveLength(1);
+      expect(m.sent).toHaveLength(2);
+      expect((m.sent[1]!.messages as Array<{ content: string }>)[0]!.content).toContain(`There's no tool named "lookup", "fetch_page"`);
+    }
+});
+
+test("the retry's note names each missing tool once, and none it can't spell", () => {
+  expect(retryNote(missingTools('<invoke name="a b">\n</invoke><invoke name="ab">\n</invoke>', offered))).toContain(`named "ab":`);
+  expect(retryNote(missingTools('<invoke name="搜索">\n</invoke>', offered))).toBe(RETRY_NOTE);
 });
 
 test("a request that offers no tools is passed through untouched", async () => {

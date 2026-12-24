@@ -113,7 +113,10 @@ function region(text: string, offered: Set<string>, alone: boolean): Region {
   if (!tail.trim()) return "closed";
   // A tag may be on its way: "<" and what could still become one.
   const rest = tail.trimStart();
-  return rest.length < 18 && /^<\/?[a-z_]*$/i.test(rest) ? "open" : "prose";
+  if (rest.length < 18 && /^<\/?[a-z_]*$/i.test(rest)) return "open";
+  // Or the next call's opening tag, cut mid-way ("<invoke n").
+  const cut = rest.replace(/\s+/g, " ");
+  return OPENERS.some((o) => o.length > cut.length && o.startsWith(cut)) ? "open" : "prose";
 }
 
 /** The tools a markup region names (each must be offered for it to count). */
@@ -158,13 +161,17 @@ export function isUnreadableCall(held: string, offered: Set<string>, alone = fal
 
 /** The names unreadable markup gives that this request doesn't offer (tools that don't exist for the model). */
 export function missingTools(held: string, offered: Set<string>): string[] {
-  return [...new Set(named(held).filter((n) => !offeredName(n, offered)))];
+  const shown = named(held)
+    .filter((n) => !offeredName(n, offered))
+    .map((n) => n.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64))
+    .filter(Boolean);
+  return [...new Set(shown)];
 }
 
 /** The retry's note: when the markup named tools that weren't offered, it says they don't exist. */
 export function retryNote(missing: string[] = []): string {
   if (!missing.length) return RETRY_NOTE;
-  const list = missing.map((n) => `"${n.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64)}"`).join(", ");
+  const list = missing.map((n) => `"${n}"`).join(", ");
   return `${RETRY_NOTE.slice(0, -1)} There's no tool named ${list}: use one of the tools you were given.)`;
 }
 
