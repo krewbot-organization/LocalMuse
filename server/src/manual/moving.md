@@ -41,10 +41,9 @@
      link over the move's SSH, so it works after the first link ran out. Once that SSH access is gone (the
      old server restarted, or the machine stopped answering), the first link works for its 10 minutes;
      after that, pair this Mac from the new server (`docker exec krewbot krewbot pair` there).
-- **A private image:** if the target can't pull the KrewBot image, the move signs Docker in with the
-  vault **login** named `ghcr`: username is the GitHub user, password a classic token with `read:packages`.
-  It must be a login under exactly that name, not a secret: ask for it with vault_request (kind login,
-  name ghcr); don't ask the user to run `docker login` on the target.
+- **The image:** the new server runs the same KrewBot release as this one (its image, by version). If the
+  move says the image can't be downloaded, moving to the person's own server isn't available yet: say so and
+  that nothing was moved. Don't ask for a GitHub token or a registry login, or tell them to run `docker login`.
 - **Tailscale on the new server:** not part of the move. It has the old one's `tailscale.enabled`; if
   that's on, the new server shows a sign-in link afterwards like any server (tailscale_status). Don't tell
   the user to run `tailscale up` there.

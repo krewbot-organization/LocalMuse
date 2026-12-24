@@ -2559,8 +2559,9 @@ from the default Mac browser.
     seconds: a fresh database snapshot plus only the files that changed, and the handoff.
   - Built for Mac → container now; VPS → Mac and Mac → Mac stay in the design.
   - The VPS pulls the image from GHCR (`ghcr.io/krewbot-organization/krewbot`), built by a GitHub Actions
-    workflow (`:edge` on each push to `main`, `:latest` on release tags; migration pulls `:edge` until
-    there are releases); while the package is private, the assistant asks for a pull token.
+    workflow (each release as `:X.Y.Z`, `:edge` for the newest release, `:latest` for the one on prod); a move
+    pulls the release the moving KrewBot runs (`:edge` only for a build that isn't a release). If the image
+    can't be downloaded, the move stops and says moving isn't available yet; nobody is asked for a pull token.
   - **As built (2026-11-08):** agent tools `transfer_check_target`, `transfer_start` (the plan approval),
     `transfer_status` (re-check), `transfer_handoff` (the second approval) and `transfer_cancel`; the
     server runs every step itself. The target is the image started with a one-time
