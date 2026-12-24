@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.27](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.26...v1.7.27) (2026-12-24)
+
+
+### Bug Fixes
+
+* a move's browser check says who was refused and what the folder was ([#358](https://github.com/krewbot-organization/LocalMuse/issues/358)) ([165e1fc](https://github.com/krewbot-organization/LocalMuse/commit/165e1fcb5843e84ec4c91d6e727496fa02430696))
+* Apple Calendar's event list shows the start of each event's notes ([#350](https://github.com/krewbot-organization/LocalMuse/issues/350)) ([b83c64f](https://github.com/krewbot-organization/LocalMuse/commit/b83c64f166f48fc455c1de87965e98f70efa34be))
+* file system fix for hosted and Docker ([c292994](https://github.com/krewbot-organization/LocalMuse/commit/c292994e95260654d2687a26484ef9f6274f226f))
+
 ## [1.7.26](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.25...v1.7.26) (2026-12-23)
 
 
