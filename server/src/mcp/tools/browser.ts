@@ -653,8 +653,7 @@ export function browserTools(
       core: true,
       untrusted: true,
       title: "Choose an option",
-      brief:
-        "Choose option(s) in a page's menu (a select element) by ref.",
+      brief: "Choose option(s) in a page's menu (a select element) by ref.",
       description: "Choose option(s) in a select element by ref.",
       input: { browser, intent, ref, values: z.array(z.string()).min(1).max(20) },
       handler: (ctx, args) =>

@@ -53,7 +53,14 @@ import { appendNote, FriendAnswerer, sideChatNote, type FriendNotePieces } from 
 import { ownerCalendar } from "./friends/calendar.ts";
 import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
-import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE, STABLE_CORE_SMALL } from "./memory/instructions.ts";
+import {
+  buildStableInstructions,
+  buildSystemInstructions,
+  howTo,
+  memory as memorySection,
+  STABLE_CORE,
+  STABLE_CORE_SMALL,
+} from "./memory/instructions.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { summarize } from "./runtime/local/summary.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";

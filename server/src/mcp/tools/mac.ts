@@ -596,8 +596,7 @@ export function macTools(
       name: "mac_contact_update",
       core: true,
       title: "Edit a contact",
-      brief:
-        "Replace a contact's main phone, email or address (id and name from mac_contacts_search). Give only what changes.",
+      brief: "Replace a contact's main phone, email or address (id and name from mac_contacts_search). Give only what changes.",
       description:
         "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; give only what changes.",
       input: {
