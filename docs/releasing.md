@@ -91,7 +91,8 @@ gh workflow run publish-update.yml -f tag=v0.2.0 -f channel=beta   # later: -f c
 It downloads the release's DMG, checks it against `KrewBot.dmg.sha256`, its notarization, its team and its update
 key, and that it's newer than what the channel offers; then it points the channel's feed at `/dmg/KrewBot-vX.Y.Z.dmg`
 and copies it to the channel's link (`/beta/KrewBot.dmg` for testers, `/prod/KrewBot.dmg` for krewbot.com).
-`prod` also marks the GitHub release **Latest**.
+`prod` also marks the GitHub release **Latest** and points the container image's `:latest` at the release's own
+`:X.Y.Z` (no rebuild); a dev release never moves `:latest`.
 
 The iPhone side is in App Store Connect: at beta, add the tag's build to the external group **Beta** (Apple
 reviews each build for external testers, usually within hours); at prod, submit it for App Store review.

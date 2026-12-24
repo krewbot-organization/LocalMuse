@@ -20,3 +20,22 @@ test("libdatachannel and mbedTLS are checked against pinned commits", () => {
   expect(script).toMatch(/^MBEDTLS_COMMIT=[0-9a-f]{40}$/m);
   expect(script).toContain('[ "$got" = "$2" ] ||');
 });
+
+// metadata-action tags a semver release :latest by itself: every dev release moved :latest. Only a prod promotion does.
+test("a release's image is never :latest; promoting to prod points :latest at the release's own image", () => {
+  const image = read(".github/workflows/image.yml");
+  expect(image).toMatch(/flavor: \|\n\s+latest=false\n/);
+  expect(image).not.toMatch(/type=raw,value=latest/);
+  const publish = read(".github/workflows/publish-update.yml");
+  const job = publish.slice(publish.indexOf("  latest-image:"));
+  expect(job).toContain("if: inputs.channel == 'prod'");
+  expect(job).toContain("needs: publish");
+  expect(job).toContain('imagetools create --tag "$image:latest" "$image:${TAG#v}"');
+  // A dev publish (release.yml) must grant what the job asks for, or the call fails before it starts.
+  const release = read(".github/workflows/release.yml");
+  const dev = release.slice(
+    release.indexOf("  dev:"),
+    release.indexOf("uses: ./.github/workflows/publish-update.yml", release.indexOf("  dev:")),
+  );
+  expect(dev).toContain("packages: write");
+});
