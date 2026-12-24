@@ -15,6 +15,8 @@ export interface Reply {
   tools?: ToolCallStep[];
   /** Delay between streamed chunks, ms. */
   chunkDelayMs?: number;
+  /** Its text streams its first chunk, then waits for this before the rest: a reply that lasts until a test says. */
+  hold?: Promise<unknown>;
   /** A model call that hangs: nothing at all is sent for this long, ms (the silence rule, stuck.ts). */
   hangMs?: number;
   /** The provider refuses the call: this HTTP status, headers and JSON body (a limit, model-limits tests). */
@@ -217,10 +219,14 @@ export class ScriptedModel {
 
   private async stream(model: string, reply: Reply): Promise<Response> {
     if (reply.hangMs) await Bun.sleep(reply.hangMs);
-    return this.streamMessage(this.message(model, reply), reply.chunkDelayMs ?? 5);
+    return this.streamMessage(this.message(model, reply), reply.chunkDelayMs ?? 5, reply.hold);
   }
 
-  private streamMessage(msg: { content: any[]; stop_reason: string; usage: { output_tokens: number } }, delay: number): Response {
+  private streamMessage(
+    msg: { content: any[]; stop_reason: string; usage: { output_tokens: number } },
+    delay: number,
+    hold?: Promise<unknown>,
+  ): Response {
     const enc = new TextEncoder();
     const sse = (event: string, data: unknown) => enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     const body = new ReadableStream({
@@ -254,6 +260,7 @@ export class ScriptedModel {
             for (const chunk of chunks(block.text, 8)) {
               ctrl.enqueue(sse("content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: chunk } }));
               await Bun.sleep(delay);
+              if (hold) await hold.then(() => (hold = undefined));
             }
           } else if (block.type === "web_search_tool_result") {
             ctrl.enqueue(sse("content_block_start", { type: "content_block_start", index, content_block: block }));
