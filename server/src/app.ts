@@ -53,7 +53,7 @@ import { appendNote, FriendAnswerer, sideChatNote, type FriendNotePieces } from 
 import { ownerCalendar } from "./friends/calendar.ts";
 import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
-import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
+import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE, STABLE_CORE_SMALL } from "./memory/instructions.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { summarize } from "./runtime/local/summary.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
@@ -1965,12 +1965,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const p = kvGet(db, `${LAST_PLATFORM}.${asker || "owner"}`);
     return p === "mac" || p === "iphone" || p === "cli" ? p : undefined;
   };
+  /** A model the person runs on a small context (models.ts SMALL_CONTEXT): a shorter core and its instructions. */
+  const smallContext = () => local() && (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
   // Our tools such a chat lists: a model the person runs gets the core, a cloud model all (settings.json model.contextTools).
   mcp.useStable({
     on: () => stableContext(),
     core: () =>
       (settings.file.value.model?.contextTools?.[local() ? "local" : "cloud"] ?? (local() ? "core" : "all")) === "core"
-        ? STABLE_CORE
+        ? smallContext()
+          ? STABLE_CORE_SMALL
+          : STABLE_CORE
         : undefined,
     howTo,
   });
@@ -1978,7 +1982,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (
       next.model?.stableContext !== prev.model?.stableContext ||
       next.model?.provider !== prev.model?.provider ||
-      next.model?.model !== prev.model?.model
+      next.model?.model !== prev.model?.model ||
+      next.localModel?.context !== prev.localModel?.context
     )
       mcp.relist();
   });
@@ -2009,6 +2014,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             .filter((f) => f.status === "friends")
             .map((f) => f.name),
       allListed: !mcp.stableCore(),
+      smallCore: mcp.stableCore() === STABLE_CORE_SMALL,
     });
   /** What the agent's own tools may touch: the sandbox, the forbidden list (also what mail may attach). */
   const guardContext = (): GuardContext => ({

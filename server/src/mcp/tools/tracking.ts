@@ -15,6 +15,8 @@ export function trackingTools(
     defineTool({
       name: "track",
       title: "Add to To-do",
+      brief:
+        "Add an item to the user's To-do list in KrewBot (not Apple Reminders): something to act on, or that they asked to keep. The same sourceRef updates the open item. Urgent only if it needs attention today.",
       findAs: "todo to-do",
       description:
         "Add an open loop to the user's To-do list in KrewBot (not Apple Reminders; to watch for something, use create_schedule with watch): something that goes wrong if not acted on, something they asked to be reminded about or to add to a list no Apple app has, or an action you propose to do for them. Keep the list short and curated. If an open item already has this source_ref, it is updated instead. Mark urgent only when it needs attention today; urgent items alert the user.",

@@ -11,6 +11,8 @@ export function spaceTools(spaces: Spaces, workspaceDir: string) {
     defineTool({
       name: "space_save",
       title: "Save a Space",
+      brief:
+        "Create or replace a Space, a self-contained HTML page the user opens in KrewBot. No network: inline CSS, JavaScript, data and pictures (data: URLs). window.krewbot.load()/save(value) keep its state; read it with space_read before a rewrite. Over a few KB, write a workspace file and give `file`.",
       description: [
         "Create or replace a Space: a self-contained HTML page the user opens in KrewBot, from Library → Spaces.",
         "A new Space isn't pinned: only the user pins a Space to the sidebar (from its … menu), so never say it's pinned unless space_list says so.",

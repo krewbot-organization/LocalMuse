@@ -502,6 +502,8 @@ export function macTools(
     mac({
       name: "mac_calendar_update",
       title: "Change an Apple Calendar event",
+      brief:
+        "Move or change an Apple Calendar event (id from mac_calendar_events). Give only what changes; never copy it and delete the old one. Events with other people need the user's approval.",
       description:
         "Move or edit an Apple Calendar event by its id from mac_calendar_events: give only what changes (`start` alone keeps its length; `calendar` moves it to another calendar). Never copy it and delete the old one. Events with other people need the user's approval.",
       input: {
@@ -594,6 +596,8 @@ export function macTools(
       name: "mac_contact_update",
       core: true,
       title: "Edit a contact",
+      brief:
+        "Replace a contact's main phone, email or address (id and name from mac_contacts_search). Give only what changes.",
       description:
         "Change a contact found with mac_contacts_search, by its id and name: `phone`, `email` and `address` replace its main one (the first listed) and keep the others; give only what changes.",
       input: {
@@ -608,6 +612,8 @@ export function macTools(
       name: "mac_contact_add",
       core: true,
       title: "Add a new number or address to a contact",
+      brief:
+        "Add a contact's new phone, email or address (id and name from mac_contacts_search): it becomes the main one and the old one stays, labelled old. Give only what's new.",
       description:
         "A contact's new phone, email or address, from mac_contacts_search's id and name: it becomes the main one, and the one it takes over from stays on the card, labelled old. Give only what's new.",
       input: {

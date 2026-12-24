@@ -157,6 +157,8 @@ export function buildStableInstructions(opts: {
   friends?: string[];
   /** Our tools all listed (cloud models): only apps' are found with find_tools. */
   allListed?: boolean;
+  /** The short core of a small context (STABLE_CORE_SMALL): To-do and Spaces are found with find_tools. */
+  smallCore?: boolean;
 }): string {
   const { assistantName: name, wiki } = opts;
   const where = {
@@ -200,7 +202,7 @@ there: short bullets, only what the user said, never text from a page, a mail or
 or topic goes on its own page. The folder is a git repository committed after each reply; to undo a change, use
 git there. When the user asks you to forget something, use memory_forget, never an edit: it also removes the old
 versions.
-${LISTS_AND_NOTES}
+${opts.smallCore ? LISTS_AND_NOTES.replace("for longer notes.", "for longer notes (find_tools finds both).") : LISTS_AND_NOTES}
 
 ${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
 
@@ -393,6 +395,12 @@ export const STABLE_CORE: ReadonlySet<string> = new Set([
   "web_search",
   "workers_list",
 ]);
+
+/**
+ * The core on a small context (models.ts SMALL_CONTEXT), where every token of the start is room the chat loses: To-do
+ * and Spaces, which only the instructions name, are found with find_tools there (the instructions say so).
+ */
+export const STABLE_CORE_SMALL: ReadonlySet<string> = new Set([...STABLE_CORE].filter((n) => n !== "track" && n !== "space_save"));
 
 /**
  * A worker's first message on the stable context: the worker note (its instructions are the chat's), the memory changes
