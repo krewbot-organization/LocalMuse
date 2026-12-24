@@ -5,7 +5,7 @@
 import type { ChatStore } from "../chats/chat-store.ts";
 import type { AttachmentPart, Message } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
-import { oneLine } from "./tool-display.ts";
+import { CUT_OFF, oneLine } from "./tool-display.ts";
 
 /** Roughly how much earlier conversation a new session is seeded with. */
 const SEED_BUDGET_CHARS = 60_000;
@@ -97,7 +97,8 @@ function bodyOf(m: Message, attached?: Attached): string {
     .map((p) => {
       if (p.type === "text") return p.text;
       if (p.type === "attachment") return attached?.(m, p) ?? `[attachment: ${p.name}]`;
-      if (p.type === "tool") return `[${p.name}: ${oneLine(p.summary, 120)} (${p.status})]`;
+      if (p.type === "tool")
+        return `[${p.name}: ${oneLine(p.summary, 120)} (${p.output === CUT_OFF ? "stopped, may not have run" : p.status})]`;
       // What KrewBot told the person there (a reminder that fired): they may answer it.
       if (p.type === "card" && p.card === "notice") return p.notice?.text ?? "";
       return "";

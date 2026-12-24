@@ -208,3 +208,6 @@ export function toolPhrases(name: string, rawName: string, input: unknown): { do
   const [doing, did] = conjugate(name);
   return detail ? { doing: `${doing}: ${detail}`, did: `${did}: ${detail}` } : { doing, did };
 }
+
+/** A call's output when its reply ended before its result came (turn-runner.ts ReplyStream). */
+export const CUT_OFF = "Stopped before it finished: it may not have run.";

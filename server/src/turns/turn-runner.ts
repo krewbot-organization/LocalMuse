@@ -57,7 +57,7 @@ import {
   retryLine,
   type CpuReader,
 } from "./stuck.ts";
-import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
+import { canonicalToolName, CUT_OFF, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
@@ -2601,10 +2601,12 @@ const parseJson = (text: string): unknown => {
 const RETRY_KEY = "\u0000retry";
 
 /** Accumulates one streaming agent reply into message parts and publishes it. */
-class ReplyStream {
+export class ReplyStream {
   private textParts = new Map<string, number>();
   private toolParts = new Map<string, number>();
   private pendingStatus = new Map<string, { status: ToolPart["status"]; approvalId?: number }>();
+  /** Calls still open when the reply ended: shown as not finished until a result comes after all. */
+  private cutOff = new Set<string>();
   private lastPersist = 0;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -2712,11 +2714,13 @@ class ReplyStream {
     // Our own tools queue approvals themselves (mcp/approval.ts) and say so in their output: the row
     // then waits for the approval like one the guard queued, so the chat shows its approve button. Also when
     // the call failed: the browser-harness gate holds a click as an error, and the command exits with it.
-    const queued = part.status === "running" ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
+    // A row the reply's end cut off takes its result when it comes after all (not one denied since).
+    const open = part.status === "running" || (this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF);
+    const queued = open ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
     if (queued) {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
-    } else if (part.status === "running") part.status = ok ? "done" : "error";
+    } else if (open) part.status = ok ? "done" : "error";
     part.output = truncate(output, 4000);
     part.endedAt = Date.now();
     this.persist(true);
@@ -2738,10 +2742,14 @@ class ReplyStream {
       (p) =>
         p.type !== "text" || !p.text.trim().startsWith("{") || !inputs.some((i) => i && isDeepStrictEqual(i, parseJson(p.text.trim()))),
     );
+    // A call still open has no result: the reply ended before it did (a stop landing as it started). It may never
+    // have run, so it never looks finished, above all one that would send or change something.
     for (const p of this.message.parts)
       if (p.type === "tool" && p.status === "running") {
-        p.status = status === "error" ? "error" : "done";
+        p.status = "error";
+        p.output ??= CUT_OFF;
         p.endedAt ??= Date.now();
+        this.cutOff.add(p.toolCallId);
       }
     this.message.status = status;
     if (note) this.message.error = note;
