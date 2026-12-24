@@ -3,6 +3,7 @@ import type { TrackingItem } from "../../protocol/models.ts";
 import type { Tracking } from "../../tracking/tracking.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /** Tracking for the agent (design §11): open loops that need action from the user or the agent. */
 export function trackingTools(
@@ -72,7 +73,7 @@ export function trackingTools(
       description:
         "Update a To-do item's title, status line, due date or urgency, or close it: state 'done' when it's resolved, 'dismissed' when it no longer matters.",
       input: {
-        id: z.string().min(1),
+        id: listedId().min(1),
         title: z.string().min(1).max(120).optional(),
         status: z.string().min(1).max(200).optional(),
         urgent: z.boolean().optional(),

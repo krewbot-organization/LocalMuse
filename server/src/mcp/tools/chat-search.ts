@@ -4,6 +4,7 @@ import type { Message } from "../../protocol/models.ts";
 import { widen } from "../../search/search-words.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /** Chat search for the agent (design §5): always allowed, in every chat. */
 export function chatSearchTools(chats: ChatStore) {
@@ -34,7 +35,7 @@ export function chatSearchTools(chats: ChatStore) {
       title: "Read chat around a message",
       description: "Read the messages around a message id returned by search_chats.",
       input: {
-        messageId: z.string().min(1),
+        messageId: listedId().min(1),
         before: z.number().int().min(0).max(30).optional(),
         after: z.number().int().min(0).max(30).optional(),
       },

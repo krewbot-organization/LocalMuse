@@ -39,6 +39,9 @@ const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__kr
 const lastResult = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
 
 /** Plays the Mac app: answers each mac.call. */
+/** A group chat the fake Mac knows. */
+const GROUP = "iMessage;+;chat190981522331547618";
+
 function actAsMac() {
   if (off) return;
   off = t.host.onEvent((e) => {
@@ -59,7 +62,9 @@ function actAsMac() {
             : e.tool === "mac_spotlight"
               ? `${t.home}/Documents/invoice.pdf\n${t.home}/Library/Mail/invoice.emlx\n${t.home}/Downloads/invoice-2.pdf\n/Users/Shared/Documents/invoice-s.pdf\n/Users/someoneelse/Documents/x.pdf\n${t.home}/Desktop/invoice-3.pdf`
               : e.tool === "mac_messages_chats"
-                ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${String(e.args.chat)}], last 2026-11-26 10:00`
+                ? e.args.chat === GROUP
+                  ? `Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${GROUP}], last 2026-11-26 10:00`
+                  : "No chats."
                 : `ran ${e.tool}`;
     void t.host.call("mac.result", { callId: e.callId, text });
   });
@@ -178,7 +183,7 @@ describe("Mac tools", () => {
   test("a group send: its card names the group and every member, and needs exactly one of to or chat", async () => {
     actAsMac();
     await t.host.call("mac.register", { tools: ["mac_messages_search", "mac_messages_chats", "mac_message_send"] });
-    const chat = "iMessage;+;chat190981522331547618";
+    const chat = GROUP;
     t.fake.enqueue(
       { tools: [tool("mac_message_send", { to: "+15550100", chat, text: "Recap" }), tool("mac_message_send", { chat, text: "Recap" })] },
       (req) => ({ text: req.toolResults.map((r) => r.text.split("\n")[0]).join("\n") }),
@@ -193,6 +198,34 @@ describe("Mac tools", () => {
     expect(pending.action).toBe("Send a message to Sconfi (group: Ann Rossi <+15550101>, bo@example.com):\nRecap");
     await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
   }, 90_000);
+
+  test("a chat id passed back as it's listed, in its brackets, is the same chat: the same card and Always; a wrong one is still refused", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_messages_search", "mac_messages_chats", "mac_message_send"] });
+    const cards: Array<{ action: string; kind?: string; scope?: string }> = [];
+    for (const chat of [GROUP, `[${GROUP}]`, ` [ ${GROUP} ] `]) {
+      t.fake.reset();
+      t.fake.enqueue({ tools: [tool("mac_message_send", { chat, text: "Recap" })] }, (req) => ({ text: lastResult(req) }));
+      expect(textOf(await t.ask(t.mainChatId, "send the recap"))).toContain("queued as #");
+      expect(calls.at(-1)).toEqual({ tool: "mac_messages_chats", args: { chat: GROUP, limit: 1 } });
+      const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_message_send")!;
+      cards.push({ action: pending.action, kind: pending.kind, scope: pending.scope });
+      await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
+      await t.app.services.turns.idle(t.mainChatId);
+    }
+    expect(cards[0]!.scope).toBe(`Sconfi (group: Ann Rossi <+15550101>, bo@example.com) [${GROUP}]`);
+    expect(cards[1]).toEqual(cards[0]!);
+    expect(cards[2]).toEqual(cards[0]!);
+
+    const sends = () => calls.filter((c) => c.tool === "mac_message_send").length;
+    const before = sends();
+    for (const chat of ["[iMessage;+;chat999]", "iMessage;+;chat999", `[[${GROUP}]]`, `[${GROUP}`]) {
+      t.fake.reset();
+      t.fake.enqueue({ tools: [tool("mac_message_send", { chat, text: "Recap" })] }, (req) => ({ text: lastResult(req) }));
+      expect(textOf(await t.ask(t.mainChatId, "send the recap"))).toContain("on the Mac: find it with mac_messages_chats");
+    }
+    expect(sends()).toBe(before);
+  }, 120_000);
 
   test("a screenshot, the clipboard and Spotlight over the whole Mac ask first; Always lets the next one through", async () => {
     actAsMac();

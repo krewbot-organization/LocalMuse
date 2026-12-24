@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Feed } from "../../feed/feed.ts";
 import type { Friends } from "../../friends/friends.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /**
  * Talking to friends' assistants (docs/localmuse/friends.md), from the owner's chats: friend_ask only in a
@@ -52,7 +53,7 @@ export function friendTools(friends: Friends, feed: Feed) {
         "Put in the request only what the user wants that friend to know. Use it only when the user asks.",
       ].join(" "),
       input: {
-        friend: z.string().min(1).max(80).describe("The friend's name or id, as friend_list shows it"),
+        friend: listedId().min(1).max(80).describe("The friend's name or id, as friend_list shows it"),
         request: z.string().min(1).max(4000).describe("What to find out, e.g. 'Is Marco free Thursday evening for dinner?'"),
       },
       handler: (ctx, { friend, request }) => {
@@ -75,7 +76,7 @@ export function friendTools(friends: Friends, feed: Feed) {
       description:
         "Check-in only: suggest in the Feed that the user ask a friend something (for friends set to 'also on its own'). Nothing is sent: the user taps it, can edit the message, and sends it.",
       input: {
-        friend: z.string().min(1).max(80),
+        friend: listedId().min(1).max(80),
         title: z.string().min(1).max(80).describe("e.g. 'Ask Marco about Thursday?'"),
         message: z.string().min(1).max(300).describe("What would be asked"),
       },

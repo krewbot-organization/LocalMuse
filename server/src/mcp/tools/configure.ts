@@ -18,6 +18,7 @@ import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
 import { deviceLabel, deviceLabels } from "../../devices/names.ts";
 import { presetFor, sameServers, unencryptedServers } from "../../mail/presets.ts";
+import { listedId } from "../listed-id.ts";
 
 /** Removes a mail and calendar account. */
 export async function removeAccount(s: Services, id: string): Promise<void> {
@@ -275,7 +276,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       name: "remove_device",
       title: "Remove a paired device",
       description: "Unpair a device (ids from krewbot_status); it's disconnected at once. Needs the user's approval (one tap).",
-      input: { id: z.string() },
+      input: { id: listedId() },
       handler: async (ctx, { id }) => {
         const d = s.devices.list().find((x) => x.id === id);
         if (!d) return { text: "No such device.", isError: true };
@@ -300,7 +301,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       title: "Disconnect an account",
       description:
         "Disconnect a mail and calendar account (ids from krewbot_status); its tokens or password are deleted. Needs the user's approval (one tap).",
-      input: { id: z.string() },
+      input: { id: listedId() },
       handler: async (ctx, { id }) => {
         const a = s.accountsApi.all().find((x) => x.id === id);
         if (!a) return { text: "No such account.", isError: true };
@@ -323,7 +324,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       title: "Remove a connector",
       description:
         "Remove a connector (a remote MCP server; ids from krewbot_status) and its sign-in. Needs the user's approval. To turn one off instead, use settings_update on connectors.disabled.",
-      input: { id: z.string() },
+      input: { id: listedId() },
       handler: async (ctx, { id }) => {
         const c = s.connectors.list(s.chats.askerOf(ctx.chatId)).find((x) => x.id === id);
         if (!c) return { text: "No such connector.", isError: true };
