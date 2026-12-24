@@ -398,14 +398,17 @@ describe("workers", () => {
 
   test("one of the workers.max slots is kept for scheduled tasks: chats' workers use the rest", async () => {
     t.app.services.settings.file.update((d) => void (d.workers = { max: 2 }));
+    // The first worker works until the test lets it finish, however slow the machine.
+    const first = Promise.withResolvers<void>();
     try {
       const { chat } = await t.host.call("chats.create", { title: "Slots" });
       t.fake.enqueue(startWorker("Read slowly.", "Slow"), { text: "Started." });
-      t.fake.enqueueWorker({ text: "1 2 3 4 5 6", chunkDelayMs: 500 });
+      t.fake.enqueueWorker({ text: "1 2 3 4 5 6", hold: first.promise });
       await t.ask(chat.id, "start one");
       t.fake.enqueue(startWorker("Another.", "Second"), (req) => ({ text: req.toolResults.at(-1)!.text }));
       const reply = textOf(await t.ask(chat.id, "start another"));
       expect(reply).toContain("All 1 worker slots for chats are in use");
+      first.resolve();
       // The waiting one starts by itself once the first ends: done before the next test's scripts.
       await until(
         "the second worker",
@@ -415,6 +418,7 @@ describe("workers", () => {
       await t.app.services.turns.idle(chat.id);
       await t.host.call("chats.delete", { chatId: chat.id });
     } finally {
+      first.resolve();
       t.app.services.settings.file.update((d) => void delete d.workers);
     }
   }, 90_000);
