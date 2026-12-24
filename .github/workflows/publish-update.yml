@@ -5,7 +5,8 @@
 # - beta, prod: promoting, by hand (or the release skill):
 #     gh workflow run publish-update.yml -f tag=v0.2.0 -f channel=beta
 #   The same file: never rebuilt or uploaded again, only checked against the release's SHA-256 and copied to the
-#   channel's fixed link (/beta or /prod/KrewBot.dmg). prod also marks the GitHub release "Latest".
+#   channel's fixed link (/beta or /prod/KrewBot.dmg). prod also marks the GitHub release "Latest" and points the
+#   container image's :latest at the release's own image (image.yml built it as :X.Y.Z; nothing is rebuilt).
 name: Publish update
 
 on:
@@ -170,3 +171,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+
+  # The container image a prod release ships: :latest names the release's own :X.Y.Z (both architectures), no rebuild.
+  latest-image:
+    needs: publish
+    if: inputs.channel == 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Point :latest at the release's image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/krewbot"
+          docker buildx imagetools inspect "$image:${TAG#v}" >/dev/null || { echo "No image $image:${TAG#v}: image.yml builds it with the release." >&2; exit 1; }
+          docker buildx imagetools create --tag "$image:latest" "$image:${TAG#v}"
+          [ "$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest.Digest}}')" = "$(docker buildx imagetools inspect "$image:${TAG#v}" --format '{{json .Manifest.Digest}}')" ]
+          echo "$image:latest is ${TAG#v}"

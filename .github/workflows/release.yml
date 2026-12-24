@@ -89,6 +89,8 @@ jobs:
     needs: [release-please, attach]
     permissions:
       contents: write
+      # publish-update.yml's prod-only job asks for it (moving :latest); a dev publish never runs that job.
+      packages: write
     uses: ./.github/workflows/publish-update.yml
     with:
       tag: ${{ needs.release-please.outputs.tag }}

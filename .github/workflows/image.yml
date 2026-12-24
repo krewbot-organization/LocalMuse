@@ -1,6 +1,6 @@
 # The container image (design §1): built for amd64 and arm64 and pushed to ghcr.io/<owner>/krewbot by every
 # release (release.yml) as :X.Y.Z, :edge and :sha-<commit>
-# (no :latest: a new release is only on the dev channel). A live migration's target pulls :edge
+# (no :latest: a new release is only on the dev channel; promoting one to prod moves :latest, publish-update.yml). A live migration's target pulls :edge
 # (KREWBOT_IMAGE overrides the image).
 name: Container image
 
@@ -56,6 +56,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/krewbot
+          # metadata-action adds :latest to a semver tag by itself: a release is on the dev channel only, so :latest
+          # moves when one is promoted to prod (publish-update.yml), never here.
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}},value=${{ inputs.version }}
             type=raw,value=edge
