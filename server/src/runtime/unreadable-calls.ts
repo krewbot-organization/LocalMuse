@@ -3,8 +3,10 @@
 // Such markup never reaches the chat. It's held back as it streams, dropped, and never turned into a call (a model
 // quoting a mail or page that contains markup must not run it). When the reply's other calls were read, they run and
 // the model learns with their result that the unreadable one didn't; when nothing was read, the model is asked once
-// more with a short note; a second unreadable reply ends in a plain error. Only complete markup that names tools this
-// request offers counts, outside code; an answer that explains such markup, or quotes it in code, passes unchanged.
+// more with a short note (saying so when the tool it named doesn't exist); a second unreadable reply ends in a plain
+// error. Only complete markup outside code counts: a whole reply of nothing but markup, whatever tool it names, or
+// markup after text that names a tool this request offers or one in KrewBot's form. An answer that explains markup
+// for some other tool, or quotes it in code, passes unchanged.
 
 /** What the model is told when its reply had nothing but an unreadable call. Never the markup itself. */
 export const RETRY_NOTE =
@@ -35,14 +37,24 @@ export function offeredName(name: string, offered: Set<string>): boolean {
   return [name, bare, `krewbot_${bare}`, `mcp__krewbot__${bare}`].some((n) => offered.has(n));
 }
 
+/**
+ * Whether markup naming `name` counts as a call: a tool this request offers, or a name in KrewBot's form (a tool the
+ * model made up or wasn't offered). `alone`: the markup is the whole reply so far, nothing before it, where any name
+ * counts (nobody explains something with nothing but markup). Any other name after text is left as it is, so an answer
+ * that explains markup arrives unchanged.
+ */
+function counts(name: string, offered: Set<string>, alone: boolean): boolean {
+  return alone || offeredName(name, offered) || /^(?:krewbot_|mcp__krewbot__)[A-Za-z0-9_]/.test(name);
+}
+
 type Start = "call" | "maybe" | "no";
 
 /**
  * Whether text from an opening tag starts a call to an offered tool: `call` (its name is in, and offered), `maybe`
  * (too little written yet to tell) or `no` (prose that mentions a tag, or a tool this request doesn't offer).
  */
-function start(text: string, offered: Set<string>): Start {
-  const name = (n: string | undefined, done: boolean): Start => (!done ? "maybe" : n && offeredName(n, offered) ? "call" : "no");
+function start(text: string, offered: Set<string>, alone: boolean): Start {
+  const name = (n: string | undefined, done: boolean): Start => (!done ? "maybe" : n && counts(n, offered, alone) ? "call" : "no");
   // After an opening tag a call goes on with a tag (a parameter, or its end), never with words.
   const body = (after: string, n: string | undefined): Start => {
     const close = /^\s*>/.exec(after);
@@ -68,7 +80,7 @@ function start(text: string, offered: Set<string>): Start {
       if (inner.startsWith("<")) {
         const opener = OPENERS.find((o) => o !== wrapper && (inner.startsWith(o) || o.startsWith(inner)));
         if (!opener) return "no";
-        return inner.length < opener.length ? "maybe" : start(inner, offered);
+        return inner.length < opener.length ? "maybe" : start(inner, offered, alone);
       }
       if (wrapper !== "<tool_call>" || !inner.startsWith("{")) return "no";
       const json = /^\{\s*"name"\s*:\s*"([^"\n]*)(")?/.exec(inner);
@@ -85,7 +97,7 @@ type Region = "open" | "closed" | "prose";
  * a closing tag, nothing but markup between its blocks) or `prose` (not a call to an offered tool, or text came after
  * a closing tag).
  */
-function region(text: string, offered: Set<string>): Region {
+function region(text: string, offered: Set<string>, alone: boolean): Region {
   if (text.includes("```") || text.includes("~~~")) return "prose";
   let afterClose: number | undefined;
   let closed = false;
@@ -94,7 +106,7 @@ function region(text: string, offered: Set<string>): Region {
     closed = CLOSE.test(m[0]);
     afterClose = closed ? m.index! + m[0].length : undefined;
     // Each call's opening must be one, to an offered tool (a wrapper's inner opening is checked with it).
-    if (!closed && start(text.slice(m.index), offered) === "no") return "prose";
+    if (!closed && start(text.slice(m.index), offered, alone) === "no") return "prose";
   }
   if (afterClose === undefined || !closed) return "open";
   const tail = text.slice(afterClose);
@@ -123,7 +135,7 @@ export function holdFrom(text: string, from: number, offered: Set<string>): numb
   open.lastIndex = from;
   for (let m = open.exec(text); m; m = open.exec(text)) {
     if (inCode(text, m.index)) continue;
-    if (region(text.slice(m.index), offered) !== "prose") return m.index;
+    if (region(text.slice(m.index), offered, !text.slice(0, m.index).trim()) !== "prose") return m.index;
   }
   // An opening tag cut by the stream: only the last few characters can be one.
   const lt = text.lastIndexOf("<");
@@ -134,11 +146,26 @@ export function holdFrom(text: string, from: number, offered: Set<string>): numb
   return text.length;
 }
 
-/** Whether the held text (from holdFrom, once the reply is whole) is complete call markup naming only offered tools. */
-export function isUnreadableCall(held: string, offered: Set<string>): boolean {
-  if (!held.trim() || region(held, offered) !== "closed") return false;
+/**
+ * Whether the held text (from holdFrom, once the reply is whole) is complete call markup naming only tools that count
+ * (see `counts`). `alone`: nothing but whitespace came before it in the reply.
+ */
+export function isUnreadableCall(held: string, offered: Set<string>, alone = false): boolean {
+  if (!held.trim() || region(held, offered, alone) !== "closed") return false;
   const names = named(held);
-  return names.length > 0 && names.every((n) => offeredName(n, offered));
+  return names.length > 0 && names.every((n) => counts(n, offered, alone));
+}
+
+/** The names unreadable markup gives that this request doesn't offer (tools that don't exist for the model). */
+export function missingTools(held: string, offered: Set<string>): string[] {
+  return [...new Set(named(held).filter((n) => !offeredName(n, offered)))];
+}
+
+/** The retry's note: when the markup named tools that weren't offered, it says they don't exist. */
+export function retryNote(missing: string[] = []): string {
+  if (!missing.length) return RETRY_NOTE;
+  const list = missing.map((n) => `"${n.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64)}"`).join(", ");
+  return `${RETRY_NOTE.slice(0, -1)} There's no tool named ${list}: use one of the tools you were given.)`;
 }
 
 /** The tool names a chat-completions request offers; undefined when it offers none (nothing to check). */
@@ -158,11 +185,12 @@ function withNote(m: Message, note: string): Message {
 }
 
 /** The request asked again: the same, with the note on its last message (a user turn or a tool result). */
-export function retryBody(body: Record<string, unknown>): Record<string, unknown> {
+export function retryBody(body: Record<string, unknown>, missing: string[] = []): Record<string, unknown> {
+  const note = retryNote(missing);
   const messages = [...((body.messages as Message[] | undefined) ?? [])];
   const last = messages.at(-1);
-  if (last && (last.role === "user" || last.role === "tool")) messages[messages.length - 1] = withNote(last, RETRY_NOTE);
-  else messages.push({ role: "user", content: RETRY_NOTE });
+  if (last && (last.role === "user" || last.role === "tool")) messages[messages.length - 1] = withNote(last, note);
+  else messages.push({ role: "user", content: note });
   return { ...body, messages };
 }
 
@@ -247,7 +275,7 @@ export class UnreadableCalls {
     const message = whole.choices?.[0]?.message;
     const content = typeof message?.content === "string" ? message.content : "";
     const at = holdFrom(content, 0, offered);
-    if (!isUnreadableCall(content.slice(at), offered)) return same();
+    if (!isUnreadableCall(content.slice(at), offered, !content.slice(0, at).trim())) return same();
     const calls = message!.tool_calls ?? [];
     if (calls.length) {
       this.remember(
@@ -261,7 +289,7 @@ export class UnreadableCalls {
     if (attempt > 1) return unreadable();
     let next: Response;
     try {
-      next = await deps.again(JSON.stringify(retryBody(body)), signal);
+      next = await deps.again(JSON.stringify(retryBody(body, missingTools(content.slice(at), offered))), signal);
     } catch (err) {
       if (signal.aborted) throw err;
       return unreadable();
@@ -296,6 +324,8 @@ export class UnreadableCalls {
     // The latest event's id, model and so on: text released at the end goes out as one of them.
     let meta: Record<string, unknown> = {};
     let ended = false;
+    // The names the dropped reply's markup gave that weren't offered (for the retry's note).
+    let missing: string[] = [];
     // A reply dropped for a retry: the rest of its events are read (for its usage), not sent.
     let dropping = false;
     let dropped: Usage | undefined;
@@ -307,7 +337,7 @@ export class UnreadableCalls {
       ended = true;
       const held = text.slice(shown);
       if (!held) return { out: "", retry: false };
-      if (!isUnreadableCall(held, offered)) {
+      if (!isUnreadableCall(held, offered, !text.slice(0, shown).trim())) {
         shown = text.length;
         const { usage: _, choices: __, ...own } = template;
         return {
@@ -321,6 +351,7 @@ export class UnreadableCalls {
         this.remember(session, calls);
         return { out: "", retry: false };
       }
+      missing = missingTools(held, offered);
       return { out: "", retry: true };
     };
 
@@ -413,7 +444,7 @@ export class UnreadableCalls {
       attempt++;
       let next: Response;
       try {
-        next = await deps.again(JSON.stringify(retryBody(body)), stop.signal);
+        next = await deps.again(JSON.stringify(retryBody(body, missing)), stop.signal);
       } catch {
         return stop.signal.aborted ? "" : errorEvent(UNREADABLE_ERROR);
       }

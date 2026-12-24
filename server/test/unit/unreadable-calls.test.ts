@@ -4,7 +4,15 @@
 // or quotes it in code, arrives unchanged.
 import { afterEach, expect, test } from "bun:test";
 import { ModelProxy } from "../../src/runtime/model-proxy.ts";
-import { holdFrom, isUnreadableCall, RETRY_NOTE, SKIPPED_NOTE, UNREADABLE_ERROR, usageOf } from "../../src/runtime/unreadable-calls.ts";
+import {
+  holdFrom,
+  isUnreadableCall,
+  RETRY_NOTE,
+  retryNote,
+  SKIPPED_NOTE,
+  UNREADABLE_ERROR,
+  usageOf,
+} from "../../src/runtime/unreadable-calls.ts";
 
 const tools = ["grep", "krewbot_mac_messages_search", "krewbot_search_chats"].map((name) => ({ type: "function", function: { name } }));
 const offered = new Set(tools.map((t) => t.function.name));
@@ -177,7 +185,10 @@ for (const [name, text] of [
   ["explained in prose, outside code", EXPLAINED],
   ["quoted in a code block, at the end", QUOTED],
   ["inline code", INLINE],
-  ["naming a tool this request doesn't offer", SAVED[0]!.replace("krewbot_mac_messages_search", "mail_send")],
+  [
+    "after text, naming a made-up tool that isn't KrewBot's",
+    `A call looks like this: ${SAVED[0]!.replace("krewbot_mac_messages_search", "mail_send")}`,
+  ],
   ["cut off (no closing tag)", '<invoke name="grep">\n<parameter=pattern>\nplumber'],
   ["other markup", "Use <b>bold</b> and <function>x</function> sparingly."],
   ["quoted in a ~~~ block", "Like this:\n~~~\n" + SAVED[1] + "\n~~~"],
@@ -192,6 +203,59 @@ for (const [name, text] of [
       expect(m.sent).toHaveLength(1);
     }
   });
+
+// A reply of this shape came from a local model in a replay: the whole reply was call markup for a tool that request
+// doesn't offer (values replaced).
+const MADE_UP = '<invoke name="krewbot_browser_search">\n<parameter=query>\nSam plumber\n</parameter>\n</function>\n</tool_call>\n';
+
+test("a whole reply of call markup for a tool that isn't offered: held back, asked again saying the tool doesn't exist", async () => {
+  for (const size of [1, 7, 1000]) {
+    const m = proxy([answer(MADE_UP, [], size), answer("", [GREP])]);
+    const got = await read(await m.call({ messages: [user] }));
+    expect(got.text).toBe("");
+    expect(got.calls).toEqual([{ id: "call_1", name: "grep", args: GREP.args }]);
+    expect(m.sent).toHaveLength(2);
+    const note = (m.sent[1]!.messages as Array<{ content: string }>)[0]!.content;
+    expect(note).toBe(`${user.content}\n\n${retryNote(["krewbot_browser_search"])}`);
+    expect(note).toContain(`There's no tool named "krewbot_browser_search"`);
+    expect(JSON.stringify(m.sent[1])).not.toContain("<invoke");
+  }
+});
+
+test("a whole reply of call markup counts whatever the name; after text, only a KrewBot-style name does", async () => {
+  const other = SAVED[0]!.replace("krewbot_mac_messages_search", "mail_send");
+  // Nothing but markup: unreadable, any name.
+  for (const size of [1, 7, 1000]) {
+    const m = proxy([answer(`\n${other}`, [], size), answer("Nothing about a plumber.")]);
+    const got = await read(await m.call({ messages: [user] }));
+    // Whitespace before the markup may go out as it came; nothing else of the first reply does.
+    expect(got.text.trim()).toBe("Nothing about a plumber.");
+    expect(got.text).not.toContain("<");
+    expect(m.sent).toHaveLength(2);
+    expect((m.sent[1]!.messages as Array<{ content: string }>)[0]!.content).toContain(`There's no tool named "mail_send"`);
+  }
+  // After text: a made-up name in KrewBot's form is held back; the text before it is shown.
+  for (const size of [1, 7, 1000]) {
+    const m = proxy([answer(`Let me look.\n\n${MADE_UP}`, [], size), answer("", [GREP])]);
+    const got = await read(await m.call({ messages: [user] }));
+    expect(got.text).toBe("Let me look.\n\n");
+    expect(got.calls).toHaveLength(1);
+    expect(m.sent).toHaveLength(2);
+  }
+  // A whole (not streamed) answer gets the same note.
+  const whole = Response.json({ choices: [{ index: 0, message: { role: "assistant", content: MADE_UP }, finish_reason: "stop" }] });
+  const w = proxy([
+    whole,
+    Response.json({ choices: [{ index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" }] }),
+  ]);
+  await (await w.call({ stream: false, messages: [user] })).json();
+  expect((w.sent[1]!.messages as Array<{ content: string }>)[0]!.content).toContain(`There's no tool named "krewbot_browser_search"`);
+  // An offered tool's note stays as it was.
+  expect(retryNote([])).toBe(RETRY_NOTE);
+  expect(isUnreadableCall(other, offered)).toBe(false);
+  expect(isUnreadableCall(other, offered, true)).toBe(true);
+  expect(isUnreadableCall(MADE_UP, offered)).toBe(true);
+});
 
 test("a request that offers no tools is passed through untouched", async () => {
   const m = proxy([answer(SAVED[2]!)]);
