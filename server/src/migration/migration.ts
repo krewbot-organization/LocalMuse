@@ -42,9 +42,27 @@ import {
   type Ticket,
 } from "../move/cloud.ts";
 import { systemBin } from "../core/system-bin.ts";
+import { VERSION } from "../core/version.ts";
 
 const log = logger("migration");
-export const DEFAULT_IMAGE = "ghcr.io/krewbot-organization/krewbot:edge";
+const IMAGE_REPO = "ghcr.io/krewbot-organization/krewbot";
+/**
+ * The image a move starts on the new server: the release this KrewBot runs (each release's image is tagged with its
+ * version), so the new server runs the same code and schema as this one and follows the same channel; :edge only for
+ * a build that isn't a release. KREWBOT_IMAGE overrides it.
+ */
+export function moveImage(version = VERSION): string {
+  return `${IMAGE_REPO}:${/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) ? version : "edge"}`;
+}
+/** Why the image's download failed, for the person: refused (not published, or not there) is said plainly. */
+export function pullFailText(stderr: string): string {
+  return /denied|unauthorized|authentication|manifest unknown/i.test(stderr)
+    ? IMAGE_UNAVAILABLE
+    : `Downloading the image: ${stderr.trim().slice(-400)}`;
+}
+/** What a move says when the new server can't download the image: the image isn't published for it to download. */
+export const IMAGE_UNAVAILABLE =
+  "The KrewBot server image can't be downloaded yet, so moving to your own server isn't available. Nothing was moved: your assistant stays here, unchanged";
 /** The target container's transfer port, published on the VPS's loopback only (reached through the tunnel). */
 export const TARGET_TRANSFER_PORT = 47199;
 export const MOVED_KEY = "migration.moved";
@@ -325,7 +343,7 @@ export class Migration {
   }
 
   private get image(): string {
-    const image = this.o.image ?? process.env.KREWBOT_IMAGE ?? DEFAULT_IMAGE;
+    const image = this.o.image ?? process.env.KREWBOT_IMAGE ?? moveImage();
     // It goes into a shell command on the target.
     if (!/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(image)) throw new Error(`Not an image name: ${image}`);
     return image;
@@ -665,13 +683,8 @@ export class Migration {
     const pull = await this.ssh!.run(`${this.sudo} $S docker pull ${this.image}`);
     if (pull.code !== 0) {
       const login = this.o.services.vault.get("ghcr")?.kind === "login" ? await this.o.services.vault.login("ghcr") : undefined;
-      if (!login || !/denied|unauthorized|authentication/i.test(pull.stderr)) {
-        throw new Error(
-          /denied|unauthorized/i.test(pull.stderr)
-            ? `The image is private: ask for a vault login named "ghcr" (vault_request, kind login: the GitHub username and a classic token with read:packages), then try again`
-            : `Downloading the image: ${pull.stderr.trim().slice(-400)}`,
-        );
-      }
+      // A registry login is used only when one named "ghcr" is already in the vault; nobody is asked for one.
+      if (!login || !/denied|unauthorized|authentication/i.test(pull.stderr)) throw new Error(pullFailText(pull.stderr));
       await this.remote(`$S docker login ghcr.io -u ${shellQuote(login.username)} --password-stdin`, "Signing in to GHCR", login.password);
       await this.remote(`$S docker pull ${this.image}`, "Downloading the image");
     }
