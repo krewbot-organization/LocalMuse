@@ -48,3 +48,11 @@ test("the image encrypts the volume before anything else touches /data", () => {
   for (const later of ["firewall.sh", "storage.sh", "chown krewbot:krewbot /data"])
     expect(entry.indexOf(later, volume)).toBeGreaterThan(volume);
 });
+
+test("the image's gocryptfs is 2.6 or later (2.5.1 lets concurrent calls run as the wrong user)", () => {
+  const entry = readFileSync(resolve(import.meta.dir, "../../../container/Dockerfile"), "utf8");
+  expect(entry).toMatch(/apt-get install [^\n]*-t "\$VERSION_CODENAME-backports" gocryptfs/);
+  expect(entry).toContain("gocryptfs -version | grep -Eq '^gocryptfs v?2\\.([6-9]|[1-9][0-9])\\.'");
+  // Not also from the stable release in the main install.
+  expect(entry).not.toMatch(/fuse3 gocryptfs/);
+});

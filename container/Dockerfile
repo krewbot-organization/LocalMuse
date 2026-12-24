@@ -56,8 +56,16 @@ FROM oven/bun:1.4.5
 # names (below).
 # Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
 # same layer as the install, or they stay in the image. The same for the Chromium deps below.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 gocryptfs rsync fonts-liberation fonts-noto-color-emoji \
+# gocryptfs from backports: the stable release's 2.5.1 build switches the user of the whole process for each call, so
+# with several users at once (the server, root) a call now and then runs as the wrong one: EPERM or EACCES on mkdir and
+# create, and a folder can be left without its gocryptfs.diriv (unreadable afterwards). 2.6 switches per thread; the
+# build stops if an older one comes back.
+RUN . /etc/os-release \
+ && echo "deb http://deb.debian.org/debian $VERSION_CODENAME-backports main" >/etc/apt/sources.list.d/backports.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 rsync fonts-liberation fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends -t "$VERSION_CODENAME-backports" gocryptfs \
+ && gocryptfs -version | grep -Eq '^gocryptfs v?2\.([6-9]|[1-9][0-9])\.' \
  && rm -rf /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
  && find /usr/share/doc -type f ! -name copyright -delete \
  && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
