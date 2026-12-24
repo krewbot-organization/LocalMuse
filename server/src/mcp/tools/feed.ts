@@ -23,7 +23,7 @@ export function feedTools(feed: Feed, sources: FeedSources) {
           .describe(
             "app:<url> with an item's own link (its url / html_url / webLink field, or display_url for Gmail and Google Calendar) from an app read in this run, gmail:<threadId>, cal:<eventId>, or web:<url> for a page from your own web search results",
           ),
-        replaces: listedId().optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
+        replaces: listedId().min(1).optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
       },
       handler: async (ctx, { sourceRef, ...input }) => {
         const source = await sources.check(sourceRef.trim(), ctx.turnId);
