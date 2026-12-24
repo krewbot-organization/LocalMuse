@@ -14,6 +14,7 @@ import { withApproval } from "../approval.ts";
 import { sensitiveKinds } from "../../telemetry/mask.ts";
 import { localToInstant, withSeconds } from "../../schedules/recurrence.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 const iso = z.string().max(40).describe("Local date-time in the user's time zone, like 2026-11-07T15:00");
 
@@ -721,7 +722,7 @@ export function macTools(
       description:
         "One chat's messages, oldest to newest, with who sent each and its attachments (ids for mac_messages_attachment). Page back with `before`.",
       input: {
-        chat: z.string().min(1).max(300).describe("A chat id from mac_messages_chats or mac_messages_search"),
+        chat: listedId().min(1).max(300).describe("A chat id from mac_messages_chats or mac_messages_search"),
         before: z.number().int().optional().describe("Only messages older than this message number (#…)"),
         limit: z.number().int().min(1).max(200).default(50),
       },
@@ -743,7 +744,7 @@ export function macTools(
         "Send an iMessage from the Mac's Messages app to one person (`to`) or into an existing chat or group (`chat`, an id from mac_messages_chats: the only way to reach a group). Text, a file on the Mac, or both. Asks the user first unless they set it to Always.",
       input: {
         to: z.string().min(1).max(200).optional().describe("A phone number or email"),
-        chat: z.string().min(1).max(300).optional().describe("A chat id from mac_messages_chats"),
+        chat: listedId().min(1).max(300).optional().describe("A chat id from mac_messages_chats"),
         text: z.string().min(1).max(10_000).optional(),
         file: z.string().min(1).max(1000).optional().describe("A file on the Mac to send (its full path)"),
         expectsAnswer: z.boolean().optional().describe(EXPECTS_ANSWER),

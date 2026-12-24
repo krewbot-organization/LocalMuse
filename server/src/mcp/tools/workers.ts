@@ -4,6 +4,7 @@ import type { Worker } from "../../protocol/models.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import type { TurnRunner } from "../../turns/turn-runner.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /** The chat's agent stopping or correcting one of its running workers. Not a worker's own tools. */
 export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
@@ -35,7 +36,7 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
       description:
         "Everything a worker or scheduled run did (by its id from workers_list or your notes): its brief, its text, every tool call with its input, output and status, and errors. Long runs come in pages: pass `from` to go on.",
       input: {
-        worker: z.string().min(1),
+        worker: listedId().min(1),
         from: z.number().int().min(0).optional().describe("The entry to start at, from the previous page's end"),
       },
       readOnly: true,
@@ -50,7 +51,7 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
       title: "Stop a worker",
       description:
         "Stop one of this chat's running workers (by its id from your notes), e.g. when the user no longer wants it. Its cards waiting for the user are withdrawn.",
-      input: { worker: z.string().min(1) },
+      input: { worker: listedId().min(1) },
       handler: async (ctx, { worker }) => {
         const r = mine(ctx.chatId, worker);
         if (r.error) return { text: r.error, isError: true };
@@ -63,7 +64,7 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
       title: "Correct a worker",
       description:
         "Send one of this chat's running workers a correction (by its id from your notes), e.g. what the user now wants instead. It takes effect at the worker's next step.",
-      input: { worker: z.string().min(1), note: z.string().min(1).max(2000) },
+      input: { worker: listedId().min(1), note: z.string().min(1).max(2000) },
       handler: async (ctx, { worker, note }) => {
         const r = mine(ctx.chatId, worker);
         if (r.error) return { text: r.error, isError: true };

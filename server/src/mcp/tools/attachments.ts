@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
 import type { EventHub } from "../../core/events.ts";
 import type { Library } from "../../library/library.ts";
@@ -6,6 +5,7 @@ import type { LibraryItem } from "../../protocol/models.ts";
 import { withApproval } from "../approval.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /**
  * The files the user attached, for the agent (decided 2026-11-25): listed freely; deleted only on the user's
@@ -35,7 +35,7 @@ export function attachmentTools(library: Library, approvals: Approvals, events: 
       title: "Delete an attachment",
       description:
         "Delete a file or photo the user attached (its id from attachments_list). Always needs the user's approval: the first call queues it; after approval call again with the same id. Where it was sent, the chat then shows it as missing.",
-      input: { id: z.string().min(1).max(64) },
+      input: { id: listedId().min(1).max(64) },
       handler: async (ctx, { id }) => {
         let item: LibraryItem;
         try {

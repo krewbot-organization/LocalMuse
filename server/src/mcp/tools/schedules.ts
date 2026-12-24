@@ -3,6 +3,7 @@ import type { Schedule, ScheduleWhen } from "../../protocol/models.ts";
 import type { Schedules } from "../../schedules/schedules.ts";
 import { endInstant, withOffset } from "../../schedules/recurrence.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 const timing = {
   at: z.string().optional().describe("One time: local date-time in the user's time zone, like 2026-11-08T09:30"),
@@ -108,7 +109,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       description:
         "Change a reminder or scheduled task: its title, prompt, timing (`at` or `cron`), the dates a recurring one skips (`skip`, alone keeps its timing) whether it's a watch (`watch`) or pause it. New timing uses the user's current time zone.",
       input: {
-        id: z.string().min(1),
+        id: listedId().min(1),
         title: z.string().min(1).max(200).optional(),
         prompt: z.string().max(10_000).optional(),
         paused: z.boolean().optional(),
@@ -170,7 +171,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       name: "delete_schedule",
       title: "Delete a schedule",
       description: "Delete a reminder or scheduled task by id.",
-      input: { id: z.string().min(1) },
+      input: { id: listedId().min(1) },
       handler: (ctx, { id }) => {
         const s = schedules.get(id);
         // A repeating task's own run doesn't end it on its own reading: the chat decides. A watch

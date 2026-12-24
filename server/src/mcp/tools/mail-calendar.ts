@@ -14,6 +14,7 @@ import { widen } from "../../search/search-words.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 import { macTimes } from "./mac.ts";
 import type { OwnNotes } from "./own-notes.ts";
+import { listedId } from "../listed-id.ts";
 
 /**
  * Mail and calendar for the agent (design §10): one tool set over every connected account. Each tool
@@ -87,7 +88,7 @@ export function mailCalendarTools(
     const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
     return { files, names: files.map((f, i) => `${shownPaths[i]} (${size(f.content.length)})`).join(", ") };
   };
-  const account = z.string().optional().describe("Account email; default: all accounts (reads) or the only account (writes)");
+  const account = listedId().min(1).optional().describe("Account email; default: all accounts (reads) or the only account (writes)");
   /** The accounts with mail, or with a calendar. */
   const accountsWith = (what: "mail" | "calendar") => api.list().filter((a) => (what === "mail" ? hasMail(a) : hasCalendar(a)));
 

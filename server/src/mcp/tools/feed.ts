@@ -3,6 +3,7 @@ import type { Feed } from "../../feed/feed.ts";
 import type { FeedSources } from "../../feed/sources.ts";
 import type { FeedPost } from "../../protocol/models.ts";
 import { defineTool } from "../endpoint.ts";
+import { listedId } from "../listed-id.ts";
 
 /** The Feed for the agent (design §11, feed-design.md §3): post, list and take down posts. */
 export function feedTools(feed: Feed, sources: FeedSources) {
@@ -22,7 +23,7 @@ export function feedTools(feed: Feed, sources: FeedSources) {
           .describe(
             "app:<url> with an item's own link (its url / html_url / webLink field, or display_url for Gmail and Google Calendar) from an app read in this run, gmail:<threadId>, cal:<eventId>, or web:<url> for a page from your own web search results",
           ),
-        replaces: z.string().optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
+        replaces: listedId().min(1).optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
       },
       handler: async (ctx, { sourceRef, ...input }) => {
         const source = await sources.check(sourceRef.trim(), ctx.turnId);
@@ -48,7 +49,7 @@ export function feedTools(feed: Feed, sources: FeedSources) {
       title: "Remove a Feed post",
       description:
         "Take down a post that turned out wrong or no longer applies (e.g. the event was cancelled). Prefer updating it when there's news.",
-      input: { id: z.string().min(1), reason: z.string().min(1).max(200) },
+      input: { id: listedId().min(1), reason: z.string().min(1).max(200) },
       handler: (_ctx, { id }) => ({ text: `Removed ${describe(feed.remove(id))}` }),
     }),
   ];
