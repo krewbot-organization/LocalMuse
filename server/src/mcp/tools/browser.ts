@@ -653,6 +653,7 @@ export function browserTools(
       core: true,
       untrusted: true,
       title: "Choose an option",
+      brief: "Choose option(s) in a page's menu (a select element) by ref.",
       description: "Choose option(s) in a select element by ref.",
       input: { browser, intent, ref, values: z.array(z.string()).min(1).max(20) },
       handler: (ctx, args) =>
@@ -854,6 +855,8 @@ export function browserTools(
       name: "browser_login",
       core: true,
       title: "Log in on the page",
+      brief:
+        "On a login or set-password form: the user picks or types it on a card and KrewBot fills it in. You never see it; you're told here when it's done.",
       description:
         "When the page shows a login form, or a form that sets a password (a reset, a change, a sign-up): the user takes it from a card. They pick a saved login or type one, or type the new password; KrewBot fills it into the page, submits it and saves a new password in the vault. A sign-up form is handed to the user to fill in themselves. You never see a username or password. You'll be told in this chat when it's done.",
       input: { browser: browser.optional() },
