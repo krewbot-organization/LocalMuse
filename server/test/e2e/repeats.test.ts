@@ -43,10 +43,13 @@ describe("repeated failing calls", () => {
     expect(textOf(reply)).toContain(LAST);
     expect(reply.error).toBeUndefined();
     const calls = tools(reply);
-    // The stop lands while the engine may already be asking for its next step: one more call can start, refused.
+    // The stop lands while the engine may already be asking for its next step: one more call can start, and is either
+    // refused or cut off by the stop before it runs (no output).
     expect(calls.length).toBeGreaterThanOrEqual(STOP_SAME);
     expect(calls.length).toBeLessThanOrEqual(STOP_SAME + 1);
-    expect(calls.slice(3).every((c) => String(c.output).includes("Not run: you've made this exact call"))).toBe(true);
+    const refused = (c: ToolPart) => String(c.output).includes("Not run: you've made this exact call");
+    expect(calls.slice(3, STOP_SAME).every(refused)).toBe(true);
+    expect(calls.slice(STOP_SAME).every((c) => refused(c) || c.output === undefined)).toBe(true);
     expect(t.fake.mainRequests.filter((r) => r.lastUser.includes(REPEAT_LAST_WORDS)).length).toBe(1);
 
     t.fake.route = undefined;
