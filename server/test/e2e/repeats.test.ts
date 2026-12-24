@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule, ToolPart } from "../../src/protocol/models.ts";
 import type { MainRequest } from "../../src/runtime/scripted-model.ts";
+import { CUT_OFF } from "../../src/turns/turn-runner.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, STOP_QUICK, STOP_SAME } from "../../src/turns/repeats.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
@@ -44,12 +45,12 @@ describe("repeated failing calls", () => {
     expect(reply.error).toBeUndefined();
     const calls = tools(reply);
     // The stop lands while the engine may already be asking for its next step: one more call can start, and is either
-    // refused or cut off by the stop before it runs (no output).
+    // refused or cut off by the stop before it runs (shown as not finished).
     expect(calls.length).toBeGreaterThanOrEqual(STOP_SAME);
     expect(calls.length).toBeLessThanOrEqual(STOP_SAME + 1);
     const refused = (c: ToolPart) => String(c.output).includes("Not run: you've made this exact call");
     expect(calls.slice(3, STOP_SAME).every(refused)).toBe(true);
-    expect(calls.slice(STOP_SAME).every((c) => refused(c) || c.output === undefined)).toBe(true);
+    expect(calls.slice(STOP_SAME).every((c) => refused(c) || (c.status === "error" && c.output === CUT_OFF))).toBe(true);
     expect(t.fake.mainRequests.filter((r) => r.lastUser.includes(REPEAT_LAST_WORDS)).length).toBe(1);
 
     t.fake.route = undefined;

@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ToolPart } from "../../src/protocol/models.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { until } from "../support/wait.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -184,6 +186,35 @@ describe("chatting", () => {
     const said = t.fake.mainRequests.slice(-2).map((r) => r.lastUser);
     expect(said[0]).toContain("Your previous reply was stopped (the user pressed Stop)");
     expect(said[1]).not.toContain("previous reply was stopped");
+  }, 60_000);
+
+  test("a call still open when the reply is stopped doesn't look finished; one whose result came does (Claude)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Cut off" });
+    t.fake.enqueue(
+      { tools: [{ name: "Bash", input: { command: "echo ran" } }] },
+      { tools: [{ name: "Bash", input: { command: 'python3 -c "import time; time.sleep(30)"' } }] },
+    );
+    await t.host.call("messages.send", { chatId: chat.id, text: "go" });
+    const parts = async () => {
+      const { messages } = await t.host.call("messages.list", { chatId: chat.id });
+      return messages.at(-1)!.parts.filter((p): p is ToolPart => p.type === "tool");
+    };
+    await until(
+      "the second call running",
+      async () => {
+        const p = await parts();
+        return p.length === 2 && p[1]!.status === "running";
+      },
+      30_000,
+    );
+    expect((await t.host.call("turn.cancel", { chatId: chat.id })).cancelled).toBe(true);
+    await t.app.services.turns.idle(chat.id);
+    const [ran, open] = await parts();
+    expect(ran!.status).toBe("done");
+    expect(String(ran!.output)).toContain("ran");
+    // Not finished: the engine's own word that it was stopped (no result at all: ReplyStream's, unit-tested).
+    expect(open!.status).toBe("error");
+    expect(String(open!.output ?? "")).not.toBe("");
   }, 60_000);
 
   test("an attachment that can't be read ends the reply with an error, not typing dots", async () => {

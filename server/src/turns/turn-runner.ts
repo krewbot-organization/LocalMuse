@@ -2601,10 +2601,15 @@ const parseJson = (text: string): unknown => {
 const RETRY_KEY = "\u0000retry";
 
 /** Accumulates one streaming agent reply into message parts and publishes it. */
-class ReplyStream {
+/** A call's output when the reply ended before its result came. */
+export const CUT_OFF = "Stopped before it finished: it may not have run.";
+
+export class ReplyStream {
   private textParts = new Map<string, number>();
   private toolParts = new Map<string, number>();
   private pendingStatus = new Map<string, { status: ToolPart["status"]; approvalId?: number }>();
+  /** Calls still open when the reply ended: shown as not finished until a result comes after all. */
+  private cutOff = new Set<string>();
   private lastPersist = 0;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -2716,7 +2721,7 @@ class ReplyStream {
     if (queued) {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
-    } else if (part.status === "running") part.status = ok ? "done" : "error";
+    } else if (part.status === "running" || this.cutOff.delete(id)) part.status = ok ? "done" : "error";
     part.output = truncate(output, 4000);
     part.endedAt = Date.now();
     this.persist(true);
@@ -2738,10 +2743,14 @@ class ReplyStream {
       (p) =>
         p.type !== "text" || !p.text.trim().startsWith("{") || !inputs.some((i) => i && isDeepStrictEqual(i, parseJson(p.text.trim()))),
     );
+    // A call still open has no result: the reply ended before it did (a stop landing as it started). It may never
+    // have run, so it never looks finished, above all one that would send or change something.
     for (const p of this.message.parts)
       if (p.type === "tool" && p.status === "running") {
-        p.status = status === "error" ? "error" : "done";
+        p.status = "error";
+        p.output ??= CUT_OFF;
         p.endedAt ??= Date.now();
+        this.cutOff.add(p.toolCallId);
       }
     this.message.status = status;
     if (note) this.message.error = note;

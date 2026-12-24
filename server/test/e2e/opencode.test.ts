@@ -11,6 +11,7 @@ import { CONTEXT_CAP } from "../../src/runtime/opencode/guard-plugin.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { OPENCODE_TOOL_ARGS } from "../../src/runtime/tool-args.ts";
 import { REPEAT_LAST_WORDS, STOP_QUICK, STOP_SAME } from "../../src/turns/repeats.ts";
+import { until } from "../support/wait.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -353,6 +354,35 @@ describe("OpenCode engine", () => {
 // names, as KrewBot knows them, are the ones it lists to the model; a wrong one is named with the right one; the same
 // wrong call over and over stops the turn, which ends in the model's own words.
 describe("OpenCode: repeated failing calls", () => {
+  test("a call still open when the reply is stopped doesn't look finished; one whose result came does (OpenCode)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Cut off" });
+    t.fake.enqueue(
+      { tools: [{ name: "shell", input: { command: "echo ran" } }] },
+      { tools: [{ name: "shell", input: { command: 'python3 -c "import time; time.sleep(30)"' } }] },
+    );
+    await t.host.call("messages.send", { chatId: chat.id, text: "go" });
+    const parts = async () => {
+      const { messages } = await t.host.call("messages.list", { chatId: chat.id });
+      return messages.at(-1)!.parts.filter((p): p is ToolPart => p.type === "tool");
+    };
+    await until(
+      "the second call running",
+      async () => {
+        const p = await parts();
+        return p.length === 2 && p[1]!.status === "running";
+      },
+      30_000,
+    );
+    expect((await t.host.call("turn.cancel", { chatId: chat.id })).cancelled).toBe(true);
+    await t.app.services.turns.idle(chat.id);
+    const [ran, open] = await parts();
+    expect(ran!.status).toBe("done");
+    expect(String(ran!.output)).toContain("ran");
+    // Not finished: the engine's own word that it was stopped (no result at all: ReplyStream's, unit-tested).
+    expect(open!.status).toBe("error");
+    expect(String(open!.output ?? "")).not.toBe("");
+  }, 60_000);
+
   test("the same answer within seconds gets a line from the fifth look, and the turn stops at twenty", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Same answer" });
     const look = { name: "shell", input: { command: "echo still the same page" } };
