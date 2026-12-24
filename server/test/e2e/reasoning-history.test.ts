@@ -36,7 +36,13 @@ const server = Bun.serve({
     const url = new URL(req.url);
     if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "thinker" }] });
     if (url.pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
-    const body = (await req.json()) as { messages: Message[]; tools?: unknown[] };
+    const body = (await req.json()) as { messages: Message[]; tools?: unknown[]; stream?: boolean };
+    if (!body.stream)
+      return Response.json({
+        ...base,
+        object: "chat.completion",
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "Ok." } }],
+      });
     const said = JSON.stringify(body.messages);
     const field = said.includes("field-reasoning-plain") ? "reasoning" : "reasoning_content";
     const word = field === "reasoning" ? "plain" : "content";
@@ -64,19 +70,21 @@ afterAll(async () => {
   server.stop(true);
 }, 30_000);
 
-for (const [word, field] of [
-  ["content", "reasoning_content"],
-  ["plain", "reasoning"],
-] as const)
+for (const [word, field, other] of [
+  ["content", "reasoning_content", "reasoning"],
+  ["plain", "reasoning", "reasoning_content"],
+] as const) {
   test(`reasoning before a tool call goes back with the next request (${field})`, async () => {
     const { chat } = await t.host.call("chats.create", { title: `Reasoning ${word}` });
     const reply = await t.ask(chat.id, `List the workspace, field-reasoning-${word}`);
     expect(reply.status).toBe("complete");
     expect(textOf(reply)).toContain("Listed it.");
+    expect(after.has(word)).toBe(true);
     const messages = after.get(word)!;
-    expect(messages).toBeDefined();
     const call = messages.findIndex((m) => m.role === "assistant" && m.tool_calls?.some((c) => c.id === `call_${word}`));
     expect(call).toBeGreaterThanOrEqual(0);
     expect(messages[call]![field]).toBe(`Step one (${word}): list the workspace before answering.`);
+    expect(messages[call]![other]).toBeUndefined();
     expect(messages[call + 1]).toMatchObject({ role: "tool", tool_call_id: `call_${word}` });
   }, 90_000);
+}
