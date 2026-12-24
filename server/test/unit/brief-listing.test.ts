@@ -1,5 +1,6 @@
-// A model the person runs gets a tool's brief, and its input without lengths and patterns, on the stable context's short
-// core; a cloud model (every tool listed) keeps the full description and schema. A call is checked in full either way.
+// A model the person runs gets a tool's brief, and every tool's input without lengths, on the stable context's short
+// core; a cloud model (every tool listed) keeps the full description and schema. A call is checked in full either way,
+// and one that breaks a left-out limit gets the whole schema back.
 import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -42,12 +43,19 @@ test("the short core lists a tool's brief and a lean schema; a full list keeps b
   expect(local.tool.description).toBe("BRIEF-MARKER");
   expect(mcp.stableDescriptions().contact_add).toBe("BRIEF-MARKER");
   const schema = JSON.stringify(local.tool.inputSchema);
-  for (const k of ["maxLength", "minLength", "pattern", "format", "$schema", "additionalProperties"]) expect(schema).not.toContain(k);
+  for (const k of ["maxLength", "minLength", "pattern", "$schema", "additionalProperties"]) expect(schema).not.toContain(k);
+  // What the model can't guess stays: the format, the description, what's required.
+  expect(schema).toContain('"format":"email"');
   expect(schema).toContain("Its name");
   expect(local.tool.inputSchema.required).toEqual(["name"]);
-  // The limits left out of the listing still hold on the call.
-  const bad = (await local.c.callTool({ name: "contact_add", arguments: { name: "" } })) as { isError?: boolean };
+  // The limits left out of the listing still hold on the call, and the error says what they are.
+  const bad = (await local.c.callTool({ name: "contact_add", arguments: { name: "x".repeat(201) } })) as {
+    isError?: boolean;
+    content: Array<{ text: string }>;
+  };
   expect(bad.isError).toBe(true);
+  expect(bad.content[0]!.text).toContain("200");
+  expect(bad.content[0]!.text).toContain('"maxLength":200');
   const ok = (await local.c.callTool({ name: "contact_add", arguments: { name: "Sam" } })) as { content: Array<{ text: string }> };
   expect(ok.content[0]!.text).toBe("added Sam");
 
@@ -58,7 +66,26 @@ test("the short core lists a tool's brief and a lean schema; a full list keeps b
   core = new Set(["contact_add"]);
 });
 
-test("leanSchema keeps a property that is named like a dropped keyword", () => {
-  const s = leanSchema({ type: "object", properties: { pattern: { type: "string", maxLength: 3 } }, additionalProperties: false });
-  expect(s).toEqual({ type: "object", properties: { pattern: { type: "string" } } });
+test("leanSchema keeps enums, formats, a pattern nothing else explains, and a property named like a keyword", () => {
+  const s = leanSchema({
+    type: "object",
+    properties: {
+      pattern: { type: "string", maxLength: 3 },
+      kind: { type: "string", enum: ["a", "b"] },
+      email: { type: "string", format: "email", pattern: "^.+@.+$" },
+      code: { type: "string", pattern: "^[A-Z]{3}$" },
+      ref: { type: "string", pattern: "^e\\d+$", description: "A ref, e.g. e12" },
+    },
+    additionalProperties: false,
+  });
+  expect(s).toEqual({
+    type: "object",
+    properties: {
+      pattern: { type: "string" },
+      kind: { type: "string", enum: ["a", "b"] },
+      email: { type: "string", format: "email" },
+      code: { type: "string", pattern: "^[A-Z]{3}$" },
+      ref: { type: "string", description: "A ref, e.g. e12" },
+    },
+  });
 });

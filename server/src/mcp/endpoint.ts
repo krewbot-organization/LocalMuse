@@ -120,10 +120,7 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    * even while only the core is (useCoreOnly, a small context); the others then wait behind find_tools.
    */
   core?: boolean;
-  /**
-   * For a model the person runs, which lists it on the stable context's short core: a shorter description, and its
-   * input listed without lengths and patterns (still checked on every call). Cloud lists keep the full ones.
-   */
+  /** For a model the person runs, which lists it on the stable context's short core: a shorter description. */
   brief?: string;
   /**
    * What find_tools matches as this tool's name, in place of its name and title: `track` is the To-do list, and a
@@ -169,21 +166,27 @@ export interface ExternalToolSource {
   onChange?(fn: () => void): void;
 }
 
-/** Validation limits a brief listing leaves out of a tool's input schema: the call is still checked against them. */
-const LEAN_DROP = new Set(["$schema", "minLength", "maxLength", "pattern", "format", "additionalProperties", "minItems", "maxItems"]);
+/**
+ * What a lean listing (a model the person runs: the stable context's short core) leaves out of a tool's input schema.
+ * The call is still checked against the whole schema, and a call that breaks a limit gets the whole schema back.
+ * Kept: types, enums, formats, required, descriptions; a pattern is kept where its property has neither a format nor
+ * a description to say what goes there.
+ */
+const LEAN_DROP = new Set(["$schema", "minLength", "maxLength", "additionalProperties", "minItems", "maxItems"]);
 
-/** A JSON schema without LEAN_DROP's keywords, at any depth (a property named like one stays). */
+/** A JSON schema as a lean listing gives it (LEAN_DROP), at any depth; a property named like a keyword stays. */
 export function leanSchema(schema: object): object {
-  const walk = (x: unknown, inProperties = false): unknown =>
-    Array.isArray(x)
-      ? x.map((v) => walk(v))
-      : x && typeof x === "object"
-        ? Object.fromEntries(
-            Object.entries(x)
-              .filter(([k]) => inProperties || !LEAN_DROP.has(k))
-              .map(([k, v]) => [k, walk(v, !inProperties && k === "properties")]),
-          )
-        : x;
+  const walk = (x: unknown, inProperties = false): unknown => {
+    if (Array.isArray(x)) return x.map((v) => walk(v));
+    if (!x || typeof x !== "object") return x;
+    const o = x as Record<string, unknown>;
+    const said = typeof o.format === "string" || typeof o.description === "string";
+    return Object.fromEntries(
+      Object.entries(o)
+        .filter(([k]) => inProperties || (!LEAN_DROP.has(k) && !(k === "pattern" && said)))
+        .map(([k, v]) => [k, walk(v, !inProperties && k === "properties")]),
+    );
+  };
   return walk(schema) as object;
 }
 
@@ -475,7 +478,12 @@ export class McpEndpoint {
 
   /** The tool is listed with its brief: it has one, on the stable context's short core (a model the person runs). */
   private briefed(t: { brief?: string }, stable?: boolean): boolean {
-    return !!(stable && t.brief && this.stable?.core());
+    return !!(t.brief && this.lean(stable));
+  }
+
+  /** Lean listings (leanSchema): the stable context's short core, which only a model the person runs gets. */
+  private lean(stable?: boolean): boolean {
+    return !!(stable && this.stable?.core());
   }
 
   /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */
@@ -729,7 +737,7 @@ export class McpEndpoint {
       name: t.name,
       title: t.title,
       description: this.described(t, stable),
-      inputSchema: (this.briefed(t, stable) ? leanSchema : (x: object) => x)(z.toJSONSchema(z.object(t.input))) as { type: "object" },
+      inputSchema: (this.lean(stable) ? leanSchema : (x: object) => x)(z.toJSONSchema(z.object(t.input))) as { type: "object" },
       annotations: { readOnlyHint: t.readOnly ?? false },
     });
     server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -831,8 +839,9 @@ export class McpEndpoint {
         if (tool) {
           const parsed = z.object(tool.input).safeParse(args);
           if (!parsed.success) {
-            // Through run_tool the model has no schema in its list: it gets it back to try again.
-            const schema = viaRun ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
+            // Through run_tool the model has no schema in its list, and a lean listing left its limits out: it gets the
+            // whole schema back to try again.
+            const schema = viaRun || this.lean(ctx.stable) ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
             return result({ text: `${invalidArgs(name, tool.input, args, parsed.error)}${schema}`, isError: true });
           }
           // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
