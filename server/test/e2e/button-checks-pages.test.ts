@@ -516,9 +516,16 @@ describe("on less usual pages", () => {
         [...secret, ...amounts].map((n, i) => `<input type="text" name="${n}" value="7${i}31">`).join("") +
         `<button id="b">Potvrdit</button>`,
     );
+    // An address that holds every value, as a random port or path sometimes did: only what the page holds counts.
+    await page.evaluate(
+      `() => history.replaceState(null, "", "?v=" + ${JSON.stringify([...secret, ...amounts].map((_, i) => `7${i}31`).join("-"))})`,
+    );
     const info = (await page.evaluate(`() => (${describeElementSource()})(document.querySelector("#b"))`)) as ElementInfo;
-    const { place } = info.payment!;
-    for (const [i, n] of [...secret, ...amounts].entries()) expect([n, place.includes(`7${i}31`)]).toEqual([n, amounts.includes(n)]);
+    // The page's address comes first: a value is looked for only in what the page holds.
+    const [href, ...held] = JSON.parse(info.payment!.place) as [string, ...unknown[]];
+    expect(href).toContain("7331-7431");
+    const kept = JSON.stringify(held);
+    for (const [i, n] of [...secret, ...amounts].entries()) expect([n, kept.includes(`7${i}31`)]).toEqual([n, amounts.includes(n)]);
   });
   test("the same button with another label, and another amount typed, are asked about again", async () => {
     await show(`${PAYMENT}<input id="a" aria-label="Shipping amount" value="5"><input type="button" data-hit id="b" value="Dál">`);
