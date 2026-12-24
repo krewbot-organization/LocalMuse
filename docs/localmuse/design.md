@@ -1480,7 +1480,7 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   The card ("Decline “Design review” (Fri 18 Dec, 10:00) as … (notifies …)") shows whatever the connection's
   level, as it reaches the organizer; its Always (kind `calendar-reply`) covers one account and one answer.
   `calendar_list` marks invites from others with their answer (`[invite: needs-action]`) and shows the start of an
-  event's notes. Apple Calendar on the
+  event's notes (its first 200 characters, on one line; `mac_calendar_events` shows them the same way). Apple Calendar on the
   Mac can't answer: EventKit can't set the user's own participation status, so invites there are answered
   through the CalDAV account.
   The account is recognised under all its addresses: an iCloud address's aliases at icloud.com, me.com and

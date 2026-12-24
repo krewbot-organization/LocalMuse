@@ -28,4 +28,14 @@ final class MacEventsTests: XCTestCase {
         XCTAssertEqual(longer.end, eleven.addingTimeInterval(1800))
         XCTAssertNil(MacEventTimes.changed(start: ten, end: eleven, newStart: nil, newEnd: ten.addingTimeInterval(-60)))
     }
+
+    func testAnEventsNotesShowOnOneLineCutAt200() {
+        XCTAssertNil(MacEventNotes.line(nil))
+        XCTAssertNil(MacEventNotes.line(" \n "))
+        XCTAssertEqual(MacEventNotes.line("Dial in:\n  +1 555 0100\tcode 42"), "Dial in: +1 555 0100 code 42")
+        let long = MacEventNotes.line(String(repeating: "a", count: 250))!
+        XCTAssertEqual(long.count, 200)
+        XCTAssertTrue(long.hasSuffix("a…"))
+        XCTAssertEqual(MacEventNotes.line(String(repeating: "b", count: 200)), String(repeating: "b", count: 200))
+    }
 }

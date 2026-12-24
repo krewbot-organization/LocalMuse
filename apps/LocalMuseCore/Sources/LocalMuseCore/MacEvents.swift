@@ -33,3 +33,15 @@ public enum MacEventTimes {
         return to >= from ? (from, to) : nil
     }
 }
+
+/// The start of an event's notes as the Mac's event list shows it, the same as the connected calendars' list: on one
+/// line, at most 200 characters, ending in "…" when there's more. Nil when it has none.
+public enum MacEventNotes {
+    public static let shown = 200
+
+    public static func line(_ notes: String?) -> String? {
+        let text = (notes ?? "").split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        if text.isEmpty { return nil }
+        return text.count > shown ? String(text.prefix(shown - 1)) + "…" : text
+    }
+}
