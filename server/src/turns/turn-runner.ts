@@ -57,7 +57,7 @@ import {
   retryLine,
   type CpuReader,
 } from "./stuck.ts";
-import { canonicalToolName, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
+import { canonicalToolName, CUT_OFF, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
@@ -2601,9 +2601,6 @@ const parseJson = (text: string): unknown => {
 const RETRY_KEY = "\u0000retry";
 
 /** Accumulates one streaming agent reply into message parts and publishes it. */
-/** A call's output when the reply ended before its result came. */
-export const CUT_OFF = "Stopped before it finished: it may not have run.";
-
 export class ReplyStream {
   private textParts = new Map<string, number>();
   private toolParts = new Map<string, number>();
@@ -2717,11 +2714,13 @@ export class ReplyStream {
     // Our own tools queue approvals themselves (mcp/approval.ts) and say so in their output: the row
     // then waits for the approval like one the guard queued, so the chat shows its approve button. Also when
     // the call failed: the browser-harness gate holds a click as an error, and the command exits with it.
-    const queued = part.status === "running" ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
+    // A row the reply's end cut off takes its result when it comes after all (not one denied since).
+    const open = part.status === "running" || (this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF);
+    const queued = open ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
     if (queued) {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
-    } else if (part.status === "running" || this.cutOff.delete(id)) part.status = ok ? "done" : "error";
+    } else if (open) part.status = ok ? "done" : "error";
     part.output = truncate(output, 4000);
     part.endedAt = Date.now();
     this.persist(true);

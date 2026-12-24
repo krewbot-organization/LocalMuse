@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule, ToolPart } from "../../src/protocol/models.ts";
 import type { MainRequest } from "../../src/runtime/scripted-model.ts";
-import { CUT_OFF } from "../../src/turns/turn-runner.ts";
+import { CUT_OFF } from "../../src/turns/tool-display.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, STOP_QUICK, STOP_SAME } from "../../src/turns/repeats.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
