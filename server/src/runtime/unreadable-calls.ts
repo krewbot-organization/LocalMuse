@@ -7,6 +7,13 @@
 // error. Only complete markup outside code counts: a whole reply of nothing but markup, whatever tool it names, or
 // markup after text that names a tool this request offers or one in KrewBot's form. An answer that explains markup
 // for some other tool, or quotes it in code, passes unchanged.
+//
+// A local model's reply can also spend all its output on thinking: it ends at the output limit with no text and no
+// call. OpenCode would continue it twice and then fail the turn. Such a reply is asked once more, thinking least
+// (`cutoff`), on the first one; its thinking never reaches OpenCode (held back while the reply has nothing else), so
+// it doesn't enter the chat's history or its summary. The next call asks as before: only that retry thinks less. If the
+// engine refuses the retry, the first reply goes on as it came. One retry per reply in all: after either kind, a reply
+// cut off again arrives as it came, and an unreadable one ends in the plain error.
 
 /** What the model is told when its reply had nothing but an unreadable call. Never the markup itself. */
 export const RETRY_NOTE =
@@ -205,6 +212,7 @@ type Usage = Record<string, unknown>;
 type Choice = {
   index?: number;
   delta?: { content?: unknown; tool_calls?: Array<{ id?: string }> } & Record<string, unknown>;
+  message?: { content?: unknown; tool_calls?: Array<{ id?: string }> };
   finish_reason?: unknown;
 };
 type Chunk = { choices?: Choice[]; usage?: Usage } & Record<string, unknown>;
@@ -214,6 +222,18 @@ export interface UnreadableDeps {
   again: (body: string, signal: AbortSignal) => Promise<Response>;
   /** A dropped reply's usage (OpenAI's fields), counted in the day's totals, not as the chat's context. */
   counted?: (model: string, usage: Usage) => void;
+  /**
+   * A reply cut off at the output limit with nothing but thinking is asked again with this body (the request, thinking
+   * least). Absent: no such retry (not a local model, or an engine that takes its thinking only at start).
+   */
+  cutoff?: (body: Record<string, unknown>) => Record<string, unknown>;
+  /** Thinking held back: a sign of life for the call, as passing it on would have been. */
+  alive?: () => void;
+}
+
+/** A reply that ended at the output limit with no text (whitespace isn't any) and no call: it only thought. */
+export function onlyThought(finish: unknown, content: unknown, calls: unknown[] | undefined): boolean {
+  return finish === "length" && !(typeof content === "string" && content.trim()) && !calls?.length;
 }
 
 /**
@@ -273,13 +293,29 @@ export class UnreadableCalls {
     const headers = new Headers(res.headers);
     headers.delete("content-length");
     const same = () => new Response(text, { status: res.status, headers });
-    let whole: { choices?: Array<{ message?: { content?: unknown; tool_calls?: Array<{ id?: string }> } }>; usage?: Usage };
+    let whole: { choices?: Choice[]; usage?: Usage };
     try {
       whole = JSON.parse(text);
     } catch {
       return same();
     }
     const message = whole.choices?.[0]?.message;
+    if (attempt === 1 && deps.cutoff && onlyThought(whole.choices?.[0]?.finish_reason, message?.content, message?.tool_calls)) {
+      let next: Response;
+      try {
+        next = await deps.again(JSON.stringify(deps.cutoff(body)), signal);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        return same();
+      }
+      // Refused (fields the engine doesn't take): the first answer, as it came.
+      if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("json")) {
+        await next.body?.cancel().catch(() => {});
+        return same();
+      }
+      if (whole.usage) deps.counted?.(String(body.model ?? ""), whole.usage);
+      return this.whole(next, body, offered, deps, signal, session, attempt + 1);
+    }
     const content = typeof message?.content === "string" ? message.content : "";
     const at = holdFrom(content, 0, offered);
     if (!isUnreadableCall(content.slice(at), offered, !content.slice(0, at).trim())) return same();
@@ -337,6 +373,15 @@ export class UnreadableCalls {
     let dropping = false;
     let dropped: Usage | undefined;
     let finished = false;
+    // The first reply's events while it has nothing but thinking (and whitespace): held back until text or a call
+    // comes (then sent, in order), or dropped when it ends at the output limit (asked again, thinking least).
+    let holding = !!deps.cutoff;
+    let heldOut = "";
+    let finish: unknown;
+    let usage: Usage | undefined;
+    let cutOff = false;
+    // That reply, kept whole until its retry is accepted: if the engine refuses the retry, it goes on as it came.
+    let kept = "";
     const sseEvent = (chunk: unknown) => `data: ${JSON.stringify(chunk)}\n\n`;
 
     /** The held text, once the content is whole: shown, dropped, or the reason to ask again. */
@@ -364,12 +409,46 @@ export class UnreadableCalls {
 
     /** One event of the current attempt: what goes out (possibly nothing), and whether to ask again after it. */
     const event = (raw: string): { out: string; retry: boolean } => {
+      if (!holding) return step(raw);
+      finish = undefined;
+      const r = step(raw);
+      // Unreadable markup: asked again for that (its thinking goes with it).
+      if (r.retry || dropping) {
+        holding = false;
+        heldOut = "";
+        return r;
+      }
+      if (called || text.trim() || (ended && !onlyThought(finish, text, []))) return { out: release() + r.out, retry: false };
+      if (ended) {
+        holding = false;
+        kept = heldOut + r.out;
+        heldOut = "";
+        cutOff = true;
+        dropping = true;
+        dropped = usage;
+        return { out: "", retry: true };
+      }
+      heldOut += r.out;
+      if (r.out) deps.alive?.();
+      return { out: "", retry: false };
+    };
+
+    /** The held events, sent now: the reply wrote something, or ended otherwise. */
+    const release = (): string => {
+      holding = false;
+      const out = heldOut;
+      heldOut = "";
+      return out;
+    };
+
+    const step = (raw: string): { out: string; retry: boolean } => {
       const data = raw
         .split(/\r?\n/)
         .filter((l) => l.startsWith("data:"))
         .map((l) => l.slice(5).trimStart())
         .join("\n");
       if (dropping) {
+        if (cutOff) kept += `${raw}\n\n`;
         if (data && data !== "[DONE]")
           try {
             dropped = (JSON.parse(data) as Chunk).usage ?? dropped;
@@ -398,6 +477,8 @@ export class UnreadableCalls {
       }
       meta = Object.fromEntries(Object.entries(chunk).filter(([k]) => ["id", "object", "created", "model"].includes(k)));
       const choice = chunk.choices?.[0];
+      if (chunk.usage) usage = chunk.usage;
+      if (choice?.finish_reason) finish = choice.finish_reason;
       let out = "";
       let changed = false;
       if (choice?.delta) {
@@ -444,25 +525,33 @@ export class UnreadableCalls {
 
     /** The next attempt, its events read from here on; or, after the second, the plain error. */
     const retry = async (): Promise<string> => {
-      if (dropped) deps.counted?.(String(body.model ?? ""), dropped);
+      // A reply cut off while thinking counts once its retry is accepted (else it goes on, and OpenCode counts it).
+      const usage = dropped;
+      if (dropped && !cutOff) deps.counted?.(String(body.model ?? ""), dropped);
       dropped = undefined;
       await reader.cancel().catch(() => {});
       if (attempt > 1 || stop.signal.aborted) return attempt > 1 ? errorEvent(UNREADABLE_ERROR) : "";
       attempt++;
       let next: Response;
       try {
-        next = await deps.again(JSON.stringify(retryBody(body, missing)), stop.signal);
+        next = await deps.again(JSON.stringify(cutOff ? deps.cutoff!(body) : retryBody(body, missing)), stop.signal);
       } catch {
-        return stop.signal.aborted ? "" : errorEvent(UNREADABLE_ERROR);
+        return stop.signal.aborted ? "" : cutOff ? kept || DONE : errorEvent(UNREADABLE_ERROR);
       }
       if (stop.signal.aborted) {
         await next.body?.cancel().catch(() => {});
         return "";
       }
       if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        // The engine refused the retry's fields (a template that takes no thinking off, say): the first reply, as it came.
+        if (cutOff) {
+          await next.body?.cancel().catch(() => {});
+          return kept || DONE;
+        }
         const message = await next.text().then(errorMessage, () => undefined);
         return errorEvent(message ?? UNREADABLE_ERROR);
       }
+      if (cutOff && usage) deps.counted?.(String(body.model ?? ""), usage);
       reader = next.body.getReader();
       decoder = new TextDecoder();
       buffer = "";
@@ -501,6 +590,8 @@ export class UnreadableCalls {
               out += r.out;
               again ||= r.retry;
             }
+            // Ended without a finish: what was held goes out as it came.
+            if (holding && !again && !dropping) out = release() + out;
             if (!again && !dropping) finished = true;
             if (dropping && !again) again = true;
           } else {
@@ -545,6 +636,8 @@ export class UnreadableCalls {
 function unreadable(): Response {
   return Response.json({ type: "error", error: { type: "api_error", message: UNREADABLE_ERROR } }, { status: 502 });
 }
+
+const DONE = "data: [DONE]\n\n";
 
 /** An error event in the stream, as OpenAI-compatible clients read one; the answer ends after it. */
 function errorEvent(message: string): string {

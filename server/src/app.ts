@@ -252,6 +252,8 @@ export interface Interfaces {
     hasTool?: (name: string) => boolean;
     /** A dropped model reply's usage (OpenAI's fields): counted in the day's totals, not as a chat's context. */
     counted?: (model: string, usage: Record<string, unknown>) => void;
+    /** Run on this Mac's engine ("omlx", "ds4", "lamq"; undefined: llama-server), for the retries' thinking fields. */
+    localEngine?: () => string | undefined;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -284,8 +286,8 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted),
+  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted, localEngine }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted, localEngine),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -1350,11 +1352,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (!session || !opencode.isCompacting(session) || path !== "/v1/chat/completions") return localModel.gate.handle(req, path);
       // While it's asked (and asked again), the chat says it's summarizing; its answer is whole once summarize returns.
       summaries.add(session);
-      return summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context).finally(() => {
-        summaries.delete(session);
-        const id = services.turns?.chatForSession(session);
-        if (id) chats.setModelWait(id, undefined);
-      });
+      return summarize(req, path, (r, p) => localModel.gate.handle(r, p), localModel.info().context, localModel.current()?.engine).finally(
+        () => {
+          summaries.delete(session);
+          const id = services.turns?.chatForSession(session);
+          if (id) chats.setModelWait(id, undefined);
+        },
+      );
     },
     summaryContext: (req) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
@@ -1368,6 +1372,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const now = new Date();
       services.usage?.generation("opencode", { model, startedAt: now, endedAt: now, usage: usageOf(usage), text: "", toolCalls: [] });
     },
+    // lamq takes its reasoning level only at start: a reply cut off while thinking isn't asked again there.
+    localEngine: () => localModel.current()?.engine,
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
     // no memory message. A compaction keeps its turns' start (its cache is read) and gets the summary note at its end.

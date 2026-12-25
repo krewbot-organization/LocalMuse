@@ -157,6 +157,25 @@ describe("Run on this Mac", () => {
     expect(textOf(reply)).toBe("Hello.\n\nWant me to watch your mail?");
   }, 60_000);
 
+  test("a reply that only thought until its limit: asked again thinking least; its thinking never enters the chat's history", async () => {
+    const calls = llamaLog().length;
+    const reply = await t.ask(t.mainChatId, "think-overflow please");
+    expect(reply.status).toBe("complete");
+    expect(textOf(reply)).toBe("Hello from the Mac.");
+    const asked = llamaLog()
+      .slice(calls)
+      .filter((e) => e.body)
+      .map((e) => e.body);
+    expect(asked.map((b) => b.chat_template_kwargs?.enable_thinking)).toEqual([undefined, false]);
+    // The next turn: its history has the second reply only, and it thinks as before.
+    await t.ask(t.mainChatId, "and after that?");
+    const next = llamaLog().findLast((e) => e.body)!.body;
+    expect(JSON.stringify(next.messages)).not.toContain("I need to think");
+    expect(JSON.stringify(next.messages)).toContain("Hello from the Mac.");
+    expect(next.chat_template_kwargs?.enable_thinking).toBeUndefined();
+    expect(next.think).toBeUndefined();
+  }, 60_000);
+
   test("a crash is restarted once, silently; a second one ends the turn with our words", async () => {
     const before = llamaLog().filter((e) => e.started).length;
     const ok = await t.ask(t.mainChatId, "please crash-once");

@@ -51,6 +51,26 @@ function problem(end: SummaryEnd | undefined, text: string): string | undefined 
 }
 
 type Body = Record<string, unknown>;
+
+/**
+ * The request, thinking least, as `engine` takes it (the local model's: "omlx", "ds4", llama-server when undefined; a
+ * model server's is unknown). Thinking is turned off, never set to a level: templates disagree on the levels and some
+ * refuse thinking off with one (a Qwen4 template raises on enable_thinking false with reasoning_effort "low").
+ * llama-server takes "none" as the API's off and passes the template only what it knows; ds4-server reads `think` and
+ * "none"; oMLX would hand "none" to the template as it is, so there only the template's switch is sent. lamq takes its
+ * reasoning only at start (no retry is sent there).
+ */
+export function leastThinking(body: Body, engine?: string): Body {
+  const { reasoning_effort: _, ...kwargs } = (body.chat_template_kwargs as Body | undefined) ?? {};
+  const { reasoning_effort: __, ...rest } = body;
+  return {
+    ...rest,
+    think: false,
+    ...(engine === "omlx" ? {} : { reasoning_effort: "none" }),
+    chat_template_kwargs: { ...kwargs, enable_thinking: false },
+  };
+}
+
 type Handle = (req: Request, path: string) => Promise<Response>;
 
 /**
@@ -58,7 +78,7 @@ type Handle = (req: Request, path: string) => Promise<Response>;
  * came, or after the retry, or KrewBot's own checkpoint. `context` is the model's context in tokens: the checkpoint keeps the
  * latest turns up to about a quarter of it. Chat completions, as local engines and model servers take them.
  */
-export async function summarize(req: Request, path: string, handle: Handle, context: number): Promise<Response> {
+export async function summarize(req: Request, path: string, handle: Handle, context: number, engine?: string): Promise<Response> {
   const body = (await req.json()) as Body;
   const ask = (b: Body) =>
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
@@ -69,18 +89,7 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
   const why = problem(first.end, first.text);
   if (!why || req.signal.aborted) return first.res;
   log.warn(`a summary ${why}: asked again, thinking least`);
-  const kwargs = (body.chat_template_kwargs as Body | undefined) ?? {};
-  // The lowest reasoning each engine takes: llama-server and oMLX through the template, ds4-server by its own fields;
-  // each ignores the ones it doesn't use.
-  const again = await whole(
-    await ask({
-      ...withNote(body, SUMMARY_RETRY_NOTE),
-      max_tokens: SUMMARY_RETRY_TOKENS,
-      reasoning_effort: "low",
-      think: false,
-      chat_template_kwargs: { ...kwargs, enable_thinking: false, reasoning_effort: "low" },
-    }),
-  );
+  const again = await whole(await ask({ ...leastThinking(withNote(body, SUMMARY_RETRY_NOTE), engine), max_tokens: SUMMARY_RETRY_TOKENS }));
   if (req.signal.aborted) return again.res;
   if (again.end === "stop" && hasHeading(again.text)) return again.res;
   log.warn("a summary failed twice: the latest turns kept in its place");

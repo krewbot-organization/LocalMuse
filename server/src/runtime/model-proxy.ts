@@ -4,7 +4,7 @@ import type { Settings } from "../settings/settings.ts";
 import type { ModelAccess, ModelEndpoint } from "./model-access.ts";
 import { CREDENTIAL_HEADERS, isLocal, PROVIDERS } from "./providers.ts";
 import { stableRequest } from "./stable-request.ts";
-import { summarize } from "./local/summary.ts";
+import { leastThinking, summarize } from "./local/summary.ts";
 import { offeredTools, rerouteUnlisted } from "./unlisted-tools.ts";
 import { toolNames, UnreadableCalls } from "./unreadable-calls.ts";
 
@@ -55,6 +55,8 @@ export class ModelProxy implements ModelAccess {
      * day's totals (unreadable-calls.ts).
      */
     private readonly counted?: (model: string, usage: Record<string, unknown>) => void,
+    /** Run on this Mac's engine: "omlx", "ds4", "lamq", or undefined for llama-server (the retries' thinking fields). */
+    private readonly localEngine?: () => string | undefined,
   ) {}
 
   /** Tool call markup the engine couldn't read is kept out of the chat (unreadable-calls.ts). */
@@ -101,7 +103,12 @@ export class ModelProxy implements ModelAccess {
       const rerouted = await reroute(res);
       if (!tools || !body) return rerouted;
       const again = async (text: string, signal: AbortSignal) => reroute(await send(withBody(req, text, signal)));
-      return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted }, req.signal, session);
+      // A local model's reply that only thought until its output limit: asked once more, thinking least.
+      // lamq takes its reasoning only at start: the retry would be the same request, so there's none.
+      const engine = provider === "mac-local" ? this.localEngine?.() : undefined;
+      const cutoff = isLocal(provider) && engine !== "lamq" ? (b: Record<string, unknown>) => leastThinking(b, engine) : undefined;
+      const alive = () => this.activity?.(session || undefined, false);
+      return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted, cutoff, alive }, req.signal, session);
     };
     if (provider === "mac-local") {
       if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");

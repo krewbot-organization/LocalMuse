@@ -137,7 +137,11 @@ Bun.serve({
               : "Hello from the Mac.";
       // A "summary-overflow" file next to the model: a summary reasons until the output limit and never writes one.
       const asksSummary = last.includes("structured summary") || last.includes("summary template");
-      const overflow = asksSummary && existsSync(join(dirname(model), "summary-overflow"));
+      // "think-overflow": a reply that thinks until the output limit, unless the call turns thinking off.
+      const overflow =
+        (asksSummary && existsSync(join(dirname(model), "summary-overflow"))) ||
+        (last.includes("think-overflow") &&
+          (body as { chat_template_kwargs?: { enable_thinking?: unknown } }).chat_template_kwargs?.enable_thinking !== false);
       if (!body.stream)
         return Response.json({
           ...base,
