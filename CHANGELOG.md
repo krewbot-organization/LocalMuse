@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.31](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.30...v1.7.31) (2026-12-25)
+
+
+### Bug Fixes
+
+* a call to a tool that doesn't exist is refused with the nearest real one, not asked about on a card ([#383](https://github.com/krewbot-organization/LocalMuse/issues/383)) ([204f71e](https://github.com/krewbot-organization/LocalMuse/commit/204f71eaeabae491c2d3ae92c9be06dfda84194e))
+* a local model's first load no longer waits for good when the hidden start read is summarized first ([#380](https://github.com/krewbot-organization/LocalMuse/issues/380)) ([86223c0](https://github.com/krewbot-organization/LocalMuse/commit/86223c0d0b11045c875efc6cfb591b545710caf0))
+* at 32K and 48K a local model's new chats are no longer summarized before their first call ([#382](https://github.com/krewbot-organization/LocalMuse/issues/382)) ([fcd8490](https://github.com/krewbot-organization/LocalMuse/commit/fcd8490912720d704c3b55d78ebdad3ebc200175))
+
 ## [1.7.30](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.29...v1.7.30) (2026-12-25)
 
 
