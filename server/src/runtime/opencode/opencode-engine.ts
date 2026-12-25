@@ -11,6 +11,7 @@ import { bareTool, krewbotCall, type NeutralCall } from "../../permissions/guard
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, SMALL_CONTEXT, localCompactionBuffer, localModelLimits } from "../local/models.ts";
+import { unknownToolReason } from "../offered-tools.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -122,6 +123,10 @@ export interface OpenCodeEngineOptions {
   today?(): string;
   /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
   mcpCatalogToken: string;
+  /** The tools an engine session was offered in its latest model request (offered-tools.ts); undefined when unknown. */
+  offeredTools?: (session: string) => ReadonlySet<string> | undefined;
+  /** KrewBot's tool names, bare (its own and apps'): the hint for a call to a name that doesn't exist. */
+  krewbotTools?: () => string[];
   /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
   guardReadyMs?: number;
   extraEnv?: Record<string, string>;
@@ -1612,6 +1617,13 @@ export class OpenCodeEngine implements ModelRuntime {
       return { allow: false, reason: argNamesProblem(c.tool, sent ?? c.args, shape) ?? argNamesProblem(c.tool, c.args, shape) };
     }
     turn.inputs.delete(c.callID);
+    const call = toNeutralCall(c.tool, c.args as Record<string, unknown>, turn.req.cwd);
+    // A name that's neither one of OpenCode's nor KrewBot's, and that the session wasn't offered, can't run: the model
+    // made it up. Refused with the nearest real name, never asked about on a card. A session whose tools aren't known
+    // (no request seen) goes on to the guard as before.
+    const offered = call.kind === "external" ? this.opts.offeredTools?.(c.sessionID) : undefined;
+    if (offered && !offered.has(c.tool))
+      return { allow: false, reason: unknownToolReason(c.tool, offered, this.opts.krewbotTools?.() ?? []) };
     let d: GuardDecision;
     try {
       // A worker's call acts for its chat.
@@ -1619,7 +1631,7 @@ export class OpenCodeEngine implements ModelRuntime {
         chatId: turn.worker?.chatId ?? turn.req.chatId,
         toolCallId: c.callID,
         rawName: c.tool,
-        call: toNeutralCall(c.tool, c.args as Record<string, unknown>, turn.req.cwd),
+        call,
         input: c.args ?? {},
       });
     } catch (err) {

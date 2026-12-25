@@ -7,6 +7,7 @@ import { stableRequest } from "./stable-request.ts";
 import { leastThinking, summarize } from "./local/summary.ts";
 import { offeredTools, rerouteUnlisted } from "./unlisted-tools.ts";
 import { toolNames, UnreadableCalls } from "./unreadable-calls.ts";
+import type { OfferedTools } from "./offered-tools.ts";
 
 /** What the stable context adds to a model call: the chat's memory snapshot, and whether the call is its summary. */
 export type StableFor = { memory: string; summary?: boolean };
@@ -60,6 +61,8 @@ export class ModelProxy implements ModelAccess {
      * lessThinking); undefined: it doesn't, or its engine takes thinking only at start.
      */
     private readonly lessThinking?: (body: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>,
+    /** The tools each engine session is offered, kept from its requests (offered-tools.ts). */
+    private readonly offered?: OfferedTools,
   ) {}
 
   /** Tool call markup the engine couldn't read is kept out of the chat (unreadable-calls.ts). */
@@ -90,6 +93,18 @@ export class ModelProxy implements ModelAccess {
         .catch(() => undefined);
     const tools = body ? toolNames(body) : undefined;
     const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session") ?? "";
+    // Any provider's format (a chat's call, or its summary): what this session may call.
+    if (this.offered && session && req.method === "POST") {
+      const offered =
+        tools ??
+        toolNames(
+          await req
+            .clone()
+            .json()
+            .catch(() => undefined),
+        );
+      if (offered) this.offered.record(session, offered);
+    }
     const noted = tools && body ? this.unreadable.withNotes(body, session) : undefined;
     if (noted) body = noted;
     if (noted) req = withBody(req, JSON.stringify(noted), req.signal);

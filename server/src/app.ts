@@ -104,6 +104,7 @@ import { DesktopImages } from "./runtime/claude/desktop-images.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { usageOf } from "./runtime/unreadable-calls.ts";
 import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
+import { OfferedTools } from "./runtime/offered-tools.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { CONTEXT_EXCEEDED } from "./runtime/local/gate.ts";
@@ -254,6 +255,8 @@ export interface Interfaces {
     counted?: (model: string, usage: Record<string, unknown>) => void;
     /** Run on this Mac: a request asked again thinking least, when its model thinks less that way; else undefined. */
     lessThinking?: (body: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
+    /** The tools each engine session is offered, kept from its requests: a call to a name it wasn't offered is refused. */
+    offered?: OfferedTools;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -286,8 +289,20 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted, lessThinking }) =>
-    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted, lessThinking),
+  modelAccess: ({
+    settings,
+    internalBase,
+    upstream,
+    local,
+    activity,
+    memoryFor,
+    summaryContext,
+    hasTool,
+    counted,
+    lessThinking,
+    offered,
+  }) =>
+    new ModelProxy(settings, internalBase, upstream, local, activity, memoryFor, summaryContext, hasTool, counted, lessThinking, offered),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -1342,6 +1357,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ...(stableContext() ? { stable: true, systemPrompt: stableInstructions() } : {}),
       }),
   });
+  // The tools each engine session is offered (from its model requests): OpenCode refuses a call to a name it wasn't.
+  const offeredTools = new OfferedTools();
   const modelAccess = use.modelAccess({
     settings,
     internalBase: internalBaseUrl,
@@ -1371,6 +1388,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     hasTool: (name) => mcp.hasTool(name),
+    offered: offeredTools,
     // A reply dropped for its unreadable tool call: its tokens were used, so they count for the day (no chat: the
     // chat's context is the next call's).
     counted: (model, usage) => {
@@ -1580,6 +1598,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     guardReadyMs: opts.opencode?.guardReadyMs,
     turnEnv,
     memoryOf: (chatId) => stableMemoryOf(chatId),
+    offeredTools: (session) => offeredTools.of(session),
+    krewbotTools: () => mcp.catalogExcept([]),
   });
   // Friend sessions keep their engine state and working folder apart from the owner's (and each other's
   // kind of data): the sandbox opens only these. Inside the engine state folder, and made (with both engines'
