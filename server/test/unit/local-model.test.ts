@@ -1963,6 +1963,11 @@ test("a saved conversation cache is restored only into the model and llama-serve
     expect(await run("b13445-new", "m1", ["c1", "c2"])).toEqual(["save c1.bin"]);
     expect(await run("b13445-new", "m2", ["c1"])).toEqual([]);
     expect(readdirSync(slotsDir)).toEqual([]);
+    // The build can't be asked: nothing is restored, and nothing is removed either.
+    expect(await run("b13445-new", "m2", ["c1", "c2"])).toEqual(["save c1.bin"]);
+    expect(await run("props-fail", "m2", ["c1"])).toEqual([]);
+    expect(readdirSync(slotsDir)).toEqual(["c1.bin"]);
+    expect(await run("b13445-new", "m2", ["c1"])).toEqual(["restore c1.bin"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

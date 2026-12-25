@@ -36,7 +36,10 @@ Bun.serve({
     // Its build: a "build" file next to the model if there is one (an app update brings another llama-server).
     if (url.pathname === "/props") {
       const build = join(dirname(model), "build");
-      return Response.json({ build_info: existsSync(build) ? readFileSync(build, "utf8") : "b13024-fake" });
+      const info = existsSync(build) ? readFileSync(build, "utf8") : "b13024-fake";
+      // "props-fail": it doesn't say.
+      if (info === "props-fail") return Response.json({ error: { code: 500, message: "props" } }, { status: 500 });
+      return Response.json({ build_info: info });
     }
     if (url.pathname === "/apply-template") {
       const { messages, tools } = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; tools?: unknown };

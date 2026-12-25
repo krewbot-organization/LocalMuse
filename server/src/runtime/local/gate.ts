@@ -143,8 +143,8 @@ export class LocalGate {
   private people = 0;
   /** The llama-server these slots belong to: a new one starts empty. */
   private target?: GateTarget;
-  /** The target whose saved caches were checked against the stamp. */
-  private stamped?: GateTarget;
+  /** The check of the saved caches against the stamp, once per target (concurrent calls share it). */
+  private stamping?: { target: GateTarget; check: Promise<boolean> };
   /** Calls waiting for the download or the load. */
   private waiting = 0;
   /** Another model or context waits for the calls running: no other one starts. */
@@ -735,12 +735,13 @@ export class LocalGate {
   private async prepare(target: GateTarget, slot: number, session: string | undefined) {
     const s = this.slots[slot]!;
     if (!session || s.owner === session || target.ds4 || target.lamq || target.omlx) return;
-    await this.stamp(target);
+    const checked = await this.stamp(target);
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
     await this.evict(target, slot);
-    if (this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", fileOf(session));
-    else if (await this.restoreShared(target, slot))
+    // Unchecked (the build unknown): nothing is restored, the conversation is read again in full.
+    if (checked && this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", fileOf(session));
+    else if (checked && (await this.restoreShared(target, slot)))
       this.checkReuse.set(session, {
         why: "first call from the shared start",
         ...(this.sharedTokens ? { expected: this.sharedTokens } : {}),
@@ -842,7 +843,7 @@ export class LocalGate {
     const tokens = await this.common(target, (v) => ({ ...body, messages: [...system, { role, content: v }] }));
     this.sharedTokens = tokens.length;
     const props = (await (await this.get(target, "/props")).json()) as { build_info?: string };
-    await this.stamp(target, props.build_info);
+    await this.stamp(target, props.build_info ?? "");
     // The start's bytes (as tokens) and llama-server's build; the model and its settings are in target.start.
     const key = createHash("sha256")
       .update(JSON.stringify([target.start, props.build_info, tokens]))
@@ -893,9 +894,9 @@ export class LocalGate {
         if (target.omlx) return await this.readOmlx(target, body, abort.signal);
         // From the shared start: the conversation's old cache (before its summary) parts from the new one early.
         for (const other of this.slots) if (other.owner === session) other.owner = undefined;
-        await this.stamp(target);
+        const checked = await this.stamp(target);
         await this.evict(target, slot);
-        await this.restoreShared(target, slot);
+        if (checked) await this.restoreShared(target, slot);
         this.slots[slot]!.owner = session;
         const messages = (body.messages ?? []) as unknown[];
         const tokens = await this.common(target, (v) => ({ ...body, messages: [...messages, { role: "user", content: v }] }));
@@ -1000,18 +1001,32 @@ export class LocalGate {
   /**
    * The saved caches (each conversation's and the shared start) were written by this model and llama-server build, else
    * they go before any is restored: another build may read an old file without an error and continue from wrong state.
-   * The stamp is kept beside the caches' folder. `build`: /props' build_info, when the caller has it.
+   * The stamp is kept beside the caches' folder. `build`: /props' build_info, when the caller has it. False: the build
+   * couldn't be asked (nothing is removed and nothing may be restored; the next call asks again).
    */
-  private async stamp(target: GateTarget, build?: string) {
-    if (!target.cache || this.stamped === target) return;
-    build ??= await this.get(target, "/props")
-      .then((r) => r.json() as Promise<{ build_info?: string }>)
-      .then((p) => p.build_info)
-      .catch(() => undefined);
-    this.stamped = target;
-    const now = JSON.stringify([target.cache, build ?? null]);
+  private stamp(target: GateTarget, build?: string): Promise<boolean> {
+    if (!target.cache) return Promise.resolve(true);
+    if (this.stamping?.target !== target) {
+      const check = this.checkStamp(target, target.cache, build).then((ok) => {
+        if (!ok && this.stamping?.check === check) this.stamping = undefined;
+        return ok;
+      });
+      this.stamping = { target, check };
+    }
+    return this.stamping.check;
+  }
+
+  private async checkStamp(target: GateTarget, cache: string, build?: string): Promise<boolean> {
+    if (build === undefined) {
+      const props = await this.forward(target, "/props", "GET", undefined, AbortSignal.timeout(5000))
+        .then((r) => (r.ok ? (r.json() as Promise<{ build_info?: string }>) : undefined))
+        .catch(() => undefined);
+      if (!props) return false;
+      build = props.build_info ?? "";
+    }
+    const now = JSON.stringify([cache, build]);
     const file = `${this.d.slotsDir}.key`;
-    if (readText(file) === now) return;
+    if (readText(file) === now) return true;
     const old = this.saved().filter((f) => f.endsWith(".bin"));
     for (const f of old) rmSync(join(this.d.slotsDir, f), { force: true });
     if (this.d.sharedDir) rmSync(this.d.sharedDir, { recursive: true, force: true });
@@ -1021,6 +1036,7 @@ export class LocalGate {
       log.warn("couldn't keep the saved caches' stamp", { error: String(err) });
     }
     if (old.length) log.info("saved caches cleared: another model or llama-server build wrote them", { files: old.length });
+    return true;
   }
 
   private saved(): string[] {
