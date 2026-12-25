@@ -205,6 +205,19 @@ describe("OpenCode engine", () => {
     expect((await t.host.call("approvals.list", {})).approvals.length).toBe(before);
   }, 60_000);
 
+  // Seen with a local model: calls to "search_chat" and "search_memory", tools that don't exist, each got a card.
+  test("a call to a tool that doesn't exist gets no card: the model is told the nearest real one", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Made up" });
+    const before = (await t.host.call("approvals.list", {})).approvals.length;
+    t.fake.enqueue({ tools: [{ name: "search_chat", input: { query: "garden" } }] }, (req) => ({
+      text: `Got: ${req.toolResults[0]?.text}`,
+    }));
+    const reply = await t.ask(chat.id, "find the garden chat");
+    expect(reply.status).toBe("complete");
+    expect(textOf(reply)).toContain("There's no tool named search_chat. Did you mean krewbot_search_chats?");
+    expect((await t.host.call("approvals.list", {})).approvals.length).toBe(before);
+  }, 60_000);
+
   test("stop cancels a running turn", async () => {
     t.fake.enqueue({ text: "This is a long answer that keeps going ".repeat(40), chunkDelayMs: 30 });
     const { message } = await t.host.call("messages.send", { chatId: t.mainChatId, text: "talk a lot" });
