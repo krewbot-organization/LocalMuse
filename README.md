@@ -8,6 +8,10 @@
 <h3 align="center">The open-source Meta Muse alternative that runs entirely on your Mac.</h3>
 
 <p align="center">
+  English · <a href="docs/readme/README.ja.md">日本語</a>
+</p>
+
+<p align="center">
   KrewBot connects your inbox, calendar and browser in one personal agent. It remembers your preferences,
   works in the background and asks for approval on your Mac or iPhone.<br>
   Run the model on Apple silicon, use your Claude or ChatGPT plan, or bring your own model server.
