@@ -951,6 +951,26 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   reasoning is held until a `</think>`, a tool call or the end (a working engine
   always sends reasoning first); after reasoning, only its first 1,000
   characters are held, so normal replies still stream.
+- **A reply that only thinks** (owner, 2026-12-25): a local model's reply (this Mac's or the person's model server;
+  chats and scheduled runs alike) that ends at the output limit with no text and no tool call is asked once more, at
+  that first reply, thinking off. Before, OpenCode continued it twice and then failed the turn. The model proxy holds
+  a reply's thinking back while it has nothing else, so the dropped reply never reaches OpenCode: not in the chat's
+  history, not in a summary. A reply with any text or call arrives as it came, and the next call thinks as set.
+  - Thinking is turned off, never set to a level: some templates refuse a level with thinking off (the summary's
+    retry, which sent one, failed on those). llama-server and ds4-server get `reasoning_effort: "none"` (llama-server
+    passes the template only what it knows), oMLX only the template's `enable_thinking: false`. The summary's retry
+    sends the same. If the engine refuses the retry anyway, the first reply goes on as it came.
+  - Only where the model thinks less that way: some templates have no off switch and no "none" level, and there
+    llama-server leaves the level out, so the template's own default (higher than the list's, on some) would apply.
+    The gate renders a short request with the model's own template (llama-server's `/apply-template`, oMLX's
+    `/v1/tokenize`), as asked and with the retry's fields, once per model and settings. No difference, or no off
+    switch and no "none" level: no retry (the reply goes on as it came), and the summary's retry keeps the thinking as
+    asked. The person's model server isn't checked (its engine is unknown).
+  - One retry per reply, shared with the retry for unreadable call markup: a second reply cut off arrives as it came
+    (OpenCode's own handling); Stop ends the retry too. lamq takes its reasoning only at start, so there's no retry
+    there (it would be the same request).
+  - Cache: on templates that write the thinking level into the system turn (Qwen4, Gemma 4, Glimmer, Inkling), the
+    retry reads the whole prompt again, and so does the next call. Elsewhere only the last reply is read again.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,

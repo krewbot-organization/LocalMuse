@@ -5,7 +5,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
-import { SUMMARY_RETRY_NOTE, SUMMARY_RETRY_TOKENS, TRIMMED_NOTE, hasHeading, summarize } from "../../src/runtime/local/summary.ts";
+import {
+  SUMMARY_RETRY_NOTE,
+  SUMMARY_RETRY_TOKENS,
+  TRIMMED_NOTE,
+  hasHeading,
+  leastThinking,
+  summarize,
+} from "../../src/runtime/local/summary.ts";
 import { memoryText } from "../../src/runtime/stable-request.ts";
 
 const messages = [
@@ -68,12 +75,20 @@ test("one at the output limit is asked again, thinking least with twice the room
   expect(e.sent[1]).toMatchObject({
     stream: true,
     max_tokens: SUMMARY_RETRY_TOKENS,
-    reasoning_effort: "low",
+    // Thinking off, never a level with it: a template can refuse enable_thinking false with an effort (Qwen4 raises).
+    reasoning_effort: "none",
     think: false,
-    chat_template_kwargs: { enable_thinking: false, reasoning_effort: "low" },
+    chat_template_kwargs: { enable_thinking: false },
   });
   // Nothing of the first answer reaches the caller.
   expect(await content(res)).toBe(SUMMARY);
+});
+
+test("on oMLX the retry turns thinking off through the template only (it would hand the template an effort as it is)", async () => {
+  const e = engine([streamed("length", "I need to"), streamed("stop", SUMMARY)]);
+  await summarize(request(true), "/v1/chat/completions", e.handle, 65_536, (b) => leastThinking(b, "omlx"));
+  expect(e.sent[1]).toMatchObject({ think: false, chat_template_kwargs: { enable_thinking: false } });
+  expect(e.sent[1]).not.toHaveProperty("reasoning_effort");
 });
 
 test("twice at the limit: KrewBot's checkpoint, the latest turns within about a quarter of the context, and the chat goes on", async () => {

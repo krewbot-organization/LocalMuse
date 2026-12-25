@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { randomToken } from "../../core/ids.ts";
 import type { Chat } from "../../protocol/models.ts";
 import { logger } from "../../core/log.ts";
-import { SUMMARY_RETRY_TOKENS } from "./summary.ts";
+import { leastThinking, SUMMARY_RETRY_TOKENS } from "./summary.ts";
 import { isImagePart } from "./images.ts";
 
 const log = logger("local-model");
@@ -950,6 +950,76 @@ export class LocalGate {
       }
   }
 
+  /** Per model loaded: whether its template thinks less with the retry's fields (lessThinking). */
+  private readonly lessChecked = new WeakMap<GateTarget, Map<string, Promise<boolean>>>();
+
+  /**
+   * `body` asked again thinking least, when this model's engine and template think less that way; undefined when they
+   * don't, so the retry would ask the same or think more (owner, 2026-12-25: no retry then). Templates differ: some have
+   * no off switch, and llama-server then leaves the level out, so the template's own default applies (higher than the
+   * list's, on some). So a short request is rendered by the model's own template, as a chat call would be (llama-server's
+   * /apply-template, oMLX's /v1/tokenize): as asked, with the retry's fields, and with only the off switch. The retry
+   * goes when it renders and differs, and either the switch changes the template or llama-server passes it "none" as a
+   * level. Checked once per model and settings. ds4-server's models all turn thinking off; lamq takes it only at start.
+   */
+  async lessThinking(body: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    const target = this.d.current();
+    if (!target || target.lamq) return undefined;
+    if (target.ds4) return leastThinking(body, "ds4");
+    const engine = target.omlx ? "omlx" : undefined;
+    const key = JSON.stringify(thinkingFields(body));
+    let checked = this.lessChecked.get(target);
+    if (!checked) this.lessChecked.set(target, (checked = new Map()));
+    let less = checked.get(key);
+    if (!less) {
+      less = this.checkLess(target, thinkingFields(body), engine).then(
+        (v) => (log.info(v ? "a retry thinking least thinks less on this model" : "this model doesn't think less on a retry", {}), v),
+      );
+      checked.set(key, less);
+      // An engine that didn't answer (a hiccup, a crash) says nothing about the template: checked again next time.
+      less.catch((err: unknown) => {
+        if (checked.get(key) === less) checked.delete(key);
+        log.warn("couldn't check whether this model thinks less on a retry", { error: String(err) });
+      });
+    }
+    return (await less.catch(() => false)) ? leastThinking(body, engine) : undefined;
+  }
+
+  private async checkLess(target: GateTarget, asked: Record<string, unknown>, engine: string | undefined): Promise<boolean> {
+    const messages = [{ role: "user", content: "Hello." }];
+    // The rendered prompt; undefined: the template refused these fields (a 4xx). Anything else throws: no answer.
+    const render = async (b: Record<string, unknown>): Promise<string | undefined> => {
+      const res = target.omlx
+        ? await this.post(
+            target,
+            "/v1/tokenize",
+            { model: target.omlx.id, messages, add_generation_prompt: true, chat_template_kwargs: omlxKwargs(b) },
+            AbortSignal.timeout(30_000),
+          )
+        : await this.post(target, "/apply-template", { messages, ...b }, AbortSignal.timeout(30_000));
+      if (res.status >= 400 && res.status < 500) return undefined;
+      if (!res.ok) throw new Error(`the engine answered ${res.status}`);
+      const out = (await res.json()) as { prompt?: string; tokens?: number[] };
+      if (out.prompt === undefined && !Array.isArray(out.tokens)) throw new Error("no prompt rendered");
+      return JSON.stringify(out.prompt ?? out.tokens);
+    };
+    const kwargs = (asked.chat_template_kwargs as Record<string, unknown> | undefined) ?? {};
+    const [as, least, off] = await Promise.all([
+      render(asked),
+      render(thinkingFields(leastThinking(asked, engine))),
+      render({ ...asked, chat_template_kwargs: { ...kwargs, enable_thinking: false } }),
+    ]);
+    if (as === undefined) throw new Error("the request as asked didn't render");
+    if (least === undefined || least === as) return false;
+    // The off switch changes the template (or it refuses the switch with the level it's given: it reads it).
+    if (off !== as) return true;
+    if (target.omlx) return false;
+    const res = await this.get(target, "/props");
+    if (!res.ok) throw new Error(`the engine answered ${res.status}`);
+    const props = (await res.json()) as { chat_template_caps?: { reasoning_effort_levels?: string[] } };
+    return !!props.chat_template_caps?.reasoning_effort_levels?.includes("none");
+  }
+
   /**
    * The tokens every request built by `vary` shares: rendered by the model's own template (/apply-template, as a chat
    * call is) with next messages that start differently, tokenized as llama-server does, cut where they part. A cut
@@ -1314,6 +1384,27 @@ export function readingProgress(event: string): number | undefined {
     if (c.finish_reason || d.content || d.reasoning_content || d.tool_calls?.length) return undefined;
   }
   return typeof o.prompt_progress?.processed === "number" ? o.prompt_progress.processed : -1;
+}
+
+/**
+ * The template's kwargs oMLX renders a request with: an API reasoning effort goes in as the level when the kwargs name
+ * none, and "none"/"off" also turn the switch off (oMLX's merge_reasoning_effort_chat_template_kwargs).
+ */
+function omlxKwargs(b: Record<string, unknown>): Record<string, unknown> {
+  const kw = { ...((b.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}) };
+  const e = b.reasoning_effort;
+  if (typeof e !== "string") return kw;
+  if ((e === "none" || e === "off") && !("reasoning_effort" in kw)) kw.enable_thinking ??= false;
+  kw.reasoning_effort ??= e;
+  return kw;
+}
+
+/** A request's thinking fields (what the template and llama-server read of it). */
+function thinkingFields(b: Record<string, unknown>) {
+  return {
+    ...(b.reasoning_effort !== undefined ? { reasoning_effort: b.reasoning_effort } : {}),
+    ...(b.chat_template_kwargs ? { chat_template_kwargs: b.chat_template_kwargs } : {}),
+  };
 }
 
 /** The call itself turns thinking off (the summary's lowest-reasoning call, a call that asks for none). */
