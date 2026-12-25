@@ -335,12 +335,16 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_search", input: { query: "violin estimate workroom" } }] }, (req) => ({
       text: req.toolResults[0]!.text,
     }));
-    // With no email found, it also looked inside attachments (said on the next line), and found nothing there either.
+    // With no email found, it also looked inside attachments (said on the next line), and found nothing there either;
+    // then it searched the key words one at a time, and one found the mail.
     const said = textOf(await t.ask(t.mainChatId, "find my violin mail"));
     expect(said).toStartWith(
       "No matching email. Every word must appear (or one of a OR b): try one or two key words, such as “estimate” or “workroom”.\n",
     );
-    expect(said).toEndWith(" It could also be in: search_chats, memory_search, calendar_list.");
+    expect(said).toContain("\nNo mail has all the words. Mail with “estimate” or “workroom”:\n- [");
+    expect(said).toContain("“Violin repair ZL40”");
+    // Mail was found that way: not told as an empty search.
+    expect(said).not.toContain("It could also be in:");
   }, 60_000);
 
   test("calendar: own events change freely; changes that notify others ask", async () => {
