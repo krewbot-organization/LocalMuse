@@ -51,6 +51,9 @@ export interface GateTarget {
   ds4?: Record<string, unknown>;
   /** The shared start's name for this model and its settings: none, it isn't read ahead. */
   start?: string;
+  /** This model and its settings, for the saved caches: a cache is restored only into the model and engine build that
+   *  wrote it (an app update brings another llama-server). None: not checked. */
+  cache?: string;
   /** lamq: it keeps its prompt snapshots itself, so no slot fields are sent and no slot files saved or restored. */
   lamq?: true;
   omlx?: { id: string; publicId: string; context: number };
@@ -140,6 +143,8 @@ export class LocalGate {
   private people = 0;
   /** The llama-server these slots belong to: a new one starts empty. */
   private target?: GateTarget;
+  /** The target whose saved caches were checked against the stamp. */
+  private stamped?: GateTarget;
   /** Calls waiting for the download or the load. */
   private waiting = 0;
   /** Another model or context waits for the calls running: no other one starts. */
@@ -730,6 +735,7 @@ export class LocalGate {
   private async prepare(target: GateTarget, slot: number, session: string | undefined) {
     const s = this.slots[slot]!;
     if (!session || s.owner === session || target.ds4 || target.lamq || target.omlx) return;
+    await this.stamp(target);
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
     await this.evict(target, slot);
@@ -836,6 +842,7 @@ export class LocalGate {
     const tokens = await this.common(target, (v) => ({ ...body, messages: [...system, { role, content: v }] }));
     this.sharedTokens = tokens.length;
     const props = (await (await this.get(target, "/props")).json()) as { build_info?: string };
+    await this.stamp(target, props.build_info);
     // The start's bytes (as tokens) and llama-server's build; the model and its settings are in target.start.
     const key = createHash("sha256")
       .update(JSON.stringify([target.start, props.build_info, tokens]))
@@ -886,6 +893,7 @@ export class LocalGate {
         if (target.omlx) return await this.readOmlx(target, body, abort.signal);
         // From the shared start: the conversation's old cache (before its summary) parts from the new one early.
         for (const other of this.slots) if (other.owner === session) other.owner = undefined;
+        await this.stamp(target);
         await this.evict(target, slot);
         await this.restoreShared(target, slot);
         this.slots[slot]!.owner = session;
@@ -987,6 +995,32 @@ export class LocalGate {
     } catch {
       return { free: 0, total: 0 };
     }
+  }
+
+  /**
+   * The saved caches (each conversation's and the shared start) were written by this model and llama-server build, else
+   * they go before any is restored: another build may read an old file without an error and continue from wrong state.
+   * The stamp is kept beside the caches' folder. `build`: /props' build_info, when the caller has it.
+   */
+  private async stamp(target: GateTarget, build?: string) {
+    if (!target.cache || this.stamped === target) return;
+    build ??= await this.get(target, "/props")
+      .then((r) => r.json() as Promise<{ build_info?: string }>)
+      .then((p) => p.build_info)
+      .catch(() => undefined);
+    this.stamped = target;
+    const now = JSON.stringify([target.cache, build ?? null]);
+    const file = `${this.d.slotsDir}.key`;
+    if (readText(file) === now) return;
+    const old = this.saved().filter((f) => f.endsWith(".bin"));
+    for (const f of old) rmSync(join(this.d.slotsDir, f), { force: true });
+    if (this.d.sharedDir) rmSync(this.d.sharedDir, { recursive: true, force: true });
+    try {
+      writeFileSync(file, now);
+    } catch (err) {
+      log.warn("couldn't keep the saved caches' stamp", { error: String(err) });
+    }
+    if (old.length) log.info("saved caches cleared: another model or llama-server build wrote them", { files: old.length });
   }
 
   private saved(): string[] {

@@ -1006,6 +1006,8 @@ export class LocalModel {
         slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
         ...(shared ? { start: startName(launch, context, template) } : {}),
+        // llama-server's saved caches belong to this model and its settings (and the engine's build: the gate asks it).
+        ...(!omlx && !lamq && m.engine !== "ds4" ? { cache: startName(launch, context, template) } : {}),
         ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
