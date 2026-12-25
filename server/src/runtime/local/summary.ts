@@ -153,6 +153,27 @@ async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; 
   };
 }
 
+/**
+ * Text's size in quarters of a token: a character of English, code or a table counts one (about four a token, a little
+ * over for code), any other (Chinese, Japanese, emoji) four, a token or more each.
+ */
+export function quarterTokens(text: string): number {
+  let n = 0;
+  for (const c of text) n += c.charCodeAt(0) < 128 ? 1 : 4;
+  return n;
+}
+
+/** The end of `text` within `room` quarters of a token. */
+function lastOf(text: string, room: number): string {
+  const chars = [...text];
+  let i = chars.length;
+  for (let used = 0; i > 0; i--) {
+    used += chars[i - 1]!.charCodeAt(0) < 128 ? 1 : 4;
+    if (used > room) break;
+  }
+  return chars.slice(i).join("");
+}
+
 /** KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a quarter of the context. */
 export function trimmed(format: SummaryFormat, body: Body, context: number): string {
   // Without the memory message, which every request gets anew.
@@ -160,17 +181,18 @@ export function trimmed(format: SummaryFormat, body: Body, context: number): str
     .turns(body)
     .slice(0, -1)
     .filter((t) => !t.text.startsWith(MEMORY_HEADING));
-  // About four characters a token.
+  // About four characters a token (quarterTokens).
   let room = context;
   const kept: string[] = [];
   for (const t of turns.toReversed()) {
     const line = `${t.role === "user" ? "User" : t.role === "tool" ? "Tool result" : "Assistant"}: ${t.text}`;
-    if (line.length > room) {
-      if (!kept.length) kept.push(line.slice(-room));
+    const size = quarterTokens(line);
+    if (size > room) {
+      if (!kept.length) kept.push(lastOf(line, room));
       break;
     }
     kept.push(line);
-    room -= line.length;
+    room -= size;
   }
   return [TEMPLATE, TRIMMED_NOTE, ...kept.toReversed()].join("\n\n");
 }

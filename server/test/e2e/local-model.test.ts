@@ -440,7 +440,9 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
   // A small context: OpenCode summarizes the hidden turn before it sends the start (the start alone is past its
   // summary point). That summary waited for the model to be ready, which waited for the read: nothing moved, and the
   // chats waited for good.
-  test("at a small context the hidden turn is summarized first: the read gives up, a message sent meanwhile stops, and chats go on", async () => {
+  // At 32K OpenCode once summarized the hidden turn before its first call, and the load waited for good (the gate's
+  // side: test/unit/local-model.test.ts, "a hidden turn that sends something else first"). Now it isn't summarized.
+  test("at a small context the start is read ahead too; a message sent while it loads stops, and chats go on", async () => {
     const before = readdirSync(join(s.dirs.dataDir, "models", "start")).sort();
     await s.host.call("localModel.setContext", { tokens: 32_768 });
     const { chat } = await s.host.call("chats.create", { title: "While it loads" });
@@ -455,9 +457,8 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
     for (const end = Date.now() + 20_000; (await s.host.call("server.info", {})).localModel!.state !== "ready"; await Bun.sleep(100))
       if (Date.now() > end) throw new Error("the model never got ready");
     expect(textOf(await s.ask(chat.id, "hello again"))).toBe("Hello from the Mac.");
-    // Nothing read ahead at this context: no start saved for it.
-    const start = join(s.dirs.dataDir, "models", "start");
-    const after = existsSync(start) ? readdirSync(start) : [];
-    expect(after.filter((f) => !before.includes(f))).toEqual([]);
+    // The start at this context, read ahead and saved.
+    const after = readdirSync(join(s.dirs.dataDir, "models", "start"));
+    expect(after.filter((f) => !before.includes(f)).length).toBe(2);
   }, 60_000);
 });

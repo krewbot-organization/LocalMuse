@@ -1,0 +1,124 @@
+// Run on this Mac at a small context (32K, an 8 GB Mac's): OpenCode is told the real window and keeps a reply and a
+// margin free (models.ts localCompactionBuffer). A new chat isn't summarized before its first call; a long chat whose
+// text counts more tokens than OpenCode's characters / 4 (Chinese, code, tables) always gets its answers. The fake
+// llama-server counts tokens closer to a real tokenizer and refuses a prompt that doesn't fit, as llama-server does.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const weights = randomBytes(256 * 1024);
+const sha = createHash("sha256").update(weights).digest("hex");
+const files = Bun.serve({ port: 0, fetch: () => new Response(weights) });
+
+const WORDS = "the meeting moved to thursday afternoon so please bring the budget notes and the updated timeline".split(" ");
+const english = (n: number, seed: number) =>
+  Array.from({ length: Math.ceil(n / 6) }, (_, i) => WORDS[(i * 5 + seed) % WORDS.length])
+    .join(" ")
+    .slice(0, n);
+const chinese = (n: number) => "我们明天下午三点在会议室讨论预算和时间表。".repeat(Math.ceil(n / 20)).slice(0, n);
+const code = (lines: number) =>
+  Array.from({ length: lines }, (_, i) => `function add${i}(a, b) { return a + b * ${i}; } // ${i % 7}`).join("\n");
+const table = (rows: number) =>
+  [
+    "| # | item | price | state |",
+    "|---|---|---|---|",
+    ...Array.from({ length: rows }, (_, i) => `| ${i} | item-${i} | ${i * 3}.50 | ok |`),
+  ].join("\n");
+
+type Entry = { body?: { messages: Array<{ content: unknown }> }; exceeded?: unknown; full?: unknown; promptTokens?: number };
+const isSummary = (e: Entry) =>
+  /summarize the conversation|Update the existing checkpoint/.test(JSON.stringify(e.body?.messages.at(-1)?.content ?? ""));
+
+for (const stable of [true, false]) {
+  describe(`Run on this Mac at 32K, ${stable ? "with" : "without"} the stable context`, () => {
+    let s: TestServer;
+    let home: string;
+    const models = () => join(s.dirs.dataDir, "models");
+    const entries = (): Entry[] =>
+      existsSync(join(models(), "fake-llama.jsonl"))
+        ? readFileSync(join(models(), "fake-llama.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => JSON.parse(l))
+        : [];
+    const ready = async () => {
+      for (const end = Date.now() + 30_000; (await s.host.call("server.info", {})).localModel!.state !== "ready"; await Bun.sleep(100))
+        if (Date.now() > end) throw new Error("the model never got ready");
+    };
+
+    beforeAll(async () => {
+      process.env.KREWBOT_LOCAL_MODEL_URL = `http://127.0.0.1:${files.port}/models/tiny.gguf`;
+      process.env.KREWBOT_LOCAL_MODEL_SHA256 = sha;
+      process.env.KREWBOT_LOCAL_MODEL_SIZE = String(weights.length);
+      home = mkdtempSync(join(tmpdir(), "krewbot-small-"));
+      mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
+      writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: stable } }));
+      s = await startTestServer({
+        // The fake is a Bun script. It cannot run as the packaged native model executable on a Mac.
+        sandbox: false,
+        home,
+        configureModel: false,
+        localModel: {
+          hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
+          binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+          disk: () => ({ free: 100e9, total: 1000e9 }),
+        },
+      });
+      await s.host.call("settings.setModel", { provider: "mac-local" });
+      await ready();
+      await s.host.call("localModel.setContext", { tokens: 32_768 });
+      await ready();
+      writeFileSync(join(models(), "real-tokens"), "");
+    }, 90_000);
+    afterAll(async () => {
+      await s?.stop();
+      rmSync(home, { recursive: true, force: true });
+    }, 30_000);
+
+    test("a new chat's first call is its message, not a summary", async () => {
+      const { chat } = await s.host.call("chats.create", { title: "Hello" });
+      const from = entries().length;
+      expect(textOf(await s.ask(chat.id, "hello"))).toBe("Hello from the Mac.");
+      const calls = entries()
+        .slice(from)
+        .filter((e) => e.body);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.some(isSummary)).toBe(false);
+      expect(entries().some((e) => e.exceeded)).toBe(false);
+    }, 60_000);
+
+    // Large pastes stand in for large tool results: OpenCode counts both the same, characters / 4 since the last reply.
+    const long = async (title: string, texts: string[]) => {
+      const { chat } = await s.host.call("chats.create", { title });
+      const from = entries().length;
+      for (const text of texts) {
+        const reply = await s.ask(chat.id, `Please look at this:\n\n${text}`);
+        expect(reply.status).toBe("complete");
+        expect(textOf(reply)).toContain("Hello from the Mac.");
+      }
+      const seen = entries().slice(from);
+      return {
+        summaries: seen.filter((e) => e.body && isSummary(e)).length,
+        refused: seen.filter((e) => e.exceeded).length,
+        cramped: seen.filter((e) => e.full).length,
+      };
+    };
+
+    test("a long chat in English: summarized on the way, each summary with room to write, nothing refused", async () => {
+      const r = await long(
+        "English",
+        Array.from({ length: 7 }, (_, i) => english(14_000, i)),
+      );
+      expect(r.summaries).toBeGreaterThan(0);
+      expect([r.refused, r.cramped]).toEqual([0, 0]);
+    }, 240_000);
+
+    test("a long chat of text that counts more than characters / 4 (Chinese, code, tables) always gets its answers", async () => {
+      const r = await long("Dense", [chinese(6000), code(260), table(320), chinese(7000), code(260), chinese(6000)]);
+      expect(r.summaries).toBeGreaterThan(0);
+    }, 240_000);
+  });
+}

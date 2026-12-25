@@ -1301,6 +1301,48 @@ describe("the shared start", () => {
       )
       .then((r) => r.text());
 
+  // Seen at 32K: OpenCode summarized the hidden turn before its first call, and that summary waited for the load the
+  // read was holding up.
+  test("a hidden turn that sends something else first (a summary): the read gives up, nothing saved, chats go on", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lm-start-"));
+    writeFileSync(join(dir, "m.gguf"), "x");
+    const l = await startLlama({
+      binary: fake,
+      model: { ...LOCAL_MODELS[0]!, slots: 1 },
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    const target = { url: l.url, key: l.key, slots: 1, start: "s1" };
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first: () => true,
+      activity() {},
+      slotsDir: join(dir, "slots"),
+      sharedDir: join(dir, "start"),
+      mayRead: () => true,
+      disk: () => ({ free: 100e9, total: 1000e9 }),
+      used() {},
+    });
+    try {
+      let answer = "";
+      const read = await gate.readStart(async (_marker, session) => {
+        session("hidden");
+        answer = await call(gate, "hidden", [sys, { role: "user", content: "You MUST summarize the conversation above." }]);
+      }, false);
+      expect(read).toBe(false);
+      expect(answer).toContain("doesn't fit before a summary");
+      expect(lines().some((e) => e.completion || e.body)).toBe(false);
+      expect(existsSync(join(dir, "start")) ? readdirSync(join(dir, "start")) : []).toEqual([]);
+      // Another chat isn't refused.
+      expect(await call(gate, "c1", [sys, { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
+    } finally {
+      l.stop();
+    }
+  }, 30_000);
+
   test("read once at the end of the tools, writing nothing, and kept apart; chats without a cache start from it; re-read when it changes", async () => {
     dir = mkdtempSync(join(tmpdir(), "lm-start-"));
     writeFileSync(join(dir, "m.gguf"), "x");
