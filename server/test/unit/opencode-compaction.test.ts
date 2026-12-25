@@ -126,8 +126,10 @@ test("an interrupted requested summary stays failed even if OpenCode emits an en
 
 // Seen in a test at a small context: OpenCode's next ordinary request came before the summary's end event, was taken
 // for a summary, and its answer was replaced by an empty checkpoint.
-test("a session's next ordinary request ends its summary, even before the end event", async () => {
+test("on a model the person runs, a session's next ordinary request ends its summary, even before the end event", async () => {
   const { engine, send } = engineWithTurn();
+  let provider = "mac-local";
+  (engine as any).opts.provider = () => provider;
   (engine as any).turns.get("ses1").req = { chatId: "c1", signal: new AbortController().signal };
   const context = (body: object) =>
     (engine as any).onBridge(
@@ -147,4 +149,9 @@ test("a session's next ordinary request ends its summary, even before the end ev
   expect(engine.isCompacting("ses1")).toBe(true);
   send("session.compaction.ended", { reason: "auto", text: "Summary." });
   expect(engine.isCompacting("ses1")).toBe(false);
+  // A provider's model: its summary runs beside a step, so a step's request leaves it going, as before.
+  provider = "anthropic";
+  await context({ sessionID: "ses1", compaction: true });
+  await context({ sessionID: "ses1" });
+  expect(engine.isCompacting("ses1")).toBe(true);
 });

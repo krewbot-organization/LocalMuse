@@ -1480,9 +1480,16 @@ export class OpenCodeEngine implements ModelRuntime {
     // OpenCode is about to summarize the session (its compaction hook): it starts as the turns do, with the summary note.
     const summary = url.pathname === "/context" && body.compaction === true && typeof body.sessionID === "string";
     if (summary) this.summarizing.add(body.sessionID as string);
-    // Its next ordinary request: the summary is over, even when its end event comes later (that request mustn't be
-    // taken for a summary and replaced by the checkpoint).
-    else if (url.pathname === "/context" && typeof body.sessionID === "string") this.summarizing.delete(body.sessionID);
+    // A model the person runs: its next ordinary request means the summary is over, even when its end event comes
+    // later (that request mustn't be taken for a summary and replaced by the checkpoint). Not a provider's model: its
+    // summary runs beside a step (OpenCode's background summary), whose requests come meanwhile.
+    else if (
+      url.pathname === "/context" &&
+      typeof body.sessionID === "string" &&
+      this.opts.provider() &&
+      PROVIDERS[this.opts.provider()!]?.local
+    )
+      this.summarizing.delete(body.sessionID);
     const compactReq = typeof body.sessionID === "string" ? this.compactReqs.get(body.sessionID) : undefined;
     if (!turn && compactReq) turn = { req: compactReq } as unknown as ActiveTurn;
     switch (url.pathname) {
