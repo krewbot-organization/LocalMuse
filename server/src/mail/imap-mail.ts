@@ -19,6 +19,7 @@ import {
 import type { ServerConfig } from "./presets.ts";
 import { fileText, type FileText } from "../files/file-text.ts";
 import { stripHtml } from "../files/html-text.ts";
+import { wholeWordFirst } from "../search/search-words.ts";
 import { FILE_DAYS, FILE_LIMITS, type FilePart, fileTexts, filesOf, matchIn } from "./mail-files.ts";
 
 export interface MailLogin {
@@ -173,6 +174,7 @@ export class ImapMail {
     // Which copy counts: the one in the first folder, All Mail last.
     const rank = (box: string) => (box === all ? paths.length : paths.indexOf(box));
     const found = new Map<string, Hit>();
+    let over = false;
     const missed = await w.each(paths, async (c, box) => {
       // Drafts are in All Mail too.
       const got = await c.search(box === all ? { ...search, draft: false } : search, { uid: true });
@@ -180,6 +182,7 @@ export class ImapMail {
       if (!got.length) return;
       let uids = got;
       if (uids.length > NEWEST) {
+        over = true;
         uids = (await this.byArrival(c, uids)).slice(0, NEWEST).map((m) => m.uid);
       }
       const fields = {
@@ -210,7 +213,7 @@ export class ImapMail {
         });
       }
     });
-    return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed };
+    return { hits: [...found.values()].sort((a, b) => b.at - a.at), missed, over };
   }
 
   /** The last DATED of these mails with when they arrived, newest first. */
@@ -259,17 +262,29 @@ export class ImapMail {
 
   /**
    * In every folder but Trash, Junk and Drafts (folder-walk.ts), or the Inbox only with "in:inbox"; newest first, the
-   * limit after all are put together.
+   * limit after all are put together. More than the limit: those with a word of the query whole in their sender or
+   * subject first, and how many more matched.
    */
   async searchMail(query: string, max: number): Promise<Found<MailSummary>> {
     return this.walk(async (w) => {
       const { paths, all } = await w.folders();
-      const { hits, missed } = await this.find(w, /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths, all, toImapSearch(query), true);
-      const top = hits.slice(0, max);
+      const { hits, missed, over } = await this.find(
+        w,
+        /(^|\s)in:inbox(\s|$)/i.test(query) ? ["INBOX"] : paths,
+        all,
+        toImapSearch(query),
+        true,
+      );
+      const ranked = hits.length > max ? wholeWordFirst(hits, query, (h) => `${h.mail.from}\n${h.mail.subject}`) : hits;
+      const top = ranked.slice(0, max);
       // A mail whose text doesn't come in time is still found: without its first words.
       w.allow(this.limits.texts);
       const texts = await this.firstWords(w, top);
-      return { messages: top.map((h) => ({ ...h.mail, snippet: snippet(texts.get(h.mail.id) ?? "") })), unsearched: missed };
+      return {
+        messages: top.map((h) => ({ ...h.mail, snippet: snippet(texts.get(h.mail.id) ?? "") })),
+        unsearched: missed,
+        ...(hits.length > top.length ? { more: hits.length - top.length, ...(over ? { moreAtLeast: true } : {}) } : {}),
+      };
     });
   }
 

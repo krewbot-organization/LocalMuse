@@ -85,6 +85,23 @@ describe.skipIf(!dockerAvailable)("mail in many folders", () => {
     expect(ids(await mail().searchMail("quince", 2))).toEqual(["Orchard 30", LAST]);
   }, 30_000);
 
+  test("a full page of mails holding the word inside a longer one: one that names it whole comes first, and the rest are counted", async () => {
+    await servers.imap(me, async (c) => {
+      await c.mailboxCreate("Song");
+      await c.append("Song", raw("whole", 2, "Lark song recital"), ["\\Seen"]);
+      for (let i = 0; i < 11; i++) await c.append("Song", raw(`part-${i}`, 10 + i, `Larkspur seeds ${i}`), ["\\Seen"]);
+    });
+    const found = await mail().searchMail("lark", 10);
+    expect(found.messages[0]!.snippet).toBe("Body of whole.");
+    expect(found.messages).toHaveLength(10);
+    expect(found.more).toBe(2);
+    // Not a full page: newest first, as always, and nothing counted.
+    const all = await mail().searchMail("lark", 30);
+    expect(all.messages[0]!.snippet).toBe("Body of part-10.");
+    expect(all.more).toBeUndefined();
+    await servers.imap(me, (c) => c.mailboxDelete("Song"));
+  }, 60_000);
+
   test("of a folder with very many matches, the newest are kept, whatever order they came in", async () => {
     await servers.imap(me, async (c) => {
       await c.mailboxCreate("Bulk");

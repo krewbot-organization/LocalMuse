@@ -68,6 +68,9 @@ export interface MailMessage extends MailSummary {
 export interface Found<T> {
   messages: T[];
   unsearched: string[];
+  /** A search: how many more matched than it returned; `moreAtLeast` when a folder had too many to count them all. */
+  more?: number;
+  moreAtLeast?: boolean;
 }
 
 export interface CalendarEvent {
