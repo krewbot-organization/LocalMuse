@@ -16,8 +16,8 @@ import { ErrorCodes, type ParamsOf } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
-import { CONTEXT_CHOICES, DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
-import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
+import { CONTEXT_CHOICES, DEFAULT_CONTEXT } from "../runtime/local/models.ts";
+import { localCompactPoint } from "../runtime/opencode/opencode-engine.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, merge, submitSecret, undoChange, type SettingsChange } from "../settings/agent-settings.ts";
@@ -44,7 +44,7 @@ import type { VaultEntry } from "../protocol/models.ts";
  */
 function summarizeThen(s: Services, tokens: number, apply: () => void | Promise<void>, failed: string): void | Promise<void> {
   s.localModel.setContextChange({});
-  const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
+  const long = s.usage.longerThan("opencode", localCompactPoint(tokens) ?? tokens);
   if (!long.length) return apply();
   s.localModel.setContextChange({ summarizing: true });
   void (async () => {

@@ -5,7 +5,10 @@
 // /apply-template (a made-up template: each message in role tags, the tools after the system messages), /tokenize (one
 // token per character) and /completion (logged). It logs each request it gets to
 // fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s; a read ahead
-// with "slow-read" takes 1.5 s unless stopped; a restore takes 50 ms.
+// with "slow-read" takes 1.5 s unless stopped; a restore takes 50 ms. A "real-tokens" file next to the model: a chat
+// call counts its tokens closer to a real tokenizer than characters / 4 (countTokens), reports them as its usage, and is
+// refused as llama-server refuses it when they don't fit its context (-c); a summary writes SUMMARY_TOKENS, and stops
+// at the context's end ("length") when the prompt leaves less.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -16,6 +19,14 @@ const model = arg("-m");
 const key = process.env.LLAMA_API_KEY;
 const logFile = join(dirname(model), "fake-llama.jsonl");
 const log = (entry: unknown) => appendFileSync(logFile, JSON.stringify(entry) + "\n");
+/** What a summary takes to write, with real-tokens. */
+const SUMMARY_TOKENS = 2000;
+/** Letters 4 to a token, digits, punctuation and spaces 2 (code, tables), any other character (Chinese) 1 each. */
+const countTokens = (text: string) => {
+  let n = 0;
+  for (const c of text) n += /[A-Za-z]/.test(c) ? 0.25 : c.codePointAt(0)! < 128 ? 0.5 : 1;
+  return Math.ceil(n);
+};
 log({ started: process.argv.slice(2), ...(process.env.DS4_LOCK_FILE ? { lock: process.env.DS4_LOCK_FILE } : {}) });
 
 let slotTasks = Promise.resolve();
@@ -106,6 +117,20 @@ Bun.serve({
       const body = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; stream?: boolean };
       log({ body: { ...body, session: req.headers.get("x-opencode-session") } });
       const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
+      const real = existsSync(join(dirname(model), "real-tokens"));
+      const promptTokens = real
+        ? countTokens(JSON.stringify(body.messages) + JSON.stringify((body as { tools?: unknown }).tools ?? []))
+        : 100;
+      if (real) log({ promptTokens });
+      const asksSummary = last.includes("structured summary") || last.includes("summary template");
+      const full = real && asksSummary && promptTokens + SUMMARY_TOKENS > Number(arg("-c"));
+      if (full) log({ full: { promptTokens, room: Number(arg("-c")) - promptTokens } });
+      if (real && promptTokens > Number(arg("-c"))) {
+        log({ exceeded: { promptTokens, ctx: Number(arg("-c")) } });
+        const message = "the request exceeds the available context size, try increasing it";
+        const error = { code: 400, message, type: "exceed_context_size_error", n_prompt_tokens: promptTokens, n_ctx: Number(arg("-c")) };
+        return Response.json({ error }, { status: 400 });
+      }
       if (last.includes("crash-now")) process.exit(1);
       // "crash-once": the first such call only (the marker is kept next to the model).
       if (last.includes("crash-once") && !existsSync(join(dirname(model), "crashed-once"))) {
@@ -150,10 +175,10 @@ Bun.serve({
               ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
               : "Hello from the Mac.";
       // A "summary-overflow" file next to the model: a summary reasons until the output limit and never writes one.
-      const asksSummary = last.includes("structured summary") || last.includes("summary template");
       // "think-overflow": a reply that thinks until the output limit, unless the call turns thinking off.
       const overflow =
         (asksSummary && existsSync(join(dirname(model), "summary-overflow"))) ||
+        full ||
         (last.includes("think-overflow") &&
           (body as { chat_template_kwargs?: { enable_thinking?: unknown } }).chat_template_kwargs?.enable_thinking !== false);
       if (!body.stream)
@@ -186,7 +211,9 @@ Bun.serve({
               }),
             );
             c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: overflow ? "length" : "stop", delta: {} }] }));
-            c.enqueue(chunk({ ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } }));
+            c.enqueue(
+              chunk({ ...base, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: 5, total_tokens: promptTokens + 5 } }),
+            );
             c.enqueue(enc.encode("data: [DONE]\n\n"));
             c.close();
           },

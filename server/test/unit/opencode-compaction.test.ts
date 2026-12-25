@@ -76,11 +76,24 @@ test("a model the person runs gets no background summary beside a step; a provid
   expect(configFor("model-server").compaction).toEqual({ background: false });
   expect(configFor("anthropic").compaction).toBeUndefined();
   // At 48K a summary keeps a third of the chat's room word for word (OpenCode's 15,000 left it at its compaction
-  // point, so the next reply was summarized again); at 32K and from 64K, OpenCode's own.
-  expect(configFor("mac-local", 49_152).compaction).toEqual({ background: false, keep: { tokens: 6_051 } });
-  expect(configFor("model-server", 49_152).compaction).toEqual({ background: false, keep: { tokens: 6_051 } });
-  for (const context of [32_768, 65_536, 131_072]) expect(configFor("mac-local", context).compaction).toEqual({ background: false });
-  expect(configFor("anthropic", 49_152).compaction).toBeUndefined();
+  // point, so the next reply was summarized again); at 32K and from 64K, OpenCode's own. Under 64K OpenCode keeps a
+  // reply and a margin free below the real window (its buffer), in place of its own 16k.
+  expect(configFor("mac-local", 49_152).compaction).toEqual({ background: false, keep: { tokens: 7_971 }, buffer: 10_240 });
+  expect(configFor("model-server", 49_152).compaction).toEqual({ background: false, keep: { tokens: 7_971 }, buffer: 10_240 });
+  expect(configFor("mac-local", 32_768).compaction).toEqual({ background: false, buffer: 6_144 });
+  expect(configFor("mac-local", 32_768).providers["mac-local"].models.m.limit).toEqual({ context: 32_768, output: 4096 });
+  for (const context of [65_536, 131_072]) {
+    expect(configFor("mac-local", context).compaction).toEqual({ background: false });
+    expect(configFor("mac-local", context).providers["mac-local"].models.m.limit).toEqual({ context, output: 8192 });
+  }
+  // A provider's model: nothing of the local window, whatever it is.
+  for (const context of [undefined, 32_768, 49_152, 65_536])
+    for (const provider of ["anthropic", "claude-subscription", "openai", "openrouter"]) {
+      const config = configFor(provider, context);
+      expect(config.compaction).toBeUndefined();
+      const plain = (c: unknown) => JSON.stringify(c).replace(/lm-oc-[^/"]+/g, "dir");
+      expect(plain(config)).toBe(plain(configFor(provider)));
+    }
 });
 
 test("an interrupted automatic summary cannot replace the checkpoint", () => {

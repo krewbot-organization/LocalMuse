@@ -10,7 +10,7 @@ import { lowPriority } from "../../core/low-priority.ts";
 import { bareTool, krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
-import { DEFAULT_CONTEXT, SMALL_CONTEXT, localModelLimits } from "../local/models.ts";
+import { DEFAULT_CONTEXT, SMALL_CONTEXT, localCompactionBuffer, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -922,7 +922,7 @@ export class OpenCodeEngine implements ModelRuntime {
       // A model the person runs reads one call at a time: OpenCode's background summary (sent beside a step as a chat
       // nears compaction, without KrewBot's prompt) would make the step wait while the whole chat is read again.
       // At a 48K window, a summary keeps less of the latest chat word for word (keptTokens).
-      ...(provider.local ? { compaction: { background: false, ...keptTokens(this.opts.localContext?.()) } } : {}),
+      ...(provider.local ? { compaction: { background: false, ...localCompaction(this.opts.localContext?.()) } } : {}),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {
@@ -1399,7 +1399,8 @@ export class OpenCodeEngine implements ModelRuntime {
       this.models.set(running, models);
     }
     const limit = (await models).get(model);
-    return limit ? opencodeCompactPoint(limit) : undefined;
+    const context = this.opts.provider() && PROVIDERS[this.opts.provider()!].local ? this.opts.localContext?.() : undefined;
+    return limit ? opencodeCompactPoint(limit, context === undefined ? undefined : localCompactionBuffer(context)) : undefined;
   }
 
   /** A finished OpenCode step is one model call: its model, tokens, cost and timing (design §21). */
@@ -1840,19 +1841,31 @@ const LOCAL_START_TOKENS = 15_000;
  */
 export function keptTokens(context: number | undefined): { keep?: { tokens: number } } {
   if (context === undefined || context <= SMALL_CONTEXT || context >= DEFAULT_CONTEXT) return {};
-  const room = (opencodeCompactPoint(localModelLimits(context)) ?? 0) - LOCAL_START_TOKENS;
+  const room = (localCompactPoint(context) ?? 0) - LOCAL_START_TOKENS;
   return { keep: { tokens: Math.min(OPENCODE_KEEP_TOKENS, Math.max(1_000, Math.round(room / 3))) } };
 }
 
 /**
  * OpenCode's overflow point (2.3.2, read from its build): the usable window (the input limit, capped by the
- * context; or the context) less 15% of it, and at least 16k once the window is 32k or more. A model with no
- * limits never compacts.
+ * context; or the context) less `buffer` when one is set (its `compaction.buffer`, in tokens) and smaller, else less
+ * 15% of it, and at least 16k once the window is 32k or more. A model with no limits never compacts.
  */
-export function opencodeCompactPoint(l: ModelLimit): number | undefined {
+export function opencodeCompactPoint(l: ModelLimit, buffer?: number): number | undefined {
   const usable = l.input && l.context ? Math.min(l.input, l.context) : l.input || l.context;
   if (!usable) return undefined;
+  if (buffer !== undefined && buffer < usable) return usable - buffer;
   return usable - Math.max(Math.floor(usable * 0.15), usable >= 32_000 ? 16_000 : 0);
+}
+
+/** Where OpenCode summarizes a chat on a model the person runs at `context` (localModelLimits, localCompactionBuffer). */
+export function localCompactPoint(context: number): number | undefined {
+  return opencodeCompactPoint(localModelLimits(context), localCompactionBuffer(context));
+}
+
+/** OpenCode's `compaction` settings for a model the person runs, beside `background: false`. */
+export function localCompaction(context: number | undefined): { keep?: { tokens: number }; buffer?: number } {
+  const buffer = context === undefined ? undefined : localCompactionBuffer(context);
+  return { ...keptTokens(context), ...(buffer === undefined ? {} : { buffer }) };
 }
 
 /**

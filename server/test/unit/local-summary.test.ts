@@ -9,6 +9,7 @@ import {
   SUMMARY_RETRY_NOTE,
   SUMMARY_RETRY_TOKENS,
   TRIMMED_NOTE,
+  quarterTokens,
   hasHeading,
   leastThinking,
   summarize,
@@ -109,6 +110,22 @@ test("twice at the limit: KrewBot's checkpoint, the latest turns within about a 
   // A small context: only the latest turns that fit, the newest cut to the room when it alone is too long.
   const small = await summarize(request(false), "/v1/chat/completions", engine([whole("length", ""), whole("length", "")]).handle, 100);
   expect(await content(small)).toEndWith(`${TRIMMED_NOTE}\n\n${"x".repeat(100)}`);
+  // Chinese counts a token a character (four quarters), not four characters a token: the room holds a quarter as many.
+  const chinese = (n: number) => "预算和时间表".repeat(n).slice(0, n);
+  const cjk = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({
+      model: "m",
+      messages: [
+        { role: "user", content: chinese(300) },
+        { role: "user", content: "Please summarize." },
+      ],
+    }),
+  });
+  const kept = await content(await summarize(cjk, "/v1/chat/completions", engine([whole("length", ""), whole("length", "")]).handle, 400));
+  expect(kept).toEndWith(`${TRIMMED_NOTE}\n\n${chinese(300).slice(-100)}`);
+  expect(quarterTokens("ab预")).toBe(6);
   // The retry failing outright ends the same way.
   const failed = await summarize(
     request(false),

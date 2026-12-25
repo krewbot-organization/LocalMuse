@@ -110,11 +110,11 @@ async function until(what: () => boolean, ms = 60_000) {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (what()) return;
   throw new Error("timed out");
 }
-/** The chat, made long: past 32K's summary point (~23.8k), under 64K's. */
+/** The chat, made long: past 32K's summary point (26,624), under 64K's. */
 const makeLong = () =>
   t.app.services.usage.generation(
     "opencode",
-    { model: "small", startedAt: new Date(), endedAt: new Date(), usage: { input: 26_000, output: 100 }, text: "", toolCalls: [] },
+    { model: "small", startedAt: new Date(), endedAt: new Date(), usage: { input: 27_000, output: 100 }, text: "", toolCalls: [] },
     t.mainChatId,
   );
 

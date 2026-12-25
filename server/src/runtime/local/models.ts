@@ -303,19 +303,24 @@ export const DEFAULT_CONTEXT = 65_536;
  */
 export const BYTES_PER_TOKEN = 28_000;
 
-/**
- * The limits OpenCode is told for a model the person runs: so it compacts before the context runs out. On a small
- * context OpenCode would keep 16k back (opencode-engine.ts opencodeCompactPoint) and compact at ~16.8k, soon after
- * the ~12k start; told SMALL_CONTEXT_LIMIT it keeps 15% back and compacts at ~23.8k, which leaves ~9k of the real
- * window for a tool's result and a reply of at most SMALL_OUTPUT_TOKENS.
- */
+/** The limits OpenCode is told for a model the person runs: its real window, and the most it writes in one call. */
 export function localModelLimits(context: number): { context: number; output: number } {
-  return context <= SMALL_CONTEXT ? { context: SMALL_CONTEXT_LIMIT, output: SMALL_OUTPUT_TOKENS } : { context, output: OUTPUT_TOKENS };
+  return { context, output: context <= SMALL_CONTEXT ? SMALL_OUTPUT_TOKENS : OUTPUT_TOKENS };
 }
-/** The window OpenCode is told for a small context: under 32,000, where it keeps 15% back instead of 16k. */
-export const SMALL_CONTEXT_LIMIT = 28_000;
 /** The most a local model writes in one call on a small context. */
 const SMALL_OUTPUT_TOKENS = 4096;
+/** Kept free beyond a reply below 64K: OpenCode counts what came since the last reply as characters / 4, low for some text. */
+export const COMPACTION_MARGIN = 2048;
+
+/**
+ * Under 64K, the room OpenCode keeps free below the window before it summarizes (its `compaction.buffer`): a reply and
+ * COMPACTION_MARGIN. Its own rule keeps 16k back from a 32k window up (opencode-engine.ts opencodeCompactPoint), and
+ * on a new session's first call it counts its whole tool list and its own instructions (about twice what is sent):
+ * with KrewBot's start, a chat at 32K was summarized before its first call, and at 48K soon after. From 64K: its rule.
+ */
+export function localCompactionBuffer(context: number): number | undefined {
+  return context < DEFAULT_CONTEXT ? localModelLimits(context).output + COMPACTION_MARGIN : undefined;
+}
 
 /** Where a model's file (or one of its parts, `file`) is downloaded from. */
 export function modelUrl(m: LocalModelSpec, env = process.env, file = m.file): string {
