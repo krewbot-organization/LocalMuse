@@ -142,6 +142,81 @@ describe("Composio by sign-in", () => {
     expect(offered).toEqual(expect.arrayContaining(["mcp__krewbot__find_tools", "mcp__krewbot__run_tool"]));
   }, 30_000);
 
+  test("search_everywhere searches Gmail with the query, and on a miss shows its newest inbox mail", async () => {
+    // Gmail through Composio is connected (the tests before); its inbox holds the order above.
+    hub.inbox.push({ messageId: "m-boiler", threadId: "t-boiler", subject: "Boiler service booked for the 9th" });
+    try {
+      const results: string[] = [];
+      t.fake.enqueue(
+        { tools: [tool("search_everywhere", { query: "boiler service" })] },
+        (req) => {
+          results.push(req.toolResults[0]!.text);
+          return { tools: [tool("search_everywhere", { query: "chimney sweep" })] };
+        },
+        (req) => {
+          results.push(req.toolResults[0]!.text);
+          return { text: "ok" };
+        },
+      );
+      const before = hub.executedArgs.length;
+      await t.ask(t.mainChatId, "when is the boiler service?");
+      expect(results[0]).toContain("## Gmail\n");
+      expect(results[0]).toContain("“Boiler service booked for the 9th” (id m-boiler)");
+      expect(results[0]).not.toContain("PO needs your signature");
+      expect(results[0]).not.toContain('"messages"'); // short lines, never the app's JSON
+      expect(results[0]).not.toMatch(/Not searched:[^\n]*Gmail/);
+      expect(results[0]).not.toContain("Next: call find_tools"); // Gmail was just searched: no pointer to its own tools
+      expect(results[1]).toContain("## Gmail: nothing matched; the newest inbox mail of the last 14 days");
+      expect(results[1]).toContain("“PO needs your signature”");
+      // Read only: the search with the words, then the inbox since 14 days ago, five at most.
+      const ran = hub.executedArgs.slice(before);
+      expect(ran[0]).toMatchObject({ query: "boiler service", max_results: 5, verbose: false });
+      expect(ran.at(-1)).toMatchObject({ max_results: 5 });
+      expect(String(ran.at(-1)!.query)).toMatch(/^in:inbox after:\d{4}\/\d\d\/\d\d$/);
+      expect(hub.executed.slice(-3).every((s) => s === "GMAIL_FETCH_EMAILS")).toBe(true);
+    } finally {
+      hub.inbox.splice(
+        hub.inbox.findIndex((m) => m.messageId === "m-boiler"),
+        1,
+      );
+    }
+  }, 60_000);
+
+  test("search_everywhere names Gmail as not searched, with no card, while reading it asks", async () => {
+    const settings = t.app.services.settings.file;
+    settings.update((d) => {
+      d.connectors = { ...d.connectors, permissions: { ...d.connectors?.permissions, gmail: { fetch_emails: "ask" } } };
+    });
+    try {
+      let result = "";
+      t.fake.enqueue({ tools: [tool("search_everywhere", { query: "boiler" })] }, (req) => {
+        result = req.toolResults[0]!.text;
+        return { text: "ok" };
+      });
+      const before = hub.executed.length;
+      await t.ask(t.mainChatId, "anything about the boiler?");
+      expect(result).toMatch(/Not searched:[^\n]*Gmail \(needs the person's OK to read it/);
+      expect(hub.executed.length).toBe(before);
+      const cards = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+      expect(cards.filter((a) => a.scope?.startsWith("gmail/"))).toEqual([]);
+      // Off: named as off, nothing run either.
+      settings.update((d) => {
+        d.connectors = { ...d.connectors, permissions: { ...d.connectors?.permissions, gmail: { "*": "deny" } } };
+      });
+      t.fake.enqueue({ tools: [tool("search_everywhere", { query: "boiler" })] }, (req) => {
+        result = req.toolResults[0]!.text;
+        return { text: "ok" };
+      });
+      await t.ask(t.mainChatId, "anything about the boiler?");
+      expect(result).toMatch(/Not searched:[^\n]*Gmail \(reading it is off/);
+      expect(hub.executed.length).toBe(before);
+    } finally {
+      settings.update((d) => {
+        delete d.connectors?.permissions?.gmail;
+      });
+    }
+  }, 60_000);
+
   test("Gmail through Composio counts as connected in a check-in, which is shown only its own tools", async () => {
     // Gmail through Composio is connected (the tests before); no IMAP account, as for most beta testers.
     let prompt = "";

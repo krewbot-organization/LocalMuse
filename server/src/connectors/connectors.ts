@@ -25,6 +25,7 @@ import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { asData, CALENDAR_READS, type AppCalendarRead } from "./calendar-events.ts";
+import { type AppMail, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
 import { COMPOSIO_CALLBACK, ComposioError, needsSignIn, type ComposioClient, type ComposioField } from "../apps/composio.ts";
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
@@ -44,6 +45,15 @@ export interface ComposioApps {
 }
 
 const log = logger("connectors");
+
+/** A connected mail app's account as search_everywhere searches it (Connectors.mailAppSources). */
+export interface MailAppSource {
+  label: string;
+  /** Why it can't be searched here; the person isn't asked. */
+  why?: string;
+  search?: (query: string, max: number) => Promise<AppMail[] | undefined>;
+  newest?: (days: number, max: number) => Promise<AppMail[] | undefined>;
+}
 
 /**
  * Output schemas the SDK checks tool results against, except one it can't compile: that tool's results go
@@ -930,6 +940,91 @@ export class Connectors {
         }
       }),
     );
+  }
+
+  /**
+   * Each account of the connected mail apps (Gmail, Outlook), for search_everywhere (decided 2026-12-25): named by its
+   * account when an app has several, with why it can't be searched (signed out; its read set to ask or off: no card is
+   * shown for it) or how to search it and list its newest inbox mail. Read-only actions run by the server; what they
+   * return marks the chat as having read outside content, as an app call does.
+   */
+  mailAppSources(chatId: string): MailAppSource[] {
+    const apps = (
+      this.db
+        .query(
+          "SELECT * FROM connectors WHERE enabled = 1 AND parent_id IS NULL AND kind != 'composio_hub' AND COALESCE(mac_account, '') = '' ORDER BY created_at",
+        )
+        .all() as Row[]
+    ).filter((r) => r.toolkit && MAIL_SEARCHES[r.toolkit]);
+    return apps.flatMap((app) => {
+      const how = MAIL_SEARCHES[app.toolkit!]!;
+      const all = this.accountsOf(app);
+      // As a call of the tool would decide: its stored row when it has one, else as a tool not marked read-only.
+      const allowed = (slug: string) => {
+        const name = toolOf(app.toolkit!, slug);
+        const stored = this.db
+          .query("SELECT read_only, destructive FROM connector_tools WHERE connector_id = ? AND name = ?")
+          .get(app.id, name) as Pick<ToolRow, "read_only" | "destructive"> | null;
+        return this.permission(app.slug, { name, read_only: stored?.read_only ?? 0, destructive: stored?.destructive ?? 0 }, app.toolkit);
+      };
+      return all.map((row): MailAppSource => {
+        const label = all.length > 1 ? `${app.name} (${this.labelOf(app, row)})` : app.name;
+        if (row.status !== "ok") return { label, why: `needs the person to sign in again (Settings → Connections → ${app.name})` };
+        const level = allowed(how.searchSlug);
+        if (level === "deny") return { label, why: `reading it is off (Settings → Connections → ${app.name})` };
+        if (level !== "allow") return { label, why: "needs the person's OK to read it (a card when asked for directly)" };
+        const read = async (r: { slug: string; args: Record<string, unknown> } | undefined): Promise<AppMail[] | undefined> => {
+          // Nothing the app's search can take (only words it has no equivalent for): nothing matched.
+          if (!r) return [];
+          const raw = await this.rawCall(app, row, r.slug, r.args);
+          const found = how.parse(resultData(raw));
+          if (found) this.approvals.readUntrusted(chatId);
+          return found;
+        };
+        const newest = (days: number, max: number) => how.newest(days, max, this.now());
+        return {
+          label,
+          search: (query, max) => read(how.search(query, max)),
+          ...(allowed(newest(1, 1).slug) === "allow" ? { newest: (days: number, max: number) => read(newest(days, max)) } : {}),
+        };
+      });
+    });
+  }
+
+  /**
+   * One Composio action run by the server for search_everywhere: its result as it came (JSON text or data). A failure
+   * throws with Composio's reason; an expired or revoked sign-in marks the account as needing it again, as a call does.
+   */
+  private async rawCall(app: Row, row: Row, slug: string, args: Record<string, unknown>): Promise<unknown> {
+    const signedOut = () => {
+      this.setStatus(row.id, "needs_signin");
+      return new Error(`needs the person to sign in again (Settings → Connections → ${app.name})`);
+    };
+    if (row.via === "connect") {
+      const r = await this.connectClient().execute(slug, args, row.toolkit!, row.account_id ?? undefined);
+      if (r.ok) return r.text;
+      if (/connected account|not connected|no active connection|expired|revoked|re-?auth/i.test(r.text)) throw signedOut();
+      throw new Error(r.text || "it failed");
+    }
+    const version = (
+      this.db.query("SELECT version FROM connector_tools WHERE connector_id = ? AND remote_name = ?").get(app.id, slug) as {
+        version: string | null;
+      } | null
+    )?.version;
+    try {
+      const r = await this.needComposio().client.execute(slug, {
+        userId: this.needComposio().userId(),
+        ...(row.account_id ? { accountId: row.account_id } : {}),
+        args,
+        ...(version ? { version } : {}),
+      });
+      if (r.ok) return r.data ?? null;
+      if (needsSignIn(new ComposioError(r.error ?? "", 400))) throw signedOut();
+      throw new Error(r.error || "it failed");
+    } catch (err) {
+      if (needsSignIn(err)) throw signedOut();
+      throw err;
+    }
   }
 
   /**
