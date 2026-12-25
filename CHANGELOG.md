@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.30](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.29...v1.7.30) (2026-12-25)
+
+
+### Bug Fixes
+
+* a failed check-in no longer drops the changes it was about to report ([#377](https://github.com/krewbot-organization/LocalMuse/issues/377)) ([45f5e73](https://github.com/krewbot-organization/LocalMuse/commit/45f5e737367e35976be9d04453da90f3b7b38c7c))
+* a local reply that only thinks until its output limit is asked once more, thinking off ([#378](https://github.com/krewbot-organization/LocalMuse/issues/378)) ([0b16a4d](https://github.com/krewbot-organization/LocalMuse/commit/0b16a4d569ce6ad1d06693c04c192cc0f0be272f))
+* bundle llama-server b13445 with the Inkling patch ([#375](https://github.com/krewbot-organization/LocalMuse/issues/375)) ([68ce5cc](https://github.com/krewbot-organization/LocalMuse/commit/68ce5cc9faf1e44834d57c7a20a3d9edbad93060))
+* the idle database check gives way to the person and recovers from an interrupted run ([#379](https://github.com/krewbot-organization/LocalMuse/issues/379)) ([94592e4](https://github.com/krewbot-organization/LocalMuse/commit/94592e4a3928ab0c168bf30d3d1b6b55584d0c82))
+
 ## [1.7.29](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.28...v1.7.29) (2026-12-25)
 
 
