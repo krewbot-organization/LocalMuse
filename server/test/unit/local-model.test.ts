@@ -1889,3 +1889,86 @@ test("a vision encoder added to a downloaded model: only it is fetched, it count
     delete process.env.KREWBOT_LOCAL_MODEL_BASE_URL;
   }
 }, 30_000);
+
+// An app update brings another llama-server build; the next start may also load another model. A cache saved by the
+// old one must not be restored into the new one: another build can read the file without an error and continue from
+// state it didn't write.
+test("a saved conversation cache is restored only into the model and llama-server build that wrote it", async () => {
+  const fake = join(import.meta.dir, "../support/fake-llama-server.ts");
+  const dir = mkdtempSync(join(tmpdir(), "lm-stamp-"));
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const slotsDir = join(dir, "slots");
+  const sharedDir = join(dir, "start");
+  const actions = () =>
+    readFileSync(join(dir, "fake-llama.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, any>)
+      .filter((e) => e.action)
+      .map((e) => `${e.action} ${e.filename}${e.failed ? " failed" : ""}`);
+  // One app run: its engine (build) and model (cache); chats c1 then c2 through one slot, so c1's cache is saved.
+  const run = async (build: string, cache: string, sessions: string[]) => {
+    writeFileSync(join(dir, "build"), build);
+    rmSync(join(dir, "fake-llama.jsonl"), { force: true });
+    const l = await startLlama({
+      binary: fake,
+      model: { ...LOCAL_MODELS[0]!, slots: 1 },
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir,
+    });
+    const target = { url: l.url, key: l.key, slots: 1, cache };
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first: () => true,
+      activity() {},
+      slotsDir,
+      sharedDir,
+      disk: () => ({ free: 100e9, total: 1000e9 }),
+      used() {},
+    });
+    try {
+      for (const session of sessions)
+        await (
+          await gate.handle(
+            new Request("http://x/v1/chat/completions", {
+              method: "POST",
+              headers: { "x-opencode-session": session },
+              body: JSON.stringify({ messages: [{ role: "user", content: "hi" }], stream: true }),
+            }),
+            "/v1/chat/completions",
+          )
+        ).text();
+      return actions();
+    } finally {
+      l.stop();
+      await l.exited;
+    }
+  };
+  try {
+    expect(await run("b13132-old", "m1", ["c1", "c2"])).toEqual(["save c1.bin"]);
+    // A shared start the old build wrote goes too.
+    mkdirSync(sharedDir, { recursive: true });
+    writeFileSync(join(sharedDir, "s1.bin"), "kv");
+    // Same model and build after a restart: c1 comes back from its cache.
+    expect(await run("b13132-old", "m1", ["c1", "c2"])).toEqual(["restore c1.bin", "save c1.bin"]);
+    expect(existsSync(join(sharedDir, "s1.bin"))).toBe(true);
+    // The update's build: the old cache isn't restored, it's gone, and so is the old shared start.
+    expect(await run("b13445-new", "m1", ["c1"])).toEqual([]);
+    expect(readdirSync(slotsDir)).toEqual([]);
+    expect(existsSync(sharedDir)).toBe(false);
+    // Another model on the same build: the same.
+    expect(await run("b13445-new", "m1", ["c1", "c2"])).toEqual(["save c1.bin"]);
+    expect(await run("b13445-new", "m2", ["c1"])).toEqual([]);
+    expect(readdirSync(slotsDir)).toEqual([]);
+    // The build can't be asked: nothing is restored, and nothing is removed either.
+    expect(await run("b13445-new", "m2", ["c1", "c2"])).toEqual(["save c1.bin"]);
+    expect(await run("props-fail", "m2", ["c1"])).toEqual([]);
+    expect(readdirSync(slotsDir)).toEqual(["c1.bin"]);
+    expect(await run("b13445-new", "m2", ["c1"])).toEqual(["restore c1.bin"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);

@@ -6,7 +6,7 @@
 // token per character) and /completion (logged). It logs each request it gets to
 // fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s; a read ahead
 // with "slow-read" takes 1.5 s unless stopped; a restore takes 50 ms.
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const arg = (name: string) => process.argv[process.argv.indexOf(name) + 1]!;
@@ -33,7 +33,14 @@ Bun.serve({
     if (url.pathname === "/v1/models" && !key) return Response.json({ object: "list", data: [{ id: model }] });
     if (req.headers.get("authorization") !== `Bearer ${key}`)
       return Response.json({ error: { code: 401, message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
-    if (url.pathname === "/props") return Response.json({ build_info: "b13024-fake" });
+    // Its build: a "build" file next to the model if there is one (an app update brings another llama-server).
+    if (url.pathname === "/props") {
+      const build = join(dirname(model), "build");
+      const info = existsSync(build) ? readFileSync(build, "utf8") : "b13024-fake";
+      // "props-fail": it doesn't say.
+      if (info === "props-fail") return Response.json({ error: { code: 500, message: "props" } }, { status: 500 });
+      return Response.json({ build_info: info });
+    }
     if (url.pathname === "/apply-template") {
       const { messages, tools } = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; tools?: unknown };
       const tag = (m: { role: string; content: unknown }) =>
