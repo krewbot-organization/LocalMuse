@@ -10,7 +10,7 @@ import type { CalendarEvent, FileSearch, MailFile, MailSummary, OpenedFile } fro
 import { notSearched } from "../../mail/imap-mail.ts";
 import { withOffset } from "../../schedules/recurrence.ts";
 import { withApproval as approve } from "../approval.ts";
-import { widen } from "../../search/search-words.ts";
+import { asToken, keyWords, searchOperators, searchWords, stem, widen } from "../../search/search-words.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 import { macTimes } from "./mac.ts";
 import type { OwnNotes } from "./own-notes.ts";
@@ -26,6 +26,14 @@ import { listedId } from "../listed-id.ts";
 /** Apps that hold mail or a calendar, connected as apps (through Composio) rather than as accounts here. */
 const APP_MAIL = ["composio:gmail", "composio:outlook"];
 const APP_CALENDAR = ["composio:googlecalendar", "composio:outlook"];
+
+/** mail_search's largest page. */
+const MAX_SEARCH = 30;
+/** After a search that found nothing: at most this many mails instead, near matches first (at most NEAR). */
+const MISS_LINES = 10;
+const NEAR = 5;
+/** …and the newest inbox mail of this many days. */
+const RECENT_DAYS = 14;
 
 /** How much of an event's notes calendar_list shows. */
 const NOTES_SHOWN = 200;
@@ -161,6 +169,59 @@ export function mailCalendarTools(
     return [...own, ...apps].join(", ") || undefined;
   };
 
+  /**
+   * After a search that found nothing (decided 2026-12-25), up to MISS_LINES mails instead, each part marked: with
+   * several words, mail with its key words one at a time; failing that, with a word's shorter stem; and the newest inbox
+   * mail, which may say it in other words. The newest aren't added for search_everywhere (quiet), which adds them itself,
+   * nor for a search of operators only, which already looked by date.
+   */
+  const insteadOfNothing = async (
+    ctx: McpCallContext,
+    allowed: Account[],
+    query: string,
+  ): Promise<{ near: string[]; recent: string[] }> => {
+    const words = searchWords(query).flat();
+    if (!words.length) return { near: [], recent: [] };
+    // Near matches only for plain words: an "a OR b" or a bracket doesn't come apart into words to search alone. Not for
+    // search_everywhere, whose every source answers within seconds.
+    const plain = !ctx.quiet && !/(^|\s)OR(\s|$)|[()]/.test(query);
+    const ops = searchOperators(query);
+    const run = async (q: string, max: number) => {
+      const found = await Promise.all(
+        allowed.map(async (a) => ({ a, found: await api.searchMail(a.id, q, max).catch(() => ({ messages: [], unsearched: [] })) })),
+      );
+      return found
+        .flatMap(({ a, found }) => found.messages.map((m) => ({ a, m })))
+        .sort((x, y) => (Date.parse(y.m.date) || 0) - (Date.parse(x.m.date) || 0));
+    };
+    /** Each word's mail (operators kept), newest first, each mail once. */
+    const near = async (each: string[]) => {
+      const got = (await Promise.all(each.map((w) => run([...ops, asToken(w)].join(" "), NEAR)))).flat();
+      const seen = new Set<string>();
+      return got
+        .filter(({ a, m }) => !seen.has(`${a.id} ${m.id}`) && seen.add(`${a.id} ${m.id}`))
+        .sort((x, y) => (Date.parse(y.m.date) || 0) - (Date.parse(x.m.date) || 0))
+        .slice(0, NEAR);
+    };
+    const recentLabel = `The newest inbox mail of the last ${RECENT_DAYS} days, which may say it in other words:`;
+    const recentRun = ctx.quiet ? undefined : run(`in:inbox newer_than:${RECENT_DAYS}d`, MISS_LINES);
+    const keys = plain ? keyWords(query) : [];
+    let label = "";
+    let hits = keys.length ? await near(keys) : [];
+    if (hits.length) label = `No mail has all the words. Mail with ${keys.map((k) => `“${k}”`).join(" or ")}:`;
+    else if (plain) {
+      const stems = [...new Set((keys.length ? keys : words).map(stem).filter((w): w is string => !!w))];
+      hits = stems.length ? await near(stems) : [];
+      if (hits.length) label = `Near matches, with ${stems.map((k) => `“${k}”`).join(" or ")} inside a longer word:`;
+    }
+    const shown = new Set(hits.map(({ a, m }) => `${a.id} ${m.id}`));
+    const newest = ((await recentRun) ?? []).filter(({ a, m }) => !shown.has(`${a.id} ${m.id}`)).slice(0, MISS_LINES - hits.length);
+    return {
+      near: hits.length ? [label, ...hits.map(({ a, m }) => mailLine(a, m, ctx.timeZone))] : [],
+      recent: newest.length ? [recentLabel, ...newest.map(({ a, m }) => mailLine(a, m, ctx.timeZone))] : [],
+    };
+  };
+
   return [
     defineTool({
       name: "mail_search",
@@ -171,7 +232,7 @@ export function mailCalendarTools(
         "Search the connected IMAP mail accounts (iCloud, Yahoo and others; Gmail and Outlook connect as apps: find their tools with find_tools), in every folder but Trash, Junk and Drafts (each result names its folder; in:inbox for the inbox only), with from:, to:, subject:, is:unread/read/starred, newer_than:, older_than:, after:, before: and plain words, each of which must appear (`a OR b` for either; e.g. `from:anna newer_than:7d`). When no email matches, it also looks inside attachments (PDF, Word, Excel, text) of the last 12 months, or of the dates given; set files to do so when the emails found don't have the answer. Returns messages with their thread id and message id; use mail_read for the full thread, and the message ids for mail_move and mail_flag.",
       input: {
         query: z.string().min(1),
-        max: z.number().int().min(1).max(30).optional(),
+        max: z.number().int().min(1).max(MAX_SEARCH).optional(),
         files: z.boolean().optional().describe("Also look for the words inside attachments"),
         account,
       },
@@ -199,13 +260,28 @@ export function mailCalendarTools(
             return insideFiles(api, a, query, max ?? 10, allowed.length, ctx.timeZone);
           };
           const more = (await Promise.all(results.map(inside))).flat();
-          if (lines.length) return { text: [...lines, ...missed, ...more].join("\n") };
+          if (lines.length) {
+            const left = results.flatMap(({ a, found }) =>
+              found.more
+                ? [
+                    `${allowed.length > 1 ? `[${a.email}] ` : ""}${found.moreAtLeast ? "At least " : ""}${found.more} more matched than shown: narrow it (from:, a longer word, a date)${(max ?? 10) < MAX_SEARCH ? ` or raise max (up to ${MAX_SEARCH})` : ""}.`,
+                  ]
+                : [],
+            );
+            return { text: [...lines, ...left, ...missed, ...more].join("\n") };
+          }
           const none = missed.length
             ? `Nothing in the folders searched, but it may be in one that wasn't. ${missed.join(" ")}${widen(query)}`
             : `No matching email.${widen(query)}`;
           // Nothing found in the files either (only notes on what was looked at): still an empty search, with its hints.
           const empty = !more.some((l) => l.startsWith("- ["));
-          return { text: [none, ...more].join("\n"), ...(empty ? { empty: true } : {}) };
+          // Not with folders left unsearched (a slow or failing server): it may be there, and more searches would only wait.
+          const instead = empty && !missed.length ? await insteadOfNothing(ctx, allowed, query) : { near: [], recent: [] };
+          return {
+            text: [none, ...more, ...instead.near, ...instead.recent].join("\n"),
+            // Near matches are found mail; the newest alone are not: the other places are still named.
+            ...(empty && !instead.near.length ? { empty: true } : {}),
+          };
         });
       },
     }),
