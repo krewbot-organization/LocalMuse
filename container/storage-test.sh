@@ -15,7 +15,10 @@ certs=$(mktemp -d)
 trap 'docker rm -f "$run-s3" >/dev/null 2>&1; docker network rm "$run" >/dev/null 2>&1; docker volume rm -f "$run" >/dev/null 2>&1; rm -rf "$certs"' EXIT
 docker build -q -t "$img" - >/dev/null <<'DOCKER'
 FROM oven/bun:1.4.5
-RUN apt-get update && apt-get install -y --no-install-recommends gocryptfs rsync fuse3 procps curl ca-certificates \
+# gocryptfs as in the image (container/Dockerfile): from backports, 2.6 or later.
+RUN . /etc/os-release && echo "deb http://deb.debian.org/debian $VERSION_CODENAME-backports main" >/etc/apt/sources.list.d/backports.list \
+ && apt-get update && apt-get install -y --no-install-recommends rsync fuse3 procps curl ca-certificates \
+ && apt-get install -y --no-install-recommends -t "$VERSION_CODENAME-backports" gocryptfs \
  && curl -fsSL https://github.com/juicedata/juicefs/releases/download/v1.4.2/juicefs-1.4.2-linux-amd64.tar.gz | tar -xz -C /usr/local/bin juicefs \
  && rm -rf /var/lib/apt/lists/* && groupadd -g 2000 lmshare && useradd -r -m krewbot -G lmshare
 DOCKER
