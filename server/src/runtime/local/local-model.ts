@@ -139,8 +139,11 @@ export interface LocalModelDeps {
   /** settings.json model.stableContext: every chat starts the same, so that start is read ahead at setup and shared. */
   stableStart?(): boolean;
   warmMemory?(): string;
-  /** Runs one hidden turn, as a chat's, whose message is `marker` (the gate answers it): the shared start's read. */
-  readStart?(marker: string): Promise<unknown>;
+  /**
+   * Runs one hidden turn, as a chat's, whose message is `marker` (the gate answers it): the shared start's read.
+   * `session`: told the turn's engine session before its first model call.
+   */
+  readStart?(marker: string, session: (id: string) => void): Promise<unknown>;
   /** Background reads may run now: on power, or the battery above half (onPowerOrHalf when not given). */
   mayWork?(): boolean;
 }
@@ -1088,7 +1091,7 @@ export class LocalModel {
 
   /** The shared start's read (the gate answers the hidden turn's call). */
   private async readStart(background: boolean) {
-    const ok = await this.gate.readStart((marker) => this.d.readStart!(marker), background);
+    const ok = await this.gate.readStart((marker, session) => this.d.readStart!(marker, session), background);
     if (!ok && !background) log.info("the shared start wasn't read ahead; chats read it themselves");
   }
 

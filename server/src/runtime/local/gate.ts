@@ -149,8 +149,18 @@ export class LocalGate {
   private waiting = 0;
   /** Another model or context waits for the calls running: no other one starts. */
   private held = false;
-  /** The read of the shared start waiting for its call: the one whose last message is `marker`. */
-  private reading?: { marker: string; background: boolean; abort: AbortController; done(ok: boolean): void };
+  /**
+   * The read of the shared start waiting for its call: the one whose last message is `marker`, from the hidden turn's
+   * `session` (once the engine named it). `refused`: that session sent something else first (see handle()).
+   */
+  private reading?: {
+    marker: string;
+    background: boolean;
+    abort: AbortController;
+    done(ok: boolean): void;
+    session?: string;
+    refused?: boolean;
+  };
   /** Background reads (the shared start re-read, a chat's start read ahead by prefill()): a person's turn stops them. */
   private yielding = new Map<AbortController, string | undefined>();
   /** A conversation's start being read ahead: its next call waits for it, and goes on from there. */
@@ -192,7 +202,19 @@ export class LocalGate {
     this.d.activity(session, true);
     const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
     const reading = this.reading;
-    if (body && reading && JSON.stringify((body.messages as unknown[] | undefined)?.at(-1) ?? "").includes(reading.marker)) {
+    const marked = !!body && !!reading && JSON.stringify((body.messages as unknown[] | undefined)?.at(-1) ?? "").includes(reading.marker);
+    // The hidden turn's engine asked for something before the start's own call: OpenCode summarizing it first, when
+    // the start alone is past its summary point (a small context). That call would wait for the model to be ready,
+    // and the model waits for this read: neither would move. The read gives up; the turn's calls are answered without
+    // the model, and chats read the start themselves.
+    if (reading && session && reading.session === session && (reading.refused || !marked)) {
+      this.d.activity(session, false);
+      if (!reading.refused) log.info("the hidden turn didn't send the start first (a summary): the start isn't read ahead");
+      reading.refused = true;
+      reading.done(false);
+      return marked && body ? emptyReply(body) : modelError("The start isn't read ahead: it doesn't fit before a summary.");
+    }
+    if (body && reading && marked) {
       this.d.activity(session, false);
       const cancel = () => reading.abort.abort();
       req.signal.addEventListener("abort", cancel, { once: true });
@@ -800,15 +822,20 @@ export class LocalGate {
    * last message is the marker it's given, so the bytes are exactly a chat's. `background`: a re-read that gives way to
    * a person's turn and runs only when mayRead(). True once the saved start is current. Never throws.
    */
-  async readStart(send: (marker: string) => Promise<unknown>, background: boolean): Promise<boolean> {
+  async readStart(send: (marker: string, session: (id: string) => void) => Promise<unknown>, background: boolean): Promise<boolean> {
     if (this.reading) return false;
     let ok: boolean | undefined;
     const marker = `krewbot-start-${randomToken(12)}`;
-    const reading = { marker, background, abort: new AbortController(), done: (v: boolean) => void (ok ??= v) };
+    const reading: NonNullable<LocalGate["reading"]> = {
+      marker,
+      background,
+      abort: new AbortController(),
+      done: (v: boolean) => void (ok ??= v),
+    };
     this.reading = reading;
     if (background) this.yielding.set(reading.abort, undefined);
     try {
-      await send(marker);
+      await send(marker, (id) => void (reading.session = id));
     } catch (err) {
       log.warn("the shared start's turn failed", { error: String(err) });
     } finally {
