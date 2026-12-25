@@ -39,3 +39,12 @@ test("a release's image is never :latest; promoting to prod points :latest at th
   );
   expect(dev).toContain("packages: write");
 });
+
+// release-please publishes a full release: until the DMG was attached, an untested dev version showed as the newest.
+test("a release is a pre-release from the start; the TestFlight check still waits for its DMG", () => {
+  const release = read(".github/workflows/release.yml");
+  const rp = release.slice(release.indexOf("  release-please:"), release.indexOf("  check:"));
+  expect(rp).toContain("if: steps.rp.outputs.release_created == 'true'");
+  expect(rp).toContain('gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false');
+  expect(read(".github/workflows/testflight.yml")).toContain('.prerelease == true and any(.assets[]; .name == "KrewBot.dmg")');
+});

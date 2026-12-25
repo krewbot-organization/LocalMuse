@@ -39,12 +39,13 @@ moved without that approval (1.2.0–1.2.3 on 2026-12-07) goes back with the nex
 
 ## Dev: the tag (automatic)
 
-When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary), `release.yml`:
+When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary), `release.yml` marks its GitHub
+release a **pre-release** at once (never shown as the newest release before prod), then:
 
 1. runs CI again on the tagged commit;
 2. builds the Mac app with the version, signs it as THREE NINE O SEVEN LLC, checks its bundled server starts and
    notarizes the DMG (`mac-dmg.yml`, [release-signing.md](release-signing.md));
-3. attaches `KrewBot.dmg`, `KrewBot.dmg.sha256` and a build attestation to the GitHub release, a **pre-release**
+3. attaches `KrewBot.dmg`, `KrewBot.dmg.sha256` and a build attestation to the GitHub release
    (anyone can check where a DMG came from: `gh attestation verify KrewBot.dmg --repo krewbot-organization/localmuse`);
 4. offers it on the **dev** update channel (`publish-update.yml`), and uploads it once to `/dmg/KrewBot-vX.Y.Z.dmg`;
 5. builds the container image (`image.yml`: `:X.Y.Z`, `:edge`, `:sha-<commit>`) and the hosted assistants' image
@@ -52,7 +53,7 @@ When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary),
 
 Xcode Cloud normally sees the same tag and sends the iPhone build to internal TestFlight.
 A green Mac release alone cannot establish iPhone delivery. If no build appears, use the
-[manual check](../.github/workflows/testflight.yml) on main for a published GitHub pre-release.
+[manual check](../.github/workflows/testflight.yml) on main for a GitHub pre-release with its `KrewBot.dmg` attached.
 
 ```sh
 gh workflow run testflight.yml --ref main -f tag=v1.7.1 -f mode=inspect
