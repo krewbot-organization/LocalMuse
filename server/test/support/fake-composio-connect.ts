@@ -40,7 +40,15 @@ const APPS: Record<string, FakeAction[]> = {
       slug: "GMAIL_FETCH_EMAILS",
       description: "Fetch emails from the inbox",
       // Composio's shape: data.messages; the fake's `inbox` holds what arrived (tests push to it).
-      run: (a, { inbox }) => ({ messages: inbox.slice(0, Number(a.max_results ?? 1)), resultSizeEstimate: inbox.length }),
+      // A query's plain words must all be in the subject (operators such as in: and after: match everything).
+      run: (a, { inbox }) => {
+        const words = String(a.query ?? "")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w && !w.includes(":"));
+        const found = inbox.filter((m) => words.every((w) => m.subject.toLowerCase().includes(w)));
+        return { messages: found.slice(0, Number(a.max_results ?? 1)), resultSizeEstimate: found.length };
+      },
       // Real Gmail: two or more messages with their text are sampled; the short form (verbose: false) isn't.
       sampled: (a) => Number(a.max_results ?? 1) > 1 && a.verbose !== false,
     },
@@ -70,8 +78,9 @@ export interface FakeComposioConnect extends FakeConnector {
   /** Mail in this fake's Gmail inbox: each fake has its own, so a test file's mail never reaches another's
    *  (bun runs every test file in one process, in an order that differs from runner to runner). */
   inbox: Mail[];
-  /** Every action that ran, by slug; with the account it named. */
+  /** Every action that ran, by slug; with the account it named and its arguments. */
   executed: string[];
+  executedArgs: Array<Record<string, unknown>>;
   accountsNamed: Array<string | undefined>;
 }
 
@@ -79,6 +88,7 @@ export function startFakeComposioConnect(opts: { auth?: boolean } = {}): FakeCom
   const connected = new Set<string>();
   const accountCount = new Map<string, number>();
   const executed: string[] = [];
+  const executedArgs: Array<Record<string, unknown>> = [];
   const accountsNamed: Array<string | undefined> = [];
   const inbox: Mail[] = [];
   const session = { id: "sess-1", instructions: "Keep using this session id." };
@@ -225,6 +235,7 @@ export function startFakeComposioConnect(opts: { auth?: boolean } = {}): FakeCom
                 `Multiple ${tk} accounts connected. Specify which to use via the 'account' field:\n${ids.map((id) => `- "${id}"`).join("\n")}`,
               );
             executed.push(t.tool_slug);
+            executedArgs.push((t.arguments ?? {}) as Record<string, unknown>);
             accountsNamed.push(t.account);
             const data = action.run(t.arguments ?? {}, { inbox }) as Record<string, unknown>;
             if (!action.sampled?.(t.arguments ?? {})) return { response: { successful: true, data }, tool_slug: t.tool_slug, index };
@@ -284,5 +295,5 @@ export function startFakeComposioConnect(opts: { auth?: boolean } = {}): FakeCom
       });
     },
   });
-  return Object.assign(fake, { connected, accountCount, inbox, executed, accountsNamed }) as FakeComposioConnect;
+  return Object.assign(fake, { connected, accountCount, inbox, executed, executedArgs, accountsNamed }) as FakeComposioConnect;
 }

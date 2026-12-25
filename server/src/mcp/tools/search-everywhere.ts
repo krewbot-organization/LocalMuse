@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { MailAppSource } from "../../connectors/connectors.ts";
+import type { AppMail } from "../../connectors/mail-apps.ts";
 import { keyWord } from "../../search/search-words.ts";
 import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
 
@@ -108,7 +110,47 @@ const firstLines = (text: string, n: number) =>
  * past chats at once, each with its own tool's rules, asking nothing new. When mail or Messages has no match, their
  * newest items come instead. Every answer names its source, and the sources that couldn't be searched, and why.
  */
-export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_MS) {
+/** mail_search's answer when no IMAP account is connected but a mail app is (mail-calendar.ts noAccounts). */
+const IMAP_ONLY = /^These mail tools cover IMAP accounts only, and none is connected\./;
+
+/** A mail an app found, on one short line; its id to read it with the app's own tool. */
+const appLine = (m: AppMail, timeZone: string) => {
+  const cut = (t: string, n: number) => {
+    const one = t.replace(/\s+/g, " ").trim();
+    return one.length > n ? `${one.slice(0, n - 1)}…` : one;
+  };
+  return `- ${localTime(m.date, timeZone)} from ${cut(m.from, 80)} “${cut(m.subject, 120)}”${m.snippet ? ` — ${cut(m.snippet, 120)}` : ""}${m.id ? ` (id ${cut(m.id, 80)})` : ""}`;
+};
+
+/** An app's ISO time in the person's zone, as "2026-12-11 04:00" (the app's own text when it isn't a time). */
+function localTime(iso: string, timeZone: string): string {
+  const t = Date.parse(iso);
+  if (!iso || Number.isNaN(t)) return iso || "no date";
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      })
+        .formatToParts(t)
+        .map((x) => [x.type, x.value]),
+    );
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  } catch {
+    return iso.slice(0, 16);
+  }
+}
+
+/**
+ * `mailApps`: each account of the connected mail apps (Gmail, Outlook; decided 2026-12-25), searched as a source of its
+ * own with the query, and on a miss its newest inbox mail; one that can't be read without asking is named with why.
+ */
+export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_MS, mailApps?: (ctx: McpCallContext) => MailAppSource[]) {
   const ask = async (ctx: McpCallContext, tool: string, args: Record<string, unknown>): Promise<Outcome> => {
     const r = await withTimeout(
       own.runOwn(ctx, tool, args).catch((e: unknown): ToolResult => ({ text: e instanceof Error ? e.message : String(e), isError: true })),
@@ -121,17 +163,47 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
     return { kind: "found", text: firstLines(r.text, PER_SOURCE * 3) };
   };
 
+  /** One app account: its search, within the time each source has; on a miss its newest inbox mail. */
+  const searchApp = async (a: MailAppSource, query: string, timeZone: string) => {
+    if (a.why || !a.search) return { label: a.label, why: a.why ?? "can't be searched here", first: { kind: "off" } as Outcome };
+    // The search and the newest share the source's time.
+    const until = Date.now() + timeoutMs;
+    const read = async (run: () => Promise<AppMail[] | undefined>): Promise<Outcome> => {
+      const r = await withTimeout(
+        run().catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
+        Math.max(0, until - Date.now()),
+      );
+      if (r === "timeout") return { kind: "failed", why: `no answer within ${timeoutMs / 1000} s` };
+      if (r instanceof Error) return { kind: "failed", why: firstLines(r.message, 1) || "it failed" };
+      if (!r) return { kind: "failed", why: "its answer couldn't be read" };
+      if (!r.length) return { kind: "none" };
+      return {
+        kind: "found",
+        text: r
+          .slice(0, PER_SOURCE)
+          .map((m) => appLine(m, timeZone))
+          .join("\n"),
+      };
+    };
+    const first = await read(() => a.search!(query, PER_SOURCE));
+    const recent = first.kind === "none" && a.newest ? await read(() => a.newest!(RECENT_DAYS, PER_SOURCE)) : undefined;
+    return { label: a.label, why: undefined, first, recent };
+  };
+
   return [
     defineTool({
       name: "search_everywhere",
       core: true,
       // Not untrusted itself: each source it read marks the chat as its own tool does (runOwn).
       title: "Search everywhere",
-      description: `One search over everything the person connected: mail, Messages, Contacts, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word (Contacts the person's name). When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
+      description: `One search over everything the person connected: mail (Gmail and Outlook too), Messages, Contacts, Notes, calendars (${PAST_DAYS} days back to a year ahead), memory and past chats, at once. Use it before saying something isn't there, and before assuming a date, amount or plan. Words as for mail_search (each must appear; a OR b); the Mac's apps get its key word (Contacts the person's name). When no mail or text matches, the newest ones come instead, which may say it in other words. Each hit names its source; read more with that source's own tool. It names every source it couldn't search and why: search those another way or ask.`,
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
       handler: async (ctx, { query }) => {
         const started = Date.now();
+        // Not in a run that may call none of the apps (only), nor in a background pass, which holds its app reads to a count.
+        const apps = ctx.only || ctx.krewbotTools ? [] : (mailApps?.(ctx) ?? []);
+        const appOutcomes = Promise.all(apps.map((a) => searchApp(a, query, ctx.timeZone)));
         const outcomes = await Promise.all(
           SOURCES.map(async (s) => {
             const first = await ask(ctx, s.tool, s.args(query, ctx));
@@ -145,6 +217,8 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
         const unsearched: string[] = [];
         const off: string[] = [];
         for (const { s, first, recent } of outcomes) {
+          // No IMAP account, only apps: mail_search's pointer to the apps' own tools, when they were just searched here.
+          if (apps.length && s.tool === "mail_search" && first.kind === "found" && IMAP_ONLY.test(first.text)) continue;
           if (first.kind === "found") found.push(`## ${s.label}\n${first.text}`);
           else if (first.kind === "none") {
             none.push(s.label);
@@ -152,12 +226,28 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
           } else if (first.kind === "failed") unsearched.push(`${s.label} (${first.why})`);
           else off.push(s.label);
         }
-        // Mail and calendars connected as apps (Gmail, Google Calendar, Outlook): searched with their own tools.
-        const apps = new Set<string>();
-        for (const tool of ["mail_search", "calendar_list"])
+        for (const { label, why, first, recent } of await appOutcomes) {
+          if (why) unsearched.push(`${label} (${why})`);
+          else if (first.kind === "found") found.push(`## ${label}\n${first.text}`);
+          else if (first.kind === "none") {
+            none.push(label);
+            if (recent?.kind === "found")
+              found.push(`## ${label}: nothing matched; the newest inbox mail of the last ${RECENT_DAYS} days\n${recent.text}`);
+            else if (recent?.kind === "failed") unsearched.push(`${label}'s newest inbox mail (${recent.why})`);
+          } else if (first.kind === "failed") unsearched.push(`${label} (${first.why})`);
+        }
+        // Mail and calendars connected as apps (Gmail, Google Calendar, Outlook): searched with their own tools. The mail
+        // apps searched above leave only their calendars.
+        const named = new Set<string>();
+        for (const tool of apps.length ? ["calendar_list"] : ["mail_search", "calendar_list"])
           for (const p of (await own.placeOf(ctx, tool))?.split(", ") ?? [])
-            if (p.endsWith("(find_tools)")) apps.add(p.replace(/ \(find_tools\)$/, ""));
-        if (apps.size) unsearched.push(`${[...apps].join(", ")} (connected apps: search them with their own tools, find_tools)`);
+            if (p.endsWith("(find_tools)")) named.add(p.replace(/ \(find_tools\)$/, ""));
+        if (named.size)
+          unsearched.push(
+            apps.length
+              ? `the calendars in ${[...named].join(", ")} (connected apps: search them with their own tools, find_tools)`
+              : `${[...named].join(", ")} (connected apps: search them with their own tools, find_tools)`,
+          );
         const lines = [
           ...found,
           ...(none.length ? [`Nothing matched in: ${none.join(", ")}.`] : []),

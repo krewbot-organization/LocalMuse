@@ -2546,7 +2546,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     tools.map((t) => (pictureTools.has(t.name) ? { ...t, available: () => readsImages() && (t.available?.() ?? true) } : t));
   mcp.register(
     ...chatSearchTools(chats),
-    ...searchEverywhereTools(mcp),
+    ...searchEverywhereTools(mcp, undefined, (ctx) => connectors.mailAppSources(ctx.chatId)),
     ...memoryTools(facts, wiki, chats, approvals, () => {
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
       const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
