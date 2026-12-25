@@ -36,6 +36,13 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # release-please publishes a full release, which GitHub shows as the newest: a pre-release from the start, until
+      # it's promoted to prod (publish-update.yml marks it Latest then).
+      - if: steps.rp.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rp.outputs.tag_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
 
   check:
     needs: release-please
@@ -80,10 +87,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag }}
-        run: |
-          gh release upload "$TAG" KrewBot.dmg KrewBot.dmg.sha256 --repo "$GITHUB_REPOSITORY" --clobber
-          # A pre-release until it's promoted to prod (publish-update.yml marks it Latest then).
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
+        run: gh release upload "$TAG" KrewBot.dmg KrewBot.dmg.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
   dev:
     needs: [release-please, attach]
