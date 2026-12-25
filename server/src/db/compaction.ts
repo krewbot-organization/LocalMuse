@@ -6,8 +6,10 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   renameSync,
   rmdirSync,
+  rmSync,
   statfsSync,
   statSync,
   unlinkSync,
@@ -19,8 +21,19 @@ import { lowPriority } from "../core/low-priority.ts";
 import { kvGet, kvSet, type Db } from "./database.ts";
 
 const log = logger("db-compaction");
-const WEEK = 7 * 86400_000;
+const DAY = 86400_000;
+const WEEK = 7 * DAY;
+/** When the last check started (ms); before NEXT, the only record. */
 const LAST = "maintenance.compaction.checked";
+/** When the next check may start (ms). */
+const NEXT = "maintenance.compaction.next";
+/** Timeouts in a row. */
+const TIMEOUTS = "maintenance.compaction.timeouts";
+/** The longest one check may take: it runs at the idle hand-over, which waits for it. */
+export const MAINTENANCE_MS = 120_000;
+/** A timeout is tried again the next day, up to this many in a row; then weekly, as after any other result. */
+const TIMEOUTS_BEFORE_WEEKLY = 3;
+const VERIFIED = "verified.sqlite";
 const MIN_BYTES = 64 * 1024 * 1024;
 type Outcome = "small" | "space" | "busy" | "backup" | "vacuum" | "verify" | "timeout" | "failed" | "compacted";
 export type Compaction = {
@@ -54,36 +67,57 @@ function free(path: string) {
   return s.bavail * s.bsize;
 }
 
-function healthy(db: Db) {
-  const rows = db.query("PRAGMA integrity_check(1)").values();
+function healthy(db: Db, pragma: "integrity_check" | "quick_check" = "integrity_check") {
+  const rows = db.query(`PRAGMA ${pragma}(1)`).values();
   return rows.length === 1 && rows[0]![0] === "ok";
+}
+
+/** What an interrupted check left besides its verified backup: never verified, so nothing depends on it. */
+function unverified(dir: string): { names: string[]; bytes: number } {
+  if (!existsSync(dir)) return { names: [], bytes: 0 };
+  const names = readdirSync(dir).filter((n) => n !== VERIFIED);
+  let bytes = 0;
+  for (const n of names) {
+    try {
+      bytes += statSync(join(dir, n)).size;
+    } catch {
+      // gone meanwhile
+    }
+  }
+  return { names, bytes };
 }
 
 function checkpoint(db: Db) {
   return db.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0]?.[0] === 0;
 }
 
-// A separate process bounds the time spent in native SQLite without blocking the server's heartbeat.
+// A separate process bounds the time spent in native SQLite without blocking the server's heartbeat, and the server
+// stops it at once (SIGKILL) when the person needs the database: SQLite's journal makes a kill at any point safe for
+// the live database (an unfinished transaction is rolled back, an unfinished checkpoint is redone).
 // Only SQLite writes the live database. Never replace it with a copy while the server has it open.
 function compact(path: string): Outcome {
   const dir = path + ".maintenance";
-  const backup = join(dir, "verified.sqlite");
+  const backup = join(dir, VERIFIED);
   const pending = join(dir, "pending.sqlite");
   const db = new Database(path, { readwrite: true, create: false });
   let stage: Outcome = "backup";
   try {
     db.run("PRAGMA busy_timeout=0");
     db.run("PRAGMA synchronous=FULL");
-    if (existsSync(dir)) return "backup"; // Previous interruption. Preserve the recovery files for inspection.
     if (!checkpoint(db)) return "busy";
     const version = scalar(db, "data_version");
     const { sizeBytes, reusableBytes } = sizes(db);
-    const plan = compactionPlan(sizeBytes, reusableBytes, free(path));
+    // An earlier verified backup stays on the volume until the new one replaces it, so free space already counts it;
+    // what an interrupted check left unverified goes before the copy, so it counts as free. Nothing changes until it fits.
+    const left = unverified(dir);
+    const plan = compactionPlan(sizeBytes, reusableBytes, free(path) + left.bytes);
     if (plan !== "ready") return plan;
     stage = "verify";
-    if (!healthy(db)) return "verify";
+    // A damaged database keeps everything as it is, for inspection.
+    if (!healthy(db, "quick_check")) return "verify";
     stage = "backup";
-    mkdirSync(dir, { mode: 0o700 });
+    for (const n of left.names) rmSync(join(dir, n), { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     db.run("VACUUM INTO ?", [pending]);
     chmodSync(pending, 0o600);
     const copy = new Database(pending, { readonly: true });
@@ -99,6 +133,7 @@ function compact(path: string): Outcome {
     } finally {
       closeSync(fd);
     }
+    // Replaces an earlier verified backup only now, in one step: the live database passed its check above.
     renameSync(pending, backup);
     const directory = openSync(dir, "r");
     try {
@@ -116,7 +151,8 @@ function compact(path: string): Outcome {
       db.run("VACUUM");
       if (!checkpoint(db)) return "vacuum";
       stage = "verify";
-      if (!healthy(db)) return "verify";
+      // The backup goes only once the live database passed its check.
+      if (!healthy(db, "quick_check")) return "verify";
       result = "compacted";
     }
     stage = "failed";
@@ -134,22 +170,54 @@ if (import.meta.main) {
   process.stdout.write(compact(process.argv[2]!));
 }
 
-async function run(path: string): Promise<Outcome> {
-  const child = Bun.spawn(lowPriority([process.execPath, import.meta.path, path]), {
+async function run(path: string, ms: number, signal?: AbortSignal, child = import.meta.path): Promise<Outcome> {
+  if (signal?.aborted) return "busy";
+  const proc = Bun.spawn(lowPriority([process.execPath, child, path]), {
     env: { SQLITE_TMPDIR: path + ".maintenance", TMPDIR: path + ".maintenance" },
     stdout: "pipe",
     stderr: "ignore",
-    timeout: 25_000,
+    timeout: ms,
     killSignal: "SIGKILL",
   });
-  const [code, result] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-  if (child.signalCode === "SIGKILL") return "timeout";
-  if (code !== 0 || !result) return "failed";
-  return result as Outcome;
+  // Synchronous, from the abort itself: by the time the server writes, the kernel is already releasing the lock.
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    proc.kill("SIGKILL");
+  };
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const [code, result] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+    if (stopped) return "busy";
+    if (proc.signalCode === "SIGKILL") return "timeout";
+    if (code !== 0 || !result) return "failed";
+    return result as Outcome;
+  } finally {
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
-/** Called only by the hosted idle handover, already serialized by GatewayClock. */
-export async function maintainDatabase(db: Db, path: string, now = Date.now()): Promise<Compaction | undefined> {
+export interface MaintenanceOptions {
+  /** Aborted when the person, a device or due work needs the database: the check stops at once (`busy`). */
+  signal?: AbortSignal;
+  /** When the hand-over must be done by (ms): a check that may need longer waits for the next one. */
+  until?: number;
+  /** Tests only: the child process's script, and its time limit. */
+  child?: string;
+  ms?: number;
+}
+
+/**
+ * Called only by the hosted idle handover, already serialized by GatewayClock. Weekly; a timeout is tried again the
+ * next day, and after TIMEOUTS_BEFORE_WEEKLY in a row weekly again, reported once (earlier ones only in the log),
+ * so a slow machine doesn't send one alert per attempt. Stopped for the person (`busy`): tried again the next day.
+ */
+export async function maintainDatabase(
+  db: Db,
+  path: string,
+  now = Date.now(),
+  o: MaintenanceOptions = {},
+): Promise<Compaction | undefined> {
   const start = performance.now();
   const report: Compaction = {
     checkId: crypto.randomUUID(),
@@ -160,22 +228,42 @@ export async function maintainDatabase(db: Db, path: string, now = Date.now()): 
     reclaimedBytes: 0,
     durationMs: 0,
   };
+  let timeouts = 0;
   try {
+    timeouts = Number(kvGet(db, TIMEOUTS) ?? 0) || 0;
+    const stored = kvGet(db, NEXT);
     const last = Number(kvGet(db, LAST));
-    if (last <= now && now - last < WEEK) return;
-    kvSet(db, LAST, String(now));
+    // Before NEXT: weekly from the last check, or the next day when an interrupted one left its folder behind.
+    const next = stored !== undefined ? Number(stored) : last + (existsSync(path + ".maintenance") ? DAY : WEEK);
+    if (now < next && next - now <= WEEK) return; // a clock set back by more than that checks now
     Object.assign(report, sizes(db));
     report.availableBytes = free(path);
-    if (existsSync(path + ".maintenance")) report.result = "backup";
-    else {
-      const plan = compactionPlan(report.sizeBytes, report.reusableBytes, report.availableBytes);
-      report.result = plan === "ready" ? await run(path) : plan;
-      if (report.result === "compacted") report.reclaimedBytes = Math.max(0, report.sizeBytes - statSync(path).size);
-    }
+    const left = unverified(path + ".maintenance").bytes;
+    const plan = compactionPlan(report.sizeBytes, report.reusableBytes, report.availableBytes + left);
+    if (plan === "ready" && o.until !== undefined && o.until - now < MAINTENANCE_MS) return; // not enough time: next hand-over
+    // Written first: a check that brings the server down isn't started again at once.
+    kvSet(db, LAST, String(now));
+    kvSet(db, NEXT, String(now + DAY));
+    report.result = plan === "ready" ? await run(path, o.ms ?? MAINTENANCE_MS, o.signal, o.child) : plan;
+    if (report.result === "compacted") report.reclaimedBytes = Math.max(0, report.sizeBytes - statSync(path).size);
   } catch {
     report.result = "failed";
   }
   report.durationMs = Math.round(performance.now() - start);
-  log.info("maintenance", { ...report });
+  log.info("maintenance", { ...report, timeoutsInARow: report.result === "timeout" ? timeouts + 1 : 0 });
+  try {
+    if (report.result === "timeout") {
+      timeouts++;
+      kvSet(db, TIMEOUTS, String(timeouts));
+      kvSet(db, NEXT, String(now + (timeouts >= TIMEOUTS_BEFORE_WEEKLY ? WEEK : DAY)));
+      // One report for the run of timeouts: the one that turns it weekly.
+      if (timeouts !== TIMEOUTS_BEFORE_WEEKLY) return;
+    } else if (report.result !== "busy") {
+      kvSet(db, TIMEOUTS, "0");
+      kvSet(db, NEXT, String(now + WEEK));
+    }
+  } catch {
+    // The database refused the record: the next check comes the next day (NEXT as written before it).
+  }
   return report;
 }

@@ -39,6 +39,8 @@ export interface WakeClock {
   userAction(): void;
   /** How many devices are connected now (the server's own sockets and relay sessions). */
   devicesConnected(count: number): void;
+  /** A device asked something (any RPC, before it's handled): a hosted machine's database maintenance stops at once. */
+  activity?(): void;
   /**
    * The gateway asks for the idle hand-over now (this month's hours are used up): a hosted machine hands over at
    * once, whatever is running or due. Nothing elsewhere.
@@ -175,7 +177,12 @@ export interface GatewayClockOptions {
    * browser machine's logins come back, then it's asked to suspend). Its failure doesn't stop the hand-over.
    */
   beforeSleep?: () => Promise<void>;
-  maintenance?: () => Promise<Compaction | undefined>;
+  /**
+   * The weekly database check, at the idle hand-over, before the relay link closes (a device can still come). `signal`
+   * is aborted the moment the person, a device or work needs the database; `until`: when work is next due, less
+   * DUE_SOON_MS.
+   */
+  maintenance?: (o: { signal: AbortSignal; until?: number }) => Promise<Compaction | undefined>;
   /** Claims each heartbeat carries besides `busy` (the browser machine's session and whether it's in use). */
   heartbeatClaims?: () => Record<string, unknown>;
   /**
@@ -255,6 +262,8 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   /** A hand-over on its way: a second one (another answer asking for it) waits for its outcome. */
   private handingOver = false;
   private pendingCompaction?: Compaction;
+  /** The database check running now, and why it was stopped (`now`: the gateway asked for the hand-over at once). */
+  private maintaining?: { stop: AbortController; why?: string };
 
   constructor(private readonly o: GatewayClockOptions) {
     super();
@@ -272,6 +281,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
 
   stop(): void {
     this.stopped = true;
+    this.stopMaintenance("stopped");
     clearTimeout(this.timer);
     clearInterval(this.watch);
     clearTimeout(this.beat);
@@ -297,7 +307,21 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   }
 
   protected override changed(): void {
+    if (this.busy().length) this.stopMaintenance("work started");
     this.arm();
+  }
+
+  /** Stops a running database check at once (its child process is killed, so the server can write). */
+  private stopMaintenance(why: string): void {
+    const m = this.maintaining;
+    if (!m || m.stop.signal.aborted) return;
+    m.why = why;
+    m.stop.abort();
+    log.info("database maintenance stopped", { why });
+  }
+
+  activity(): void {
+    this.stopMaintenance("a device asked something");
   }
 
   override scheduledRunDone(): void {
@@ -310,6 +334,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
 
   /** The idle window starts again from now, every time, and the short one after a run no longer applies. */
   override userAction(): void {
+    this.stopMaintenance("a person did something");
     this.lastUserActionAt = (this.o.now ?? Date.now)();
     this.afterRun = false;
     this.arm();
@@ -318,6 +343,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   override devicesConnected(count: number): void {
     const was = this.connected;
     this.connected = count;
+    if (count > was) this.stopMaintenance("a device connected");
     if ((was === 0) !== (count === 0)) this.arm();
   }
 
@@ -413,6 +439,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     if (this.stopped || this.asleep) return;
     log.info("the gateway asks for the hand-over now: this month's hours are used up");
     clearTimeout(this.timer);
+    this.stopMaintenance("now");
     void this.askToSleep(true);
   }
 
@@ -435,6 +462,30 @@ export class GatewayClock extends WakeRecord implements WakeClock {
       this.arm();
       return;
     }
+    // The database check first, while devices can still reach the server: anything that needs the database stops it
+    // at once, and then the hand-over waits for the next idle window. Never for an enforced hand-over or due work.
+    const upcoming = this.nextDue();
+    const t = (this.o.now ?? Date.now)();
+    if (this.o.maintenance && !this.pendingCompaction && !now && (!upcoming || upcoming.at - t > DUE_SOON_MS)) {
+      const m: { stop: AbortController; why?: string } = { stop: new AbortController() };
+      this.maintaining = m;
+      try {
+        this.pendingCompaction = await this.o
+          .maintenance({ signal: m.stop.signal, ...(upcoming ? { until: upcoming.at - DUE_SOON_MS } : {}) })
+          .catch(() => {
+            log.warn("database maintenance failed");
+            return undefined;
+          });
+      } finally {
+        this.maintaining = undefined;
+      }
+      if (this.stopped) return;
+      if (m.why && m.why !== "now") {
+        // Not now: the person or work is back. The idle window starts again (arm is a no-op while work holds it).
+        this.arm();
+        return;
+      }
+    }
     this.o.link.stop();
     try {
       await this.o.goodnight?.();
@@ -443,16 +494,6 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     }
     if (this.stopped) return;
     await this.o.beforeSleep?.().catch((err) => log.warn("couldn't get ready to sleep", { error: String(err) }));
-    if (this.stopped) return;
-    // Never delay an enforced handover or work due within the maintenance deadline.
-    const upcoming = this.nextDue();
-    const available = !upcoming || upcoming.at - (this.o.now ?? Date.now)() > DUE_SOON_MS;
-    if (!this.pendingCompaction && !now && available && !this.busy().length) {
-      this.pendingCompaction = await this.o.maintenance?.().catch(() => {
-        log.warn("database maintenance failed");
-        return undefined;
-      });
-    }
     if (this.stopped) return;
     await (this.o.flush ?? flushAll)();
     if (this.stopped) return;

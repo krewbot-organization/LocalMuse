@@ -1,6 +1,6 @@
 // Every WakeClock in this repo against the shared contract, and the gateway clock's own hand-over.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { GatewayClock, InProcessClock, isUserAction } from "../../src/core/wake-clock.ts";
+import { DUE_SOON_MS, GatewayClock, InProcessClock, isUserAction } from "../../src/core/wake-clock.ts";
 import { Gateway } from "../../src/relay/gateway.ts";
 import { generateIdentity, verify, type Identity, type Kind } from "../../src/relay/signed.ts";
 import { until } from "../support/wait.ts";
@@ -94,6 +94,80 @@ describe("the gateway clock", () => {
     await Bun.sleep(300);
     expect(order).toEqual(["goodnight (link down, asked 0)"]);
     expect(received).toHaveLength(1);
+    clock.stop();
+  });
+
+  /** A database check that runs until it's stopped, reporting `busy` then (as maintainDatabase does). */
+  function stoppableCheck() {
+    const seen = { started: 0, stopped: 0, linkUp: [] as boolean[] };
+    const report = {
+      checkId: crypto.randomUUID(),
+      result: "busy" as const,
+      sizeBytes: 1,
+      availableBytes: 1,
+      reusableBytes: 0,
+      reclaimedBytes: 0,
+      durationMs: 1,
+    };
+    const maintenance = ({ signal }: { signal: AbortSignal }) =>
+      new Promise<typeof report>((resolve) => {
+        seen.started++;
+        signal.addEventListener("abort", () => (seen.stopped++, resolve(report)), { once: true });
+      });
+    return { seen, maintenance };
+  }
+
+  for (const [what, act] of [
+    ["a person's action", (c: GatewayClock) => c.userAction()],
+    ["any request from a device", (c: GatewayClock) => c.activity()],
+    ["a device connecting", (c: GatewayClock) => c.devicesConnected(1)],
+    ["work starting (a due task holds the machine)", (c: GatewayClock) => void c.hold("a scheduled task")],
+  ] as const) {
+    test(`the database check runs with the relay link still up, and ${what} stops it at once: no hand-over`, async () => {
+      received.length = 0;
+      answer = 202;
+      const { seen, maintenance } = stoppableCheck();
+      const { clock, link } = gatewayClock(100, { maintenance });
+      clock.start();
+      await until("the check", () => seen.started === 1);
+      expect(link.up).toBe(true);
+      act(clock);
+      expect(seen.stopped).toBe(1);
+      await Bun.sleep(50);
+      expect(received).toHaveLength(0);
+      expect(link.up).toBe(true);
+      expect(clock.asleep).toBe(false);
+      clock.stop();
+    });
+  }
+
+  test("the gateway asking for the hand-over now stops the check, and the hand-over goes on with its report", async () => {
+    received.length = 0;
+    answer = 202;
+    const { seen, maintenance } = stoppableCheck();
+    const { clock, link } = gatewayClock(100, { maintenance });
+    clock.start();
+    await until("the check", () => seen.started === 1);
+    clock.handOverNow();
+    await until("the hand-over", () => received.length === 1);
+    expect(seen.stopped).toBe(1);
+    expect(link.up).toBe(false);
+    expect(received[0]!.compaction).toMatchObject({ result: "busy" });
+    clock.stop();
+  });
+
+  test("no check when work is due within DUE_SOON_MS of the hand-over; otherwise it's told when that work is due", async () => {
+    received.length = 0;
+    answer = 202;
+    const calls: (number | undefined)[] = [];
+    const due = Date.now() + 3_600_000;
+    const { clock } = gatewayClock(100, {
+      maintenance: async ({ until }) => (calls.push(until), undefined),
+    });
+    clock.register("schedules", () => due);
+    clock.start();
+    await until("the hand-over", () => received.length === 1);
+    expect(calls).toEqual([due - DUE_SOON_MS]);
     clock.stop();
   });
 
