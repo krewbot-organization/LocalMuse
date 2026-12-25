@@ -4,7 +4,7 @@
 // llama-server counts tokens closer to a real tokenizer and refuses a prompt that doesn't fit, as llama-server does.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -35,6 +35,7 @@ const isSummary = (e: Entry) =>
 for (const stable of [true, false]) {
   describe(`Run on this Mac at 32K, ${stable ? "with" : "without"} the stable context`, () => {
     let s: TestServer;
+    let home: string;
     const models = () => join(s.dirs.dataDir, "models");
     const entries = (): Entry[] =>
       existsSync(join(models(), "fake-llama.jsonl"))
@@ -52,7 +53,7 @@ for (const stable of [true, false]) {
       process.env.KREWBOT_LOCAL_MODEL_URL = `http://127.0.0.1:${files.port}/models/tiny.gguf`;
       process.env.KREWBOT_LOCAL_MODEL_SHA256 = sha;
       process.env.KREWBOT_LOCAL_MODEL_SIZE = String(weights.length);
-      const home = mkdtempSync(join(tmpdir(), "krewbot-small-"));
+      home = mkdtempSync(join(tmpdir(), "krewbot-small-"));
       mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
       writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: stable } }));
       s = await startTestServer({
@@ -72,7 +73,10 @@ for (const stable of [true, false]) {
       await ready();
       writeFileSync(join(models(), "real-tokens"), "");
     }, 90_000);
-    afterAll(() => s?.stop(), 30_000);
+    afterAll(async () => {
+      await s?.stop();
+      rmSync(home, { recursive: true, force: true });
+    }, 30_000);
 
     test("a new chat's first call is its message, not a summary", async () => {
       const { chat } = await s.host.call("chats.create", { title: "Hello" });
