@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.28](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.27...v1.7.28) (2026-12-24)
+
+
+### Bug Fixes
+
+* a call the reply ended before it finished doesn't look finished ([#365](https://github.com/krewbot-organization/LocalMuse/issues/365)) ([f7706c5](https://github.com/krewbot-organization/LocalMuse/commit/f7706c53f80a560e8fa47fbdd5b74b0dbbaf93e0))
+* a dev release no longer moves the container image's latest tag ([#366](https://github.com/krewbot-organization/LocalMuse/issues/366)) ([5d5571f](https://github.com/krewbot-organization/LocalMuse/commit/5d5571f48205b7c714e6f8cb39295b724de8fe20))
+* a move to your own server runs this release and says plainly when it can't ([#367](https://github.com/krewbot-organization/LocalMuse/issues/367)) ([04aa5de](https://github.com/krewbot-organization/LocalMuse/commit/04aa5de69d28969d263f79cf81782bdbebba28e7))
+* an id passed back in the brackets a tool listed it in is the same id ([#368](https://github.com/krewbot-organization/LocalMuse/issues/368)) ([63bc32d](https://github.com/krewbot-organization/LocalMuse/commit/63bc32d938aa28e0cfb6dd5a1ff6d273105ed78a))
+* hold back a reply that is only call markup, whatever tool it names ([#362](https://github.com/krewbot-organization/LocalMuse/issues/362)) ([0ba9de6](https://github.com/krewbot-organization/LocalMuse/commit/0ba9de6545f77b9bafb7510d3368ff394e3e563c))
+* the repeat test allows a call the stop cuts off before it runs ([#364](https://github.com/krewbot-organization/LocalMuse/issues/364)) ([de1bf14](https://github.com/krewbot-organization/LocalMuse/commit/de1bf145b6e4dd07962a536b57e93ff70500108c))
+* the worker-slot test holds its first worker until it has checked, not on a timer ([#370](https://github.com/krewbot-organization/LocalMuse/issues/370)) ([89cdb47](https://github.com/krewbot-organization/LocalMuse/commit/89cdb47b588e3c18addb4e83fcd56b8ec1285ac2))
+
 ## [1.7.27](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.26...v1.7.27) (2026-12-24)
 
 
