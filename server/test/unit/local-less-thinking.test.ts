@@ -51,12 +51,17 @@ afterEach(() => {
 });
 
 /** An engine rendering with `t` as llama-server does (its own handling of reasoning_effort), or as oMLX's tokenize. */
-function engine(t: Template, omlx = false) {
+function engine(t: Template, omlx = false, failFirst = 0) {
   const renders: Kw[] = [];
+  let fail = failFirst;
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (fail > 0) {
+        fail--;
+        return new Response("busy", { status: 503 });
+      }
       if (path === "/props") return Response.json({ chat_template_caps: { reasoning_effort_levels: t.levels } });
       const body = (await req.json()) as Kw;
       let kw: Kw = { ...(t.started && !omlx ? { reasoning_effort: t.started } : {}), ...((body.chat_template_kwargs as Kw) ?? {}) };
@@ -137,4 +142,11 @@ test("checked once per model and thinking settings; lamq never; ds4-server alway
   expect(e.renders.length).toBe(n);
   expect(await gate({ ...e.target, lamq: true }).lessThinking(request)).toBeUndefined();
   expect(await gate({ ...e.target, ds4: {} }).lessThinking(request)).toMatchObject({ think: false, reasoning_effort: "none" });
+});
+
+test("an engine that didn't answer the check says nothing about the template: no retry this time, checked again next", async () => {
+  const e = engine(strictSwitch, false, 1);
+  const g = gate(e.target);
+  expect(await g.lessThinking(request)).toBeUndefined();
+  expect(await g.lessThinking(request)).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
 });

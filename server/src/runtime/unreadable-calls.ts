@@ -15,6 +15,10 @@
 // engine refuses the retry, the first reply goes on as it came. One retry per reply in all: after either kind, a reply
 // cut off again arrives as it came, and an unreadable one ends in the plain error.
 
+import { logger } from "../core/log.ts";
+
+const log = logger("model-proxy");
+
 /** What the model is told when its reply had nothing but an unreadable call. Never the markup itself. */
 export const RETRY_NOTE =
   "(Note from KrewBot: your last reply had a tool call that couldn't be read, so nothing ran. Make the call again.)";
@@ -305,8 +309,10 @@ export class UnreadableCalls {
       const count = () => whole.usage && deps.counted?.(String(body.model ?? ""), whole.usage);
       let next: Response;
       try {
-        const least = await deps.cutoff(body);
-        if (!least || signal.aborted) return same();
+        const least = await untilStopped(deps.cutoff(body), signal);
+        if (signal.aborted) throw signal.reason;
+        if (!least) return same();
+        log.warn("a reply only thought until its output limit: asked again, thinking least");
         next = await deps.again(JSON.stringify(least), signal);
       } catch (err) {
         if (!signal.aborted) return same();
@@ -545,10 +551,14 @@ export class UnreadableCalls {
       if (stop.signal.aborted) return stopped();
       let next: Response;
       try {
-        const least = cut ? await deps.cutoff!(body) : undefined;
+        const least = cut ? await untilStopped(deps.cutoff!(body), stop.signal) : undefined;
         if (stop.signal.aborted) return stopped();
         // Not one the model thinks less with: the first reply, as it came.
-        if (cut && !least) return kept || DONE;
+        if (cut && !least) {
+          log.warn("a reply only thought until its output limit: passed on (this model doesn't think less on a retry)");
+          return kept || DONE;
+        }
+        if (cut) log.warn("a reply only thought until its output limit: asked again, thinking least");
         attempt++;
         next = await deps.again(JSON.stringify(least ?? retryBody(body, missing)), stop.signal);
       } catch {
@@ -562,6 +572,7 @@ export class UnreadableCalls {
       if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("text/event-stream")) {
         // The engine refused the retry's fields: the first reply, as it came.
         if (cut) {
+          log.warn("the engine refused the retry thinking least: the first reply passed on", { status: next.status });
           await next.body?.cancel().catch(() => {});
           return kept || DONE;
         }
@@ -655,6 +666,19 @@ function unreadable(): Response {
 }
 
 const DONE = "data: [DONE]\n\n";
+
+/** `value`, or undefined as soon as `signal` stops (Stop isn't held up by a slow check). */
+function untilStopped<T>(value: T | Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve(undefined);
+    signal.addEventListener("abort", stop, { once: true });
+    Promise.resolve(value).then(
+      (v) => (signal.removeEventListener("abort", stop), resolve(v)),
+      (err: unknown) => (signal.removeEventListener("abort", stop), reject(err)),
+    );
+  });
+}
 
 /** An error event in the stream, as OpenAI-compatible clients read one; the answer ends after it. */
 function errorEvent(message: string): string {

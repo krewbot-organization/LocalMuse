@@ -972,25 +972,35 @@ export class LocalGate {
     if (!checked) this.lessChecked.set(target, (checked = new Map()));
     let less = checked.get(key);
     if (!less) {
-      less = this.checkLess(target, thinkingFields(body), engine).catch(() => false);
+      less = this.checkLess(target, thinkingFields(body), engine).then(
+        (v) => (log.info(v ? "a retry thinking least thinks less on this model" : "this model doesn't think less on a retry", {}), v),
+      );
       checked.set(key, less);
+      // An engine that didn't answer (a hiccup, a crash) says nothing about the template: checked again next time.
+      less.catch((err: unknown) => {
+        if (checked.get(key) === less) checked.delete(key);
+        log.warn("couldn't check whether this model thinks less on a retry", { error: String(err) });
+      });
     }
-    return (await less) ? leastThinking(body, engine) : undefined;
+    return (await less.catch(() => false)) ? leastThinking(body, engine) : undefined;
   }
 
   private async checkLess(target: GateTarget, asked: Record<string, unknown>, engine: string | undefined): Promise<boolean> {
     const messages = [{ role: "user", content: "Hello." }];
+    // The rendered prompt; undefined: the template refused these fields (a 4xx). Anything else throws: no answer.
     const render = async (b: Record<string, unknown>): Promise<string | undefined> => {
       const res = target.omlx
-        ? await this.post(target, "/v1/tokenize", {
-            model: target.omlx.id,
-            messages,
-            add_generation_prompt: true,
-            ...(b.chat_template_kwargs ? { chat_template_kwargs: b.chat_template_kwargs } : {}),
-          })
-        : await this.post(target, "/apply-template", { messages, ...b });
-      if (!res.ok) return undefined;
+        ? await this.post(
+            target,
+            "/v1/tokenize",
+            { model: target.omlx.id, messages, add_generation_prompt: true, chat_template_kwargs: omlxKwargs(b) },
+            AbortSignal.timeout(30_000),
+          )
+        : await this.post(target, "/apply-template", { messages, ...b }, AbortSignal.timeout(30_000));
+      if (res.status >= 400 && res.status < 500) return undefined;
+      if (!res.ok) throw new Error(`the engine answered ${res.status}`);
       const out = (await res.json()) as { prompt?: string; tokens?: number[] };
+      if (out.prompt === undefined && !Array.isArray(out.tokens)) throw new Error("no prompt rendered");
       return JSON.stringify(out.prompt ?? out.tokens);
     };
     const kwargs = (asked.chat_template_kwargs as Record<string, unknown> | undefined) ?? {};
@@ -999,11 +1009,14 @@ export class LocalGate {
       render(thinkingFields(leastThinking(asked, engine))),
       render({ ...asked, chat_template_kwargs: { ...kwargs, enable_thinking: false } }),
     ]);
-    if (as === undefined || least === undefined || least === as) return false;
+    if (as === undefined) throw new Error("the request as asked didn't render");
+    if (least === undefined || least === as) return false;
     // The off switch changes the template (or it refuses the switch with the level it's given: it reads it).
     if (off !== as) return true;
     if (target.omlx) return false;
-    const props = (await (await this.get(target, "/props")).json()) as { chat_template_caps?: { reasoning_effort_levels?: string[] } };
+    const res = await this.get(target, "/props");
+    if (!res.ok) throw new Error(`the engine answered ${res.status}`);
+    const props = (await res.json()) as { chat_template_caps?: { reasoning_effort_levels?: string[] } };
     return !!props.chat_template_caps?.reasoning_effort_levels?.includes("none");
   }
 
@@ -1373,7 +1386,19 @@ export function readingProgress(event: string): number | undefined {
   return typeof o.prompt_progress?.processed === "number" ? o.prompt_progress.processed : -1;
 }
 
-/** The call itself turns thinking off (the summary's lowest-reasoning call, a call that asks for none). */
+/**
+ * The template's kwargs oMLX renders a request with: an API reasoning effort goes in as the level when the kwargs name
+ * none, and "none"/"off" also turn the switch off (oMLX's merge_reasoning_effort_chat_template_kwargs).
+ */
+function omlxKwargs(b: Record<string, unknown>): Record<string, unknown> {
+  const kw = { ...((b.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}) };
+  const e = b.reasoning_effort;
+  if (typeof e !== "string") return kw;
+  if ((e === "none" || e === "off") && !("reasoning_effort" in kw)) kw.enable_thinking ??= false;
+  kw.reasoning_effort ??= e;
+  return kw;
+}
+
 /** A request's thinking fields (what the template and llama-server read of it). */
 function thinkingFields(b: Record<string, unknown>) {
   return {
@@ -1382,6 +1407,7 @@ function thinkingFields(b: Record<string, unknown>) {
   };
 }
 
+/** The call itself turns thinking off (the summary's lowest-reasoning call, a call that asks for none). */
 function thinkingOff(body: Record<string, unknown>) {
   const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
   return kwargs?.enable_thinking === false || body.think === false || body.reasoning_effort === "none";

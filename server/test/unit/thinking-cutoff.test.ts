@@ -35,6 +35,12 @@ function answer(o: { thinking?: string; text?: string; finish?: string; call?: b
     { headers: { "content-type": "text/event-stream" } },
   );
 }
+/** A whole (not streamed) answer. */
+const whole = (content: string | null, finish: string, reasoning = "") =>
+  Response.json({
+    choices: [{ index: 0, message: { role: "assistant", content, reasoning_content: reasoning }, finish_reason: finish }],
+    usage: USAGE,
+  });
 const CUT = { thinking: "Let me weigh every option at length. ".repeat(4), finish: "length" };
 
 function proxy(answers: Array<Response | ((signal: AbortSignal) => Promise<Response>)>, o: { provider?: string; engine?: string } = {}) {
@@ -272,11 +278,6 @@ test("thinking off as each engine takes it: oMLX only through the template; the 
 });
 
 test("a whole (not streamed) answer that only thought is asked again the same way", async () => {
-  const whole = (content: string | null, finish: string, reasoning = "") =>
-    Response.json({
-      choices: [{ index: 0, message: { role: "assistant", content, reasoning_content: reasoning }, finish_reason: finish }],
-      usage: USAGE,
-    });
   const m = proxy([whole(null, "length", "Long weighing."), whole("Done.", "stop")]);
   const res = await m.call({ stream: false });
   const got = (await res.json()) as { choices: Array<{ message: { content: string } }> };
@@ -288,4 +289,38 @@ test("a whole (not streamed) answer that only thought is asked again the same wa
   const first = (await (await r.call({ stream: false })).json()) as { choices: Array<{ finish_reason: string }> };
   expect(first.choices[0]!.finish_reason).toBe("length");
   expect(r.counted).toEqual([]);
+});
+
+test("Stop while the model's check runs: the reply isn't asked again, and its tokens count once", async () => {
+  for (const stream of [true, false]) {
+    const stop = new AbortController();
+    const settings = { model: { provider: "mac-local" }, setModelStatus: () => {} } as never;
+    const sent: unknown[] = [];
+    const counted: unknown[] = [];
+    const p = new ModelProxy(
+      settings,
+      () => "http://x",
+      undefined,
+      async (req) => (sent.push(await req.json()), stream ? answer(CUT) : whole(null, "length", "Long weighing.")),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (_m, u) => counted.push(u),
+      // A check that never ends: only Stop ends the wait.
+      () => (stop.abort(), new Promise(() => {})),
+    );
+    const req = new Request("http://x/model/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${p.dummyToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "m", stream, tools, messages: [{ role: "user", content: "Plan the week." }] }),
+      signal: stop.signal,
+    });
+    await p
+      .handle(req, new URL(req.url))
+      .then((r) => r.text())
+      .catch(() => "");
+    expect(sent).toHaveLength(1);
+    expect(counted).toEqual([USAGE]);
+  }
 });
