@@ -26,8 +26,14 @@ test("the hint names the tool as the session calls it: listed by its name, else 
   expect(unknownToolReason("search_memory", listed, KREWBOT)).toBe(
     "There's no tool named search_memory. Did you mean memory_search (through run_tool)?",
   );
-  expect(unknownToolReason("book_flight", listed, KREWBOT)).toBe("There's no tool named book_flight. Use find_tools to look for one.");
+  expect(unknownToolReason("book_flight", listed, KREWBOT)).toBe(
+    "There's no tool named book_flight. Use krewbot_find_tools to look for one.",
+  );
   expect(unknownToolReason("book_flight", new Set(["read"]), [])).toBe("There's no tool named book_flight.");
+  // A real one by its bare name, not listed: through run_tool.
+  expect(unknownToolReason("memory_search", listed, KREWBOT)).toBe(
+    'memory_search isn\'t listed here: call krewbot_run_tool with name "memory_search".',
+  );
   // Without run_tool, a tool the session isn't offered can't be called: not suggested.
   expect(unknownToolReason("search_memory", new Set(["read"]), KREWBOT)).toBe("There's no tool named search_memory.");
 });

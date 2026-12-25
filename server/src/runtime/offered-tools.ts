@@ -76,12 +76,14 @@ export function unknownToolReason(name: string, offered: ReadonlySet<string>, kr
   // (only when it has run_tool: a name it can't call is no help).
   const reachable = krewbot.flatMap((n) => (offered.has(`krewbot_${n}`) ? [`krewbot_${n}`] : canRunTool ? [n] : []));
   const candidates = [...offered, ...reachable];
+  // One of KrewBot's, called by its bare name but not listed here: it runs through run_tool.
+  if (canRunTool && krewbot.includes(name)) return `${name} isn't listed here: call krewbot_run_tool with name "${name}".`;
   const near = nearestTools(name, candidates);
   const how = (n: string) => (offered.has(n) ? n : canRunTool ? `${n} (through run_tool)` : n);
   const hint = near.length
     ? ` Did you mean ${near.map(how).join(" or ")}?`
     : offered.has("krewbot_find_tools")
-      ? " Use find_tools to look for one."
+      ? " Use krewbot_find_tools to look for one."
       : "";
   return `There's no tool named ${name}.${hint}`;
 }
