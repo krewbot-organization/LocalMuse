@@ -1328,8 +1328,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     stableStart: stableContext,
     warmMemory: () => memoryText(memorySection(wiki)),
     // A hidden turn as a chat's (same instructions, tools and model): the gate reads its start and answers it.
-    readStart: (marker) =>
+    readStart: (marker, session) =>
       services.turns.runHidden({
+        onSession: session,
         chatId: chats.mainChatId(),
         passId: "start-read",
         prompt: marker,

@@ -436,4 +436,28 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
     ].join("");
     expect(read.text).toBe(`${rendered}<user>`);
   }, 60_000);
+
+  // A small context: OpenCode summarizes the hidden turn before it sends the start (the start alone is past its
+  // summary point). That summary waited for the model to be ready, which waited for the read: nothing moved, and the
+  // chats waited for good.
+  test("at a small context the hidden turn is summarized first: the read gives up, a message sent meanwhile stops, and chats go on", async () => {
+    const before = readdirSync(join(s.dirs.dataDir, "models", "start")).sort();
+    await s.host.call("localModel.setContext", { tokens: 32_768 });
+    const { chat } = await s.host.call("chats.create", { title: "While it loads" });
+    // Stop during the load: the turn ends at once.
+    const { message } = await s.host.call("messages.send", { chatId: chat.id, text: "hello while loading" });
+    expect((await s.host.call("turn.cancel", { chatId: chat.id })).cancelled).toBe(true);
+    await s.host.waitFor(
+      (e) =>
+        e.type === "message.upserted" && e.message.chatId === chat.id && e.message.id !== message.id && e.message.status !== "streaming",
+      10_000,
+    );
+    for (const end = Date.now() + 20_000; (await s.host.call("server.info", {})).localModel!.state !== "ready"; await Bun.sleep(100))
+      if (Date.now() > end) throw new Error("the model never got ready");
+    expect(textOf(await s.ask(chat.id, "hello again"))).toBe("Hello from the Mac.");
+    // Nothing read ahead at this context: no start saved for it.
+    const start = join(s.dirs.dataDir, "models", "start");
+    const after = existsSync(start) ? readdirSync(start) : [];
+    expect(after.filter((f) => !before.includes(f))).toEqual([]);
+  }, 60_000);
 });

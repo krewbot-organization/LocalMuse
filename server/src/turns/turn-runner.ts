@@ -249,6 +249,8 @@ export interface HiddenTurn {
   /** With asChat: as a chat on the stable context (its instructions are `systemPrompt`, its tools the fixed list). */
   stable?: boolean;
   signal?: AbortSignal;
+  /** Told the engine's session as soon as it has one, before its first model call. */
+  onSession?: (id: string) => void;
 }
 
 export interface HiddenTurnResult {
@@ -790,6 +792,7 @@ export class TurnRunner {
       checkpoint: () => {},
       session: (id) => {
         sessionId = id;
+        t.onSession?.(id);
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, undefined, t.source),
     });
