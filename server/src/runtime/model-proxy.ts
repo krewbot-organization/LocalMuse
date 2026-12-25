@@ -55,8 +55,11 @@ export class ModelProxy implements ModelAccess {
      * day's totals (unreadable-calls.ts).
      */
     private readonly counted?: (model: string, usage: Record<string, unknown>) => void,
-    /** Run on this Mac's engine: "omlx", "ds4", "lamq", or undefined for llama-server (the retries' thinking fields). */
-    private readonly localEngine?: () => string | undefined,
+    /**
+     * Run on this Mac: a request asked again thinking least, when its model thinks less that way (local/gate.ts
+     * lessThinking); undefined: it doesn't, or its engine takes thinking only at start.
+     */
+    private readonly lessThinking?: (body: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>,
   ) {}
 
   /** Tool call markup the engine couldn't read is kept out of the chat (unreadable-calls.ts). */
@@ -104,9 +107,13 @@ export class ModelProxy implements ModelAccess {
       if (!tools || !body) return rerouted;
       const again = async (text: string, signal: AbortSignal) => reroute(await send(withBody(req, text, signal)));
       // A local model's reply that only thought until its output limit: asked once more, thinking least.
-      // lamq takes its reasoning only at start: the retry would be the same request, so there's none.
-      const engine = provider === "mac-local" ? this.localEngine?.() : undefined;
-      const cutoff = isLocal(provider) && engine !== "lamq" ? (b: Record<string, unknown>) => leastThinking(b, engine) : undefined;
+      // Run on this Mac's gate knows its model's engine and template; your model server's is unknown (if it refuses the
+      // fields, the first reply goes on).
+      const cutoff = !isLocal(provider)
+        ? undefined
+        : provider === "mac-local"
+          ? (b: Record<string, unknown>) => this.lessThinking?.(b) ?? Promise.resolve(undefined)
+          : (b: Record<string, unknown>) => leastThinking(b);
       const alive = () => this.activity?.(session || undefined, false);
       return this.unreadable.answer(rerouted, body, tools, { again, counted: this.counted, cutoff, alive }, req.signal, session);
     };

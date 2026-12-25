@@ -78,7 +78,13 @@ type Handle = (req: Request, path: string) => Promise<Response>;
  * came, or after the retry, or KrewBot's own checkpoint. `context` is the model's context in tokens: the checkpoint keeps the
  * latest turns up to about a quarter of it. Chat completions, as local engines and model servers take them.
  */
-export async function summarize(req: Request, path: string, handle: Handle, context: number, engine?: string): Promise<Response> {
+export async function summarize(
+  req: Request,
+  path: string,
+  handle: Handle,
+  context: number,
+  least: (body: Body) => Body | Promise<Body> = (b) => leastThinking(b),
+): Promise<Response> {
   const body = (await req.json()) as Body;
   const ask = (b: Body) =>
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
@@ -89,7 +95,7 @@ export async function summarize(req: Request, path: string, handle: Handle, cont
   const why = problem(first.end, first.text);
   if (!why || req.signal.aborted) return first.res;
   log.warn(`a summary ${why}: asked again, thinking least`);
-  const again = await whole(await ask({ ...leastThinking(withNote(body, SUMMARY_RETRY_NOTE), engine), max_tokens: SUMMARY_RETRY_TOKENS }));
+  const again = await whole(await ask({ ...(await least(withNote(body, SUMMARY_RETRY_NOTE))), max_tokens: SUMMARY_RETRY_TOKENS }));
   if (req.signal.aborted) return again.res;
   if (again.end === "stop" && hasHeading(again.text)) return again.res;
   log.warn("a summary failed twice: the latest turns kept in its place");

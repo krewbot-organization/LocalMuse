@@ -956,10 +956,16 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   that first reply, thinking off. Before, OpenCode continued it twice and then failed the turn. The model proxy holds
   a reply's thinking back while it has nothing else, so the dropped reply never reaches OpenCode: not in the chat's
   history, not in a summary. A reply with any text or call arrives as it came, and the next call thinks as set.
-  - Thinking is turned off, never set to a level: some templates refuse a level with thinking off. llama-server and
-    ds4-server get `reasoning_effort: "none"` (llama-server passes the template only what it knows), oMLX only the
-    template's `enable_thinking: false`. The summary's retry sends the same. If the engine refuses the retry anyway,
-    the first reply goes on as it came.
+  - Thinking is turned off, never set to a level: some templates refuse a level with thinking off (the summary's
+    retry, which sent one, failed on those). llama-server and ds4-server get `reasoning_effort: "none"` (llama-server
+    passes the template only what it knows), oMLX only the template's `enable_thinking: false`. The summary's retry
+    sends the same. If the engine refuses the retry anyway, the first reply goes on as it came.
+  - Only where the model thinks less that way: some templates have no off switch and no "none" level, and there
+    llama-server leaves the level out, so the template's own default (higher than the list's, on some) would apply.
+    The gate renders a short request with the model's own template (llama-server's `/apply-template`, oMLX's
+    `/v1/tokenize`), as asked and with the retry's fields, once per model and settings. No difference, or no off
+    switch and no "none" level: no retry (the reply goes on as it came), and the summary's retry keeps the thinking as
+    asked. The person's model server isn't checked (its engine is unknown).
   - One retry per reply, shared with the retry for unreadable call markup: a second reply cut off arrives as it came
     (OpenCode's own handling); Stop ends the retry too. lamq takes its reasoning only at start, so there's no retry
     there (it would be the same request).

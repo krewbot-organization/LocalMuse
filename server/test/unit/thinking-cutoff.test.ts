@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { ModelProxy } from "../../src/runtime/model-proxy.ts";
 import { UNREADABLE_ERROR } from "../../src/runtime/unreadable-calls.ts";
+import { leastThinking } from "../../src/runtime/local/summary.ts";
 
 const tools = [{ type: "function", function: { name: "grep" } }];
 const USAGE = { prompt_tokens: 9000, completion_tokens: 8192, completion_tokens_details: { reasoning_tokens: 8192 } };
@@ -58,7 +59,7 @@ function proxy(answers: Array<Response | ((signal: AbortSignal) => Promise<Respo
     undefined,
     undefined,
     (_model, usage) => counted.push(usage),
-    () => o.engine,
+    async (b) => (o.engine === "lamq" ? undefined : leastThinking(b, o.engine)),
   );
   const call = (body: Record<string, unknown> = {}, signal?: AbortSignal) => {
     const req = new Request("http://x/model/v1/chat/completions", {
@@ -221,6 +222,8 @@ test("Stop during the retry stops the second request too", async () => {
   await res.text().catch(() => "");
   expect(m.sent).toHaveLength(2);
   expect(m.signals[1]!.aborted).toBe(true);
+  // The dropped reply never reached OpenCode: its tokens count here, once.
+  expect(m.counted).toEqual([USAGE]);
 });
 
 test("one retry per reply: cut off, then unreadable markup, ends in the plain error", async () => {
@@ -229,6 +232,8 @@ test("one retry per reply: cut off, then unreadable markup, ends in the plain er
   expect(m.sent).toHaveLength(2);
   expect(got.text).toBe("");
   expect(got.error).toBe(UNREADABLE_ERROR);
+  // Neither reached OpenCode as a reply: both count for the day.
+  expect(m.counted).toEqual([USAGE, USAGE]);
 });
 
 test("one retry per reply: unreadable markup, then cut off, arrives as it came", async () => {

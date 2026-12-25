@@ -42,12 +42,26 @@ Bun.serve({
       return Response.json({ build_info: info });
     }
     if (url.pathname === "/apply-template") {
-      const { messages, tools } = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; tools?: unknown };
+      const { messages, tools, ...rest } = (await req.json()) as {
+        messages: Array<{ role: string; content: unknown }>;
+        tools?: unknown;
+        reasoning_effort?: unknown;
+        chat_template_kwargs?: { enable_thinking?: unknown };
+      };
+      // Its template has an off switch: thinking off closes the reasoning in the prompt.
+      const off = rest.chat_template_kwargs?.enable_thinking === false || rest.reasoning_effort === "none";
       const tag = (m: { role: string; content: unknown }) =>
         `<${m.role}>${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}</${m.role}>`;
       const system = messages.filter((m) => m.role === "system");
-      const rest = messages.filter((m) => m.role !== "system");
-      return Response.json({ prompt: [...system.map(tag), `<tools>${JSON.stringify(tools ?? [])}</tools>`, ...rest.map(tag)].join("") });
+      const turns = messages.filter((m) => m.role !== "system");
+      return Response.json({
+        prompt: [
+          ...system.map(tag),
+          `<tools>${JSON.stringify(tools ?? [])}</tools>`,
+          ...turns.map(tag),
+          ...(off ? ["<think></think>"] : []),
+        ].join(""),
+      });
     }
     if (url.pathname === "/tokenize") {
       const { content } = (await req.json()) as { content: string };

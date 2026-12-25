@@ -224,9 +224,10 @@ export interface UnreadableDeps {
   counted?: (model: string, usage: Usage) => void;
   /**
    * A reply cut off at the output limit with nothing but thinking is asked again with this body (the request, thinking
-   * least). Absent: no such retry (not a local model, or an engine that takes its thinking only at start).
+   * least); undefined: not asked again (the model can't think less that way), it goes on as it came. Absent: no such
+   * retry, nothing held (not a local model).
    */
-  cutoff?: (body: Record<string, unknown>) => Record<string, unknown>;
+  cutoff?: (body: Record<string, unknown>) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
   /** Thinking held back: a sign of life for the call, as passing it on would have been. */
   alive?: () => void;
 }
@@ -301,19 +302,24 @@ export class UnreadableCalls {
     }
     const message = whole.choices?.[0]?.message;
     if (attempt === 1 && deps.cutoff && onlyThought(whole.choices?.[0]?.finish_reason, message?.content, message?.tool_calls)) {
+      const count = () => whole.usage && deps.counted?.(String(body.model ?? ""), whole.usage);
       let next: Response;
       try {
-        next = await deps.again(JSON.stringify(deps.cutoff(body)), signal);
+        const least = await deps.cutoff(body);
+        if (!least || signal.aborted) return same();
+        next = await deps.again(JSON.stringify(least), signal);
       } catch (err) {
-        if (signal.aborted) throw err;
-        return same();
+        if (!signal.aborted) return same();
+        // Stopped: the first answer never reached OpenCode, so its tokens count here.
+        count();
+        throw err;
       }
       // Refused (fields the engine doesn't take): the first answer, as it came.
       if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("json")) {
         await next.body?.cancel().catch(() => {});
         return same();
       }
-      if (whole.usage) deps.counted?.(String(body.model ?? ""), whole.usage);
+      count();
       return this.whole(next, body, offered, deps, signal, session, attempt + 1);
     }
     const content = typeof message?.content === "string" ? message.content : "";
@@ -525,33 +531,44 @@ export class UnreadableCalls {
 
     /** The next attempt, its events read from here on; or, after the second, the plain error. */
     const retry = async (): Promise<string> => {
-      // A reply cut off while thinking counts once its retry is accepted (else it goes on, and OpenCode counts it).
+      // A reply cut off while thinking counts here once it's dropped for good (its retry accepted, or Stop); when it goes
+      // on as it came, OpenCode counts it.
       const usage = dropped;
-      if (dropped && !cutOff) deps.counted?.(String(body.model ?? ""), dropped);
+      const cut = cutOff;
+      cutOff = false;
+      const count = () => usage && deps.counted?.(String(body.model ?? ""), usage);
+      if (!cut) count();
       dropped = undefined;
       await reader.cancel().catch(() => {});
-      if (attempt > 1 || stop.signal.aborted) return attempt > 1 ? errorEvent(UNREADABLE_ERROR) : "";
-      attempt++;
+      const stopped = () => (cut && count(), "");
+      if (attempt > 1) return errorEvent(UNREADABLE_ERROR);
+      if (stop.signal.aborted) return stopped();
       let next: Response;
       try {
-        next = await deps.again(JSON.stringify(cutOff ? deps.cutoff!(body) : retryBody(body, missing)), stop.signal);
+        const least = cut ? await deps.cutoff!(body) : undefined;
+        if (stop.signal.aborted) return stopped();
+        // Not one the model thinks less with: the first reply, as it came.
+        if (cut && !least) return kept || DONE;
+        attempt++;
+        next = await deps.again(JSON.stringify(least ?? retryBody(body, missing)), stop.signal);
       } catch {
-        return stop.signal.aborted ? "" : cutOff ? kept || DONE : errorEvent(UNREADABLE_ERROR);
+        if (stop.signal.aborted) return stopped();
+        return cut ? kept || DONE : errorEvent(UNREADABLE_ERROR);
       }
       if (stop.signal.aborted) {
         await next.body?.cancel().catch(() => {});
-        return "";
+        return stopped();
       }
       if (!next.ok || !next.body || !(next.headers.get("content-type") ?? "").includes("text/event-stream")) {
-        // The engine refused the retry's fields (a template that takes no thinking off, say): the first reply, as it came.
-        if (cutOff) {
+        // The engine refused the retry's fields: the first reply, as it came.
+        if (cut) {
           await next.body?.cancel().catch(() => {});
           return kept || DONE;
         }
         const message = await next.text().then(errorMessage, () => undefined);
         return errorEvent(message ?? UNREADABLE_ERROR);
       }
-      if (cutOff && usage) deps.counted?.(String(body.model ?? ""), usage);
+      if (cut) count();
       reader = next.body.getReader();
       decoder = new TextDecoder();
       buffer = "";
