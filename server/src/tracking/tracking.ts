@@ -51,6 +51,8 @@ export type UrgentListener = (item: TrackingItem) => void;
  */
 export class Tracking {
   private urgentListeners = new Set<UrgentListener>();
+  /** A check-in going over a failed one's window: its own calls don't add back what the person closed (holdRepeats). */
+  private held: { turnId: string; since: number } | undefined;
 
   constructor(
     private readonly db: Db,
@@ -85,11 +87,31 @@ export class Tracking {
     return r ? toItem(r) : undefined;
   }
 
+  /**
+   * Until the returned function is called, for calls from turn `turnId` only (a check-in going over the window of one that
+   * failed): an urgent item the person has closed since `since` isn't added back for the same source; the
+   * closed one is returned. That check-in doesn't alert again for what the failed one already reported and the person
+   * dealt with. Everyone else's calls, the person's own included, are unaffected.
+   */
+  holdRepeats(turnId: string, since: number): () => void {
+    this.held = { turnId, since };
+    return () => void (this.held = undefined);
+  }
+
   /** Adds an item, or updates the open item with the same source. */
-  track(chatId: string, input: TrackInput): { item: TrackingItem; created: boolean } {
+  track(chatId: string, input: TrackInput, from?: { turnId?: string }): { item: TrackingItem; created: boolean } {
     validateDue(input.dueDate);
     const existing = input.sourceRef ? this.openBySource(input.sourceRef) : undefined;
     if (existing) return { item: this.update(existing.id, input), created: false };
+    const held = this.held;
+    if (input.sourceRef && held && from?.turnId === held.turnId) {
+      const handled = this.db
+        .query(
+          "SELECT * FROM tracking_items WHERE source_ref = ? AND state != 'open' AND urgent = 1 AND closed_at >= ? ORDER BY closed_at DESC",
+        )
+        .get(input.sourceRef, held.since) as Row | null;
+      if (handled) return { item: toItem(handled), created: false };
+    }
     const id = newId();
     const now = this.now();
     this.db

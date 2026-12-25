@@ -16,6 +16,11 @@ const log = logger("check-in");
 const HOUR = 3600_000;
 const MAX_LISTED = 25;
 /**
+ * After failed check-ins, the next one covers what came since the last that finished, at most this far back: a run of
+ * failures (a model that can't finish) doesn't make the window grow without end.
+ */
+export const MAX_CATCH_UP_MS = 24 * HOUR;
+/**
  * A hosted assistant's check-ins come up to this much after the slot (Cost 3, decided 2026-11-12; widened from 10 to
  * 60 minutes on 2026-12-08 so the morning slot's wakes don't all land in the same few minutes).
  */
@@ -135,6 +140,30 @@ export class CheckIn {
     return v ? Number(v) : undefined;
   }
 
+  /**
+   * Where this check-in looks back from: when the last one that finished started. Check-ins failing since (a model error,
+   * a throw, sleep or a restart mid-run: a run started and not finished) are caught up; once they have failed for more
+   * than MAX_CATCH_UP_MS, only that far back. Call baseline() first.
+   */
+  private window(): Window {
+    const ok = Number(kvGet(this.d.db, "checkIn.lastOkAt"));
+    const failing = Number(kvGet(this.d.db, "checkIn.failingSince") || 0);
+    const now = this.now();
+    const start = failing && now - failing > MAX_CATCH_UP_MS ? Math.max(ok, now - MAX_CATCH_UP_MS) : ok;
+    return { start, catchUp: failing > 0, capped: start > ok };
+  }
+
+  /**
+   * The window's start the first time it's needed: on an install from before it was kept, the last run that called the
+   * model (as before); on a new one, one interval back. Written before any run can overwrite either. True the first time ever.
+   */
+  private baseline(): boolean {
+    if (kvGet(this.d.db, "checkIn.lastOkAt") !== undefined) return false;
+    const last = this.lastRunAt;
+    kvSet(this.d.db, "checkIn.lastOkAt", String(last ?? this.now() - this.d.settings().everyHours * HOUR));
+    return last === undefined;
+  }
+
   onRun(l: () => void): () => void {
     this.runListeners.add(l);
     return () => this.runListeners.delete(l);
@@ -191,7 +220,6 @@ export class CheckIn {
       const tz = this.d.timeZone();
       const day = dayOf(slot, tz);
       const morning = kvGet(this.d.db, "checkIn.lastDay") !== day;
-      this.interrupted = false;
       const outcome = await this.run(morning, tz);
       // Stopped by the Mac going to sleep: the slot stays due, so the next tick after waking runs it again.
       if (this.interrupted) return outcome;
@@ -250,14 +278,15 @@ export class CheckIn {
   }
 
   private async run(morning: boolean, tz: string): Promise<CheckInOutcome> {
+    this.interrupted = false;
+    const first = this.baseline();
+    const win = this.window();
     const accounts = this.d.accounts.list().filter((a) => a.status === "ok");
     const changes = (await Promise.all(accounts.map((a) => this.changesFor(a)))).filter((c): c is AccountChanges => !!c);
     const changed = changes.filter((c) => c.mail === "unknown" || c.mail.length > 0 || c.calendar === "unknown" || c.calendar.length > 0);
     // Mail and calendars through Composio: the server asks them first, so a quiet slot stays cheap.
     const appsChanged =
-      !morning && !changed.length && this.d.apps?.mailOrCalendarChanged
-        ? await this.d.apps.mailOrCalendarChanged(this.lastRunAt ?? this.now() - 2 * HOUR)
-        : "quiet";
+      !morning && !changed.length && this.d.apps?.mailOrCalendarChanged ? await this.d.apps.mailOrCalendarChanged(win.start) : "quiet";
     if (!morning && !changed.length && appsChanged === "quiet") {
       this.saveCursors(changes);
       log.info("nothing new; skipped");
@@ -273,12 +302,18 @@ export class CheckIn {
     const off = this.d.tracking.onUrgent((item) => urgent.push(item));
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
     const endPass = this.d.apps?.beginBackgroundPass?.(passId, { morning, max: MAX_APP_CALLS }) ?? (() => {});
+    const started = this.now();
+    // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
+    // counts as failed. It keeps the first failure's time.
+    if (!kvGet(this.d.db, "checkIn.failingSince")) kvSet(this.d.db, "checkIn.failingSince", String(started));
+    // Going over a failed check-in's window: what it reported and the person has closed isn't added (and alerted) again.
+    const release = win.catchUp ? this.d.tracking.holdRepeats(passId, win.start) : () => {};
     let result: HiddenTurnResult;
     try {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(morning, accounts.length > 0, changes, tz, owners),
+        prompt: this.prompt(morning, accounts.length > 0, changes, tz, owners, first ? undefined : win),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -286,16 +321,24 @@ export class CheckIn {
         // Shown only the tools it may use: offered every tool, it tried Mac ones and was refused.
         krewbotTools: CHECK_IN_TOOLS,
       });
+    } catch (err) {
+      // Any failure is a failed run: the window stays, and the slot isn't asked again every minute.
+      result = { ok: false, text: "", error: String(err), toolCalls: [] };
     } finally {
       off();
       endPass();
+      release();
     }
     kvSet(this.d.db, "checkIn.lastRunAt", String(this.now()));
     for (const l of this.runListeners) l();
-    if (!result.ok) {
-      log.warn("check-in failed", { error: result.error });
+    // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
+    // offers the same changes (apps' too) again.
+    if (!result.ok || this.interrupted) {
+      log.warn("check-in failed", { error: result.error ?? "stopped" });
       return { ran: true, morning, ok: false, urgent: urgent.length, posted: false };
     }
+    kvSet(this.d.db, "checkIn.lastOkAt", String(started));
+    kvSet(this.d.db, "checkIn.failingSince", "");
     this.saveCursors(changes);
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const { text, covered } = coveredDates(result.text);
@@ -428,15 +471,20 @@ export class CheckIn {
     return out;
   }
 
-  private prompt(morning: boolean, hasAccounts: boolean, changes: AccountChanges[], tz: string, coming: Coming[] = []): string {
+  /** `win` undefined: the first check-in ever. */
+  private prompt(morning: boolean, hasAccounts: boolean, changes: AccountChanges[], tz: string, coming: Coming[], win?: Window): string {
     const now = this.now();
-    const last = this.lastRunAt;
-    const sinceHours = last ? Math.max(1, Math.ceil((now - last) / HOUR)) : this.d.settings().everyHours;
+    const sinceHours = win ? Math.max(1, Math.ceil((now - win.start) / HOUR)) : this.d.settings().everyHours;
+    const at = (ms: number) => new Date(ms).toLocaleString("en-US", { timeZone: tz, dateStyle: "medium", timeStyle: "short" });
     const context: string[] = [
       `Current time: ${new Date(now).toLocaleString("en-US", { timeZone: tz, dateStyle: "full", timeStyle: "short" })} (${tz})`,
-      last
-        ? `Previous check-in: ${new Date(last).toLocaleString("en-US", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })}`
-        : "This is the first check-in.",
+      !win
+        ? "This is the first check-in."
+        : win.capped
+          ? `Check-ins have been failing for over a day: cover everything since ${at(win.start)}.`
+          : win.catchUp
+            ? `Cover everything since ${at(win.start)}: the check-ins since then didn't finish.`
+            : `Previous check-in: ${at(win.start)}`,
     ];
     const open = this.d.tracking.openItems();
     context.push(
@@ -549,6 +597,9 @@ function postLine(p: FeedPost): string {
     p.status === "tracked" ? " (moved to To-do)" : p.status === "hidden" ? (p.feedback ? " (hidden: less like this)" : " (hidden)") : "";
   return `${p.id}: “${p.title}” [${p.sourceRef}]${state}`;
 }
+
+/** Where a check-in looks back from (CheckIn.window). */
+type Window = { start: number; catchUp: boolean; capped: boolean };
 
 /** A remembered date the morning check-in brings up (Facts.comingUp). */
 type Coming = { id: string; text: string; day: string; chat_id: string | null; asker: string | null };

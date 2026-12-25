@@ -1604,6 +1604,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   Check-in off: never.
 - **Cheap skip:** if no **new** email arrived and the calendar didn't change, there's no model call. The
   morning pass never skips.
+- **After a check-in that didn't finish** (a model error, a throw, the Mac going to sleep, a restart mid-run): the
+  next one looks back to when the last one that finished started, for mail and calendar apps as for accounts (whose
+  cursors move only on success); once check-ins have failed for more than 24 hours, only that far back
+  (`MAX_CATCH_UP_MS`). While it goes over a failed run's window, its own To-do calls don't add back an urgent item
+  for the same source that the person closed since the window's start, so nothing they dealt with alerts twice; the
+  person's own actions are unaffected. A failed run's slot isn't retried (one stopped by sleep runs on waking); the
+  next slot covers it.
 - **Tools: an allow-list** (2026-11-08). It reads mail, calendars, Tracking, the Feed, past chats and
   schedules, saves drafts, and edits Tracking, the Feed and feed.md. Nothing that sends, schedules,
   installs, browses, searches the web or changes settings, so email content can't leave or run later.

@@ -49,7 +49,7 @@ export function trackingTools(
             };
           args = { ...args, sourceUrl: url };
         }
-        const { item, created } = tracking.track(ctx.chatId, args);
+        const { item, created } = tracking.track(ctx.chatId, args, { turnId: ctx.turnId });
         onTracked?.(item);
         return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item, ctx.timeZone)}` };
       },
