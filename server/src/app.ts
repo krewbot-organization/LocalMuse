@@ -270,7 +270,7 @@ export interface Interfaces {
     resumed: () => void;
     /** Before the machine sleeps (after goodnight): the browser machine's logins back, and its suspend. */
     beforeSleep?: () => Promise<void>;
-    maintenance?: () => ReturnType<typeof maintainDatabase>;
+    maintenance?: (o: { signal: AbortSignal; until?: number }) => ReturnType<typeof maintainDatabase>;
     /** Claims every heartbeat carries (the browser machine's session). */
     heartbeatClaims?: () => Record<string, unknown>;
     /** Parking: the last use for each idle hand-over, and the gateway's answer to it. */
@@ -1019,7 +1019,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     link: relayLink,
     goodnight: async () => void (await late.http?.sleeping()),
     beforeSleep: () => browserMachines.beforeSleep(),
-    maintenance: opts.standby ? undefined : () => maintainDatabase(db, paths.db),
+    maintenance: opts.standby ? undefined : (o) => maintainDatabase(db, paths.db, Date.now(), o),
     heartbeatClaims: () => ({ ...browserMachines.heartbeatClaims(), ...memoryWatchdog.heartbeatClaims() }),
     resumed: () => {
       gatewayMirror.push();
@@ -1793,6 +1793,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // A person doing something on a device (not an app reconnecting and syncing) keeps a hosted machine on its
   // usual idle window after a scheduled run (Cost 3).
   const router = buildRouter(services).observe((method, params) => {
+    // First: a database check that holds the write lock stops before the handler writes.
+    clock.activity?.();
     if (isUserAction(method, params)) clock.userAction();
     // What parking counts as use: a message the person sent, and an app coming to the front.
     if (method === "messages.send" || method === "devices.opened") parking.used();
