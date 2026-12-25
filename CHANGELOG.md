@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.29](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.28...v1.7.29) (2026-12-25)
+
+
+### Features
+
+* search_everywhere searches connected Gmail and Outlook mail ([#374](https://github.com/krewbot-organization/LocalMuse/issues/374)) ([6cc314d](https://github.com/krewbot-organization/LocalMuse/commit/6cc314d10c2cac2e7baa4ae88fa836f2943b700c))
+
+
+### Bug Fixes
+
+* a mail search that misses shows what's near, and a full page says how many more matched ([#373](https://github.com/krewbot-organization/LocalMuse/issues/373)) ([4b86aa0](https://github.com/krewbot-organization/LocalMuse/commit/4b86aa0e1a2b01089aca8b29accedfc485ad34b7))
+* a new release is a pre-release from the start ([#371](https://github.com/krewbot-organization/LocalMuse/issues/371)) ([4109132](https://github.com/krewbot-organization/LocalMuse/commit/41091320093b4b3f624ee7b663d3d209fa6c88b2))
+
 ## [1.7.28](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.27...v1.7.28) (2026-12-24)
 
 
