@@ -111,7 +111,15 @@ function compact(path: string): Outcome {
     // what an interrupted check left unverified goes before the copy, so it counts as free. Nothing changes until it fits.
     const left = unverified(dir);
     const plan = compactionPlan(sizeBytes, reusableBytes, free(path) + left.bytes);
-    if (plan !== "ready") return plan;
+    if (plan !== "ready") {
+      // Nothing to compact, but an earlier check left its folder: it goes once the live database passes its check.
+      if (!existsSync(dir)) return plan;
+      stage = "verify";
+      if (!healthy(db, "quick_check")) return "verify";
+      stage = "failed";
+      rmSync(dir, { recursive: true, force: true });
+      return plan;
+    }
     stage = "verify";
     // A damaged database keeps everything as it is, for inspection.
     if (!healthy(db, "quick_check")) return "verify";
@@ -240,11 +248,13 @@ export async function maintainDatabase(
     report.availableBytes = free(path);
     const left = unverified(path + ".maintenance").bytes;
     const plan = compactionPlan(report.sizeBytes, report.reusableBytes, report.availableBytes + left);
-    if (plan === "ready" && o.until !== undefined && o.until - now < MAINTENANCE_MS) return; // not enough time: next hand-over
+    // A folder left by an earlier check is removed by the child too, after its check of the live database.
+    const child = plan === "ready" || existsSync(path + ".maintenance");
+    if (child && o.until !== undefined && o.until - now < MAINTENANCE_MS) return; // not enough time: next hand-over
     // Written first: a check that brings the server down isn't started again at once.
     kvSet(db, LAST, String(now));
     kvSet(db, NEXT, String(now + DAY));
-    report.result = plan === "ready" ? await run(path, o.ms ?? MAINTENANCE_MS, o.signal, o.child) : plan;
+    report.result = child ? await run(path, o.ms ?? MAINTENANCE_MS, o.signal, o.child) : plan;
     if (report.result === "compacted") report.reclaimedBytes = Math.max(0, report.sizeBytes - statSync(path).size);
   } catch {
     report.result = "failed";
