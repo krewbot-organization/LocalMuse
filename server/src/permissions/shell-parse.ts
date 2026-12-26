@@ -112,8 +112,6 @@ export function parseShell(input: string, depth = 0, lenient = false): ParsedCom
     // read from it, so it asks. `[` and `[[` are the test commands.
     else if (!lenient && (/[{}()*?[\]$`]/.test(words[0]!) || words[0]!.startsWith("=")) && words[0] !== "[" && words[0] !== "[[")
       out.opaque.push("a command that can't be read");
-    // A zsh glob qualifier that runs code (`*(e:cmd:)`, `*(+fn)`) in any word.
-    if (!lenient && words.some((w) => /\([^()\s]*(e[^\w\s]|\+)/.test(w))) out.opaque.push("a command that can't be read");
     // `[[ … ]] cmd`: zsh's short `if`, the command after the test.
     if (words[0] === "[[") {
       const close = words.indexOf("]]");
@@ -556,6 +554,8 @@ function split(
       i++;
       continue;
     }
+    // An unquoted zsh glob qualifier that runs code (`*(e:cmd:)`, `*(+fn)`): it can't be followed.
+    if (c === "(" && inWord && /^\([^()\s]*(e[^\w\s]|\+)/.test(input.slice(i))) unreadable = true;
     word += c;
     inWord = true;
     i++;
