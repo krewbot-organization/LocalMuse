@@ -1295,8 +1295,12 @@ Full detail is in [permissions.md](permissions.md).
   the line's only unreadable code, offers an Always for that one file (`source-file`, "Run the shell script
   ~/proj/.venv/bin/activate"). A name with a variable or pattern, a device file (`/dev/stdin`), a `~/` name on a line
   that mentions HOME, a relative name on a line that changes folder, a file the line also writes, a line that sets
-  variables or shell options (`printf -v`, `shopt`…), or a source inside `bash -c`, `env` or `find` stays Ask-only. Compound-command keywords (`then`, `do`, `else`…), `case` patterns and function definitions never hide the
-  command after them.
+  variables or shell options (`printf -v`, `shopt`…), or a source inside `bash -c`, `env` or `find` stays Ask-only. Compound-command keywords (`then`, `do`, `else`…), `case` patterns and function definitions, however they're
+  spelt, never hide the command after them. A command word the shell would still rewrite (a pattern or braces in it),
+  and the code `trap`, `alias` or `mapfile -C` run later, are checked or ask; a program that runs the rest of its line
+  (`setsid`, `stdbuf`, `flock`, `watch`…) has that command checked. A plain function definition (`mk(){ …; }`) doesn't
+  make a heredoc's body code, unless it's named for a command the line could mean instead (a data reader, a builtin, a
+  heredoc's own command) or its body could run what the body wrote (2026-12-26).
 - **Vault secrets** go freely to their own site; any other host asks, and is remembered (or set to Always).
   Only a plain `curl` can go freely (security review 2026-11-25, three adversarial passes;
   `vault/plain-send.ts`). Each pass found a leak in a wider rule, so the rule is a short list. The command is

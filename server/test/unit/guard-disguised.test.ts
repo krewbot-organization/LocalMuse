@@ -233,3 +233,249 @@ describe("heredocs and here-strings are data", () => {
     expect(bash("coproc git push")).toBe("ask");
   });
 });
+
+describe("every spelling of a command line is read the same way", () => {
+  // Every form puts the command where the shell runs it; @ is the command.
+  const forms = [
+    "@",
+    "f(){ @; }; f",
+    "f( ){ @; }; f",
+    "f () { @; }; f",
+    "f()(@); f",
+    "f() ( @ ); f",
+    "f()( @ ;); f",
+    "function f { @; }; f",
+    "function f() { @; }; f",
+    "function f(){ @; }; f",
+    "function f(@); f",
+    "f(){\n@; }; f",
+    "f() # note\n{ @; }; f",
+    "f()\n{\n@\n}\nf",
+    "f() {\n# note\n@\n}; f",
+    "f(){ g(){ @; }; g; }; f",
+    "f(){ @;}; f",
+    "f(){ @\n}; f",
+    "f(){ :; }\n@",
+    "cat(){ @; }; cat",
+    "ls(){ @; }; ls",
+    "mk(){ @; }; mk a b",
+    "f(){ { @; } > out.md; }; f",
+    "f() if true; then @; fi; f",
+    "f() while @; do break; done; f",
+    "f() for i in 1; do @; done; f",
+    "f() [[ -n $(@) ]]; f",
+    "f() case x in x) @;; esac; f",
+    "if @; then :; fi",
+    "if :; then @; fi",
+    "if :; then :; else @; fi",
+    "if :; then :; elif @; then :; fi",
+    "if ! @; then :; fi",
+    "if :;then @;fi",
+    "case x in x) @;; esac",
+    "case x in (x) @;; esac",
+    "case x in x|y) @;; esac",
+    "case x in x)@;;esac",
+    "case x in\nx)\n@\n;;\nesac",
+    "case x in (y) :;; esac; (@)",
+    "case $(@) in *) ;; esac",
+    "while @; do :; done",
+    "until @; do :; done",
+    "for i in 1; do @; done",
+    "for i in 1;do @;done",
+    "for ((i=0;i<1;i++)); do @; done",
+    "select i in a; do @; done",
+    "{ @; }",
+    "{ @;}",
+    "{@}",
+    "(@)",
+    "( @ )",
+    "((1)) && @",
+    "! @",
+    "@ &",
+    ": && @",
+    ": || @",
+    ": | @",
+    ": ; @",
+    ":\n@",
+    "$(@)",
+    "`@`",
+    'echo "$(@)"',
+    "cat <(@)",
+    "echo >(@)",
+    "x=$(@)",
+    "[[ -n $(@) ]]",
+    '[ -n "$(@)" ]',
+    "echo ${x:-$(@)}",
+    "echo $[1+$(@)]",
+    "x)@",
+    "coproc @",
+    "coproc n { @; }",
+    "time @",
+    "nohup @",
+    "command @",
+    "exec @",
+    "env @",
+    "env -i @",
+    "A=1 @",
+    "bash -c '@'",
+    'sh -c "@"',
+    "eval '@'",
+    "trap '@' INT",
+    "shopt -s expand_aliases; alias g='@'\ng",
+    "mapfile -C '@' -c 1 < x",
+    "xargs -I{} @ <<< a",
+    "find . -exec @ \\;",
+    "setsid @",
+    "stdbuf -oL @",
+    "flock /tmp/l @",
+    "flock /tmp/l -c '@'",
+    "ionice -c3 @",
+    "watch -n1 '@'",
+    "script -qc '@' /dev/null",
+    "taskset 1 @",
+    "chrt 1 @",
+    "unbuffer @",
+    "xvfb-run @",
+    "busybox @",
+  ];
+
+  test.each([
+    ["sudo ls", "deny"],
+    ["git push", "ask"],
+    ["rm -rf ~/Documents", "deny"],
+  ])("%s is checked the same in every spelling", (command, alone) => {
+    expect(bash(command) as string).toBe(alone);
+    const allowed = forms.map((f) => f.replaceAll("@", command)).filter((line) => bash(line) === "allow");
+    expect(allowed).toEqual([]);
+  });
+
+  test("several function names, a case word in a comment, and an extglob word are read the same way", () => {
+    for (const line of [
+      "tee z() { bash; }\ntee <<EOF\nsudo ls\nEOF",
+      "cat x() { sh; }\ncat <<EOF\nsudo ls\nEOF",
+      "grep x() { sh; }\ngrep <<EOF\ngit push\nEOF",
+      "cat x() { git push; }; cat",
+      "true # case in\n({git,push})",
+      "true # case in\n(git push)",
+      "echo case y in\n(git push)",
+      "/usr/bin/git@() push",
+    ])
+      expect([line, bash(line)]).not.toEqual([line, "allow"]);
+  });
+
+  test("renamed commands, quoting and zsh's own forms are read the same way", () => {
+    for (const line of [
+      "function cat x { sh; }\ncat <<EOF\nsudo ls\nEOF",
+      "hash python3=/bin/sh\ncat <<EOF | python3\nrm -rf ~/Documents\nEOF",
+      "hash -p /bin/sh python3; cat <<EOF | python3\ngit push\nEOF",
+      "shopt -s expand_aliases; alias python3=sh\ncat <<EOF | python3\nsudo ls\nEOF",
+      'echo "a;case x" in\n(sudo<x)',
+      "echo ${x:-'}'}; git push # '",
+      "echo $'\\''; git push # '",
+      "g$'it' push",
+      'g$"it" push',
+      "cat <<true\ntr\\\nue\ngit push",
+      "=git push",
+      "noglob git push",
+      "nocorrect sudo ls",
+      "repeat 1 git push",
+      "if [[ 1 ]] git push",
+      "{ true } always { git push }",
+      "emulate sh -c 'git push'",
+      "cat =(git push)",
+      "ls *(e:'git push':)",
+      "jobs -x git push",
+      "mapfile -tC'git push' < x",
+      "flock f -c'git push'",
+      "script --command='git push'",
+      "nice --adjustment 5 git push",
+      "arch -arch x86_64 git push",
+      "cat > x.sh <<EOF\ngit push\nEOF\nsetsid sh x.sh",
+      "cat > Makefile <<EOF\nall:\n\tgit push\nEOF\nmake",
+    ])
+      expect([line, bash(line)]).not.toEqual([line, "allow"]);
+  });
+
+  test("a word the shell would still rewrite into a command asks", () => {
+    for (const line of ["{git,push}", "/usr/bin/gi? push", "gi[t] push", "x)git push"]) expect([line, bash(line)]).toEqual([line, "ask"]);
+  });
+
+  test("ordinary lines with the same characters don't ask", () => {
+    for (const line of [
+      "[[ -f x ]] && echo y",
+      '[ -n "$x" ] && ls',
+      "for f in *.md; do echo $f; done",
+      "ls *.md",
+      "(( i++ ))",
+      "x=(a b c); echo ${x[@]}",
+      "arr+=(x)",
+      'case "$x" in *.md) echo md;; (*.txt) echo t;; esac',
+      "{ echo a; } > o",
+      "echo {a,b}",
+      "trap 'rm -f /tmp/x' EXIT",
+      "stdbuf -oL tail -f log | grep x",
+      "watch -n 5 ls",
+      "f() { echo hi; }; f",
+      'mk(){ cat "$1"; }; mk a.md',
+      "echo ${x:-default} $((1+2))",
+      "case $x in\n  (a|b) ls ;;\n  (*) echo no ;;\nesac",
+      "python3 <<'PY'\nprint(\"hello world\")\nPY",
+      "cat <<'EOF' | python3\nprint(sum([1, 2]))\nEOF",
+      "base64 -d <<E\naGk=\nE",
+      'cat <<\'EOF\' | jq .\n{"name": "x", "tags": ["a"]}\nEOF',
+      "cat <<'EOF' | sort\n[b]\n[a]\nEOF",
+      "cat <<'EOF' | grep -c TODO\n*.md: TODO\nEOF",
+      "cat <<'EOF' | python3 | tee out.txt\nprint(1)\nEOF",
+      'find . -name "*.md" -exec grep -l x {} +',
+      "cat file | xargs -I {} echo {}",
+    ])
+      expect([line, bash(line)]).toEqual([line, "allow"]);
+  });
+});
+
+describe("a function on the line doesn't make a note's text commands", () => {
+  // Hosted 2026-12-26: a scan saving its report through a small function got the shell-code card, its text read as commands.
+  const note = "# Weekly scan\n- $50K prize, entries close Friday (made up)\n. Final note";
+  const save = (fn: string, after = "mk a.md /tmp/n.md; head -3 a.md | cut -c1-40") =>
+    `cd /data/files/workspace/contests; ${fn}; cat > /tmp/n.md <<'E'\n${note}\nE\n${after}`;
+  const mk = `mk(){ { cat "$2"; printf "\\n"; sed "1,2d" "$1"; } > /tmp/out.md; cp /tmp/out.md "$1"; }`;
+
+  test("the scan's report is saved without a card", () => {
+    expect(parseShell(save(mk)).opaque).toEqual([]);
+    expect(bash(save(mk))).toBe("allow");
+    expect(bash(save('function mk() { cat "$1"; }'))).toBe("allow");
+  });
+
+  test("a function that could run what the heredoc wrote, or one named for a command the line uses, still asks", () => {
+    const written = (fn: string, call = "mk /tmp/n.md") => `cat > /tmp/n.md <<'E'\ngit push\nE\n${fn}; ${call}`;
+    for (const line of [
+      written('mk(){ sh "$1"; }'),
+      written('mk(){ source "$1"; }'),
+      written('mk(){ . "$1"; }'),
+      written('mk(){ eval "$(cat "$1")"; }'),
+      written('mk(){ xargs git < "$1"; }'),
+      written('mk(){ exec bash "$1"; }'),
+      written('mk(){ env bash "$1"; }'),
+      written('mk(){ chmod +x "$1"; }', "mk /tmp/n.md; /tmp/n.md"),
+      written("mk(){ /tmp/n.md; }", "mk"),
+      written('mk(){ "$1"; }'),
+      written('mk(){ "$@"; }', "mk sh /tmp/n.md"),
+      written("mk(){ $1 $2; }", "mk sh /tmp/n.md"),
+      written('mk(){ cat "$1" > >(sh); }'),
+      written('mk(){ cat "$1" | sh; }'),
+      written('mk(){ cat "$1"; }', "mk /tmp/n.md | bash"),
+      written('mk(){ (cat "$1"); }'),
+      written('mk(){ cat "$1"; }', "(mk /tmp/n.md)"),
+      written('mk()(cat "$1")'),
+      written('mk () { cat "$1"; }'),
+      written("cat(){ sh; }", "cat /tmp/n.md"),
+      written("cat(){ :; }", "cat /tmp/n.md"),
+      written("head(){ sh; }", "head /tmp/n.md"),
+    ])
+      expect([line, bash(line)]).toEqual([line, "ask"]);
+  });
+
+  test("a call's arguments are checked as before", () => {
+    expect(bash(`mk(){ cp /tmp/x "$1"; }; mk "${HOME}/Library/Application Support/KrewBot/a"`)).toBe("deny");
+  });
+});
