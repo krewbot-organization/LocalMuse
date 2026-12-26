@@ -180,6 +180,82 @@ test("an interrupted check from before this version: its folder is looked at aga
   }
 }, 30000);
 
+/** An earlier check's folder, and a file beside the database that isn't the check's. */
+function leftovers(path: string) {
+  mkdirSync(path + ".maintenance");
+  writeFileSync(join(path + ".maintenance", "verified.sqlite"), "prior backup");
+  writeFileSync(join(path + ".maintenance", "pending.sqlite"), "cut off");
+  writeFileSync(path + ".other", "not the check's");
+}
+
+test("nothing to compact: an earlier check's folder goes once the live database passes its check, and nothing else", async () => {
+  const { dir, path } = scratch();
+  const db = openDatabase(path);
+  const now = Date.now();
+  try {
+    kvSet(db, "note", "kept");
+    leftovers(path);
+    // Not enough time before due work: the child is needed for the folder, so it waits too.
+    expect(await maintainDatabase(db, path, now, { until: now + 1000 })).toBeUndefined();
+    expect(existsSync(path + ".maintenance")).toBe(true);
+    expect((await maintainDatabase(db, path, now))?.result).toBe("small");
+    expect(existsSync(path + ".maintenance")).toBe(false);
+    expect(readFileSync(path + ".other", "utf8")).toBe("not the check's");
+    expect(kvGet(db, "note")).toBe("kept");
+    expect(kvGet(db, "maintenance.compaction.next")).toBe(String(now + 7 * DAY));
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+// Too little room to compact needs a small volume: a tmpfs, which only root can mount.
+test.skipIf(process.getuid?.() !== 0)("too little room to compact: the earlier check's folder goes too, after the same check", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "compact-space-"));
+  const path = join(dir, "test.sqlite");
+  expect(Bun.spawnSync(["mount", "-t", "tmpfs", "-o", "size=256m", "tmpfs", dir]).exitCode).toBe(0);
+  const db = openDatabase(path);
+  const now = Date.now();
+  try {
+    kvSet(db, "note", "kept");
+    reusable(db);
+    leftovers(path);
+    expect((await maintainDatabase(db, path, now))?.result).toBe("space");
+    expect(existsSync(path + ".maintenance")).toBe(false);
+    expect(readFileSync(path + ".other", "utf8")).toBe("not the check's");
+    expect(kvGet(db, "note")).toBe("kept");
+  } finally {
+    db.close();
+    Bun.spawnSync(["umount", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("nothing to compact but the live database fails its check: verify, with the earlier check's folder kept as it was", async () => {
+  const { dir, path } = scratch();
+  let db = openDatabase(path);
+  const now = Date.now();
+  try {
+    db.run("CREATE TABLE keep (x BLOB)");
+    for (let i = 0; i < 2000; i++) db.run("INSERT INTO keep VALUES(randomblob(100))");
+    const page = Number(db.query("PRAGMA page_size").values()[0]![0]);
+    const root = Number(db.query("SELECT rootpage FROM sqlite_master WHERE name = 'keep'").values()[0]![0]);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const fd = openSync(path, "r+");
+    writeSync(fd, Buffer.alloc(64, 0xff), 0, 64, (root - 1) * page);
+    closeSync(fd);
+    db = openDatabase(path);
+    leftovers(path);
+    expect((await maintainDatabase(db, path, now))?.result).toBe("verify");
+    expect(readFileSync(join(path + ".maintenance", "verified.sqlite"), "utf8")).toBe("prior backup");
+    expect(readFileSync(join(path + ".maintenance", "pending.sqlite"), "utf8")).toBe("cut off");
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
 test("a damaged database: verify, with the earlier backup and every leftover kept as they were", async () => {
   const { dir, path } = scratch();
   let db = openDatabase(path);
