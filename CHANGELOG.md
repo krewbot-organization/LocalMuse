@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.32](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.31...v1.7.32) (2026-12-26)
+
+
+### Bug Fixes
+
+* a chat woken by a worker's result gets its instructions and tools ([#384](https://github.com/krewbot-organization/LocalMuse/issues/384)) ([30bad68](https://github.com/krewbot-organization/LocalMuse/commit/30bad68d7571dec42399370892a98f15aca2a4f2))
+* the daily ideas pass is offered only its idea tools ([#387](https://github.com/krewbot-organization/LocalMuse/issues/387)) ([31ed433](https://github.com/krewbot-organization/LocalMuse/commit/31ed433d2be37a8028962afc3bd2a936507ba380))
+* the database check removes an earlier check's folder when there's nothing to compact ([#386](https://github.com/krewbot-organization/LocalMuse/issues/386)) ([e998906](https://github.com/krewbot-organization/LocalMuse/commit/e9989060694f6baa81619b8dbaef6ff6e401726f))
+* the permission check reads every spelling of a command line the same way ([#388](https://github.com/krewbot-organization/LocalMuse/issues/388)) ([c9509dd](https://github.com/krewbot-organization/LocalMuse/commit/c9509dd770d95cbb733a314195f3a1c9610e7b84))
+
 ## [1.7.31](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.30...v1.7.31) (2026-12-25)
 
 
