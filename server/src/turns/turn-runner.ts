@@ -1801,8 +1801,12 @@ export class TurnRunner {
             model: this.env.model(),
             cwd: this.env.cwd,
             mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId, stable) },
+            // The tools a turn of this chat has: the same ones switched off, and workers to start.
+            hiddenTools: this.mcp.hiddenFor(chatId, stable),
+            workersListed: !this.chats.parentOf(chatId),
             modelEndpoint: this.env.modelEndpoint(),
             sandboxProfile: this.env.sandboxProfile(),
+            afterShell: this.afterShell(),
             guard: (g) =>
               gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.counted(watched, g, () => this.guard(g, out())),
             afterTool: this.afterTool(watched, chatId),

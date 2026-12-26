@@ -29,6 +29,8 @@ const log = logger("opencode");
 const WORKER_AGENT = "worker";
 /** The agents' own system prompt: a stand-in the plugin replaces with the turn's prompt (guard-plugin.ts). */
 export const AGENT_SYSTEM = "KrewBot's instructions come with each request.";
+/** How long a woken chat's first model request waits for OpenCode's event that says it woke (ms). */
+const WAKE_EVENT_MS = 2_000;
 
 /** Where OpenCode puts the calling session in an MCP tool call's `_meta`. */
 const SESSION_META = "ai.opencode/sessionID";
@@ -1506,10 +1508,23 @@ export class OpenCodeEngine implements ModelRuntime {
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
       case "/context": {
+        const open = typeof body.sessionID === "string" ? this.chats.get(body.sessionID) : undefined;
         // A worker's first request can come before its creation event: ask OpenCode whose child it is.
-        if (!turn && typeof body.sessionID === "string" && this.chats.size) {
+        if (!turn && !open && typeof body.sessionID === "string" && this.chats.size) {
           const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
           if (s?.parentID) turn = this.workerFor(body.sessionID, s.parentID, s.title);
+        }
+        // An open chat's session asking with no turn of ours running (one that just ended doesn't count): a worker's
+        // result woke it, and its first request can come before the event that says so. It waits for the wake turn
+        // that event makes (after the results it carries are queued, so it knows whose they are), to get the chat's
+        // instructions and tools like any turn's. None in time (a step being stopped): no turn, as before.
+        if (open && !summary && !compactReq && (!turn || turn.over)) {
+          const running = () => {
+            const own = this.turns.get(open.sessionId);
+            return own && !own.over ? own : undefined;
+          };
+          for (const until = Date.now() + WAKE_EVENT_MS; !running() && Date.now() < until;) await Bun.sleep(20);
+          turn = running() ?? turn;
         }
         // A request with no KrewBot turn behind it gets no instructions and no tools.
         const memory = this.memoryOf(body.sessionID);
