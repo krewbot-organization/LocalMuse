@@ -222,7 +222,7 @@ export interface HiddenTurn {
   cwd?: string;
   /** In place of the usual sandbox profile (when there is one): e.g. one that opens only `cwd`. */
   sandboxProfile?(): string | undefined;
-  /** Only these of our tools, and no built-in ones or skills (a friend session, friends.md). */
+  /** Only these of our tools, and no built-in ones or skills (a friend session, friends.md; the ideas pass). */
   onlyTools?: readonly string[];
   /** Only these of our KrewBot tools are shown; apps' and the engine's own stay (the check-in). */
   krewbotTools?: ReadonlySet<string>;
