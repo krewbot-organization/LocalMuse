@@ -210,26 +210,30 @@ test("nothing to compact: an earlier check's folder goes once the live database 
 }, 30000);
 
 // Too little room to compact needs a small volume: a tmpfs, which only root can mount.
-test.skipIf(process.getuid?.() !== 0)("too little room to compact: the earlier check's folder goes too, after the same check", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "compact-space-"));
-  const path = join(dir, "test.sqlite");
-  expect(Bun.spawnSync(["mount", "-t", "tmpfs", "-o", "size=256m", "tmpfs", dir]).exitCode).toBe(0);
-  const db = openDatabase(path);
-  const now = Date.now();
-  try {
-    kvSet(db, "note", "kept");
-    reusable(db);
-    leftovers(path);
-    expect((await maintainDatabase(db, path, now))?.result).toBe("space");
-    expect(existsSync(path + ".maintenance")).toBe(false);
-    expect(readFileSync(path + ".other", "utf8")).toBe("not the check's");
-    expect(kvGet(db, "note")).toBe("kept");
-  } finally {
-    db.close();
-    Bun.spawnSync(["umount", dir]);
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 30000);
+test.skipIf(process.getuid?.() !== 0)(
+  "too little room to compact: the earlier check's folder goes too, after the same check",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "compact-space-"));
+    const path = join(dir, "test.sqlite");
+    expect(Bun.spawnSync(["mount", "-t", "tmpfs", "-o", "size=256m", "tmpfs", dir]).exitCode).toBe(0);
+    const db = openDatabase(path);
+    const now = Date.now();
+    try {
+      kvSet(db, "note", "kept");
+      reusable(db);
+      leftovers(path);
+      expect((await maintainDatabase(db, path, now))?.result).toBe("space");
+      expect(existsSync(path + ".maintenance")).toBe(false);
+      expect(readFileSync(path + ".other", "utf8")).toBe("not the check's");
+      expect(kvGet(db, "note")).toBe("kept");
+    } finally {
+      db.close();
+      Bun.spawnSync(["umount", dir]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test("nothing to compact but the live database fails its check: verify, with the earlier check's folder kept as it was", async () => {
   const { dir, path } = scratch();
