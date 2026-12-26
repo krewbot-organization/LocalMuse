@@ -101,7 +101,8 @@ export class IdeasPass {
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
-        krewbotTools: TOOLS,
+        // Only the idea tools, and none of the engine's own (files, web, skills): offered, they were tried and refused.
+        onlyTools: IDEA_TOOLS,
         refuse: (call) => {
           if (++steps > MAX_STEPS) return "That's the step limit for the ideas pass: finish now.";
           return refuse(call);

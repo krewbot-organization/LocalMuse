@@ -94,15 +94,20 @@ describe("Ideas", () => {
         expect(req.lastUser).toMatch(/Not set up: [^\n]*mail/);
         // Its own prompt: SOUL.md and MEMORY.md.
         expect(JSON.stringify(req.body.system)).toContain("You're not a chatbot.");
-        const ours = toolNames(req).filter((n) => n.startsWith("mcp__krewbot__"));
-        expect(ours.sort()).toEqual(["mcp__krewbot__idea_add", "mcp__krewbot__idea_list", "mcp__krewbot__idea_retire"]);
+        // Offered only what it may use: no files, web or skills it would be refused (a wasted model call each).
+        // (Claude Code's own placeholder, "never call this tool", comes with any run that has no built-in tools.)
+        expect(
+          toolNames(req)
+            .filter((n) => n !== "DeferredToolPlaceholder")
+            .sort(),
+        ).toEqual(["mcp__krewbot__idea_add", "mcp__krewbot__idea_list", "mcp__krewbot__idea_retire"]);
         return {
           tools: [
             tool("idea_add", idea(1)),
             tool("idea_add", idea(2, { expiresOn: "2026-12-09" })),
             tool("idea_add", idea(9, { emoji: "ab" })),
+            tool("idea_list", {}),
             { name: "Read", input: { file_path: "/etc/hosts" } },
-            { name: "WebFetch", input: { url: "https://example.com/tickets", prompt: "price" } },
           ],
         };
       },
@@ -110,14 +115,15 @@ describe("Ideas", () => {
         const texts = req.toolResults.map((r) => r.text);
         expect(texts.filter((x) => x.startsWith("Added idea_"))).toHaveLength(2);
         expect(texts).toContainEqual(expect.stringContaining("emoji must be one emoji"));
-        expect(texts.filter((x) => x.includes("Not available in the ideas pass"))).toHaveLength(2);
+        // A tool it wasn't offered does nothing.
+        expect(texts.join("\n")).not.toContain("localhost");
         return { tools: [tool("idea_add", idea(3)), tool("idea_add", idea(4))] };
       },
       (req) => {
         const texts = req.toolResults.map((r) => r.text);
         expect(texts.filter((x) => x.startsWith("Added idea_"))).toHaveLength(1);
         expect(texts).toContainEqual(expect.stringContaining("most new ideas for one pass (3)"));
-        return { tools: Array.from({ length: 4 }, () => tool("idea_list", {})) };
+        return { tools: Array.from({ length: 5 }, () => tool("idea_list", {})) };
       },
       (req) => {
         // Calls in one step run in parallel; the eleventh is past the limit of 10.
@@ -291,11 +297,8 @@ describe("Ideas on the OpenCode engine (one MCP connection for every chat)", () 
     expect(await api.app.services.checkIn.tick()).toMatchObject({ ran: true, morning: true });
     api.fake.enqueue(
       (req) => {
-        expect(
-          toolNames(req)
-            .filter((n) => n.includes("idea_"))
-            .sort(),
-        ).toEqual(["krewbot_idea_add", "krewbot_idea_list", "krewbot_idea_retire"]);
+        // Only the idea tools: none of OpenCode's own (read, edit, webfetch, skill…), which the pass refuses.
+        expect(toolNames(req).sort()).toEqual(["krewbot_idea_add", "krewbot_idea_list", "krewbot_idea_retire"]);
         return { tools: [{ name: "krewbot_idea_add", input: idea(50) }] };
       },
       (req) => {
