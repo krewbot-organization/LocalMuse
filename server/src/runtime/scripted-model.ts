@@ -122,18 +122,20 @@ export class ScriptedModel {
     const body = (await req.json()) as any;
     if (Array.isArray(body.tools) && body.tools.some((t: any) => String(t.type ?? "").startsWith("web_search_")))
       return this.search(req, body);
-    const isMain = JSON.stringify(body.system ?? "").includes("KrewBot") && Array.isArray(body.tools) && body.tools.length > 0;
+    const ours = JSON.stringify(body.system ?? "").includes("KrewBot");
+    const isMain = ours && Array.isArray(body.tools) && body.tools.length > 0;
 
     let reply: Reply = { text: "OK" };
     if (isMain && JSON.stringify(body.messages ?? []).includes("Name this conversation for the chat list")) {
       const main = toMainRequest(body);
       this.titlingRequests.push(main);
       reply = this.titling(main);
-    } else if (isMain && JSON.stringify(body.messages ?? []).includes("Pull the lasting facts about the user")) {
+    } else if (ours && JSON.stringify(body.messages ?? []).includes("Pull the lasting facts about the user")) {
+      // The memory passes run with no tools at all.
       const main = toMainRequest(body);
       this.rememberingRequests.push(main);
       reply = this.remembering(main);
-    } else if (isMain && JSON.stringify(body.messages ?? []).includes("Tidy the memory of a KrewBot")) {
+    } else if (ours && JSON.stringify(body.messages ?? []).includes("Tidy the memory of a KrewBot")) {
       const main = toMainRequest(body);
       this.tidyingRequests.push(main);
       reply = this.tidying(main);

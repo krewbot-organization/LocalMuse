@@ -128,6 +128,8 @@ export interface LocalModelDeps {
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
   now?(): number;
+  /** The engine's time zone (tests): a template writes the date from the Mac's own clock and zone. */
+  engineTimeZone?(): string;
   /** This Mac's update channel (dev, beta or prod): its model manifest is read. None: none is (tests). */
   channel?: string;
   /** The manifest's signing key (tests); the ones compiled in otherwise. */
@@ -166,6 +168,10 @@ export class LocalModel {
   private lastCrash = 0;
   /** The shared start is being read at setup: chats wait for it, then start from it. */
   private readingStart = false;
+  /** The engine's day the shared start was last read on: a template may write the date into it (Glimmer's does). */
+  private startDay?: string;
+  /** The day a re-read for a new day was last asked for: once a day. */
+  private dayAsked?: string;
   /** The GPU failed twice within CRASH_WINDOW_MS (broken): the next call says it ran out of memory. */
   private outOfMemory = false;
   /** A shorter context length waits for the long chats' summaries (localModel.setContext); or why it didn't apply. */
@@ -1020,6 +1026,9 @@ export class LocalModel {
       };
       this.loaded = { spec: m, context, stable, llama, target };
       this.lastUsed = this.now();
+      // A new load reads its own start (below): its day is set when that read succeeds.
+      this.startDay = undefined;
+      this.dayAsked = this.today();
       void llama.exited.then(() => {
         if (this.stopping.has(llama) || this.loaded?.llama !== llama) return;
         // Active requests own their retry. An idle kept engine can recover before
@@ -1089,9 +1098,26 @@ export class LocalModel {
     }
   }
 
+  /**
+   * The engine's date now (YYYY-MM-DD): a template that writes the date reads it from the Mac's clock and time zone
+   * (llama-server's strftime_now), not from the person's settings. (A zone changed while the app runs is seen after
+   * its restart: the process keeps the zone it started with.)
+   */
+  private today(): string {
+    const tz = this.d.engineTimeZone?.();
+    const format = new Intl.DateTimeFormat("en-CA", { ...(tz ? { timeZone: tz } : {}), year: "numeric", month: "2-digit", day: "2-digit" });
+    return format.format(this.now());
+  }
+
   /** The shared start's read (the gate answers the hidden turn's call). */
   private async readStart(background: boolean) {
+    const day = this.today();
     const ok = await this.gate.readStart((marker, session) => this.d.readStart!(marker, session), background);
+    if (ok) {
+      this.startDay = day;
+      // Begun before midnight: the new day's start is still to read (this read cleared the mark).
+      if (day !== this.today()) this.dayAsked = undefined;
+    }
     if (!ok && !background) log.info("the shared start wasn't read ahead; chats read it themselves");
   }
 
@@ -1251,6 +1277,14 @@ export class LocalModel {
     this.tick();
     if (!this.loaded) return;
     if (!this.d.active()) return this.unload();
+    // A new day (or another time zone) since the start was read: a template that writes the date changed it, and every
+    // new chat would read it in full. Once a day, read again in the background; unchanged (no date in it): nothing more.
+    const today = this.today();
+    // Not oMLX: its warm-up is a whole generation with the memory, done at load only where it pays (see above).
+    if (this.loaded.target.start && !this.loaded.target.omlx && this.startDay !== today && this.dayAsked !== today) {
+      this.dayAsked = today;
+      this.gate.stale = true;
+    }
     // A re-read that gave way to a chat (or waited for power): again once nothing runs.
     if (this.gate.stale && this.loaded.target.start && !this.gate.busy && !this.d.busy?.() && (this.d.mayWork ?? onPowerOrHalf)())
       void this.readStart(true);
