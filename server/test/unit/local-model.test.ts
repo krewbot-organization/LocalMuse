@@ -1622,6 +1622,188 @@ describe("the shared start", () => {
     }
   }, 30_000);
 
+  // A template that writes the date (Glimmer's: "Current date: …", from the Mac's clock and time zone) changes the start
+  // every day, and a model kept loaded for days had every new chat read it in full.
+  for (const dated of [true, false]) {
+    test(`a new day, ${dated ? "a dated" : "an undated"} start: read again once, in the background, when nothing runs`, async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), "lm-day-"));
+      const weights = Buffer.from("tiny weights");
+      mkdirSync(join(dataDir, "models"));
+      writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+      const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+      for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+      dir = join(dataDir, "models");
+      let clock = Date.parse("2026-12-10T22:30:00Z");
+      let zone = "Europe/Madrid";
+      let busy = false;
+      let asked = 0;
+      // What the template writes: the engine's date.
+      const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(clock);
+      const start = () => ({ role: "system", content: dated ? `You are KrewBot. Current date: ${day()}.` : "You are KrewBot." });
+      const lm: LocalModel = new LocalModel({
+        builtIn: BUILT_IN,
+        dataDir,
+        runsOn: () => "mac",
+        active: () => true,
+        modelId: () => undefined,
+        keepLoaded: () => true,
+        context: () => 65_536,
+        changed() {},
+        binary: fake,
+        hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+        first: () => true,
+        activity() {},
+        stableStart: () => true,
+        disk: () => ({ free: 100e9, total: 1000e9 }),
+        busy: () => busy,
+        mayWork: () => true,
+        now: () => clock,
+        engineTimeZone: () => zone,
+        readStart: async (marker) => {
+          asked++;
+          return call(lm.gate, "hidden", [start(), { role: "user", content: marker }]);
+        },
+      });
+      const idle = (lm as unknown as { idleCheck(): void }).idleCheck.bind(lm);
+      const reads = () => lines().filter((e) => e.completion);
+      const settle = async (n: number) => {
+        for (let i = 0; i < 100 && asked < n; i++) await Bun.sleep(20);
+        await Bun.sleep(150);
+      };
+      try {
+        expect(await call(lm.gate, "c1", [start(), { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
+        expect([asked, reads().length]).toEqual([1, 1]);
+        // Same day: nothing.
+        idle();
+        await settle(2);
+        expect(asked).toBe(1);
+
+        // Past midnight on the Mac, while a reply runs: not now.
+        clock = Date.parse("2026-12-10T23:30:00Z");
+        busy = true;
+        idle();
+        await settle(2);
+        expect(asked).toBe(1);
+        // Once it's done: read again. A dated start is new, read with the new date; an undated one is the same and isn't
+        // read into the model again.
+        busy = false;
+        idle();
+        await settle(2);
+        expect([asked, reads().length]).toEqual([2, dated ? 2 : 1]);
+        if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-11.");
+        // Once a day: the next check that day does nothing.
+        idle();
+        await settle(3);
+        expect(asked).toBe(2);
+
+        // The Mac moved to another time zone, where it's still the 10th: that day's start.
+        zone = "America/New_York";
+        idle();
+        await settle(3);
+        expect([asked, reads().length]).toEqual([3, dated ? 3 : 1]);
+        if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-10.");
+
+        // Not loaded: nothing. The next load reads its own day's start, and doesn't read it twice.
+        lm.unload();
+        clock = Date.parse("2026-12-12T15:00:00Z");
+        idle();
+        await settle(4);
+        expect(asked).toBe(3);
+        expect(await call(lm.gate, "c2", [start(), { role: "user", content: "hello" }])).toContain("Hello from the Mac.");
+        await settle(4);
+        expect(asked).toBe(4);
+        if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-12.");
+        idle();
+        await settle(5);
+        expect(asked).toBe(4);
+      } finally {
+        lm.stop();
+        for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+      }
+    }, 30_000);
+  }
+
+  // A template that writes the date (Glimmer's: "Current date: …", from the Mac's clock and time zone) changes the start
+  // every day, and a model kept loaded for days had every new chat read it in full.
+  {
+    const dated = true;
+    test("a read that began before midnight and ended after it: the new day's start is still read", async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), "lm-day-"));
+      const weights = Buffer.from("tiny weights");
+      mkdirSync(join(dataDir, "models"));
+      writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+      const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+      for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+      dir = join(dataDir, "models");
+      let clock = Date.parse("2026-12-10T22:30:00Z");
+      const zone = "Europe/Madrid";
+      const busy = false;
+      let asked = 0;
+      let hold: Promise<void> | undefined;
+      // What the template writes: the engine's date.
+      const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(clock);
+      const start = () => ({ role: "system", content: dated ? `You are KrewBot. Current date: ${day()}.` : "You are KrewBot." });
+      const lm: LocalModel = new LocalModel({
+        builtIn: BUILT_IN,
+        dataDir,
+        runsOn: () => "mac",
+        active: () => true,
+        modelId: () => undefined,
+        keepLoaded: () => true,
+        context: () => 65_536,
+        changed() {},
+        binary: fake,
+        hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+        first: () => true,
+        activity() {},
+        stableStart: () => true,
+        disk: () => ({ free: 100e9, total: 1000e9 }),
+        busy: () => busy,
+        mayWork: () => true,
+        now: () => clock,
+        engineTimeZone: () => zone,
+        readStart: async (marker) => {
+          asked++;
+          // The template writes the date as the read begins.
+          const first = start();
+          await hold;
+          return call(lm.gate, "hidden", [first, { role: "user", content: marker }]);
+        },
+      });
+      const idle = (lm as unknown as { idleCheck(): void }).idleCheck.bind(lm);
+      const reads = () => lines().filter((e) => e.completion);
+      const settle = async (n: number) => {
+        for (let i = 0; i < 100 && asked < n; i++) await Bun.sleep(20);
+        await Bun.sleep(150);
+      };
+      try {
+        expect(await call(lm.gate, "c1", [start(), { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
+        // A re-read for another reason (an update) begins at 23:59 and is still running past midnight.
+        let release = () => {};
+        hold = new Promise<void>((r) => (release = r));
+        clock = Date.parse("2026-12-10T22:59:00Z");
+        lm.gate.stale = true;
+        idle();
+        await settle(2);
+        clock = Date.parse("2026-12-10T23:01:00Z");
+        idle();
+        release();
+        hold = undefined;
+        await Bun.sleep(300);
+        expect(asked).toBe(2);
+        expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-10.");
+        // It saved the 10th's start: the next check reads the 11th's.
+        idle();
+        await settle(3);
+        expect(asked).toBe(3);
+        expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-11.");
+      } finally {
+        lm.stop();
+        for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+      }
+    }, 30_000);
+  }
+
   test("llama-server has no host prompt cache, and the list's chat template when the start is shared", async () => {
     dir = mkdtempSync(join(tmpdir(), "lm-tmpl-"));
     writeFileSync(join(dir, "m.gguf"), "x");
