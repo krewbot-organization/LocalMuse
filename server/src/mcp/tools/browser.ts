@@ -22,6 +22,7 @@ import {
 import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
 import { logger } from "../../core/log.ts";
 import { hostOf } from "../../browser/login-card.ts";
+import { TabQueue } from "../../browser/tab-queue.ts";
 import type { ProfileChoice } from "../../browser/profile-import.ts";
 import type { SiteLogins } from "../../browser/site-logins.ts";
 import type { ProfilePicker } from "../../browser/profile-pick.ts";
@@ -128,7 +129,11 @@ export function browserTools(
   pageTools: () => boolean = () => false,
   /** Browsing is a worker's job (Muse's way, owner 2026-12-13); tests that drive the browser from a chat turn it off. */
   workersBrowse: () => boolean = () => true,
+  /** The stop of the chat's running turn (or worker): an action waiting for its page gives up at once. */
+  stopSignal: (chatId: string) => AbortSignal | undefined = () => undefined,
 ) {
+  /** One page's actions one at a time (tab-queue.ts). */
+  const tabs = new TabQueue();
   const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
   /** Reading the page (a snapshot, a screenshot, a scroll, a wait): a card it waits on keeps it held. */
   const look = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId, true);
@@ -214,7 +219,11 @@ export function browserTools(
     // A quick answer uses this call. Otherwise the worker owns the wait and its deadline.
     const a = approvals.get(Number(queued[1]));
     if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
-    const now = await approvals.waitFor(a.id, CHECKOUT_WAIT_MS);
+    // The page's other steps go on while the user decides (tab-queue.ts).
+    const now = await tabs.outside(
+      (left) => approvals.waitFor(a.id, Math.min(CHECKOUT_WAIT_MS, left)),
+      (now) => now.status === "approved",
+    );
     if (now.status === "approved") return fn();
     if (now.status !== "pending")
       return {
@@ -260,7 +269,7 @@ export function browserTools(
     return guarded(ctx, async () => {
       // Its pages were reopened on the browser machine: told so, with the page, instead of this step.
       const moved = browsers.reopenedNote(ctx.chatId);
-      if (!moved) return fn();
+      if (!moved) return id ? tabs.run(id, fn, ctx.desktopSignal ?? stopSignal(ctx.chatId)) : fn();
       // The page as it is now, when it can be read (the user may have it, or it's still loading): the note either way.
       const now =
         id && browsers.get(id) ? await (async () => snapshot(look(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
