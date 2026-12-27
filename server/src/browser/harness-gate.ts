@@ -27,6 +27,7 @@ import {
 } from "./actions.ts";
 import type { Press } from "./pays.ts";
 import { maskDeep } from "../vault/vault.ts";
+import { cardTypingRefused, focusedCard } from "./card-fields.ts";
 import { logger } from "../core/log.ts";
 
 const log = logger("harness-gate");
@@ -190,6 +191,12 @@ const FOCUSED = `() => {
   if (!el || el === document.body || el === document.documentElement || /^I?FRAME$/.test(el.tagName)) return undefined;
   return (${describeElementSource()})(el);
 }`;
+/** Whether the page is a checkout (ElementInfo.checkout), read in the top frame whatever has the focus. */
+const CHECKOUT_PAGE = `() => {
+  const el = document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body;
+  const info = (${describeElementSource()})(el);
+  return !!(info && info.checkout);
+}`;
 /** Frames a click may go into without the gate seeing inside: the captcha vendors' checkboxes. */
 // The vendors challenge.ts recognizes (DataDome's "slide to verify", QA 2026-11-28): acting on a bot check
 // isn't an action to approve, and a queued one means the attempt never happens.
@@ -327,6 +334,18 @@ export class HarnessGate {
           "secret typed",
           "KrewBot: js() is paused on this page since a password or vault secret was typed into it, until it goes to another page. Look with a screenshot meanwhile.",
         );
+      // Card details are the user's to enter (card-fields.ts): text, or a key that types digits, into a card's field.
+      const typed =
+        method === "Input.insertText"
+          ? String(p.text ?? "")
+          : method === "Input.dispatchKeyEvent" && /\d/.test(p.text ?? "")
+            ? String(p.text)
+            : "";
+      if (typed.trim()) {
+        const field = await focusedCard(page);
+        const no = field && (await cardTypingRefused(typed, field, () => page.evaluate<undefined, boolean>(CHECKOUT_PAGE)));
+        if (no) return refuseLogged("card details", no);
+      }
       const held = await this.check(c, id, page, m);
       if (held) return refuse(held);
       // {{vault:name}} in typed text: KrewBot types the secret, the agent never sees it (decisions of 2026-11-18).

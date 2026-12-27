@@ -241,7 +241,10 @@ describe("a held press, with the browser tools", () => {
       expect(await say("browser_press", { key })).toStartWith("Not pressed");
     }
     expect(await presses()).toBe(0);
-    await show(`<p>84,00 €</p><form method="post" action="/x"><input name="cvc" autocomplete="cc-csc"><button>${ICON}</button></form>`);
+    // Typed into a field of a payment form (card details themselves are never typed: card-fields.ts).
+    await show(
+      `<p>84,00 €</p><form method="post" action="/x"><input name="note"><input name="cvc" autocomplete="cc-csc"><button>${ICON}</button></form>`,
+    );
     const field = /- textbox.*?\[ref=(e\d+)\]/.exec(await say("browser_snapshot", {}))![1]!;
     expect(await say("browser_type", { ref: field, text: "x", submit: true })).toStartWith("Not pressed");
     await show(`<p>84,00 €</p><form method="post" action="/x"><input name="note"><button>Jetzt bezahlen</button></form>`);

@@ -480,7 +480,8 @@ on manual entry or a Hand back tap just because you showed the browser.`;
 /** Paying (decided 2026-11-19): the order is handed over at the payment step; it's placed only when the user says so. */
 const PAYING = `Paying: at the step where the user pays (card details, "Pay", "Place order"), call browser_show_user with
 what's in the order and its total, and end your reply. When they tell you to order, click it (KrewBot asks them
-on a card every time), then check it went through. Never type card details.`;
+on a card every time), then check it went through. Card details are theirs to enter, never yours, not even a test
+card: with the card fields empty, show them the page first, and say so in any worker's brief.`;
 
 const BROWSER = `For sites, use the browser tools: browser_open, then act on the [ref=…] marks in the snapshot each action
 returns; give each its intent, what it's for in a few words: the user watches it on the browser's card. Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's

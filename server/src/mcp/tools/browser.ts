@@ -23,6 +23,7 @@ import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
 import { logger } from "../../core/log.ts";
 import { hostOf } from "../../browser/login-card.ts";
 import { TabQueue } from "../../browser/tab-queue.ts";
+import { CARD_FACTS, cardTypingRefused, focusedCardHint, type CardFacts } from "../../browser/card-fields.ts";
 import type { ProfileChoice } from "../../browser/profile-import.ts";
 import type { SiteLogins } from "../../browser/site-logins.ts";
 import type { ProfilePicker } from "../../browser/profile-pick.ts";
@@ -582,7 +583,10 @@ export function browserTools(
           const asks = !!clickNeedsApproval(info);
           const click = async () => {
             await p.click(byRef(args.ref));
-            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`, asks);
+            const r = await after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`, asks);
+            // The order needs card details (the page put the focus on an empty card field): the user's to enter.
+            const hint = await focusedCardHint(p);
+            return hint ? { ...r, text: `${r.text}\n\n${hint}` } : r;
           };
           if (!asks) return click();
           // An option of a closed drop-down isn't drawn: nothing to uncover, the click chooses it once approved.
@@ -629,6 +633,12 @@ export function browserTools(
               text: "That's a password field: use browser_login (logging in or setting a new password), which asks the user and fills it without you seeing it.",
               isError: true,
             };
+          }
+          // Card details are the user's to enter (card-fields.ts).
+          if (args.text.trim()) {
+            const facts = await p.callOn<undefined, CardFacts>(ref, CARD_FACTS).catch(() => undefined);
+            const refused = facts && (await cardTypingRefused(args.text, facts, async () => (await inspect(p, args.ref)).checkout));
+            if (refused) return { text: refused, isError: true };
           }
           const filled = await fillVault(ctx.chatId, p, args.text, args.vaultCompact);
           if (typeof filled !== "object") return held(ctx.chatId, args.browser, async () => ({ text: filled }));

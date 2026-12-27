@@ -238,6 +238,36 @@ describe("through the gate, with a stand-in page", () => {
     expect(JSON.stringify(events)).not.toContain("sid=secret");
   });
 
+  test("text or a digit typed into a card's field is refused; a vault placeholder and other fields go through", async () => {
+    const field = (label: string) => ({ auto: "", words: label, label, contact: false, empty: true, others: [], framed: false, host: "" });
+    let focused = field("card number");
+    (page as any).evaluateAll = async () => [{ top: true, facts: focused }];
+    const typedBefore = forwarded("Input.insertText").length;
+    for (const [method, params] of [
+      ["Input.insertText", { text: "4242424242424242" }],
+      ["Input.dispatchKeyEvent", { type: "keyDown", key: "4", text: "4" }],
+      // A whole number in one key event.
+      ["Input.dispatchKeyEvent", { type: "char", text: "4242424242424242" }],
+    ] as const) {
+      const r = await call(method, params, "H1");
+      expect(r.error.message).toContain("card details are the user's to enter");
+    }
+    expect(forwarded("Input.insertText")).toHaveLength(typedBefore);
+    // Clearing it, or a key that isn't a digit (Tab, Backspace), goes on.
+    expect((await call("Input.insertText", { text: "" }, "H1")).error).toBeUndefined();
+    focused = field("full name");
+    expect((await call("Input.insertText", { text: "Ada Quill" }, "H1")).error).toBeUndefined();
+    // A card-like number elsewhere: refused only when the page is a checkout.
+    focused = field("notes");
+    let isCheckout = false;
+    (page as any).evaluate = async () => isCheckout;
+    expect((await call("Input.insertText", { text: "4242 4242 4242 4242" }, "H1")).error).toBeUndefined();
+    isCheckout = true;
+    expect((await call("Input.insertText", { text: "4242 4242 4242 4242" }, "H1")).error.message).toContain("card details");
+    delete (page as any).evaluateAll;
+    delete (page as any).evaluate;
+  });
+
   test("mouse and keys only on the page's own session, never a frame's", async () => {
     tap("Target.attachedToTarget", { sessionId: "C1", targetInfo: { type: "iframe", targetId: "F1" } }, "H1");
     await Bun.sleep(20);
