@@ -10,7 +10,7 @@
 # screen through XCB, libx264, the mpdecimate and scale filters, FLV out to a pipe), v7.1.2 pinned by commit, built on
 # the runtime's base so its libraries match. The libraries the runtime lacks (libx264, libxcb-shm) go in their own folder
 # (make install fills lib/ with static libraries the image doesn't need).
-FROM oven/bun:1.4.5 AS ffmpeg
+FROM oven/bun:1.5.0 AS ffmpeg
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential nasm pkg-config git ca-certificates libx264-dev libxcb1-dev libxcb-shm0-dev
 RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg f893221c8d89cb798b829bebe71d55e1a3f242fd \
@@ -31,13 +31,13 @@ RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
  && ls /opt/ffmpeg/doc/libx264-*/copyright
 
 # The agent and what it imports, as one file: no node_modules on the machine.
-FROM oven/bun:1.4.5 AS agent
+FROM oven/bun:1.5.0 AS agent
 WORKDIR /src
 COPY server/tsconfig.json ./
 COPY server/src ./src
 RUN bun build src/browser-machine/agent.ts --target bun --outfile /browser-agent.js
 
-FROM oven/bun:1.4.5
+FROM oven/bun:1.5.0
 # Xvfb + xauth: the virtual screen (never headless: bot checks flag it), only the agent's user may use it. nftables: its
 # firewall. tini: init. The fonts as on the assistant, so pages look the same there.
 RUN apt-get update \

@@ -29,7 +29,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
 # screen through XCB, libx264, the mpdecimate and scale filters, FLV out to a pipe), v7.1.2 pinned by commit, built on
 # the runtime's base so its libraries match. The libraries the runtime lacks (libx264, libxcb-shm) go in their own folder
 # (make install fills lib/ with static libraries the image doesn't need).
-FROM oven/bun:1.4.5 AS ffmpeg
+FROM oven/bun:1.5.0 AS ffmpeg
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential nasm pkg-config git ca-certificates libx264-dev libxcb1-dev libxcb-shm0-dev
 RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg f893221c8d89cb798b829bebe71d55e1a3f242fd \
@@ -49,7 +49,7 @@ RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
       mkdir -p "/opt/ffmpeg/doc/${d##*/}" && cp -L "$d/copyright" "/opt/ffmpeg/doc/${d##*/}/copyright"; done \
  && ls /opt/ffmpeg/doc/libx264-*/copyright
 
-FROM oven/bun:1.4.5
+FROM oven/bun:1.5.0
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
 # xauth: its cookie, so only the server user can use it.
 # curl: the vault's plain sends run it (server/src/vault/plain-run.ts), from a copy only the engine user's sudo rule
