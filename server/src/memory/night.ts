@@ -145,6 +145,8 @@ export class NightPass {
         prompt: this.prompt(fresh, condense, refresh, keep, due),
         model: this.d.model(),
         timeZone: this.d.timeZone(),
+        // No tools: it answers with JSON (see the after-chat pass).
+        onlyTools: [],
         refuse: () => "Tidying memory: answer with the JSON only, no tools.",
         systemPrompt: "You keep the memory of a KrewBot personal assistant.",
       });
