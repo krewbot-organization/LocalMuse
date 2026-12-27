@@ -2663,6 +2663,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         macAround,
         coreOnly,
         () => !opts.chatsBrowse && !coreOnly(),
+        (chatId) => services.turns.desktopSignal(chatId),
       ),
     ),
     ...forModel(
