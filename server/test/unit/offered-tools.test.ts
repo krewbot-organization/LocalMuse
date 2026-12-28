@@ -90,13 +90,14 @@ test("OpenCode: a made-up name is refused without asking; an offered one, or a s
   expect(asked).toEqual(["lsp", "search_chat"]);
   // ...except one of KrewBot's called without its prefix: never a card for another service's tool.
   expect(await call("ses1", "find_tools")).toEqual({ allow: false, reason: "There's no tool named find_tools." });
-  expect(await call("ses2", "find_tools")).toEqual({ allow: false, reason: "There's no tool named find_tools: call krewbot_find_tools." });
-  expect(await call("ses2", "status")).toEqual({
-    allow: false,
-    reason: "There's no tool named status: call krewbot_status, or krewbot_run_tool with name \"status\" if it isn't listed.",
-  });
+  const named = (t: string) => ({ allow: false, reason: `There's no tool named ${t}: KrewBot's tools are named krewbot_….` });
+  expect(await call("ses2", "find_tools")).toEqual(named("find_tools"));
+  expect(await call("ses2", "mcp__krewbot__status")).toEqual(named("mcp__krewbot__status"));
   expect(asked).toEqual(["lsp", "search_chat"]);
+  // A name that isn't KrewBot's, its tools not known: the guard decides, as before.
+  expect(await call("ses2", "lsp")).toEqual({ allow: false, reason: "Queued as #1." });
+  expect(asked).toEqual(["lsp", "search_chat", "lsp"]);
   // KrewBot's own tools never take this path (even one this session wasn't offered).
   await call("ses1", "krewbot_status");
-  expect(asked).toEqual(["lsp", "search_chat", "krewbot_status"]);
+  expect(asked).toEqual(["lsp", "search_chat", "lsp", "krewbot_status"]);
 });
