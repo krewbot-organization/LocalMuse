@@ -1,6 +1,7 @@
 // Every WakeClock in this repo against the shared contract, and the gateway clock's own hand-over.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { DUE_SOON_MS, GatewayClock, InProcessClock, isUserAction } from "../../src/core/wake-clock.ts";
+import { DUE_SOON_MS, GatewayClock, handOverLog, InProcessClock, isUserAction } from "../../src/core/wake-clock.ts";
+import { luhn, maskSecrets } from "../../src/telemetry/mask.ts";
 import { Gateway } from "../../src/relay/gateway.ts";
 import { generateIdentity, verify, type Identity, type Kind } from "../../src/relay/signed.ts";
 import { until } from "../support/wait.ts";
@@ -697,4 +698,19 @@ test("user actions: everything but the apps' own reconnect, sync and screen relo
   for (const m of ["messages.send", "approvals.decide", "schedules.runNow", "settings.setModel", "memory.set", "a.newMethod"]) {
     expect(isUserAction(m)).toBe(true);
   }
+});
+
+test("the hand-over's log line keeps its due times through the log mask and names what they're for", () => {
+  // A millisecond due time whose 13 digits pass the card check: logged as a number, the mask took it for a card.
+  let at = Date.UTC(2027, 0, 5, 7, 58, 25);
+  while (!luhn(String(at))) at += 1000;
+  expect(maskSecrets(JSON.stringify({ nextDueAt: at }))).toContain("[CARD]");
+  const line = maskSecrets(JSON.stringify(handOverLog({ at, owner: "check-in" }, { at: at + 3_600_000, owner: "schedules" })));
+  expect(JSON.parse(line)).toEqual({
+    nextDueAt: new Date(at).toISOString(),
+    nextDueFor: "check-in",
+    nextUserDueAt: new Date(at + 3_600_000).toISOString(),
+    nextUserDueFor: "schedules",
+  });
+  expect(handOverLog(undefined, undefined)).toEqual({ nextDueAt: null, nextDueFor: null, nextUserDueAt: null, nextUserDueFor: null });
 });
