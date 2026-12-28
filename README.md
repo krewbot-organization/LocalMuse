@@ -31,9 +31,16 @@
 </p>
 
 <p align="center">
+  <a href="https://x.com/profondob1ue/status/2132924238726418856"><img src="docs/screenshots/amazon-demo.gif" width="320" alt="From the iPhone, KrewBot fills a Whole Foods cart on Amazon, switches to penne when asked, and waits for Allow once before placing the order"></a>
+  <br>
+  <sub>From the iPhone, KrewBot shops Whole Foods on Amazon in the Mac's own browser, then asks before it places the order.
+  Running on a Claude plan. Waits cut for length.</sub>
+</p>
+
+<p align="center">
   <a href="https://www.krewbot.com/localmuse/local-demo.mp4"><img src="docs/screenshots/reddit-demo.gif" width="100%" alt="KrewBot searches Reddit for mentions of KrewBot and summarizes the posts in a table"></a>
   <br>
-  <sub>KrewBot searches Reddit and summarizes the results. Qwen4 35B (Ora 3.5-bit) runs on a 24 GB Mac.
+  <sub>Fully local: KrewBot searches Reddit and summarizes the results. Qwen4 35B (Ora 3.5-bit) runs on a 24 GB Mac.
   Waits are sped up 8× and marked on screen.</sub>
 </p>
 
