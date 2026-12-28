@@ -45,6 +45,8 @@ export interface MemoryWatchdogOptions {
   relieve: () => Promise<boolean>;
   /** Moves the server's own Chrome to the browser machine. True when it moved. */
   move?: () => Promise<boolean>;
+  /** A move is under way or waits for a quiet moment (a started browser machine kept): nothing closes meanwhile. */
+  moving?: () => boolean;
   /** Chrome runs under its memory cap here (browser-cgroup.sh): its own reclaim can't starve the rest. */
   capped?: () => boolean;
   /** The pressure file's text; default /proc/pressure/memory. */
@@ -107,6 +109,8 @@ export class MemoryWatchdog {
   private async relieve(): Promise<Relief> {
     if (await this.o.move?.().catch((err) => (log.warn("couldn't move the browser for memory", { error: String(err) }), false)))
       return "moved";
+    // A move that can still happen (held up by typing, a card, a step; or already starting): no close under it.
+    if (this.o.moving?.()) return "kept";
     const kb = this.availableKb();
     if (this.o.capped?.() && kb !== undefined && kb >= MACHINE_SHORT_KB) return "kept";
     return (await this.o.relieve()) ? "closed" : "none";

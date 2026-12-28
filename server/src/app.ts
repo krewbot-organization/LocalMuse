@@ -1032,6 +1032,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // under its cap stays open while the machine itself has memory to spare; else the least recently used one closes.
   const memoryWatchdog = new MemoryWatchdog({
     move: () => browsers.maybeMove("memory"),
+    moving: () => browsers.moveUnderWay(),
     capped: () => browserCgroup() !== undefined,
     relieve: async () => !!(await browsers.closeForMemory()),
   });

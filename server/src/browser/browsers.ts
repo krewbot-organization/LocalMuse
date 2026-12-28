@@ -244,7 +244,7 @@ export class Browsers {
   /** The browser machine starting for a move (BrowserMachines.ready): one at a time. */
   private preparing = false;
   /** A browser machine started for a move that something then held up (typing, a card): used at the next quiet look. */
-  private kept?: { ready: ReadyMachine; at: number };
+  private kept?: { ready: ReadyMachine; at: number; why: MoveReason };
   /** Where the last move took the pages: the browser machine, or back here after its session failed to open. */
   private movedRemote = true;
   /** Why the last move happened: the agent is told (reopenedNote). */
@@ -327,8 +327,6 @@ export class Browsers {
   async maybeMove(why: MoveReason = "cpu"): Promise<boolean> {
     const m = this.o.machine;
     if (!m?.ready || this.preparing || this.moving) return false;
-    // For memory (owner, 2026-12-27): never while the person has taken a browser over.
-    if (why === "memory" && [...this.open.values()].some((b) => b.takenOver)) return false;
     const gone = this.stopped || !this.local || this.moved || !this.open.size;
     // A kept machine past its time (it sleeps after a minute), or with nothing left to move: let go.
     if (this.kept && (gone || Date.now() - this.kept.at > KEEP_READY_MS)) {
@@ -336,11 +334,14 @@ export class Browsers {
       this.kept = undefined;
     }
     if (gone) return false;
+    if (why === "memory" && this.takenOver()) return false;
     let ready: ReadyMachine | undefined;
     let readyAt: number;
     if (this.kept) {
       // Used only once all is quiet; kept (with its own age) until then.
-      if (!this.quiet()) return false;
+      // Started for memory: its reason goes with it, and so does the take-over rule.
+      if (this.kept.why === "memory") why = "memory";
+      if (!this.quiet() || (why === "memory" && this.takenOver())) return false;
       ({ ready, at: readyAt } = this.kept);
       this.kept = undefined;
     } else {
@@ -361,9 +362,9 @@ export class Browsers {
       const until = Date.now() + STEPS_WAIT_MS;
       while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
       const still = !this.stopped && this.local && !this.moved && this.open.size > 0;
-      if (!still || this.steps || this.opening || !this.nothingWaiting()) {
-        // Held up (typing, a card, a long step): the started machine is kept for the next looks, not started again.
-        if (still) this.kept = { ready, at: readyAt };
+      if (!still || this.steps || this.opening || !this.nothingWaiting() || (why === "memory" && this.takenOver())) {
+        // Held up (typing, a card, a long step, a take-over): the started machine is kept for the next looks.
+        if (still) this.kept = { ready, at: readyAt, why };
         else ready.cancel();
         return false;
       }
@@ -375,6 +376,16 @@ export class Browsers {
       this.moving = undefined;
       open();
     }
+  }
+
+  /** For memory (owner, 2026-12-27): never while the person has taken a browser over. */
+  private takenOver(): boolean {
+    return [...this.open.values()].some((b) => b.takenOver);
+  }
+
+  /** A move is under way or waiting to happen (the browser machine starting, started and kept, or the pages moving). */
+  moveUnderWay(): boolean {
+    return this.preparing || !!this.moving || !!this.kept;
   }
 
   private async move(ready: ReadyMachine): Promise<void> {
@@ -875,6 +886,8 @@ export class Browsers {
    */
   async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false): Promise<string[]> {
     const now = this.now();
+    // Its task is over: the next one's first close for memory is a first close again.
+    this.memoryCloses.delete(chatId);
     const done = [...this.open.values()].filter((b) => {
       if (!this.accessible(b, chatId)) return false;
       if (b.shown?.replied && b.shown.asker === (this.o.asker?.(chatId) ?? "")) b.shown.replied = false;

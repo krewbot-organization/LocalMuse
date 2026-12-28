@@ -391,6 +391,7 @@ function watchdog(b: Browsers, o: { availMb: number; capped?: boolean }) {
     meminfo: () => `MemAvailable: ${o.availMb * 1024} kB\n`,
     capped: () => o.capped ?? true,
     move: () => b.maybeMove("memory"),
+    moving: () => b.moveUnderWay(),
     relieve: async () => !!(await b.closeForMemory()),
     now: () => now,
   });
@@ -536,5 +537,86 @@ test("memory, a card waiting on the person (a payment, a login): no move under i
   waiting.delete(id);
   await fire();
   expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://shop.test/pay"]);
+  await b.stop();
+});
+
+test("memory, the person takes a browser over while the browser machine starts: nothing moves under them; once handed back it moves, for memory", async () => {
+  let started!: () => void;
+  const m = machine();
+  const ready = m.ready;
+  const { b, locals } = setup({ machine: m });
+  m.ready = () => new Promise((r) => (started = () => r(ready())));
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  const moving = b.maybeMove("memory");
+  b.setTakenOver(id, true);
+  started();
+  expect(await moving).toBe(false);
+  expect(locals[0]!.closed).toBe(false);
+  expect(b.moveUnderWay()).toBe(true); // the started machine is kept
+  // The throttle timer's look takes the kept machine only under the memory rules: still taken over, no move.
+  expect(await b.maybeMove()).toBe(false);
+  b.setTakenOver(id, false);
+  expect(await b.maybeMove()).toBe(true);
+  expect(m.asked).toBe(1);
+  expect(b.reopenedNote("run")).toContain("short of memory");
+  await b.stop();
+});
+
+test("memory, a move held up by a card while the machine is below 200 MB: no close under the waiting move", async () => {
+  const waiting = new Set<string>();
+  const m = machine();
+  const ready = m.ready;
+  let release!: () => void;
+  const { b, locals } = setup({ machine: m, waiting });
+  const id = (await b.openPage("run", "https://shop.test/pay")).id;
+  // The card comes up while the browser machine starts: the move is held up and the started machine kept.
+  m.ready = () => new Promise((r) => (release = () => (waiting.add(id), r(ready()))));
+  const wd = watchdog(b, { availMb: 150 });
+  const first = wd.fire();
+  await Bun.sleep(0);
+  release();
+  await first;
+  expect(b.moveUnderWay()).toBe(true);
+  await wd.fire();
+  expect(locals[0]!.closed).toBe(false);
+  expect(b.forAgent(id, "run").url()).toBe("https://shop.test/pay");
+  waiting.delete(id);
+  await wd.fire();
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://shop.test/pay"]);
+  await b.stop();
+});
+
+test("memory, the second-close message is per task: after the chat's reply, a close is a first close again", async () => {
+  const { b, m } = setup();
+  m.credit = false;
+  const wd = watchdog(b, { availMb: 100 });
+  const one = (await b.openPage("run", "https://heavy.test/")).id;
+  await wd.fire();
+  expect(() => b.forAgent(one, "run")).toThrow(LOW_MEMORY);
+  await b.closeFinished("run");
+  const two = (await b.openPage("run", "https://heavy.test/")).id;
+  await wd.fire();
+  expect(() => b.forAgent(two, "run")).toThrow(`Browser ${two} was closed: ${LOW_MEMORY}. If the task still needs it`);
+  await b.stop();
+});
+
+test("memory, no MemAvailable to read: a capped browser closes, as before", async () => {
+  const { b, m } = setup();
+  m.credit = false;
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let now = 0;
+  const w = new MemoryWatchdog({
+    read: () => "full avg10=60.00 avg60=0 avg300=0 total=0\n",
+    meminfo: () => "MemTotal: 2018272 kB\n",
+    capped: () => true,
+    move: () => b.maybeMove("memory"),
+    moving: () => b.moveUnderWay(),
+    relieve: async () => !!(await b.closeForMemory()),
+    now: () => now,
+  });
+  await w.check();
+  now = SUSTAINED_MS;
+  await w.check();
+  expect(() => b.forAgent(id, "run")).toThrow(LOW_MEMORY);
   await b.stop();
 });
