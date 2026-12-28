@@ -60,6 +60,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
         const name = (n: string) => (provider === "anthropic" ? `krewbot_${n}` : `mcp__krewbot__${n}`);
         let browser = "";
         let snap = "";
+        let cardBefore: Promise<string> | undefined;
         const ref = (label: string) => new RegExp(`textbox "${label}"[^\\n]*\\[ref=(e\\d+)\\]`).exec(snap)![1]!;
         const last = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
         const type = (label: string, text: string) => () => ({
@@ -80,7 +81,13 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
             type("Gift card number", GIFT),
             type("Loyalty number", LOYALTY),
             type("Trade-in phone IMEI", IMEI),
-            type("Card number", "{{vault:visa}}"),
+            // The page's card field just before the vault's card goes in: what the agent typed must not be there.
+            () => {
+              cardBefore = t.app.services.browsers
+                .forUser(browser)
+                .evaluate(() => (document.getElementById("cn") as HTMLInputElement).value);
+              return type("Card number", "{{vault:visa}}")();
+            },
             type("Card number", ""),
             () => ({
               tools: [
@@ -107,6 +114,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
         for (const refused of [card, expiry, cvc]) expect(refused).toContain("card details are the user's to enter");
         for (const through of [gift, loyalty, imei, vault, clear]) expect(through).toStartWith("Typed.");
         expect(review).toContain("the order needs card details");
+        expect(await cardBefore).toBe("");
         await until("the page to get the values", () => typed.loyalty === LOYALTY && typed.imei === IMEI && typed.gift === GIFT, 10_000);
         // The vault's card went in; nothing the agent wrote did.
         expect(typed.exp).toBeUndefined();
