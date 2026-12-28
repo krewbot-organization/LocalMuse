@@ -1844,7 +1844,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   servers.start({ internalPort });
   /**
    * The user's time zone, for the check-ins, the news pass and turns that name none: settings.json's
-   * timeZone, else the one the apps last sent with a message (a hosted machine runs on UTC), else the server's.
+   * timeZone, else the one the owner's apps last sent with a message (a hosted machine runs on UTC), else the server's.
    */
   const LAST_TIME_ZONE = "user.lastTimeZone";
   /** Until when the model provider's limit holds (ms); background passes wait. */
@@ -2252,7 +2252,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Background passes (check-ins, the news pass, titles) wait until the limit lifts.
     modelLimit: (limit) => kvSet(db, MODEL_LIMITED_UNTIL, `${settings.model.provider ?? ""} ${limitLiftsAt(limit, now())}`),
     timeZone: () => userTimeZone(),
-    sawTimeZone: (tz) => {
+    // The owner's only: a hosted guest writing from another zone doesn't move the owner's check-ins (its own turns and
+    // schedules still use the zone its message carries).
+    sawTimeZone: (tz, asker) => {
+      if (asker) return;
       if (kvGet(db, LAST_TIME_ZONE) !== tz) kvSet(db, LAST_TIME_ZONE, tz);
     },
     sawPlatform: (p, asker) => {

@@ -159,10 +159,10 @@ export interface TurnEnvironment {
   finishWorkerPages?(id: string): void;
   manualPage?(id: string): string | undefined;
   closeWorkerPages?(id: string): Promise<void>;
-  /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
+  /** The user's time zone when a turn's messages name none (settings.json timeZone, else the owner's apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
-  sawTimeZone?(timeZone: string): void;
+  sawTimeZone?(timeZone: string, asker: string): void;
   /** A user message came from a device of this platform: the setup steps follow the device the user is on. */
   sawPlatform?(platform: Platform, asker: string): void;
   /**
@@ -441,7 +441,7 @@ export class TurnRunner {
     if (!parts.length) throw new Error("Empty message");
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, idea?.id, idea?.brief);
     const notes = this.env.userMessageAccepted(chatId, asker, idea?.brief);
-    if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
+    if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone, asker);
     if (platform) this.env.sawPlatform?.(platform, asker);
     this.enqueue(chatId, { kind: "user", watch: options.watch?.(message), message, timeZone, asker, via, notes });
     return message;

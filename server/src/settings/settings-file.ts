@@ -160,7 +160,7 @@ export const SettingsSchema = Type.Object(
         minLength: 1,
         maxLength: 64,
         description:
-          "The user's time zone (IANA, e.g. Europe/Rome), for the check-ins, the news pass and the assistant's sense of now in turns no message started (schedules, approvals). Absent: the one the apps last sent with a message, else the server's (a hosted machine runs on UTC). Set it when the user says where they live or check-ins come at the wrong hours",
+          "The user's time zone (IANA, e.g. Europe/Rome), for the check-ins, the news pass and the assistant's sense of now in turns no message started (schedules, approvals). Absent: the one the owner's apps last sent with a message, else the server's (a hosted machine runs on UTC). Set it when the user says where they live or check-ins come at the wrong hours",
       }),
     ),
     checkIn: Type.Optional(
