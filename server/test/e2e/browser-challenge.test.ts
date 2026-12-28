@@ -9,6 +9,7 @@ import { challengeOn, checkboxOf, detectChallenge } from "../../src/browser/chal
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 import type { BrowserInfo } from "../../src/protocol/models.ts";
+import { until } from "../support/wait.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "browser-challenge-"));
 const cleared: BrowserInfo[] = [];
@@ -148,7 +149,8 @@ test("a captcha's \"I'm human\" checkbox is clicked once by KrewBot; puzzles and
   const at = (q = "") => `http://127.0.0.1:${widget.port}/${q ? `?${q}` : ""}`;
   const { id, page } = await browsers.openPage("chat", at());
   expect(await challengeOn(page)).toEqual({ vendor: "reCAPTCHA", kind: "user" });
-  expect(await checkboxOf(page)).toBeDefined();
+  // The checkbox's frame is drawn a moment after the page loads (on a busy machine, later).
+  expect(await until("the checkbox to be drawn", () => checkboxOf(page), 10_000)).toBeDefined();
   // Clicked once, with a real click on the checkbox: it passes, and nothing is left for the user.
   expect(await browsers.challengeLeft(page)).toBeUndefined();
   expect(await page.evaluate(() => document.body.innerText)).toContain("Session 21");
