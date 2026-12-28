@@ -445,7 +445,7 @@ full JSON Schema with each key's description.
 | --- | --- | --- |
 | `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
 | `user.name` | none | What the assistant calls the person; the apps greet them with it |
-| `timeZone` | the one the apps last sent, else the server's | The person's time zone (IANA, e.g. `Europe/Rome`), for check-ins and schedules |
+| `timeZone` | the one the owner's apps last sent, else the server's | The person's time zone (IANA, e.g. `Europe/Rome`), for check-ins and schedules |
 | `appearance.theme` / `appearance.avatarColor` | `system` / `coral` | The apps' look (`system`, `light`, `dark`) and the glow of the assistant's face (`coral`, `ocean`, `forest`, `sunset`, `lilac`, `mono`) |
 | `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free`, `mac-local`, `model-server` |
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`). Provider `mac-local`: empty is Recommended (KrewBot's pick, kept up to date), an id is Advanced |
