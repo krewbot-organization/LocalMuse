@@ -127,6 +127,32 @@ test("a whole (not streamed) answer is rerouted too", async () => {
   expect(JSON.parse(call.arguments)).toEqual({ name: "mail_send", input: { to: ["a@b.example"] } });
 });
 
+test("find_tools and run_tool called without their prefix are renamed to the listed name, their arguments as sent", async () => {
+  const body = sse(
+    delta({ index: 0, id: "a", type: "function", function: { name: "find_tools", arguments: '{"query":' } }),
+    delta({ index: 0, function: { arguments: '"send an email"}' } }),
+    delta({
+      index: 1,
+      id: "b",
+      type: "function",
+      function: { name: "mcp__krewbot__run_tool", arguments: '{"name":"mail_send","input":{}}' },
+    }),
+    { id: "c1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+  );
+  const [find, run] = await calls(await through(stream(body)));
+  expect(find).toEqual({ name: "krewbot_find_tools", args: '{"query":"send an email"}' });
+  expect(run).toEqual({ name: "krewbot_run_tool", args: '{"name":"mail_send","input":{}}' });
+  const whole = {
+    choices: [{ message: { tool_calls: [{ id: "a", type: "function", function: { name: "find_tools", arguments: '{"query":"x y"}' } }] } }],
+  };
+  const call = (await (await through(Response.json(whole))).json()).choices[0].message.tool_calls[0];
+  expect(call).toEqual({ id: "a", type: "function", function: { name: "krewbot_find_tools", arguments: '{"query":"x y"}' } });
+  // Not listed: left as sent.
+  const alone = sse(delta({ index: 0, id: "a", type: "function", function: { name: "find_tools", arguments: "{}" } }));
+  const runOnly = [{ type: "function", function: { name: "krewbot_run_tool" } }];
+  expect(await (await through(stream(alone), runOnly)).text()).toBe(alone);
+});
+
 test("hasTool: our tools and connected apps', never a pass-only tool, an alpha that's off, or a made-up name", () => {
   let alpha = false;
   const tool = (name: string, extra = {}) =>

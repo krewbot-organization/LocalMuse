@@ -34,6 +34,12 @@ test("the hint names the tool as the session calls it: listed by its name, else 
   expect(unknownToolReason("memory_search", listed, KREWBOT)).toBe(
     'memory_search isn\'t listed here: call krewbot_run_tool with name "memory_search".',
   );
+  // A listed one called without its prefix: its listed name. find_tools and run_tool never through run_tool.
+  expect(unknownToolReason("find_tools", listed, KREWBOT)).toBe("There's no tool named find_tools: call krewbot_find_tools.");
+  expect(unknownToolReason("mcp__krewbot__search_chats", listed, KREWBOT)).toBe(
+    "There's no tool named mcp__krewbot__search_chats: call krewbot_search_chats.",
+  );
+  expect(unknownToolReason("find_tools", new Set(["krewbot_run_tool"]), KREWBOT)).toBe("There's no tool named find_tools.");
   // Without run_tool, a tool the session isn't offered can't be called: not suggested.
   expect(unknownToolReason("search_memory", new Set(["read"]), KREWBOT)).toBe("There's no tool named search_memory.");
 });
@@ -82,7 +88,16 @@ test("OpenCode: a made-up name is refused without asking; an offered one, or a s
   // A session whose tools aren't known: as before.
   expect(await call("ses2", "search_chat")).toEqual({ allow: false, reason: "Queued as #1." });
   expect(asked).toEqual(["lsp", "search_chat"]);
+  // ...except one of KrewBot's called without its prefix: never a card for another service's tool.
+  expect(await call("ses1", "find_tools")).toEqual({ allow: false, reason: "There's no tool named find_tools." });
+  const named = (t: string) => ({ allow: false, reason: `There's no tool named ${t}: KrewBot's tools are named krewbot_….` });
+  expect(await call("ses2", "find_tools")).toEqual(named("find_tools"));
+  expect(await call("ses2", "mcp__krewbot__status")).toEqual(named("mcp__krewbot__status"));
+  expect(asked).toEqual(["lsp", "search_chat"]);
+  // A name that isn't KrewBot's, its tools not known: the guard decides, as before.
+  expect(await call("ses2", "lsp")).toEqual({ allow: false, reason: "Queued as #1." });
+  expect(asked).toEqual(["lsp", "search_chat", "lsp"]);
   // KrewBot's own tools never take this path (even one this session wasn't offered).
   await call("ses1", "krewbot_status");
-  expect(asked).toEqual(["lsp", "search_chat", "krewbot_status"]);
+  expect(asked).toEqual(["lsp", "search_chat", "lsp", "krewbot_status"]);
 });

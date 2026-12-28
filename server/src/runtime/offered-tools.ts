@@ -69,15 +69,22 @@ export function nearestTools(name: string, candidates: Iterable<string>): string
     .map(([, c]) => c);
 }
 
+/** find_tools and run_tool: never run through run_tool. */
+const notViaRunTool = (name: string) => name === "find_tools" || name === "run_tool";
+
 /** What the model is told for a call to `name`, which doesn't exist; `offered`: the session's tools. */
 export function unknownToolReason(name: string, offered: ReadonlySet<string>, krewbot: readonly string[]): string {
+  // One of KrewBot's that is listed, called without its prefix (find_tools and run_tool can't go through run_tool).
+  const bare = name.replace(/^mcp__krewbot__/, "");
+  if (krewbot.includes(bare) && offered.has(`krewbot_${bare}`)) return `There's no tool named ${name}: call krewbot_${bare}.`;
   const canRunTool = offered.has("krewbot_run_tool");
   // KrewBot's own and apps' tools, as this session calls them: listed ones by their name, the others through run_tool
   // (only when it has run_tool: a name it can't call is no help).
-  const reachable = krewbot.flatMap((n) => (offered.has(`krewbot_${n}`) ? [`krewbot_${n}`] : canRunTool ? [n] : []));
+  const reachable = krewbot.flatMap((n) => (offered.has(`krewbot_${n}`) ? [`krewbot_${n}`] : canRunTool && !notViaRunTool(n) ? [n] : []));
   const candidates = [...offered, ...reachable];
   // One of KrewBot's, called by its bare name but not listed here: it runs through run_tool.
-  if (canRunTool && krewbot.includes(name)) return `${name} isn't listed here: call krewbot_run_tool with name "${name}".`;
+  if (canRunTool && krewbot.includes(name) && !notViaRunTool(name))
+    return `${name} isn't listed here: call krewbot_run_tool with name "${name}".`;
   const near = nearestTools(name, candidates);
   const how = (n: string) => (offered.has(n) ? n : canRunTool ? `${n} (through run_tool)` : n);
   const hint = near.length

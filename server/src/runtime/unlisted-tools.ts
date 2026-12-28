@@ -2,6 +2,8 @@
 // run_tool. A model that calls one of them by name all the same would be told the tool doesn't exist, and gives up on
 // something it could do. Its call goes through run_tool instead: the same tool, the same checks and approvals (the
 // endpoint runs a run_tool call as the tool it names). Only a tool KrewBot has; anything else is left as the model sent it.
+// find_tools and run_tool themselves can't go through run_tool: called without their prefix, they're renamed to the
+// listed name.
 
 /** The name OpenCode gives run_tool (our MCP server is "krewbot"). */
 const RUN_TOOL = "krewbot_run_tool";
@@ -17,12 +19,15 @@ export async function offeredTools(req: Request): Promise<Set<string> | undefine
   }
 }
 
-/** The tool a call names, as run_tool takes it, when the call must go through run_tool; else undefined. */
-function rerouted(name: unknown, offered: Set<string>, runs: (name: string) => boolean): string | undefined {
+/**
+ * What a call must become: `listed`, find_tools or run_tool by the name it's offered as; `bare`, the tool a run_tool call
+ * runs (as run_tool takes it). Undefined: the call stays as sent.
+ */
+function rerouted(name: unknown, offered: Set<string>, runs: (name: string) => boolean): { listed?: string; bare?: string } | undefined {
   if (typeof name !== "string" || !name || offered.has(name)) return undefined;
   const bare = name.replace(/^mcp__krewbot__/, "").replace(/^krewbot_/, "");
-  if (bare === "run_tool" || bare === "find_tools" || !runs(bare)) return undefined;
-  return bare;
+  if (bare === "run_tool" || bare === "find_tools") return offered.has(`krewbot_${bare}`) ? { listed: `krewbot_${bare}` } : undefined;
+  return runs(bare) ? { bare } : undefined;
 }
 
 type ToolCallDelta = { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } };
@@ -48,8 +53,14 @@ export async function rerouteUnlisted(res: Response, offered: Set<string>, runs:
         let changed = false;
         for (const choice of whole.choices ?? [])
           for (const call of choice.message?.tool_calls ?? []) {
-            const bare = rerouted(call.function?.name, offered, runs);
-            if (!bare) continue;
+            const to = rerouted(call.function?.name, offered, runs);
+            if (!to) continue;
+            changed = true;
+            if (to.listed) {
+              call.function = { ...call.function, name: to.listed };
+              continue;
+            }
+            const bare = to.bare!;
             let input: unknown = {};
             try {
               input = JSON.parse(call.function?.arguments || "{}");
@@ -57,7 +68,6 @@ export async function rerouteUnlisted(res: Response, offered: Set<string>, runs:
               input = {};
             }
             call.function = { name: RUN_TOOL, arguments: JSON.stringify({ name: bare, input }) };
-            changed = true;
           }
         return changed ? JSON.stringify(whole) : text;
       } catch {
@@ -108,8 +118,12 @@ function rerouteStream(res: Response, offered: Set<string>, runs: (name: string)
       const c = choice.index ?? 0;
       for (const call of choice.delta?.tool_calls ?? []) {
         const key = `${c}:${call.index ?? 0}`;
-        const bare = rerouted(call.function?.name, offered, runs);
-        if (bare) {
+        const to = rerouted(call.function?.name, offered, runs);
+        if (to?.listed) {
+          call.function = { ...call.function, name: to.listed };
+          changed = true;
+        } else if (to?.bare) {
+          const bare = to.bare;
           const given = call.function?.arguments ?? "";
           call.function = { name: RUN_TOOL, arguments: `{"name":${JSON.stringify(bare)},"input":${given}` };
           open.set(key, { choice: c, index: call.index ?? 0, any: given.trim().length > 0 });
