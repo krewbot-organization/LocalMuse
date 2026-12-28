@@ -85,7 +85,8 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
             () => {
               cardBefore = t.app.services.browsers
                 .forUser(browser)
-                .evaluate(() => (document.getElementById("cn") as HTMLInputElement).value);
+                .evaluate(() => (document.getElementById("cn") as HTMLInputElement).value)
+                .catch((e: unknown) => `couldn't read the field: ${String(e)}`);
               return type("Card number", "{{vault:visa}}")();
             },
             type("Card number", ""),
