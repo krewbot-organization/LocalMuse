@@ -26,6 +26,9 @@ export const HOSTED_MAX_BROWSERS = 2;
 /** Why a browser was closed by something other than the agent, told when the agent uses it next (forAgent). */
 export const CRASHED = "its page crashed, most likely out of memory";
 export const LOW_MEMORY = "the machine ran low on memory, so its least recently used browser was closed";
+/** A second close for memory in the same chat (owner, 2026-12-27): no more reopening, finish without it. */
+export const LOW_MEMORY_AGAIN =
+  "the machine ran low on memory again, so it was closed a second time in this task. Don't open this page again: finish the task without it, and tell the user what you couldn't do or check because of it";
 /** How many such reasons are kept (browser ids are never reused). */
 const CLOSED_WHY_KEPT = 50;
 export const IDLE_MS = 15 * 60_000;
@@ -55,7 +58,10 @@ const STEPS_WAIT_MS = 30_000;
 /** A started browser machine kept while something waits on the user, for the next looks (it sleeps after a minute). */
 const KEEP_READY_MS = 50_000;
 /** Why a page is gone after a move that couldn't reopen it (told to the agent at its next use). */
+/** Why a session moves to the browser machine: throttled (D253, amended 2026-12-21) or short of memory (2026-12-27). */
+export type MoveReason = "cpu" | "memory";
 export const MOVE_FAILED = "this machine ran short of CPU and the browser couldn't be reopened";
+export const MOVE_FAILED_MEMORY = "this machine ran short of memory and the browser couldn't be reopened";
 
 export interface Frame {
   data: string;
@@ -193,6 +199,8 @@ export interface BrowsersOptions {
     local(engine: Engine): Engine;
     /** A session running here should move to the browser machine (it's been throttled for a while). */
     wantsMove?(): boolean;
+    /** A move could start now (credit left, no failed start lately), whatever the CPU: for a move for memory. */
+    canMove?(): boolean;
     /** The browser machine started for a move, or undefined when it can't now. */
     ready?(): Promise<ReadyMachine | undefined>;
     moveFailed?(): void;
@@ -236,9 +244,13 @@ export class Browsers {
   /** The browser machine starting for a move (BrowserMachines.ready): one at a time. */
   private preparing = false;
   /** A browser machine started for a move that something then held up (typing, a card): used at the next quiet look. */
-  private kept?: { ready: ReadyMachine; at: number };
+  private kept?: { ready: ReadyMachine; at: number; why: MoveReason };
   /** Where the last move took the pages: the browser machine, or back here after its session failed to open. */
   private movedRemote = true;
+  /** Why the last move happened: the agent is told (reopenedNote). */
+  private movedFor: MoveReason = "cpu";
+  /** Browsers closed for memory, by chat: the second one in a chat tells the agent to finish without it. */
+  private memoryCloses = new Map<string, number>();
   private stopped = false;
   private readonly now: () => number;
 
@@ -306,11 +318,13 @@ export class Browsers {
   }
 
   /**
-   * This server's own Chrome, throttled for a while: once quiet, its pages reopen on the browser machine (the same
-   * addresses, the same browser ids, the logins copied over as at any session start), and the agent is told. At most
-   * once per session; when the browser machine can't start, Chrome is left alone and it's tried again later.
+   * This server's own Chrome, throttled for a while (`cpu`), or squeezed for memory inside its cap (`memory`, the memory
+   * watchdog, owner 2026-12-27): once quiet, its pages reopen on the browser machine (the same addresses, the same
+   * browser ids, the logins copied over as at any session start), and the agent is told. At most once per session;
+   * when the browser machine can't start, Chrome is left alone and it's tried again later. For memory, never while the
+   * person has taken a browser over.
    */
-  async maybeMove(): Promise<boolean> {
+  async maybeMove(why: MoveReason = "cpu"): Promise<boolean> {
     const m = this.o.machine;
     if (!m?.ready || this.preparing || this.moving) return false;
     const gone = this.stopped || !this.local || this.moved || !this.open.size;
@@ -320,15 +334,18 @@ export class Browsers {
       this.kept = undefined;
     }
     if (gone) return false;
+    if (why === "memory" && this.takenOver()) return false;
     let ready: ReadyMachine | undefined;
     let readyAt: number;
     if (this.kept) {
       // Used only once all is quiet; kept (with its own age) until then.
-      if (!this.quiet()) return false;
+      // Started for memory: its reason goes with it, and so does the take-over rule.
+      if (this.kept.why === "memory") why = "memory";
+      if (!this.quiet() || (why === "memory" && this.takenOver())) return false;
       ({ ready, at: readyAt } = this.kept);
       this.kept = undefined;
     } else {
-      if (!m.wantsMove?.() || !this.quiet()) return false;
+      if (!(why === "memory" ? m.canMove?.() : m.wantsMove?.()) || !this.quiet()) return false;
       this.preparing = true;
       try {
         ready = await m.ready();
@@ -345,13 +362,14 @@ export class Browsers {
       const until = Date.now() + STEPS_WAIT_MS;
       while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
       const still = !this.stopped && this.local && !this.moved && this.open.size > 0;
-      if (!still || this.steps || this.opening || !this.nothingWaiting()) {
-        // Held up (typing, a card, a long step): the started machine is kept for the next looks, not started again.
-        if (still) this.kept = { ready, at: readyAt };
+      if (!still || this.steps || this.opening || !this.nothingWaiting() || (why === "memory" && this.takenOver())) {
+        // Held up (typing, a card, a long step, a take-over): the started machine is kept for the next looks.
+        if (still) this.kept = { ready, at: readyAt, why };
         else ready.cancel();
         return false;
       }
       this.moved = true;
+      this.movedFor = why;
       await this.move(ready);
       return true;
     } finally {
@@ -360,9 +378,21 @@ export class Browsers {
     }
   }
 
+  /** For memory (owner, 2026-12-27): never while the person has taken a browser over. */
+  private takenOver(): boolean {
+    return [...this.open.values()].some((b) => b.takenOver);
+  }
+
+  /** A move is under way or waiting to happen (the browser machine starting, started and kept, or the pages moving). */
+  moveUnderWay(): boolean {
+    return this.preparing || !!this.moving || !!this.kept;
+  }
+
   private async move(ready: ReadyMachine): Promise<void> {
     const pages = [...this.open.values()];
-    log.info("moving the browser to the browser machine: throttled here", { ids: pages.map((b) => b.id) });
+    log.info(`moving the browser to the browser machine: ${this.movedFor === "memory" ? "short of memory" : "throttled"} here`, {
+      ids: pages.map((b) => b.id),
+    });
     const videos = new Map<string, NonNullable<Open["video"]>>();
     for (const b of pages) {
       b.reopened = b.page.url();
@@ -407,7 +437,8 @@ export class Browsers {
       if (this.context === launching) this.context = undefined;
       this.local = false;
       this.moved = false;
-      for (const b of pages) if (this.open.get(b.id) === b) this.forget(b.id, MOVE_FAILED);
+      for (const b of pages)
+        if (this.open.get(b.id) === b) this.forget(b.id, this.movedFor === "memory" ? MOVE_FAILED_MEMORY : MOVE_FAILED);
       return;
     }
     if (this.stopped) return void (await e.close().catch(() => {}));
@@ -425,7 +456,7 @@ export class Browsers {
         this.publish(b);
       } catch (err) {
         log.warn("couldn't reopen a page", { id: b.id, error: String(err) });
-        this.forget(b.id, MOVE_FAILED);
+        this.forget(b.id, this.movedFor === "memory" ? MOVE_FAILED_MEMORY : MOVE_FAILED);
         return;
       }
       // Someone watching sees the page reopen: the same live view, from its new place; one that can't be streamed
@@ -704,9 +735,10 @@ export class Browsers {
     if (!moved.length) return undefined;
     for (const b of moved) b.reopened = undefined;
     const pages = moved.map((b) => `- ${b.id}: "${b.title || "(untitled)"}" at ${b.page.url()}`).join("\n");
+    const short = this.movedFor === "memory" ? "memory" : "CPU";
     const what = this.movedRemote
-      ? "KrewBot moved your browsers to a faster machine (this one was short of CPU) and reopened their pages there"
-      : "KrewBot had to restart your browsers (this machine was short of CPU) and reopened their pages";
+      ? `KrewBot moved your browsers to a ${short === "memory" ? "bigger" : "faster"} machine (this one was short of ${short}) and reopened their pages there`
+      : `KrewBot had to restart your browsers (this machine was short of ${short}) and reopened their pages`;
     return `${what}:\n${pages}\nThey're the same browsers you were using, at the same addresses, still signed in. Your last browser call wasn't run, anything typed but not yet submitted is gone, and earlier refs no longer apply. Carry on with your task from here by yourself (no need to tell or wait for the user): look at the page and do the next step. Before a payment, booking, send or form submit, first check whether that step already went through.`;
   }
 
@@ -735,7 +767,9 @@ export class Browsers {
     const why = this.closedWhy.get(id);
     if (!b && why)
       throw new Error(
-        `Browser ${id} was closed: ${why}. If the task still needs it, open the page again, with as few tabs and pages as you can.`,
+        why === LOW_MEMORY_AGAIN
+          ? `Browser ${id} was closed: ${why}.`
+          : `Browser ${id} was closed: ${why}. If the task still needs it, open the page again, with as few tabs and pages as you can.`,
       );
     if (!b || !this.accessible(b, chatId))
       throw new Error(
@@ -812,8 +846,9 @@ export class Browsers {
 
   /**
    * The memory watchdog (memory-watchdog.ts): the machine is thrashing, so the least recently used browser of this
-   * server's own Chrome closes, never one the user has taken over. The agent is told why when it uses it next. With
-   * none left, Chrome stops. Returns the one closed, if any.
+   * server's own Chrome closes, never one the user has taken over. The agent is told why when it uses it next; the
+   * second in the same chat tells it to finish without the page and tell the user what's missing (owner, 2026-12-27).
+   * With none left, Chrome stops. Returns the one closed, if any.
    */
   async closeForMemory(): Promise<BrowserInfo | undefined> {
     if (!this.local || this.moving) return undefined;
@@ -821,7 +856,14 @@ export class Browsers {
     if (!b) return undefined;
     const info = this.info(b);
     log.info("closing a browser: the machine is low on memory", { id: b.id });
-    this.remember(b.id, LOW_MEMORY);
+    const n = (this.memoryCloses.get(b.chatId) ?? 0) + 1;
+    this.memoryCloses.delete(b.chatId);
+    this.memoryCloses.set(b.chatId, n);
+    for (const old of this.memoryCloses.keys()) {
+      if (this.memoryCloses.size <= CLOSED_WHY_KEPT) break;
+      this.memoryCloses.delete(old);
+    }
+    this.remember(b.id, n > 1 ? LOW_MEMORY_AGAIN : LOW_MEMORY);
     await this.close(b.id);
     await this.stopIfUnused();
     return info;
@@ -844,6 +886,8 @@ export class Browsers {
    */
   async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false): Promise<string[]> {
     const now = this.now();
+    // Its task is over: the next one's first close for memory is a first close again.
+    this.memoryCloses.delete(chatId);
     const done = [...this.open.values()].filter((b) => {
       if (!this.accessible(b, chatId)) return false;
       if (b.shown?.replied && b.shown.asker === (this.o.asker?.(chatId) ?? "")) b.shown.replied = false;

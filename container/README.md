@@ -139,10 +139,14 @@ the entrypoint stays the server's parent: a stop stops the server, then unmounts
 On a hosted machine the browser runs under a memory cap (`container/browser-cgroup.sh`): the entrypoint makes a v1
 memory cgroup limited to the machine's memory less 800 MB, and the server starts Chrome inside it, so a page-heavy
 session can't thrash the whole machine and stall the server. Over the cap the kernel reclaims and kills inside Chrome
-only, its renderers first; the agent is told the page crashed when it uses it next. If the machine still thrashes
-(memory pressure "full" at 20% or more for 30 s), the server closes its least recently used browser, never one the
-user has taken over, and the cloud is told on the next heartbeat. Where there's no writable v1 memory controller
-(Docker on a cgroup v2 host), Chrome runs uncapped.
+only, its renderers first; the agent is told the page crashed when it uses it next. If the machine still reads as
+thrashing (memory pressure "full" at 20% or more for 30 s), the server moves its Chrome's pages to the browser
+machine (below), as after throttling. The kernel counts Chrome's own reclaim inside the cap in that reading, so when
+no move can start (no browser credit, a failed start) the browsers stay open as long as the machine has 200 MB or
+more available, and only below that does the server close its least recently used browser, never one the user has
+taken over; the cloud is told on the next heartbeat. The second such close in a task tells the agent to finish
+without the page and say what's missing. Where there's no writable v1 memory controller (Docker on a cgroup v2 host),
+Chrome runs uncapped and a browser closes as soon as the machine thrashes.
 `container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
 page grows without end while a stand-in server's 100 ms timer is timed. With the cap the timer stays on time; with
 `--no-cap` it stalls for seconds.
