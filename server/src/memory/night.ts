@@ -147,6 +147,7 @@ export class NightPass {
         timeZone: this.d.timeZone(),
         // No tools: it answers with JSON (see the after-chat pass).
         onlyTools: [],
+        listedForm: {},
         refuse: () => "Tidying memory: answer with the JSON only, no tools.",
         systemPrompt: "You keep the memory of a KrewBot personal assistant.",
       });

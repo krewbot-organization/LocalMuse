@@ -227,6 +227,12 @@ export interface HiddenTurn {
   /** Only these of our KrewBot tools are shown; apps' and the engine's own stay (the check-in). */
   krewbotTools?: ReadonlySet<string>;
   /**
+   * onlyTools only to keep the request short, not to keep tools from the pass: where the provider wants the usual
+   * tool list (ProviderSpec.passesListTools), the pass runs like this instead, with the engine's own tools listed
+   * (`krewbotTools`: only these of ours; absent: all of them). Its `refuse` still turns down what it mustn't use.
+   */
+  listedForm?: { krewbotTools?: ReadonlySet<string> };
+  /**
    * Never sent to telemetry (friends.md, owner's decision of 2026-11-18): a friend session carries another
    * person's messages and what the owner shares with them, which neither agreed to upload.
    */
@@ -755,10 +761,18 @@ export class TurnRunner {
   async runHidden(t: HiddenTurn): Promise<HiddenTurnResult> {
     const release = this.env.hold?.(`hidden run ${t.passId}`) ?? (() => {});
     try {
-      return await this.runHiddenHeld(t);
+      return await this.runHiddenHeld(this.passForm(t));
     } finally {
       release();
     }
+  }
+
+  /** A short pass (listedForm) on a provider that wants the usual tool list: its listed form (ProviderSpec.passesListTools). */
+  private passForm(t: HiddenTurn): HiddenTurn {
+    const id = this.env.traceContext?.().provider;
+    if (!t.listedForm || !t.onlyTools || !id || !PROVIDERS[id as keyof typeof PROVIDERS]?.passesListTools) return t;
+    const { onlyTools: _only, listedForm, ...rest } = t;
+    return { ...rest, ...(listedForm.krewbotTools ? { krewbotTools: listedForm.krewbotTools } : {}) };
   }
 
   private async runHiddenHeld(t: HiddenTurn): Promise<HiddenTurnResult> {

@@ -163,6 +163,7 @@ export class MemoryPass {
       // No tools, and none of the engine's own: it answers with JSON, and every call would be refused. Offered, the
       // definitions were most of each call's prompt (about 22K tokens a pass, read in full on a Mac).
       onlyTools: [],
+      listedForm: {},
       refuse: () => "Keeping memory: answer with the JSON only, no tools.",
       // Its own prompt only: the pass gets the pages it needs in its message.
       systemPrompt: "You keep the memory of a KrewBot personal assistant.",

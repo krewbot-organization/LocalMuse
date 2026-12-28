@@ -112,6 +112,7 @@ export class IdeasPass {
         systemPrompt: this.d.systemPrompt(),
         // Only the idea tools, and none of the engine's own (files, web, skills): offered, they were tried and refused.
         onlyTools: IDEA_TOOLS,
+        listedForm: { krewbotTools: TOOLS },
         refuse: (call) => {
           if (++steps > MAX_STEPS) return "That's the step limit for the ideas pass: finish now.";
           return refuse(call);
