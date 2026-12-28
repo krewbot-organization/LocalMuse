@@ -27,6 +27,8 @@ export interface IdeasPassDeps {
   /** Follows the check-in's on/off switch. */
   enabled(): boolean;
   modelReady(): boolean;
+  /** While the model provider's limit holds: when it lifts (the pass is due then, not never). */
+  limitedUntil?(): number | undefined;
   fastModel(): string | undefined;
   timeZone(): string;
   ideas: Ideas;
@@ -72,11 +74,18 @@ export class IdeasPass {
     clearInterval(this.timer);
   }
 
-  /** Now when today's morning check-in has run and the pass hasn't (WakeClock); never while it can't run. */
+  /**
+   * Now when today's morning check-in has run and the pass hasn't (WakeClock); never while it can't run. While the
+   * provider's limit holds: when it lifts, if that's still today (on a later day, that day's check-in comes first).
+   */
   nextDueAt(): number | undefined {
-    if (!this.d.enabled() || !this.d.modelReady()) return undefined;
-    const today = dayOf(this.now(), this.d.timeZone());
-    return kvGet(this.d.db, "checkIn.lastDay") === today && kvGet(this.d.db, "ideas.lastDay") !== today ? this.now() : undefined;
+    const lifts = this.d.limitedUntil?.();
+    if (!this.d.enabled() || (!this.d.modelReady() && lifts === undefined)) return undefined;
+    const tz = this.d.timeZone();
+    const today = dayOf(this.now(), tz);
+    if (kvGet(this.d.db, "checkIn.lastDay") !== today || kvGet(this.d.db, "ideas.lastDay") === today) return undefined;
+    const at = Math.max(this.now(), lifts ?? 0);
+    return dayOf(at, tz) === today ? at : undefined;
   }
 
   /** Runs the pass if today's morning check-in has run and the pass hasn't. Called every minute. */

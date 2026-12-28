@@ -1845,6 +1845,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const MODEL_LIMITED_UNTIL = "model.limitedUntil";
   // Kept with the provider it's for: switching provider (Settings → Model) ends the wait.
   const modelLimited = () => modelLimitedUntil() !== undefined;
+  /** For the background passes: when the limit lifts, while one holds on a model that's set up (they're due then). */
+  const passLimitLifts = () => (settings.model.status !== "not_configured" ? modelLimitedUntil() : undefined);
   /** While the current provider's limit holds: when it lifts. */
   function modelLimitedUntil(): number | undefined {
     const [provider, until] = (kvGet(db, MODEL_LIMITED_UNTIL) ?? "").split(" ");
@@ -2770,6 +2772,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     runHidden: (t) => services.turns.runHidden(t),
     model: memoryModel,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    limitedUntil: passLimitLifts,
     timeZone: () => userTimeZone(),
     busy: () => services.turns.busyCount() > 0,
     parked: () => parking.parked(),
@@ -2788,6 +2791,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     settings: () => settings.checkIn,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    limitedUntil: passLimitLifts,
     fastModel,
     timeZone: () => userTimeZone(),
     accounts: services.accountsApi,
@@ -2842,6 +2846,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     enabled: () => settings.checkIn.enabled,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    limitedUntil: passLimitLifts,
     fastModel,
     timeZone: () => userTimeZone(),
     searchService: () => services.webSearch.service(),
@@ -2871,6 +2876,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     enabled: () => settings.checkIn.enabled,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    limitedUntil: passLimitLifts,
     fastModel,
     timeZone: () => userTimeZone(),
     ideas: services.ideas,

@@ -39,8 +39,10 @@ export function checkInOffsetMs(aid: string): number {
 export interface CheckInDeps {
   db: Db;
   settings(): CheckInSettings;
-  /** Whether a model is set up; until it is, the check-in waits (and keeps the morning pass for later). */
+  /** Whether a model is set up and its provider's limit doesn't hold; until then, the check-in waits (and keeps the morning pass for later). */
   modelReady(): boolean;
+  /** While the model provider's limit holds: when it lifts. A hosted machine is still woken then, not left asleep. */
+  limitedUntil?(): number | undefined;
   /** The fast model (design §6), or undefined for the engine's default. */
   fastModel(): string | undefined;
   timeZone(): string;
@@ -169,15 +171,20 @@ export class CheckIn {
     return () => this.runListeners.delete(l);
   }
 
-  /** Now when a slot is due, else the start of the next slot (today's, or tomorrow's first); undefined when off (WakeClock). */
+  /**
+   * Now when a slot is due, else the start of the next slot (today's, or tomorrow's first); undefined when off (WakeClock).
+   * While the provider's limit holds, the same from when it lifts.
+   */
   nextDueAt(): number | undefined {
     const cfg = this.d.settings();
+    const lifts = this.d.limitedUntil?.();
     // Off, or no model to run it on: nothing to wake for (setting a model up happens while awake). Parked: none.
-    if (!cfg.enabled || !this.d.modelReady() || this.d.parked?.()) return undefined;
-    if (this.dueSlot(cfg) !== undefined) return this.now();
+    if (!cfg.enabled || (!this.d.modelReady() && lifts === undefined) || this.d.parked?.()) return undefined;
+    const from = Math.max(this.now(), lifts ?? 0);
+    if (this.dueSlot(cfg, from) !== undefined) return from;
     // Slots are found on the clock moved back by the offset, then moved forward again.
     const offset = this.offset();
-    const now = this.now() - offset;
+    const now = from - offset;
     const tz = this.d.timeZone();
     const t = localTime(now, tz);
     // Today, then the next calendar day (not now + 24 h: a day can be 23 or 25 hours long).
@@ -265,8 +272,8 @@ export class CheckIn {
    * hasn't run, and whose interval hasn't passed. Missed slots (the Mac was asleep) catch up once. With an
    * offset, a slot comes due that much after its time (and its interval ends that much later).
    */
-  private dueSlot(cfg: CheckInSettings): number | undefined {
-    const now = this.now() - this.offset();
+  private dueSlot(cfg: CheckInSettings, at = this.now()): number | undefined {
+    const now = at - this.offset();
     const tz = this.d.timeZone();
     const t = localTime(now, tz);
     const date = `${t.year}-${pad(t.month)}-${pad(t.day)}`;

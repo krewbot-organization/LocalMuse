@@ -26,6 +26,8 @@ const NAMED_PAGES = 3;
 const NAMED_PAGE_CHARS = 4_000;
 /** A chat whose run fails this many times in a row is skipped, so it can't hold every other chat back. */
 const MAX_TRIES = 3;
+/** A limit lifting later than this is looked at again then (a timer can't wait weeks). */
+const LIMIT_RECHECK_MS = 6 * 3600_000;
 
 /** The pages the pass (and a reply's facts) may write: never SOUL.md. */
 export const passWrites = (page: string) => page === USER || page === MEMORY || PAGE_PATH.test(page);
@@ -39,6 +41,8 @@ export interface MemoryPassDeps {
   /** Sonnet on the Claude track, otherwise the fast model (design §7). */
   model(): string | undefined;
   modelReady(): boolean;
+  /** While the model provider's limit holds: when it lifts. The pass waits until then and runs, not until the next message. */
+  limitedUntil?(): number | undefined;
   timeZone(): string;
   /** A turn is running somewhere: the pass waits, so it never reads half a reply or writes over the agent's edits. */
   busy(): boolean;
@@ -84,13 +88,13 @@ export class MemoryPass {
   }
 
   /** After every turn (and at start): the pass runs once things have been quiet for a while. */
-  schedule(): void {
+  schedule(ms = this.d.quietMs ?? QUIET_MS): void {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.run();
-    }, this.d.quietMs ?? QUIET_MS);
+    }, ms);
   }
 
   stop(): void {
@@ -111,7 +115,13 @@ export class MemoryPass {
   }
 
   private async pass(): Promise<void> {
-    if (this.stopped || !this.d.modelReady() || this.d.parked?.()) return;
+    if (this.stopped || this.d.parked?.()) return;
+    if (!this.d.modelReady()) {
+      // The provider's limit: tried again once it lifts (a chat that ended meanwhile is read then, not at the next message).
+      const lifts = this.d.limitedUntil?.();
+      if (lifts !== undefined) this.schedule(Math.min(Math.max(lifts - (this.d.now?.() ?? Date.now()), this.d.quietMs ?? QUIET_MS), LIMIT_RECHECK_MS));
+      return;
+    }
     if (this.d.busy()) return this.schedule();
     const newest = (this.d.db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
     if (!newest) return;
