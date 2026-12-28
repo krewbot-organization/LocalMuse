@@ -1639,6 +1639,17 @@ export class OpenCodeEngine implements ModelRuntime {
     const offered = call.kind === "external" ? this.opts.offeredTools?.(c.sessionID) : undefined;
     if (offered && !offered.has(c.tool))
       return { allow: false, reason: unknownToolReason(c.tool, offered, this.opts.krewbotTools?.() ?? []) };
+    // Its tools not known (a provider OpenCode reaches itself): one of KrewBot's called without its prefix isn't another
+    // service's tool either. Refused with its real name.
+    const bare = c.tool.replace(/^mcp__krewbot__/, "");
+    if (call.kind === "external" && !offered && (this.opts.krewbotTools?.() ?? []).includes(bare))
+      return {
+        allow: false,
+        reason:
+          bare === "find_tools" || bare === "run_tool"
+            ? `There's no tool named ${c.tool}: call krewbot_${bare}.`
+            : `There's no tool named ${c.tool}: call krewbot_${bare}, or krewbot_run_tool with name "${bare}" if it isn't listed.`,
+      };
     let d: GuardDecision;
     try {
       // A worker's call acts for its chat.
