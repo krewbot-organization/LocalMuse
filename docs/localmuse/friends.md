@@ -123,6 +123,8 @@ designed in part and then **shelved** on 2026-11-14; see "Shelved: groups" at th
 - **Free models:** when OpenCode's free models refuse a friend session, friends pause silently for
   15 minutes: no warning, no sign-in card, nothing for the owner. The question stays unanswered and is
   tried again; one still waiting after 3 days gets "couldn't get an answer". A side chat waits the same way.
+  A friend session's refusal (the free models' or another provider's limit) doesn't make the owner's own background
+  passes wait: only friend sessions pause.
 - **Not workers:** friend sessions are a documented exception to workers. They don't take
   worker slots, aren't listed in Workers, and side chats stay under Friends.
 - **Visibility:** each friend's row has a quiet activity line (the last message, and the week's questions

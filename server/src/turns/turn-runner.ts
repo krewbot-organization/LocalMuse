@@ -882,8 +882,9 @@ export class TurnRunner {
       );
       counted = true;
       const session = { engine: runtime.engine, ...(sessionId ? { sessionId } : {}) };
-      // A worker's or scheduled run's: no card follows.
-      outcome = this.limited(outcome, false);
+      // A worker's or scheduled run's: no card follows. A friend session's refusal doesn't make the owner's own
+      // passes wait (friends pause on their own; its retries would keep extending the wait).
+      outcome = this.limited(outcome, false, t.source !== "friends");
       const note = this.stoppedNote(watched);
       if (note) return { ok: false, text, error: note, toolCalls, ...session };
       // A friend's run never warns the owner (decision of 2026-11-25): the friends service pauses on `code`.
@@ -2270,17 +2271,18 @@ export class TurnRunner {
    * the provider's own text; background passes are told to wait.
    */
   // `card`: a free_limit card follows the reply (a chat's turn or wake, finishFailure), so the text points to it.
-  private limited<T extends TurnOutcome>(o: T, card = true): T {
+  // `mark`: the background passes are told to wait (not for a friend session's refusal).
+  private limited<T extends TurnOutcome>(o: T, card = true, mark = true): T {
     // The free models' quota: worded here, never with a time (Zen's Retry-After isn't when they come back).
     if (!o.ok && o.code === "free_limit") {
       // Nothing of KrewBot's own calls the free models again before Zen's time (titles, summaries, background passes:
       // the same wait as any provider's limit); each refused call can push that time back. The person's messages do.
-      if (o.limit) this.env.modelLimit?.(o.limit);
+      if (o.limit && mark) this.env.modelLimit?.(o.limit);
       return { ...o, error: freeLimitMessage(card) };
     }
     if (o.ok || o.code !== "model_limit" || !o.limit) return o;
     log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
-    this.env.modelLimit?.(o.limit);
+    if (mark) this.env.modelLimit?.(o.limit);
     return { ...o, error: limitMessage(this.providerLabel(), o.limit, this.now(), this.env.timeZone?.()) };
   }
 
