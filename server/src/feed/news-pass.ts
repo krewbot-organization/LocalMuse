@@ -19,6 +19,8 @@ export interface NewsPassDeps {
   /** Follows the check-in's on/off switch. */
   enabled(): boolean;
   modelReady(): boolean;
+  /** While the model provider's limit holds: when it lifts (the pass is due then, not never). */
+  limitedUntil?(): number | undefined;
   fastModel(): string | undefined;
   timeZone(): string;
   /** The service web searches go to, or undefined when there's none. */
@@ -67,9 +69,15 @@ export class NewsPass {
   /** Now when today's morning check-in has run and the pass hasn't; otherwise the check-in comes first (WakeClock). */
   nextDueAt(): number | undefined {
     // Only when tick would run it: a pass that can't run (no model, search or interests) never keeps the machine up.
-    if (!this.d.enabled() || !this.d.modelReady() || !this.d.searchService() || !interests(this.d.memory())) return undefined;
-    const today = dayOf(this.now(), this.d.timeZone());
-    return kvGet(this.d.db, "checkIn.lastDay") === today && kvGet(this.d.db, "news.lastDay") !== today ? this.now() : undefined;
+    // While the provider's limit holds: when it lifts, if that's still today (on a later day, its check-in comes first).
+    const lifts = this.d.limitedUntil?.();
+    if (!this.d.enabled() || (!this.d.modelReady() && lifts === undefined) || !this.d.searchService() || !interests(this.d.memory()))
+      return undefined;
+    const tz = this.d.timeZone();
+    const today = dayOf(this.now(), tz);
+    if (kvGet(this.d.db, "checkIn.lastDay") !== today || kvGet(this.d.db, "news.lastDay") === today) return undefined;
+    const at = Math.max(this.now(), lifts ?? 0);
+    return dayOf(at, tz) === today ? at : undefined;
   }
 
   /** Runs the pass if today's morning check-in has run and the pass hasn't. Called every minute. */

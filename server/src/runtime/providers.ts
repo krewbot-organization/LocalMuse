@@ -43,6 +43,13 @@ export interface ProviderSpec {
    * Their calls still go through our proxy; their instructions are kept cache-friendly (memory/instructions.ts).
    */
   local?: "mac" | "server";
+  /**
+   * Background passes that need few or no tools (the ideas pass, the memory passes) still list the engine's own tools
+   * here, and the guard refuses them: OpenCode's free models refused those passes once they were sent with a short
+   * tool list or none, while the same calls with the usual list were answered. Elsewhere such passes list only what
+   * they use. The one place this is decided: TurnRunner.passForm.
+   */
+  passesListTools?: boolean;
 }
 
 const bearer = (token: string): [string, string] => ["authorization", `Bearer ${token}`];
@@ -126,6 +133,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     authHeader: bearer,
     opencodeProvider: "opencode",
     keyless: true,
+    passesListTools: true,
     defaultModel: "deepseek-v4.1-flash-free",
     defaultFastModel: "deepseek-v4.1-flash-free",
   },
