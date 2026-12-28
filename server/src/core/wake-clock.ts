@@ -109,6 +109,19 @@ export function isUserAction(method: string, params?: unknown): boolean {
   return !BACKGROUND_METHODS.has(method as MethodName);
 }
 
+/**
+ * The hand-over's log fields: each due time as an ISO string (a 13-digit millisecond time can pass the log's card check
+ * and be masked) and the kind of work it's for (the owner that registered it: never a title or content).
+ */
+export function handOverLog(
+  next: { at: number; owner: string } | undefined,
+  nextUser: { at: number; owner: string } | undefined,
+): Record<string, string | null> {
+  // A due time that isn't a number (a corrupt stored value) is logged as none rather than throwing after the hand-over.
+  const iso = (d?: { at: number }) => (d && Number.isFinite(d.at) ? new Date(d.at).toISOString() : null);
+  return { nextDueAt: iso(next), nextDueFor: next?.owner ?? null, nextUserDueAt: iso(nextUser), nextUserDueFor: nextUser?.owner ?? null };
+}
+
 /** The record both kinds keep: the earliest due time across owners, and what holds the machine awake. */
 export class WakeRecord {
   private owners = new Map<string, { nextDue: () => number | undefined; user: boolean }>();
@@ -516,7 +529,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
       this.mayBeSuspended = true;
       this.afterRun = false;
       this.handedOverAt = (this.o.now ?? Date.now)();
-      log.info("idle: asked the gateway to suspend this machine", { nextDueAt: next?.at, nextUserDueAt: nextUser?.at });
+      log.info("idle: asked the gateway to suspend this machine", handOverLog(next, nextUser));
       return;
     }
     if (this.replaced(r.error)) return;
