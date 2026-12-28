@@ -1844,7 +1844,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   servers.start({ internalPort });
   /**
    * The user's time zone, for the check-ins, the news pass and turns that name none: settings.json's
-   * timeZone, else the one the apps last sent with a message (a hosted machine runs on UTC), else the server's.
+   * timeZone, else the one the owner's apps last sent with a message (a hosted machine runs on UTC), else the server's.
    */
   const LAST_TIME_ZONE = "user.lastTimeZone";
   /** Until when the model provider's limit holds (ms); background passes wait. */

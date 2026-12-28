@@ -159,7 +159,7 @@ export interface TurnEnvironment {
   finishWorkerPages?(id: string): void;
   manualPage?(id: string): string | undefined;
   closeWorkerPages?(id: string): Promise<void>;
-  /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
+  /** The user's time zone when a turn's messages name none (settings.json timeZone, else the owner's apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
   sawTimeZone?(timeZone: string, asker: string): void;
