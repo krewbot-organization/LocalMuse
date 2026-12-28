@@ -117,7 +117,8 @@ export function handOverLog(
   next: { at: number; owner: string } | undefined,
   nextUser: { at: number; owner: string } | undefined,
 ): Record<string, string | null> {
-  const iso = (d?: { at: number }) => (d ? new Date(d.at).toISOString() : null);
+  // A due time that isn't a number (a corrupt stored value) is logged as none rather than throwing after the hand-over.
+  const iso = (d?: { at: number }) => (d && Number.isFinite(d.at) ? new Date(d.at).toISOString() : null);
   return { nextDueAt: iso(next), nextDueFor: next?.owner ?? null, nextUserDueAt: iso(nextUser), nextUserDueFor: nextUser?.owner ?? null };
 }
 

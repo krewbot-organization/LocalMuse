@@ -713,4 +713,5 @@ test("the hand-over's log line keeps its due times through the log mask and name
     nextUserDueFor: "schedules",
   });
   expect(handOverLog(undefined, undefined)).toEqual({ nextDueAt: null, nextDueFor: null, nextUserDueAt: null, nextUserDueFor: null });
+  expect(handOverLog({ at: Number.NaN, owner: "park notice" }, undefined).nextDueAt).toBeNull();
 });
