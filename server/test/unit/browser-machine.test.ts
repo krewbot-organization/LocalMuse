@@ -24,6 +24,7 @@ import type { Engine } from "../../src/browser/chrome.ts";
 import { pendingCookies } from "../../src/browser/logins-pack.ts";
 import { GatewayClock } from "../../src/core/wake-clock.ts";
 import type { EventHub } from "../../src/core/events.ts";
+import { MemoryWatchdog, SUSTAINED_MS } from "../../src/core/memory-watchdog.ts";
 import { encryptResult } from "../../src/move/crypto.ts";
 import type { GatewayAnswer } from "../../src/relay/gateway.ts";
 import { fakePipeChrome } from "../support/fake-pipe-chrome.ts";
@@ -299,6 +300,19 @@ describe("after a cold start, and a session moving away from throttling", () => 
     expect(MOVE_AFTER_MS).toBe(2 * MIN);
   });
 
+  test("a move for memory can start whatever the CPU, with credit left and no failed start in the last 10 minutes", async () => {
+    const { m, clock } = machines(fakeCloud(() => ({ error: "try_later" })));
+    // Not throttled at all: no move for CPU, but one for memory may start.
+    expect(m.wantsMove()).toBe(false);
+    expect(m.canMove()).toBe(true);
+    expect(await m.ready()).toBeUndefined();
+    expect(m.canMove()).toBe(false);
+    clock.t += MOVE_RETRY_MS;
+    expect(m.canMove()).toBe(true);
+    m.creditUpdate(credit(30 * 3600));
+    expect(m.canMove()).toBe(false);
+  });
+
   test("a server restarted while throttled still moves after 2 minutes; a server without the meter (not hosted Linux) has no cold-start hour", async () => {
     const cloud = fakeCloud(() => ({ error: "never asked" }));
     const { m, clock, dir } = machines(cloud);
@@ -395,6 +409,77 @@ describe("after a cold start, and a session moving away from throttling", () => 
     expect(await read(remote)).toMatchObject({ localStorage: "v1", sess: "here" });
     expect(browsers.list().map((b) => b.id)).toEqual([id]);
     expect(browsers.reopenedNote("chat")).toContain(`- ${id}:`);
+    expect(await remote.cdp.send<{ urls: Record<string, string> }>("Test.urls")).toEqual({ urls: { T1: "http://localhost/basket" } });
+    expect(cloud.kinds()).toEqual(["lm-browser-start:new"]);
+    await browsers.stop();
+  });
+
+  test("memory from start to finish: Chrome here squeezed in its cap, not throttled, the watchdog moves its page over there signed in", async () => {
+    const { grant } = await startAgent();
+    const cloud = fakeCloud(() => grant);
+    const { m, clock, profile } = machines(cloud);
+    writeFileSync(join(profile, "Default", "LocalStorage"), "v1");
+    let closedHere = false;
+    const tabClosed = new Set<() => void>();
+    const here: Engine = {
+      cdp: {
+        send: async (method: string) =>
+          method === "Storage.getCookies"
+            ? { cookies: [{ name: "sess", value: "here", domain: "localhost", path: "/", session: true }] }
+            : {},
+        close() {},
+      } as never,
+      newTab: async () =>
+        ({
+          // It closes with its Chrome, as a real one does: the page mustn't be forgotten for that.
+          on: (ev: string, h: () => void) => {
+            if (ev === "close") tabClosed.add(h);
+            return () => void tabClosed.delete(h);
+          },
+          goto: async () => {},
+          title: async () => "Shop",
+          url: () => "http://localhost/basket",
+          close: async () => {},
+        }) as never,
+      setCookies: async () => {},
+      close: async () => {
+        closedHere = true;
+        tabClosed.forEach((h) => h());
+      },
+      onClose: () => {},
+    };
+    const browsers = new Browsers({
+      profileDir: profile,
+      events: { publish() {} } as unknown as EventHub,
+      hosted: () => true,
+      launch: async () => here,
+      machine: m,
+      now: () => clock.t,
+      moveCheckMs: 3_600_000,
+    });
+    const { id } = await browsers.openPage("chat", "http://localhost/basket");
+    expect(cloud.calls).toHaveLength(0);
+    expect(m.wantsMove()).toBe(false);
+    let relieved = 0;
+    const w = new MemoryWatchdog({
+      read: () => "full avg10=60.00 avg60=0 avg300=0 total=0\n",
+      meminfo: () => "MemAvailable: 300000 kB\n",
+      capped: () => true,
+      move: () => browsers.maybeMove("memory"),
+      relieve: async () => (++relieved, true),
+      now: () => clock.t,
+    });
+    await w.check();
+    clock.t += SUSTAINED_MS;
+    await w.check();
+    expect(relieved).toBe(0);
+    expect(closedHere).toBe(true);
+    const remote = (await (browsers as unknown as { context: Promise<Engine> }).context) as RemoteEngine;
+    expect(remote).toBeInstanceOf(RemoteEngine);
+    // The session cookie set here went over with the session.
+    expect(await read(remote)).toMatchObject({ localStorage: "v1", sess: "here" });
+    expect(browsers.list().map((b) => b.id)).toEqual([id]);
+    expect(browsers.reopenedNote("chat")).toContain("short of memory");
     expect(await remote.cdp.send<{ urls: Record<string, string> }>("Test.urls")).toEqual({ urls: { T1: "http://localhost/basket" } });
     expect(cloud.kinds()).toEqual(["lm-browser-start:new"]);
     await browsers.stop();

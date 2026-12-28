@@ -182,7 +182,7 @@ import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
 import { MemoryWatchdog } from "./core/memory-watchdog.ts";
-import { chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
+import { browserCgroup, chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
 import { ChromeSetup, openAccessibilitySettings } from "./browser/chrome-access.ts";
 import { chromeAccess, ProfilePicker } from "./browser/profile-pick.ts";
 import { accessibilityTrusted, debuggingOn, SWITCH_PORT, type PortFileReader } from "./browser/user-chrome.ts";
@@ -1028,8 +1028,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
   relayLate.link = relayLink;
   const use: Interfaces = { ...DEFAULT_INTERFACES, ...opts.interfaces };
   const auth = use.authenticator({ devices });
-  // The memory watchdog (Linux): a machine thrashing for memory closes its least recently used browser.
-  const memoryWatchdog = new MemoryWatchdog({ relieve: async () => !!(await browsers.closeForMemory()) });
+  // The memory watchdog (Linux): a machine thrashing for memory moves the browser to the browser machine; else a browser
+  // under its cap stays open while the machine itself has memory to spare; else the least recently used one closes.
+  const memoryWatchdog = new MemoryWatchdog({
+    move: () => browsers.maybeMove("memory"),
+    capped: () => browserCgroup() !== undefined,
+    relieve: async () => !!(await browsers.closeForMemory()),
+  });
   const clock = use.wakeClock({
     settings: settingsFile,
     gateway,

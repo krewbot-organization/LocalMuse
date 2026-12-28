@@ -310,16 +310,16 @@ export class BrowserMachines {
    * that couldn't start in the last MOVE_RETRY_MS.
    */
   wantsMove(): boolean {
+    return this.throttledNow() && this.throttledSince !== undefined && this.now() - this.throttledSince >= MOVE_AFTER_MS && this.canMove();
+  }
+
+  /**
+   * A move could start now, whatever the CPU: hosted, credit left, and no move that couldn't start in the last
+   * MOVE_RETRY_MS. The memory watchdog's move (owner, 2026-12-27) asks only this.
+   */
+  canMove(): boolean {
     const c = this.state.credit;
-    return (
-      this.o.hosted() &&
-      this.throttledNow() &&
-      this.throttledSince !== undefined &&
-      this.now() - this.throttledSince >= MOVE_AFTER_MS &&
-      this.now() >= this.moveAfter &&
-      !this.state.creditOut &&
-      !(c && c.usedSeconds >= c.creditSeconds)
-    );
+    return this.o.hosted() && this.now() >= this.moveAfter && !this.state.creditOut && !(c && c.usedSeconds >= c.creditSeconds);
   }
 
   /**

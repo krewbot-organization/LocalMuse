@@ -11,7 +11,7 @@ import { browserCgroup, type Engine } from "../../src/browser/chrome.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import type { EventHub } from "../../src/core/events.ts";
 import { lowPriority } from "../../src/core/low-priority.ts";
-import { fullAvg10, MemoryWatchdog, PRESSURE_FULL, SUSTAINED_MS } from "../../src/core/memory-watchdog.ts";
+import { availableKb, fullAvg10, MemoryWatchdog, PRESSURE_FULL, SUSTAINED_MS } from "../../src/core/memory-watchdog.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "browser-memory-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,6 +68,7 @@ test.skipIf(process.platform !== "linux")("Chrome joins the cgroup before it sta
 
 test("the watchdog acts after 30 s at 20% 'full' or more, then waits 30 s again; a calm reading resets it", async () => {
   expect(fullAvg10("some avg10=53.92 avg60=59.03 avg300=55.59 total=7\nfull avg10=50.75 avg60=56.17 avg300=52.38 total=6\n")).toBe(50.75);
+  expect(availableKb("MemTotal:        2018272 kB\nMemFree:           76000 kB\nMemAvailable:     292864 kB\n")).toBe(292864);
   let full = 0;
   let now = 0;
   let relieved = 0;
