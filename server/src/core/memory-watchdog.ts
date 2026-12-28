@@ -32,7 +32,7 @@ export function availableKb(text: string): number | undefined {
 }
 
 /** What the watchdog did about one stretch of thrashing. */
-export type Relief = "moved" | "kept" | "closed" | "none";
+export type Relief = "moved" | "waiting" | "kept" | "closed" | "none";
 
 /** "full avg10" from /proc/pressure/memory, or undefined where it can't be read (no PSI, not Linux). */
 export function fullAvg10(text: string): number | undefined {
@@ -110,7 +110,7 @@ export class MemoryWatchdog {
     if (await this.o.move?.().catch((err) => (log.warn("couldn't move the browser for memory", { error: String(err) }), false)))
       return "moved";
     // A move that can still happen (held up by typing, a card, a step; or already starting): no close under it.
-    if (this.o.moving?.()) return "kept";
+    if (this.o.moving?.()) return "waiting";
     const kb = this.availableKb();
     if (this.o.capped?.() && kb !== undefined && kb >= MACHINE_SHORT_KB) return "kept";
     return (await this.o.relieve()) ? "closed" : "none";
