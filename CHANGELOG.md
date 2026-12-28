@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.33](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.32...v1.7.33) (2026-12-28)
+
+
+### Bug Fixes
+
+* actions on one browser page run one at a time ([#389](https://github.com/krewbot-organization/LocalMuse/issues/389)) ([fd97467](https://github.com/krewbot-organization/LocalMuse/commit/fd974676aabfb9e9077c939b65cf86a1ac58d864))
+* card details are never typed by the assistant ([#391](https://github.com/krewbot-organization/LocalMuse/issues/391)) ([97f3364](https://github.com/krewbot-organization/LocalMuse/commit/97f336429268886a23f098dd136a357b866c199b))
+* hosted assistants keep a wake time while a model limit holds; free models get the usual tool list in passes ([#394](https://github.com/krewbot-organization/LocalMuse/issues/394)) ([7a89e9f](https://github.com/krewbot-organization/LocalMuse/commit/7a89e9faf169c965979b9574d488d18711d113e5))
+* move a browser squeezed for memory to the browser machine, else keep it open ([#395](https://github.com/krewbot-organization/LocalMuse/issues/395)) ([0e0c6b2](https://github.com/krewbot-organization/LocalMuse/commit/0e0c6b25ba3b2c36b99110580158175e86b86b85))
+* shorter prompts for memory passes and new chats on local models ([#392](https://github.com/krewbot-organization/LocalMuse/issues/392)) ([bf88532](https://github.com/krewbot-organization/LocalMuse/commit/bf8853294c160068263d621e560c8faf2fc3cbf2))
+
 ## [1.7.32](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.31...v1.7.32) (2026-12-26)
 
 
