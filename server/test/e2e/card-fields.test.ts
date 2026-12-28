@@ -6,17 +6,27 @@ import { startTestServer, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 const typed: Record<string, string> = {};
+/** The newest change each field's value came with: the page's requests can arrive out of order. */
+const newest: Record<string, number> = {};
 const site = Bun.serve({
   port: 0,
   fetch: async (req) => {
     if (req.method === "POST") {
       const f = new URLSearchParams(await req.text());
-      for (const [k, v] of f) typed[k] = v;
+      // Answered in a shuffled order, as a busy machine can: only the numbering keeps each field's last value.
+      await Bun.sleep(Math.random() * 40);
+      const n = Number(f.get("n"));
+      for (const [k, v] of f) {
+        if (k === "n" || n <= (newest[k] ?? 0)) continue;
+        typed[k] = v;
+        newest[k] = n;
+      }
       return new Response("ok");
     }
-    // Every change goes to the server, so the test sees what the page was given.
+    // Every change goes to the server, so the test sees what the page was given. One request per key press: they're
+    // numbered, as they can arrive out of order, and the server keeps each field's newest.
     const field = (label: string, name: string, more = "") =>
-      `<label>${label} <input name="${name}" ${more} oninput="fetch('/', {method:'POST', body: new URLSearchParams({${name}: this.value})})"></label>`;
+      `<label>${label} <input name="${name}" ${more} oninput="window.n = (window.n || 0) + 1; fetch('/', {method:'POST', body: new URLSearchParams({n: window.n, ${name}: this.value})})"></label>`;
     return new Response(
       `<!doctype html><html><head><title>Checkout</title></head><body><h1>Checkout</h1><p>Order total: $29.99</p><form>
       ${field("Full name", "name")}${field("Gift card number", "gift")}${field("Loyalty number", "loyalty")}
@@ -43,6 +53,8 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
       }, 30_000);
 
       test("a card number, expiry or CVC typed by the agent is refused; other numbers and the vault go through; the hint after a click", async () => {
+        for (const k of Object.keys(typed)) delete typed[k];
+        for (const k of Object.keys(newest)) delete newest[k];
         t = await startTestServer({ provider, allowBrowser: true, chatsBrowse: where === "chat" });
         await t.host.call("vault.set", { name: "visa", kind: "secret", site: "127.0.0.1", value: "4000 0000 0000 0002" });
         const name = (n: string) => (provider === "anthropic" ? `krewbot_${n}` : `mcp__krewbot__${n}`);
@@ -100,6 +112,5 @@ for (const provider of ["anthropic", "claude-subscription"] as const)
         expect(typed.exp).toBeUndefined();
         expect(typed.cvc).toBeUndefined();
         expect(Object.values(typed)).not.toContain("4242424242424242");
-        for (const k of Object.keys(typed)) delete typed[k];
       }, 150_000);
     });
