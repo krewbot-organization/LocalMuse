@@ -119,7 +119,8 @@ export class MemoryPass {
     if (!this.d.modelReady()) {
       // The provider's limit: tried again once it lifts (a chat that ended meanwhile is read then, not at the next message).
       const lifts = this.d.limitedUntil?.();
-      if (lifts !== undefined) this.schedule(Math.min(Math.max(lifts - (this.d.now?.() ?? Date.now()), this.d.quietMs ?? QUIET_MS), LIMIT_RECHECK_MS));
+      if (lifts !== undefined)
+        this.schedule(Math.min(Math.max(lifts - (this.d.now?.() ?? Date.now()), this.d.quietMs ?? QUIET_MS), LIMIT_RECHECK_MS));
       return;
     }
     if (this.d.busy()) return this.schedule();

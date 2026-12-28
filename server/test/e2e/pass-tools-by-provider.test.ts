@@ -30,7 +30,14 @@ beforeAll(() => {
     if (kind === "memory") {
       // One fact from the message, so the nightly tidy has something to do.
       const id = /id="?([\w-]+)"?[^\n]*\n[^\n]*I'm vegetarian/.exec(req.prompt)?.[1] ?? "";
-      const fact = { type: "preference", confidence: "high", text: "Vegetarian", page: "USER.md", quote: "I'm vegetarian.", message_id: id };
+      const fact = {
+        type: "preference",
+        confidence: "high",
+        text: "Vegetarian",
+        page: "USER.md",
+        quote: "I'm vegetarian.",
+        message_id: id,
+      };
       sink.textDelta("a", JSON.stringify([fact]));
     } else sink.textDelta("a", kind === "tidy" ? "{}" : "OK");
     return { ok: true };
@@ -87,6 +94,10 @@ describe("the passes' tool lists, by provider", () => {
   }, 120_000);
 
   test("only the free models keep the usual list: a model on this Mac, a model server, ChatGPT and Claude plans, API keys don't", () => {
-    expect(Object.values(PROVIDERS).filter((p) => p.passesListTools).map((p) => p.id)).toEqual(["opencode-free"]);
+    expect(
+      Object.values(PROVIDERS)
+        .filter((p) => p.passesListTools)
+        .map((p) => p.id),
+    ).toEqual(["opencode-free"]);
   });
 });

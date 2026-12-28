@@ -40,7 +40,10 @@ async function refused(until: number) {
   const { chat } = await t.host.call("chats.create", { title: "hi" });
   await t.host.call("messages.send", { chatId: chat.id, text: "hi" });
   await t.host.waitFor(
-    (e) => e.type === "message.upserted" && e.message.chatId === chat.id && e.message.parts.some((p) => p.type === "card" && p.card === "model_limit"),
+    (e) =>
+      e.type === "message.upserted" &&
+      e.message.chatId === chat.id &&
+      e.message.parts.some((p) => p.type === "card" && p.card === "model_limit"),
     90_000,
   );
   t.fake.route = undefined;
