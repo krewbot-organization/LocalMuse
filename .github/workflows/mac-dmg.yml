@@ -34,9 +34,13 @@ on:
         type: boolean
         default: false
       adhoc:
-        description: Ad-hoc signed even when the signing secrets are set (a test build; test-dmg.yml)
+        description: "A test build (test-dmg.yml): outside the release environment, so no signing secrets at all; ad-hoc signed"
         type: boolean
         default: false
+      retention-days:
+        description: How long the artifact is kept
+        type: number
+        default: 14
 
 permissions:
   contents: read
@@ -45,7 +49,8 @@ jobs:
   mac-dmg:
     runs-on: macos-15
     timeout-minutes: 60
-    environment: release
+    # A test build never enters the release environment, which holds every signing secret.
+    environment: ${{ !inputs.adhoc && 'release' || '' }}
     env:
       SIGN: ${{ !inputs.adhoc && secrets.MAC_DEVELOPER_ID_P12 != '' && secrets.ASC_KEY_P8 != '' }}
       NOTARIZE: ${{ !inputs.adhoc && (inputs.notarize || inputs.require-signing) && secrets.MAC_DEVELOPER_ID_P12 != '' && secrets.ASC_KEY_P8 != '' }}
@@ -160,5 +165,5 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: ${{ env.DMG }}
-          retention-days: 14
+          retention-days: ${{ inputs.retention-days }}
           if-no-files-found: error
