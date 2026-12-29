@@ -1,7 +1,7 @@
 // A look (src/proactive): after a check-in the assistant may prepare one thing and message the person about it. Real
 // server and engines; the mail account and the model are scripted; the test moves the clock.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { NOBODY_TO_ASK } from "../../src/approvals/approvals.ts";
+import { NOBODY_TO_ASK } from "../../src/approvals/nobody.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { connectFakeMailbox, FakeMailbox } from "../support/fake-mailbox.ts";

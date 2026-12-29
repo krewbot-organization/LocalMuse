@@ -1,4 +1,5 @@
-import { type Approvals, type Asks, NOBODY_TO_ASK } from "../approvals/approvals.ts";
+import type { Approvals, Asks } from "../approvals/approvals.ts";
+import { NOBODY_TO_ASK } from "../approvals/nobody.ts";
 import { ANY_SITE, FORM_ON } from "../permissions/any-site.ts";
 import type { McpCallContext, ToolResult } from "./endpoint.ts";
 

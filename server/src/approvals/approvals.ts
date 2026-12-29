@@ -4,6 +4,7 @@ import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
+import { NOBODY_TO_ASK } from "./nobody.ts";
 import { linksIn, sameLink } from "../permissions/uploads.ts";
 import { ANY_SITE } from "../permissions/any-site.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
@@ -99,10 +100,6 @@ const OF_CHAT =
 /** What the agent hears of a card the person rejected: not again, and not another way either. */
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
-
-/** What a run that never asks is told instead of a card (Approvals.neverAsk). */
-export const NOBODY_TO_ASK =
-  "Not done: this needs the person's OK, and nobody is asked in this run. Don't try another way. Get everything ready up to this step and offer the step in your message: they can say yes in the chat.";
 
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */

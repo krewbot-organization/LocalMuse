@@ -18,6 +18,7 @@ function setup(state: string) {
   } as unknown as MacAccess;
   const bridge = { notAllowed: () => false, connectedFor: () => true, has: () => true } as unknown as MacBridge;
   const approvals = {
+    neverAsks: () => false,
     isAlways: () => false,
     hasApproved: () => false,
     queue: (_c: string, _t: string, _k: string, action: string) => (queued.push(action), { id: 1 }),

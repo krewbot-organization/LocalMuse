@@ -3,7 +3,8 @@ import { NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
 import { z } from "zod";
 import { type Act, controlAt, focusedControl, onlyReads, placeOf, signedInAt, type SiteCookie } from "../../browser/reads-only.ts";
 import { carriesAnything } from "../../permissions/uploads.ts";
-import { type Approvals, NOBODY_TO_ASK } from "../../approvals/approvals.ts";
+import type { Approvals } from "../../approvals/approvals.ts";
+import { NOBODY_TO_ASK } from "../../approvals/nobody.ts";
 import {
   ACTION_SNAPSHOT_MAX,
   approvalKey,
