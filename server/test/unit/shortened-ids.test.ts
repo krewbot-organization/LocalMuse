@@ -34,11 +34,11 @@ test("the one shown id a shortened one fits; none when it was shown as is, or se
     `- Lunch: 12:00 to 13:00 [Work] (id ${EVENT})\n- Standup: 09:00 to 09:15 [Work] (id ${SERIES}@1767603600)`,
   );
   seen.note("c", "", "mac_reminders_list", "- [ ] Call back (id 9E8D7C6B-0000-1111-2222-333344445555, Home (shared)) due 2027-01-05 09:00");
-  // The service left off, the middle elided, an event's calendar part left off, a reminder.
+  // The service left off, the middle elided, an event's calendar part left off; reminders are never kept.
   expect(ids("chat187650934412")).toBe(GROUP);
   expect(ids("iMessage;+;chat187...4412")).toBe(GROUP);
   expect(ids("0A1B2C3D-AAAA-BBBB-CCCC-112233445566")).toBe(EVENT);
-  expect(ids("0000-1111-2222-333344445555")).toBe("9E8D7C6B-0000-1111-2222-333344445555");
+  expect(ids("0000-1111-2222-333344445555")).toBeUndefined();
   expect(ids("+15551234999")).toBe(BOB);
   // A number's first digits, or part of it, could be anyone's: not Bob's. Nor does anything that trails off fit.
   expect(ids("+1555123…")).toBeUndefined();

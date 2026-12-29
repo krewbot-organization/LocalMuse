@@ -1,12 +1,13 @@
 /**
- * The ids a chat's listings have shown it (Messages chats, events, reminders), so a refusal can name the one a
+ * The ids a chat's listings have shown it (Messages chats, calendar events), so a refusal can name the one a
  * model meant when it passed back a shortened id ("chat187650934412" for "iMessage;+;chat187650934412"). Only a hint
  * in the refusal: the call is never made with a guessed id (a message sent to the wrong group is worse than a refusal).
  */
 
 /**
  * Per tool, each line's id: where the listing puts it, never from text others wrote (a message, a group's name, a
- * title). Messages ids from the chats listing only, where the id ends the line.
+ * title). Messages ids from the chats listing only, where the id ends the line; none from reminders, whose line ends
+ * with a list's name, which others choose on a shared list.
  */
 const ID_OF: Record<string, RegExp> = {
   // "Ann, Bo [iMessage;+;chat123], last 2026-11-26 10:04, 2 unread"
@@ -14,8 +15,6 @@ const ID_OF: Record<string, RegExp> = {
   // "- Lunch: … [Work] (id <item>@<seconds>)"
   mac_calendar_events: /\(id ([^\s()]+)\)$/,
   mac_calendar_create: /\(id ([^\s()]+)\)\.$/,
-  // "- [ ] Call back (id <id>, Reminders) due …": the last "(id " (the title comes before it).
-  mac_reminders_list: /.*\(id ([^\s(),]+), /,
 };
 
 const MIN = 8;
