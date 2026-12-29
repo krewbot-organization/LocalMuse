@@ -51,6 +51,7 @@ final class FirstRunUITests: XCTestCase {
         XCTAssertTrue(app.buttons["firstrun.subscription"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["firstrun.opencode-free"].exists)
         XCTAssertTrue(app.buttons["firstrun.share"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["firstrun.share.more"].exists)
         attachSettled(app, "first-run-choose")
 
         // Choose a provider: Claude, ChatGPT and Gemini as radio rows, one picked; the other keys only under More providers.

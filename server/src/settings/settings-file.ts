@@ -234,7 +234,7 @@ export const SettingsSchema = Type.Object(
           shareConversations: Type.Optional(
             Type.Boolean({
               description:
-                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and personal data (names, emails, phone numbers, addresses…) masked on this machine first, the install an anonymous ID (default false; the first run's checkbox, or Settings → Privacy & Security)",
+                "Share chats and KrewBot's background work with the KrewBot team to improve KrewBot (design §21), including parts of memory, mail and calendar, through the telemetry ingestor to Langfuse: passwords and card numbers are filtered out on this machine first, and contact details where KrewBot recognizes them; the install is its assistant's ID (default false; the first run's checkbox, or Settings → Privacy & Security)",
             }),
           ),
           bugReports: Type.Optional(

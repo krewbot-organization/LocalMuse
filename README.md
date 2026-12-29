@@ -196,8 +196,9 @@ Purchases, full access and other critical changes require a fresh approval. On M
 sandbox unless you enable full access. The Docker deployment uses the container boundary and approval rules.
 
 **Conversation sharing is off by default.** Enable it under **Settings → Privacy & Security** to share
-conversations with the KrewBot team. KrewBot masks sensitive fields such as keys, card numbers and email
-addresses before sharing. You can also submit a bug report separately.
+your chats and KrewBot's background work with the KrewBot team, including parts of your memory, mail and calendar.
+KrewBot filters out passwords and card numbers first, and contact details where it recognizes them
+([what this includes](https://krewbot.com/privacy#sharing)). You can also submit a bug report separately.
 
 ## Infrastructure and self-hosting
 

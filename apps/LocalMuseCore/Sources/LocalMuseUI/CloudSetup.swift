@@ -95,6 +95,8 @@ public final class CloudSetupFlow {
     /// Apple's standard EULA (the app uses no custom license) and KrewBot's privacy policy.
     public static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     public static let privacyURL = URL(string: "https://krewbot.com/privacy")!
+    /// What sharing conversations includes, and what masking can miss.
+    public static let sharingURL = URL(string: "https://krewbot.com/privacy#sharing")!
 
     public private(set) var phase: Phase = .idle
     /// What "Get another private server" answered (Settings → Account shows it), nil when nothing to say.
