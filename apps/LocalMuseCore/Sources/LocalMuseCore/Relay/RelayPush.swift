@@ -166,7 +166,7 @@ public enum SignedAlert {
               v.claims["aid"]?.stringValue == aid, v.claims["did"]?.stringValue == assistant.did,
               let title = v.claims["title"]?.stringValue, let body = v.claims["body"]?.stringValue
         else { return nil }
-        return SealedPush(title: title, body: body, chatId: v.claims["chatId"]?.stringValue, browserId: v.claims["browserId"]?.stringValue,
-                          friendId: v.claims["friendId"]?.stringValue, aid: aid)
+        return SealedPush(title: title, body: body, chatId: v.claims["chatId"]?.stringValue, messageId: v.claims["messageId"]?.stringValue,
+                          browserId: v.claims["browserId"]?.stringValue, friendId: v.claims["friendId"]?.stringValue, aid: aid)
     }
 }
