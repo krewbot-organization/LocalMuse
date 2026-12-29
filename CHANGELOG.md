@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.7.34](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.33...v1.7.34) (2026-12-29)
+
+
+### Bug Fixes
+
+* a browser short of memory moves even while the agent is busy; a page crash in the cap counts like a close ([#403](https://github.com/krewbot-organization/LocalMuse/issues/403)) ([1dacf28](https://github.com/krewbot-organization/LocalMuse/commit/1dacf28adc4efdf35ceeac9ea8cf40ce16b9aea7))
+* a friend session refused for a limit no longer pauses the owner's own background passes ([#401](https://github.com/krewbot-organization/LocalMuse/issues/401)) ([e72f252](https://github.com/krewbot-organization/LocalMuse/commit/e72f2524c1e9f6bfaf026512049d6e272c3e8783))
+* a task left without its prompt, and a shortened id, are refused with what to send instead ([#404](https://github.com/krewbot-organization/LocalMuse/issues/404)) ([c971b7b](https://github.com/krewbot-organization/LocalMuse/commit/c971b7b366a6242ad08dff9db6183ba1948de366))
+* card-details test guards the card field; captcha test waits for the checkbox ([#398](https://github.com/krewbot-organization/LocalMuse/issues/398)) ([c5aa020](https://github.com/krewbot-organization/LocalMuse/commit/c5aa0201f398ba6b85ed937be87c5e4a1d374ac5))
+* card-details test keeps each field's last value when requests arrive out of order ([#396](https://github.com/krewbot-organization/LocalMuse/issues/396)) ([639d8cd](https://github.com/krewbot-organization/LocalMuse/commit/639d8cd9ff7c608a42407ccb56933cdf651f980d))
+* KrewBot's own tools called without their prefix get their real name, not an approval card ([#402](https://github.com/krewbot-organization/LocalMuse/issues/402)) ([d00cbbe](https://github.com/krewbot-organization/LocalMuse/commit/d00cbbee3246265a570aae09d2ec60669cb59869))
+* only the owner's messages set the time zone the check-ins follow ([#400](https://github.com/krewbot-organization/LocalMuse/issues/400)) ([b0c5988](https://github.com/krewbot-organization/LocalMuse/commit/b0c5988e8355f1b455aa2f74e2124fe717e39f7f))
+* pages that crash together in the browser's memory cap count as one loss ([#405](https://github.com/krewbot-organization/LocalMuse/issues/405)) ([52dd60f](https://github.com/krewbot-organization/LocalMuse/commit/52dd60f44bfc36f1361226b39e0418aeee3652f6))
+* the idle hand-over log line names what its due times are for and keeps them readable ([#399](https://github.com/krewbot-organization/LocalMuse/issues/399)) ([46bef0f](https://github.com/krewbot-organization/LocalMuse/commit/46bef0fe78a26ac893e7889d0028dad9d6140950))
+
 ## [1.7.33](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.32...v1.7.33) (2026-12-28)
 
 
