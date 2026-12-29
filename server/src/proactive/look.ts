@@ -194,7 +194,7 @@ export class Look {
         systemPrompt: this.d.systemPrompt(),
         krewbotTools: LOOK_TOOLS,
         signal: AbortSignal.timeout(LONGEST_MS),
-        refuse: (call) => (++steps > MAX_STEPS ? "That's the step limit for this run: finish now." : this.refuse(call, passId)),
+        refuse: (call) => (++steps > MAX_STEPS ? "That's the step limit for this run: finish now." : this.refuse(call)),
       });
     } catch (err) {
       result = { ok: false, text: "", error: String(err), toolCalls: [] };
@@ -209,12 +209,10 @@ export class Look {
   }
 
   /** An allow-list. What would need an approval is refused further on (Approvals.neverAsk). */
-  private refuse(call: NeutralCall, passId: string): string | undefined {
+  private refuse(call: NeutralCall): string | undefined {
     if (call.kind === "safe" || call.kind === "search" || call.kind === "fetch") return undefined;
     if (call.kind === "krewbot") {
       if (call.tool.includes("__")) return this.d.apps.backgroundRefusal(call.tool, { morning: true });
-      // A draft is saved with the message: none after it.
-      if (call.tool === "mail_draft" && this.d.unasked.sentBy(passId)) return "The message has gone: finish now.";
       if (LOOK_TOOLS.has(call.tool)) return undefined;
     }
     if (call.kind === "read" && !/(?:^|\/|\{|,)\.\.|^[/~]/.test(call.pattern ?? "") && !call.path.split("/").includes("..")) {
@@ -257,6 +255,8 @@ export class Look {
         );
     }
     const text = `${m.text.trim()}\n\n${line && `${line}\n\n`}(${source.from})`;
+    // A draft is saved with the message: none after it.
+    this.d.approvals.holdDraft(LOOK_ID, null);
     const r = this.d.unasked.put({ source: source.key, passId, text, prepared: m.prepared });
     source.used?.();
     this.d.alert(this.d.chats.mainChatId(), r.id, line ? `${m.text.trim()}\n\n${line}` : m.text.trim());

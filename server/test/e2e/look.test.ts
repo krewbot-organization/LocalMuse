@@ -183,13 +183,13 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
     test("it reads memory only, and a guest's dates stay with the guest", () => {
       const { look } = t.app.services;
       const root = look["d"].readableRoots[0]!;
-      const refused = (path: string) => look["refuse"]({ kind: "read", path }, "look x");
+      const refused = (path: string) => look["refuse"]({ kind: "read", path });
       expect(refused(`${root}/USER.md`)).toBeUndefined();
       expect(refused(`${root}/../../secret.txt`)).toBeDefined();
       for (const pattern of ["../../**", "/etc/*", "~/*", "a/../../*", "{../x,y}"])
-        expect(look["refuse"]({ kind: "read", path: root, pattern }, "look x")).toBeDefined();
-      expect(look["refuse"]({ kind: "read", path: root, pattern: "**/*.md" }, "look x")).toBeUndefined();
-      expect(look["refuse"]({ kind: "krewbot", tool: "browser_button_does" }, "look x")).toBeDefined();
+        expect(look["refuse"]({ kind: "read", path: root, pattern })).toBeDefined();
+      expect(look["refuse"]({ kind: "read", path: root, pattern: "**/*.md" })).toBeUndefined();
+      expect(look["refuse"]({ kind: "krewbot", tool: "browser_button_does" })).toBeDefined();
       const today = { ...look["d"].facts.recent(1)[0]!, id: "g", text: "Guest's surgery", asker: "guest", day: "2026-11-12" };
       const real = look["d"].facts.comingUp;
       look["d"].facts.comingUp = () => [today];
@@ -356,7 +356,7 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
           { tools: [tool("message_person", { source: `todo:${item.id}`, text: "I wrote to Ann for you." })] },
           { tools: [draft("late@example.com")] },
           (req) => {
-            expect(req.toolResults.at(-1)!.text).toContain("The message has gone");
+            expect(req.toolResults.at(-1)!.text).toContain("Your message has gone");
             return { text: "Sent." };
           },
         );
@@ -373,11 +373,13 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
           saved.push(m.to.join());
           await Bun.sleep(50);
           t.app.services.chats.addMessage(t.mainChatId, "user", [{ type: "text", text: "Hello" }]);
+          t.app.services.look["d"].unasked.briefSaid("run", "The third offer", [`todo:${both.id}`]);
           return { id: "d2" };
         };
         const before = (await messages()).length;
         const { look: own, approvals } = t.app.services;
         const mail = { account: "me@example.com", to: ["ann@example.com"], cc: [] };
+        approvals.newTurn("look");
         approvals.holdDraft("look", { ...mail, save: () => box.provider.createDraft({ to: mail.to, body: "x" }) });
         const r = await Promise.all([both, twin].map((i) => own.send("look twin", { source: `todo:${i.id}`, text: `About ${i.title}.` })));
         expect(r).toEqual([true, expect.stringContaining("on its way")]);

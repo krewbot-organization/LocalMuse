@@ -407,7 +407,7 @@ export class Approvals {
       /** Sites a mail, an event or an app item named, its sender's too; and hosts the run's own web searches found. */
       pointedAt?: Set<string>;
       found?: Set<string>;
-      draft?: HeldDraft;
+      draft?: HeldDraft | null;
       /** Addresses each connected app showed, for calls to that app. */
       byApp?: Map<string, Set<string>>;
       afterNotes?: boolean;
@@ -577,12 +577,15 @@ export class Approvals {
     );
   }
 
-  holdDraft(runId: string, draft: HeldDraft | undefined): void {
+  /** Holds the run's draft; null: its message has gone, so none is held any more. Says whether it's held. */
+  holdDraft(runId: string, draft: HeldDraft | undefined | null): boolean {
+    if (draft && this.turns.get(runId)?.draft === null) return false;
     this.turns.set(runId, { ...(this.turns.get(runId) ?? { untrusted: false, named: [] }), draft });
+    return !!draft;
   }
 
   heldDraft(runId: string): HeldDraft | undefined {
-    return this.turns.get(runId)?.draft;
+    return this.turns.get(runId)?.draft ?? undefined;
   }
 
   /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */

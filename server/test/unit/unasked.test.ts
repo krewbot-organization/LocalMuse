@@ -397,7 +397,7 @@ test("an app tool that may take an address is told from one that plainly doesn't
   const str = { type: "string" };
   const takes = (properties: object, rest: object = {}) => mayTakeAddress({ type: "object", properties, ...rest });
   const names =
-    "url page_url baseUrl host url_or_id urlOrId url1 url_list urlToScrape urls_to_crawl weburl permalink domain_name hostName web_address src server origin fqdn subdomain pageURL links";
+    "url page_url baseUrl host url_or_id urlOrId url1 url_list urlToScrape urls_to_crawl weburl permalink domain_name hostName web_address src server origin fqdn subdomain pageURL links URLs pageURLs pageurl siteurl addresses ip_address ips ipv4 rss_feed webhook sitemap";
   for (const n of names.split(" ")) expect([n, takes({ [n]: str })]).toEqual([n, true]);
   for (const f of [
     { type: "string", format: "uri" },
@@ -407,6 +407,19 @@ test("an app tool that may take an address is told from one that plainly doesn't
     { $ref: "#/$defs/Missing" },
     { type: "string", description: "The URL of the page" },
     { type: "string", pattern: "^https?://" },
+    { type: "string", pattern: "^www\\\\." },
+    { type: "string", pattern: "^[a-z0-9-]+(\\\\.[a-z]{2,})+$" },
+    { type: "string", title: "Page URL" },
+    { type: "string", examples: ["https://example.com"] },
+    { type: "string", default: "https://example.com" },
+    { type: "object", description: "The URL to read", properties: { value: str } },
+    ...["Link to the article", "Address of the page to open", "Site to crawl", "The host to look up", "Endpoint to call", "RSS feed"].map(
+      (description) => ({ type: "string", description }),
+    ),
+    // Not understood.
+    { type: "object", properties: { a: str }, dependentSchemas: { a: { properties: { b: str } } } },
+    { type: "array", prefixItems: [str] },
+    { type: "object", properties: [str] },
     { type: "array", items: { type: "object", properties: { urls: { type: "array", items: str } } } },
     // Says nothing about what it takes.
     { type: "object" },
@@ -422,6 +435,7 @@ test("an app tool that may take an address is told from one that plainly doesn't
   for (const f of [
     { query: str, id: str, siteId: str, server_id: str, email_address: str, curl: str },
     { include_link: { type: "boolean" }, site: { type: "string", enum: ["news", "web"] } },
+    { who: { type: "string", description: "Their email address" }, max: { type: "integer", description: "Pages to list" } },
     { filter: { type: "object", properties: { status: str, tags: { type: "array", items: str } } } },
     { node: { $ref: "#/$defs/Node" } },
   ])

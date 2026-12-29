@@ -131,7 +131,9 @@ export class Unasked {
   put(m: { source: string; passId: string; text: string; prepared?: string }): { id: string } {
     return this.db.transaction(() => {
       const message = this.chats.addMessage(this.chats.mainChatId(), "agent", [{ type: "text", text: m.text }]);
-      this.record({ ...m, id: message.id, kind: "look", at: message.createdAt });
+      // A brief may have told of the same thing in that moment: its row stays, and this one gets a name of its own.
+      const source = this.used(m.source) ? `look:${message.id}` : m.source;
+      this.record({ ...m, source, id: message.id, kind: "look", at: message.createdAt });
       return { id: message.id };
     })();
   }
