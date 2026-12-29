@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.7.35](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.34...v1.7.35) (2026-12-29)
+
+
+### Features
+
+* combine PDFs into one, with a contents page ([#412](https://github.com/krewbot-organization/LocalMuse/issues/412)) ([1137efd](https://github.com/krewbot-organization/LocalMuse/commit/1137efd6051fdadcd72fe6d516a99ee3c13e84b4))
+* guided setup starts with moving in from another AI and offers the morning brief after mail ([#409](https://github.com/krewbot-organization/LocalMuse/issues/409)) ([1581005](https://github.com/krewbot-organization/LocalMuse/commit/1581005de1da05b154a703fe4406daf26886d148))
+* save email attachments as files in the Library ([#410](https://github.com/krewbot-organization/LocalMuse/issues/410)) ([fc13ee5](https://github.com/krewbot-organization/LocalMuse/commit/fc13ee5f04e16c81fc2b73449f1e2b0f3facc80a))
+* save Gmail and Outlook attachments as files too ([#411](https://github.com/krewbot-organization/LocalMuse/issues/411)) ([a7f4ce3](https://github.com/krewbot-organization/LocalMuse/commit/a7f4ce3fc76fcb6d0d326bfb0a95c383362e328a))
+
+
+### Bug Fixes
+
+* a calendar event posted to the Feed by its address is that event, not a refused app link ([#406](https://github.com/krewbot-organization/LocalMuse/issues/406)) ([0dcd898](https://github.com/krewbot-organization/LocalMuse/commit/0dcd898a64e128e02d40de7337c5c6f56f8ea022))
+* a chat near a small window's edge keeps getting answers when its summary has no room ([#413](https://github.com/krewbot-organization/LocalMuse/issues/413)) ([ef2dce5](https://github.com/krewbot-organization/LocalMuse/commit/ef2dce53c0b22cea8b7e3f2ad1250ca1099353a1))
+* a task refused for its missing prompt is shown its own call as a reminder ([#416](https://github.com/krewbot-organization/LocalMuse/issues/416)) ([ee89dea](https://github.com/krewbot-organization/LocalMuse/commit/ee89deaaaa7ea247f4d659a073c3a66aee9dc373))
+* codes and link details are masked before conversations are shared ([#418](https://github.com/krewbot-organization/LocalMuse/issues/418)) ([68c1719](https://github.com/krewbot-organization/LocalMuse/commit/68c1719471de2e6a62f0755f48a6506f30e40c97))
+* say why a desktop task waits ([#420](https://github.com/krewbot-organization/LocalMuse/issues/420)) ([7e65439](https://github.com/krewbot-organization/LocalMuse/commit/7e654397c06859be67d41b7a1aa13a0287e311a7))
+* tests wait for the read they check, not a fixed time ([#415](https://github.com/krewbot-organization/LocalMuse/issues/415)) ([692ef0b](https://github.com/krewbot-organization/LocalMuse/commit/692ef0b0832be00cbf5b1716e76e0c606d3946b6))
+* the Mac app does less work while a reply streams or a desktop task runs ([#421](https://github.com/krewbot-organization/LocalMuse/issues/421)) ([7dddab6](https://github.com/krewbot-organization/LocalMuse/commit/7dddab6d0342426ddd922854fd9dac7d9ad93ccc))
+* the repeat test accepts a call refused while only words are taken ([#429](https://github.com/krewbot-organization/LocalMuse/issues/429)) ([3b6e7a0](https://github.com/krewbot-organization/LocalMuse/commit/3b6e7a07394b7cd545ddb5b660a702410a037681))
+* the sharing switch says what it includes ([#419](https://github.com/krewbot-organization/LocalMuse/issues/419)) ([a0716fd](https://github.com/krewbot-organization/LocalMuse/commit/a0716fd5ce9d2a3f30b6a4ec44b64024801af0e5))
+
 ## [1.7.34](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.33...v1.7.34) (2026-12-29)
 
 
