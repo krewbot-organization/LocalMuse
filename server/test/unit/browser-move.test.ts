@@ -843,10 +843,11 @@ test("memory, the browser machine doesn't start: the held step goes on here at o
 });
 
 test("a page crash inside the cap counts like a close for memory: it may be opened again once, the second says finish without it", async () => {
-  const { b, m, locals } = setup();
+  const { b, m, locals, clock } = setup();
   m.credit = false;
   const one = (await b.openPage("run", "https://heavy.test/1")).id;
   locals[0]!.tabs[0]!.crash();
+  clock.t += 60_000;
   expect(() => b.forAgent(one, "run")).toThrow(`Browser ${one} was closed: ${CRASHED}. If the task still needs it, open the page again`);
   const two = (await b.openPage("run", "https://heavy.test/2")).id;
   locals.at(-1)!.tabs.at(-1)!.crash();
@@ -865,12 +866,35 @@ test("a page crash inside the cap counts like a close for memory: it may be open
   expect(await b.closeForMemory()).toBeDefined();
   expect(() => b.forAgent(three, "run")).toThrow(LOW_MEMORY);
   const four = (await b.openPage("run", "https://heavy.test/4")).id;
+  clock.t += 60_000;
   locals.at(-1)!.tabs.at(-1)!.crash();
   expect(() => b.forAgent(four, "run")).toThrow(CRASHED_AGAIN);
   // Another chat's task has its own count.
   const other = (await b.openPage("other", "https://news.test/")).id;
   locals.at(-1)!.tabs.at(-1)!.crash();
   expect(() => b.forAgent(other, "other")).toThrow(`${CRASHED}. If the task still needs it`);
+  await b.stop();
+});
+
+test("pages of a task that crash together are one loss: it keeps its second chance; a later crash says finish without it", async () => {
+  const { b, m, locals, clock } = setup({ max: 5 });
+  m.credit = false;
+  const one = (await b.openPage("run", "https://heavy.test/1")).id;
+  const two = (await b.openPage("run", "https://heavy.test/2")).id;
+  const other = (await b.openPage("other", "https://news.test/")).id;
+  // One squeeze: three renderers killed within a second.
+  const tabs = locals[0]!.tabs;
+  tabs[0]!.crash();
+  clock.t += 800;
+  tabs[1]!.crash();
+  tabs[2]!.crash();
+  for (const id of [one, two]) expect(() => b.forAgent(id, "run")).toThrow(`${CRASHED}. If the task still needs it, open the page again`);
+  expect(() => b.forAgent(other, "other")).toThrow(`${CRASHED}. If the task still needs it`);
+  // Opened again; it crashes a minute later: the second loss.
+  const three = (await b.openPage("run", "https://heavy.test/1")).id;
+  clock.t += 60_000;
+  locals.at(-1)!.tabs.at(-1)!.crash();
+  expect(() => b.forAgent(three, "run")).toThrow(CRASHED_AGAIN);
   await b.stop();
 });
 
