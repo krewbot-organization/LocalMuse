@@ -127,25 +127,31 @@ test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instruc
 });
 
 test("the guided setup's steps that apply where the assistant runs and where the user is", () => {
+  // Moving in comes first (it needs no permission and tells the rest what matters); the brief right after mail.
+  const FIRST = ["moving in from another AI", "mail and calendar", "morning brief"];
   expect(setupStepsHere({ runsOn: "mac", paired: ["mac"] })).toEqual([
+    "moving in from another AI",
     "mail and calendar",
+    "morning brief",
     "iPhone",
     "Messages",
     "web search",
     "Tailscale",
   ]);
   expect(setupStepsHere({ runsOn: "mac", paired: ["mac", "iphone"] })).toEqual([
+    "moving in from another AI",
     "mail and calendar",
+    "morning brief",
     "Messages",
     "web search",
     "Tailscale",
   ]);
   // Hosted, on its only device, an iPhone: no iPhone step, no Messages or Tailscale.
-  expect(setupStepsHere({ runsOn: "hosted", paired: [], writingFrom: "iphone" })).toEqual(["mail and calendar", "web search"]);
-  expect(setupStepsHere({ runsOn: "hosted", paired: ["iphone"] })).toEqual(["mail and calendar", "web search"]);
+  expect(setupStepsHere({ runsOn: "hosted", paired: [], writingFrom: "iphone" })).toEqual([...FIRST, "web search"]);
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["iphone"] })).toEqual([...FIRST, "web search"]);
   // Hosted, on a paired Mac with no iPhone: the iPhone step (Add device on that Mac).
-  expect(setupStepsHere({ runsOn: "hosted", paired: ["mac"], writingFrom: "mac" })).toEqual(["mail and calendar", "iPhone", "web search"]);
-  expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["mac"], writingFrom: "mac" })).toEqual([...FIRST, "iPhone", "web search"]);
+  expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual([...FIRST, "iPhone", "web search", "Tailscale"]);
 });
 
 test("the setup skill: the step's tool first, in the same reply; the mail step leads with its action", () => {

@@ -791,6 +791,20 @@ export class ChatStore {
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }
 
+  /**
+   * The text of the agent's messages (hidden ones too) since the person's message before `beforeId`, up to it: what
+   * the agent said that this message answers, even with a scheduled result or a report posted in between.
+   */
+  agentTextSincePerson(chatId: string, beforeId: string): string {
+    const prev = this.db
+      .query("SELECT id FROM messages WHERE chat_id = ? AND id < ? AND author = 'user' ORDER BY id DESC LIMIT 1")
+      .get(chatId, beforeId) as { id: string } | null;
+    const rows = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND id > ? AND id < ? AND author = 'agent' ORDER BY id DESC LIMIT 20")
+      .all(chatId, prev?.id ?? "", beforeId) as MessageRow[];
+    return rows.flatMap((r) => toMessage(r).parts.map((p) => (p.type === "text" ? p.text : ""))).join("\n");
+  }
+
   /** Messages strictly between two ids (either end open), oldest first. */
   messagesBetween(chatId: string, afterId: string | undefined, beforeId?: string): Message[] {
     const rows = this.db

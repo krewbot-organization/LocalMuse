@@ -91,7 +91,15 @@ interface Row {
   quiet_since: number | null;
   /** 1: its brief was written after its chat read something from outside; 2: it's shown reports of runs that did. */
   untrusted: number;
+  /** 1: the person's morning brief (NewSchedule.brief). */
+  brief: number;
+  /** Who asked for it (its runs use their Mac). */
+  creator: string | null;
 }
+
+/** Added to the morning brief's runs, whatever its prompt says (about 60 tokens, only in those runs). */
+export const BRIEF_RULES =
+  "It's their morning brief: at most 6 short lines. Today's calendar, mail that needs them, and what's due today. Leave out anything that needs nothing from them; with nothing to tell, one line saying the day is clear. Whatever the run's ending says, always `Tell the user: yes`.";
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
@@ -132,6 +140,8 @@ export interface NewSchedule {
   endsAt?: number;
   /** Written after its chat read something from outside: its runs start as having read it. */
   untrusted?: boolean;
+  /** The person's morning brief: a repeating task, one per person (a new one replaces theirs), kept short (BRIEF_RULES). */
+  brief?: boolean;
 }
 
 export type ScheduleChange = Partial<
@@ -159,6 +169,8 @@ export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
   private running = new Map<string, Run>();
+  /** A new brief → the title of the one it replaced, until the tool tells it. */
+  private replaced = new Map<string, string>();
   private stopped = false;
 
   constructor(
@@ -255,6 +267,34 @@ export class Schedules {
     return this.toSchedule(this.row(id));
   }
 
+  /** The person's morning brief (NewSchedule.brief). */
+  isBrief(id: string): boolean {
+    return this.row(id).brief === 1;
+  }
+
+  /** The morning brief of this person ("" the owner). */
+  isBriefOf(id: string, asker: string): boolean {
+    const r = this.row(id);
+    return r.brief === 1 && (r.creator ?? "") === asker;
+  }
+
+  /** The morning brief of whoever writes in this chat. */
+  isBriefIn(id: string, chatId: string): boolean {
+    return this.isBriefOf(id, this.chats.exists(chatId) ? this.chats.askerOf(chatId) : "");
+  }
+
+  /** This person ("" the owner) has a morning brief. */
+  hasBrief(asker: string): boolean {
+    return !!this.db.query("SELECT 1 FROM schedules WHERE brief = 1 AND IFNULL(creator, '') = ?").get(asker);
+  }
+
+  /** The title of the brief a new one replaced when it was created (told once), if any. */
+  replacedBrief(id: string): string | undefined {
+    const title = this.replaced.get(id);
+    this.replaced.delete(id);
+    return title;
+  }
+
   /** Set up as a watch ("tell me only if …"). */
   isWatch(id: string): boolean {
     return this.row(id).watch === 1;
@@ -284,6 +324,12 @@ export class Schedules {
     if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
     this.checkInterval(s.when, s.timeZone);
     validatePrompt(s.kind, s.prompt);
+    const brief = !!s.brief;
+    if (brief && (s.kind !== "task" || !("cron" in s.when) || s.watch))
+      throw new RpcError(
+        ErrorCodes.InvalidParams,
+        "The morning brief is a repeating task (`cron`), not a reminder, a one-time task or a watch",
+      );
     const next = nextRun(s.when, s.timeZone, this.now());
     if (next === undefined) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
     if (s.endsAt !== undefined) {
@@ -315,6 +361,18 @@ export class Schedules {
         s.endsAt ?? null,
       );
     if (s.untrusted) this.db.query("UPDATE schedules SET untrusted = 1 WHERE id = ?").run(id);
+    if (brief) {
+      // One brief per person: the one they had is replaced.
+      const creator = this.row(id).creator ?? "";
+      const old = this.db.query("SELECT id FROM schedules WHERE brief = 1 AND id != ? AND IFNULL(creator, '') = ?").all(id, creator) as {
+        id: string;
+      }[];
+      this.db.query("UPDATE schedules SET brief = 1 WHERE id = ?").run(id);
+      for (const o of old) {
+        this.replaced.set(id, this.row(o.id).title);
+        this.delete(o.id);
+      }
+    }
     return this.publish(id);
   }
 
@@ -356,6 +414,8 @@ export class Schedules {
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
+    // Made one-time or a watch, it's no longer the morning brief.
+    if (!("cron" in when) || change.watch) this.db.query("UPDATE schedules SET brief = 0 WHERE id = ?").run(id);
     // New words for its brief: marked as they were written; the reports it was shown are gone with a new prompt.
     if (reworded || (change.title !== undefined && change.title !== current.title)) {
       const before = this.row(id).untrusted;
@@ -628,7 +688,7 @@ export class Schedules {
           chat(),
           s.id,
           s.title,
-          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${already}${earlier}`,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${this.isBrief(s.id) ? `\n\n${BRIEF_RULES}` : ""}${already}${earlier}`,
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,

@@ -264,7 +264,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
           `Connectors: ${connectors.map((c) => `${c.name} [${c.id}] ${c.enabled ? "on" : "off"}, ${c.status}${c.error ? ` (${c.error})` : ""}`).join("; ") || "none"}`,
           `Composio sign-in (apps "via Composio"): ${((c) => (c.status === "none" ? "not signed in" : c.status === "ok" ? "signed in" : `${c.status}${c.error ? ` (${c.error})` : ""}`))(s.connectors.composioSignInStatus())}`,
           `Web search: ${info.webSearch.service ?? "none"}${info.webSearch.tavilyKey ? " (Tavily key saved)" : ""}`,
-          `Guided setup (krewbot-setup), the steps that apply here, in order: ${s.setupSteps().join(", ")}`,
+          `Guided setup (krewbot-setup), the steps that apply here, in order: ${s.setupSteps(s.chats.askerOf(ctx.chatId)).join(", ")}`,
           `settings.json: ${fileErrors.length ? `INVALID, the last good settings are in effect: ${fileErrors.join("; ")}` : "valid"}`,
           "",
           problems.length ? `Recent warnings and errors:\n${problems.join("\n")}` : "No recent warnings or errors.",

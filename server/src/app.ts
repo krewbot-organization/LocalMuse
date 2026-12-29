@@ -547,7 +547,8 @@ export interface Services {
   /** The nightly memory pass (design §7). */
   nightPass?: NightPass;
   /** The guided setup's steps that apply here (krewbot_status lists them). */
-  setupSteps(): string[];
+  /** `asker`: whose setup ("" the owner): a brief they have is said. */
+  setupSteps(asker?: string): string[];
   checkIn: CheckIn;
   look: Look;
   unasked: Unasked;
@@ -1773,7 +1774,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     memoryPage,
     systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
-    setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
+    // A brief already set up is said, so setup doesn't offer another.
+    setupSteps: (asker = "") =>
+      setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }).map((step) =>
+        step === "morning brief" && services.schedules?.hasBrief(asker) ? "morning brief (already set up)" : step,
+      ),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
     mailAccounts: new MailAccounts(db, events, secrets, opts.clock),
@@ -2639,7 +2644,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...pdfTools(paths.workspace, () => events.publish({ type: "library.changed" })),
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
-    ...scheduleTools(services.schedules, (id) => approvals.afterUntrusted(id)),
+    ...scheduleTools(services.schedules, (id) => approvals.writesFromOutside(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(

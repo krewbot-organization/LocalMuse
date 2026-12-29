@@ -585,7 +585,9 @@ export function setupStepsHere(f: SetupFacts): string[] {
   const now = current(f);
   const iphone = !f.paired.includes("iphone") && now !== "iphone" && (f.runsOn !== "hosted" || (f.paired.includes("mac") && now === "mac"));
   return [
+    "moving in from another AI",
     "mail and calendar",
+    "morning brief",
     ...(iphone ? ["iPhone"] : []),
     ...(f.runsOn === "mac" ? ["Messages"] : []),
     "web search",

@@ -726,6 +726,10 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX unasked_sent ON unasked_messages(sent_at);
   `,
+  // The morning brief: a repeating task marked as it (one per person), so other unasked messages can tell it apart.
+  `
+  ALTER TABLE schedules ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

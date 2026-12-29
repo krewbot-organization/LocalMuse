@@ -370,7 +370,16 @@ export class Approvals {
    */
   private turns = new Map<
     string,
-    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; wrote?: string[]; own?: string[]; given?: Set<string> }
+    {
+      untrusted: boolean;
+      named: string[];
+      requestId?: string;
+      seen?: Set<string>;
+      wrote?: string[];
+      own?: string[];
+      given?: Set<string>;
+      afterNotes?: boolean;
+    }
   >();
 
   /**
@@ -395,7 +404,7 @@ export class Approvals {
   /** Keep the originating user's words separate from worker briefs and tool outputs. */
   inheritTurn(parent: string, worker: string): void {
     const turn = this.turns.get(parent);
-    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId });
+    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId, afterNotes: turn.afterNotes });
   }
 
   requestId(chatId: string): string | undefined {
@@ -462,6 +471,21 @@ export class Approvals {
 
   afterUntrusted(chatId: string): boolean {
     return !!this.turns.get(chatId)?.untrusted;
+  }
+
+  /**
+   * The person's answer right after notes pasted from another AI (their yes to what was offered from them): a
+   * schedule written now carries the notes' words, so its runs start as having read something from outside.
+   */
+  followsNotes(chatId: string): void {
+    const turn = this.turns.get(chatId);
+    if (turn) turn.afterNotes = true;
+  }
+
+  /** Written from outside words: this turn read them, or it's the person's answer right after pasted notes. */
+  writesFromOutside(chatId: string): boolean {
+    const turn = this.turns.get(chatId);
+    return !!turn && (turn.untrusted || !!turn.afterNotes);
   }
 
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */

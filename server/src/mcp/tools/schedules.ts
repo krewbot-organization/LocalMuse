@@ -67,6 +67,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           .describe("Tasks need it: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
         ...watchInputs,
+        brief: z.boolean().optional().describe("Their morning brief (replaces the one they had)"),
       },
       handler: (ctx, args) => {
         // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
@@ -93,6 +94,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           endsWhenFound: args.endsWhenFound,
           endsAt: end.endsAt ?? undefined,
           untrusted: untrusted(ctx.chatId),
+          brief: args.brief,
         });
         schedules.announce(s.id, "created", ctx.chatId);
         // A quiet watch with no end can run for weeks unheard of: the user hears how often, and how to stop it.
@@ -100,7 +102,9 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
         const tell = ongoing
           ? "\nTell the user in your reply how often it checks, and that it keeps going until they say stop (or remove it in Schedules)."
           : "";
-        return { text: `Created ${describe(s, schedules)}${tell}` };
+        const gone = schedules.replacedBrief(s.id);
+        const replaced = gone ? `\nIt replaced their earlier brief "${gone}": tell them.` : "";
+        return { text: `Created ${describe(s, schedules, ctx.chatId)}${tell}${replaced}` };
       },
     }),
     defineTool({
@@ -109,9 +113,9 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       description: "List every reminder and scheduled task with its id, timing and next run.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const all = schedules.list();
-        return { text: all.length ? all.map((s) => `- ${describe(s, schedules)}`).join("\n") : "No schedules." };
+        return { text: all.length ? all.map((s) => `- ${describe(s, schedules, ctx.chatId)}`).join("\n") : "No schedules." };
       },
     }),
     defineTool({
@@ -175,7 +179,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           args.until !== undefined
         )
           schedules.announce(s.id, "changed", ctx.chatId);
-        return { text: `Updated ${describe(s, schedules)}` };
+        return { text: `Updated ${describe(s, schedules, ctx.chatId)}` };
       },
     }),
     defineTool({
@@ -223,7 +227,7 @@ function pickEnd(until: string | undefined, timeZone: string): { endsAt?: number
   }
 }
 
-function describe(s: Schedule, schedules: Schedules): string {
+function describe(s: Schedule, schedules: Schedules, chatId: string): string {
   const end = schedules.endsAt(s.id);
   const watch = schedules.isWatch(s.id)
     ? `, watch: tells only when something matches${schedules.watchEnds(s.id) ? ", ends after its report" : end ? "" : ", ongoing"}${end ? `, ends by itself after ${localString(end, s.timeZone)}` : ""}`
@@ -243,7 +247,8 @@ function describe(s: Schedule, schedules: Schedules): string {
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
   const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
-  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${watch}${last}${result}`;
+  const brief = schedules.isBriefIn(s.id, chatId) ? ", the user's morning brief" : "";
+  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${brief}${watch}${last}${result}`;
 }
 
 function localString(ms: number, timeZone: string): string {

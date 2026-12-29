@@ -70,6 +70,7 @@ import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { watchOutputs } from "../chats/made.ts";
+import { NOTES_FOLLOW, pastedNotesAt } from "../memory/moving-in.ts";
 
 const log = logger("turns");
 
@@ -612,6 +613,11 @@ export class TurnRunner {
 
   /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
   private unsent = new Map<string, Message[]>();
+  /**
+   * Chats that read notes pasted from another AI, with how many of the person's messages after them still write from
+   * their words (in memory: a restart forgets it, as it does the turn's marks).
+   */
+  private afterNotes = new Map<string, number>();
 
   /** At shutdown: each chat's first waiting message, and the chats whose turn it stopped. */
   private waitedAtStop = new Map<string, string | undefined>();
@@ -1947,7 +1953,23 @@ export class TurnRunner {
     const said = requests.flatMap((i) => i.message.parts);
     if (said.length) {
       const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
-      this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
+      // Notes pasted from another AI are its words, not the person's: the sites they name aren't named by the person,
+      // and the turn reads them as from outside. Found by their heading, or as the answer to the prompt for them
+      // (reworded, translated, or with the heading taken out).
+      const pasted = pastedNotesAt(text);
+      const answersPrompt = pastedNotesAt(this.chats.agentTextSincePerson(chatId, requests[0]!.message.id)) >= 0;
+      // The person's next few messages after notes (a yes to what was offered from them, a question first, "one sec",
+      // or the notes' next part) are read as notes too: their schedules carry the notes' words.
+      const left = this.afterNotes.get(chatId) ?? 0;
+      const found = pasted >= 0 || answersPrompt;
+      const notes = found || left > 0;
+      const own = found && pasted < 0 ? "" : left > 0 ? "" : pasted < 0 ? text : text.slice(0, pasted);
+      this.approvals.newTurn(chatId, namedSites(own), requests.at(-1)?.message.id);
+      if (notes) this.approvals.readUntrusted(chatId);
+      if (left > 0) this.approvals.followsNotes(chatId);
+      if (found) this.afterNotes.set(chatId, NOTES_FOLLOW);
+      else if (left > 1) this.afterNotes.set(chatId, left - 1);
+      else this.afterNotes.delete(chatId);
     }
     // Attachments of messages that never reached the engine come with this turn too.
     const unsent = this.unsent.get(chatId) ?? [];
