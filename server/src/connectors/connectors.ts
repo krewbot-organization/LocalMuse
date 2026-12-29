@@ -81,6 +81,21 @@ export const lenientSchemas: jsonSchemaValidator = {
 };
 const strictSchemas = new AjvJsonSchemaValidator();
 /** Composio toolkits read at every check-in (the others only in the morning pass). */
+const ADDRESS_FIELD = /(?:^|[_-])(?:url|uri|href|link|domain|host|hostname|website|webpage|site|endpoint)s?$/;
+
+/** Whether a tool's input schema has a field for an address, at any depth. */
+export function hasAddressField(schema: unknown): boolean {
+  if (!schema || typeof schema !== "object") return false;
+  const { properties } = schema as { properties?: unknown };
+  if (properties && typeof properties === "object")
+    for (const [name, field] of Object.entries(properties)) {
+      const { type, format } = (field ?? {}) as { type?: unknown; format?: unknown };
+      if (type === "boolean" || type === "integer" || type === "number") continue;
+      if (ADDRESS_FIELD.test(name.replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase()) || format === "uri") return true;
+    }
+  return Object.values(schema).some(hasAddressField);
+}
+
 const MAIL_OR_CALENDAR = new Set(["gmail", "googlecalendar", "outlook"]);
 /**
  * The one read per mail or calendar app that says whether anything changed since a time. Composio's
@@ -1110,6 +1125,16 @@ export class Connectors {
     if (classify(tool.name, { readOnly: tool.readOnly }) !== "read" || tool.permission !== "allow")
       return `Background check-ins only read apps; ${connector.name}: ${tool.title ?? tool.name} isn't a read that runs without asking. Put it in the To-do list for the user.`;
     return undefined;
+  }
+
+  /**
+   * Whether an app's tool has a field for an address (a page to fetch, a host to look up), so what a call says could go
+   * to any site, however the address is written. Mail and calendar apps read only the account's own.
+   */
+  takesAddress(name: string): boolean {
+    const found = this.findTool(name);
+    if (!found || MAIL_OR_CALENDAR.has(found.connector.toolkit ?? "")) return false;
+    return hasAddressField(this.schemaOf(found.connector.id, found.tool.name));
   }
 
   // ---- Composio by sign-in ----

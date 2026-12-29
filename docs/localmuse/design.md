@@ -1685,7 +1685,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   path opens only when a result in that run showed it and the run didn't write it itself; WebFetch the same.
   Any other address opens only when a result showed it or the person wrote it in a chat; else a site's front page. A
   connected app's answer isn't such a result, and a web search shows only the addresses it returned.
-  A call to an app holds only such addresses, or ones that app itself showed (`Approvals.mayHand`).
+  A call to an app holds only such addresses, or ones that app itself showed (`Approvals.mayHand`), and an app's tool
+  with a field for an address isn't used, but in mail and calendar apps (`Connectors.takesAddress`).
   It types, chooses and presses buttons only on a host the person named, or one its own web search found on a site no
   mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
 - **Links in a message:** only to a page the run opened on such a site; no site or email address from a mail stands in

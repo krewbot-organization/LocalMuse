@@ -332,8 +332,8 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
     }, 60_000);
 
     test("an app is called only with addresses a look could open; a chat's calls stay as they are", async () => {
-      const mcp = t.app.services.mcp;
-      const real = mcp["external"];
+      const { mcp, connectors } = t.app.services;
+      const real = [mcp["external"], connectors["findTool"], connectors["schemaOf"]] as const;
       const got: unknown[] = [];
       const source = { call: async (_: unknown, __: string, input: unknown) => (got.push(input), { text: "read" }) };
       mcp["external"] = (() => [{ name: "reader__read", source }]) as never;
@@ -343,8 +343,16 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
         expect(got).toEqual([]);
         expect(await call("look", "https://reader.example/")).toEqual({ text: "read" });
         expect(await call(t.mainChatId, "https://reader.example/r/4471")).toEqual({ text: "read" });
+        // A tool that takes an address isn't used at all, but in a mail or calendar app.
+        let toolkit: string | null = null;
+        connectors["findTool"] = (() => ({ connector: { id: "r", toolkit }, tool: { name: "read" } })) as never;
+        connectors["schemaOf"] = () => ({ type: "object", properties: { url: { type: "string" } } });
+        expect(await call("look", "https://reader.example/")).toMatchObject({ isError: true });
+        expect(await call(t.mainChatId, "https://reader.example/")).toEqual({ text: "read" });
+        toolkit = "gmail";
+        expect(await call("look", "https://reader.example/")).toEqual({ text: "read" });
       } finally {
-        mcp["external"] = real;
+        [mcp["external"], connectors["findTool"], connectors["schemaOf"]] = real;
       }
     });
 

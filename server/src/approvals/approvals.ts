@@ -6,7 +6,7 @@ import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
 import { NOBODY_TO_ASK } from "./nobody.ts";
-import { carriesAnything, linksIn, sameLink, siteName, sitesIn } from "../permissions/uploads.ts";
+import { addressIn, carriesAnything, linksIn, sameLink, siteName, sitesIn } from "../permissions/uploads.ts";
 import { ANY_SITE } from "../permissions/any-site.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
 import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
@@ -102,9 +102,9 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
-/** Every text in a call's input. */
+/** Every text in a call's input, its fields' names too. */
 const wordsIn = (v: unknown): string[] =>
-  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(wordsIn) : [];
+  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flat().flatMap(wordsIn) : [];
 
 /** A connected app's tool is "<app>__<tool>". */
 const appOf = (tool: string) => tool.split("__")[0]!;
@@ -474,6 +474,8 @@ export class Approvals {
       else if (!from.words && seen.size < MAX_SEEN_LINKS) seen.add(href);
     };
     const theirs = new Set(from.app && turn.byApp?.get(appOf(from.app)));
+    // An app answers in JSON or Markdown.
+    if (from.app) text = text.replaceAll("\\/", "/").replaceAll("\\u0026", "&").replaceAll("`", " ");
     const base = from.base && URL.canParse(from.base) ? new URL(from.base) : undefined;
     if (base) (turn.opened ??= new Set()).add(base.href);
     // What a mail names, and what a page on such a site names in turn.
@@ -561,6 +563,7 @@ export class Approvals {
       [
         ...sitesIn(text).flatMap((s) => (s.address || s.bare ? [] : [s.url])),
         ...linksIn(text).flatMap((l) => (URL.canParse(l) ? [new URL(l)] : [])),
+        ...[addressIn(text)].filter((u) => u !== undefined),
       ].every((u) => theirs?.has(u.href) || this.mayOpen(runId, u)),
     );
   }

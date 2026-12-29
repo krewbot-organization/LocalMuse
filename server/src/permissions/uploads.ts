@@ -148,5 +148,35 @@ export function sitesIn(text: string): Array<{ site: string; url: URL; bare: boo
   });
 }
 
+/**
+ * The address a whole value is, however it's written: without a scheme, encoded, with backslashes, spaces or brackets.
+ * Undefined for an email address, a name, a file or a sentence.
+ */
+export function addressIn(value: string): URL | undefined {
+  const tidy = (s: string) =>
+    s
+      .trim()
+      .replace(/[\t\r\n]/g, "")
+      .replaceAll("\\", "/")
+      .replace(/[。．｡]/g, ".");
+  let decoded = value;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    // Not encoded: as it is.
+  }
+  for (const v of [tidy(value), tidy(decoded)]) {
+    if (/^https?:/i.test(v)) {
+      if (URL.canParse(v)) return new URL(v);
+      continue;
+    }
+    const at = `https://${v.replace(/^\/\//, "")}`;
+    if (/\s/.test(v) || /^[^/?#]+@[^/?#]+$/.test(v) || !URL.canParse(at)) continue;
+    const url = new URL(at);
+    if (/^(?:[^/?#]*@)?\d+(?:\.\d+){3}(?![\d.])/.test(v) || (url.hostname.includes(".") && parse(url.hostname).isIcann)) return url;
+  }
+  return undefined;
+}
+
 /** Whether a link is one of `seen` (linksIn): the whole link, or its path and query as a page's own link. */
 export const sameLink = (u: URL, seen: ReadonlySet<string>) => seen.has(u.href) || seen.has(u.pathname + u.search);

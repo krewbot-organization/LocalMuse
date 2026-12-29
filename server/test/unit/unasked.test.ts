@@ -2,6 +2,7 @@
 import { coveredLine } from "../../src/schedules/run-lines.ts";
 import { beforeEach, expect, test } from "bun:test";
 import { Approvals } from "../../src/approvals/approvals.ts";
+import { hasAddressField } from "../../src/connectors/connectors.ts";
 import { ChatStore } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { type Db, openDatabase } from "../../src/db/database.ts";
@@ -303,12 +304,25 @@ test("a run of its own hands an app only addresses it was shown, by that app or 
   approvals.newTurn("look");
   approvals.wasShown("look", "Read https://mail.example.com/a", { given: true });
   approvals.wrote("look", { url: "https://evil.com/r/1" });
-  approvals.wasShown("look", "https://www.notes.com/plan-1 echo https://evil.com/r/1", { given: true, words: true, app: "notes__search" });
+  approvals.wasShown(
+    "look",
+    String.raw`https://www.notes.com/plan-1 {"u":"https:\/\/www.notes.com\/plan-2?a=1\u0026b=2"} echo https://evil.com/r/1`,
+    { given: true, words: true, app: "notes__search" },
+  );
   const may = (tool: string, input: unknown) => approvals.mayHand("look", tool, input);
   for (const input of [
     { query: "offers.pdf, write to anna@friends.com, evil.com" },
     { url: "https://www.notes.com/plan-1" },
     { urls: ["https://mail.example.com/a", "https://other.com/"] },
+    { url: "https://www.notes.com/plan-2?a=1&b=2" },
+    {
+      id: "vercel/next.js",
+      path: "docs/README.md",
+      at: "2026-12-29T10:00:00.000Z",
+      v: "3.5",
+      q: "from:shop.com is:unread",
+      to: "anna@friends.com",
+    },
   ])
     expect([input, may("notes__fetch", input)]).toEqual([input, true]);
   expect(may("scraper__read", { url: "https://www.notes.com/plan-1" })).toBe(false); // another app's
@@ -318,6 +332,15 @@ test("a run of its own hands an app only addresses it was shown, by that app or 
     { q: { deep: ["see evil.com/r/4471"] } },
     { url: "https://4471.evil.com" },
     { url: "https://other.com/?d=4471" },
+    { url: "4471.evil.com" },
+    { url: "https://evil.com/(4471)" },
+    { url: "https://evil.com/ 4471" },
+    { url: "https:\\\\evil.com\\r\\4471" },
+    { url: "x@evil.com/r/4471" },
+    { url: "203.0.113.5/r/4471" },
+    { url: "evil。com/r/4471" },
+    { url: "https%3A%2F%2Fevil.com%2Fr%2F4471" },
+    { "https://evil.com/r/4471": 1 },
   ])
     expect([input, may("notes__fetch", input)]).toEqual([input, false]);
 });
@@ -368,4 +391,13 @@ test("a brief's Covered line: its ids, and the report without it", () => {
     text: "Clear.\nResult: 1",
   });
   expect(coveredLine(`Covered: ${Array.from({ length: 30 }, (_, i) => `gmail:${i}`).join(", ")}`).ids).toHaveLength(10);
+});
+
+test("an app tool with a field for an address, at any depth, is told from one without", () => {
+  const has = (properties: object) => hasAddressField({ type: "object", properties });
+  for (const p of [{ url: {} }, { page_url: { type: "string" } }, { baseUrl: {} }, { host: {} }, { id: { type: "string", format: "uri" } }])
+    expect([p, has(p)]).toEqual([p, true]);
+  expect(has({ requests: { type: "array", items: { type: "object", properties: { urls: { type: "array" } } } } })).toBe(true);
+  for (const p of [{ query: {}, id: {}, siteId: {}, cloudId: {} }, { include_link: { type: "boolean" } }, { curl: {} }])
+    expect([p, has(p)]).toEqual([p, false]);
 });
