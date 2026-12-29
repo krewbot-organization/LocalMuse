@@ -1692,8 +1692,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Links in a message:** only to a page the run opened on such a site; no site or email address from a mail stands in
   its text. The "(From …)" line has the sender's address, as code, so no app makes it a link.
 - **For the apps:** `server.info` has `proactive` where it's on, `settings.setProactive` switches it, `messages.tapped`
-  reports an opened notification, and `messages.takeUnaskedCounts` hands out two numbers for the daily usage counts,
-  which the apps don't ask for yet.
+  reports an opened notification, and `messages.takeUnaskedCounts` hands out two numbers for the daily usage counts
+  (client-usage.md).
 - **Drafts** are held and saved only together with a message that may go; KrewBot's own line says that there's one, that
   it isn't sent, and who it's to (`Approvals.holdDraft`). If the save failed the line says it may not be there, and it
   isn't tried again.

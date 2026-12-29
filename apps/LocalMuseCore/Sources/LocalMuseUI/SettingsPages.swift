@@ -663,7 +663,7 @@ struct SettingsPageView: View {
                         .accessibilityIdentifier("privacy.usageDelivery")
                 }
             }
-            Text("On by default for relay clients, even on local connections. KrewBot receives daily app time, counts of opens, chats and turns, versions and hardware details. Your assistant authorizes uploads without seeing reports or the random ID that links them. No names, account IDs or chat content are included. Daily history expires after 90 days. Turning this off clears queued reports and resets this device’s ID.")
+            Text("On by default for relay clients, even on local connections. KrewBot receives daily app time, counts of opens, chats and turns, versions and hardware details.\(session.info?.proactive == nil ? "" : " Also how many messages your assistant sent you on its own, and how many you answered or opened, never what they were about.") Your assistant authorizes uploads without seeing reports or the random ID that links them. No names, account IDs or chat content are included. Daily history expires after 90 days. Turning this off clears queued reports and resets this device’s ID.")
                 .font(.caption).foregroundStyle(.secondary)
             if !session.isGuestHere {
                 Toggle("Share conversations with the KrewBot team", isOn: .init(

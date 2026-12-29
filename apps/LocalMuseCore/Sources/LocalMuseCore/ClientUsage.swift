@@ -11,18 +11,22 @@ struct UsageDay: Codable, Equatable {
     var turns_sent = 0, turns_completed = 0, turns_failed = 0, turns_cancelled = 0
     var conversations_created = 0, conversations_opened = 0
     var foreground = 0.0, active = 0.0
+    // Messages the assistant sent without being asked. Optional: older queues don't have them.
+    var unasked_delivered: Int?, unasked_noticed: Int?
     var chats = Set<String>() // salted digests, local only
     var dirty = true
 
     var foregroundDay: Bool { launches > 0 || returns > 0 || foreground > 0 }
 
     var counters: [String: Int] {
-        ["launches": launches, "returns": returns, "foreground_seconds": Int(foreground),
+        // Only when there are any: other clients send what they always did.
+        let unasked = ["unasked_delivered": unasked_delivered, "unasked_noticed": unasked_noticed].compactMapValues { $0 }.filter { $0.value > 0 }
+        return ["launches": launches, "returns": returns, "foreground_seconds": Int(foreground),
          "active_seconds": Int(active), "sessions_with_turns": sessions_with_turns,
          "turns_sent": turns_sent, "turns_completed": turns_completed,
          "turns_failed": turns_failed, "turns_cancelled": turns_cancelled,
          "conversations_created": conversations_created, "conversations_opened": conversations_opened,
-         "distinct_conversations_used": chats.count]
+         "distinct_conversations_used": chats.count].merging(unasked) { $1 }
     }
 }
 
@@ -34,6 +38,8 @@ struct UsageLedger: Codable {
     // Only on this device. A failed attempt in older builds also cleared initialSnapshot.
     var hasDelivered: Bool? = false
     var firstFailures: Int?
+    // When this device began sharing (seconds): what the assistant sent earlier is never counted.
+    var since: Double?
 
     mutating func restoreSchedule(at time: Double) {
         guard hasDelivered == nil else { return }
@@ -159,6 +165,7 @@ public final class ClientUsage {
     }
     private var pending: [String: Pending] = [:]
     private var memoryDay = 0
+    private var nextUnasked = 0.0
     private var digest: (String) -> String = { _ in "" }
     private let clock: () -> Double
     private var now: Double { clock() }
@@ -170,6 +177,7 @@ public final class ClientUsage {
             ledger = try? JSONDecoder().decode(UsageLedger.self, from: data)
             ledger?.trim(now)
             ledger?.restoreSchedule(at: now)
+            if ledger?.since == nil { ledger?.since = now }
             memoryDay = UsageLedger.day(now)
             save()
         } else { defaults.removeObject(forKey: storage) }
@@ -238,7 +246,7 @@ public final class ClientUsage {
 
     private func beginIfNeeded() {
         guard foreground, enabled, selected != nil else { return }
-        if ledger == nil { ledger = UsageLedger(nextUpload: now + 30) }
+        if ledger == nil { ledger = UsageLedger(nextUpload: now + 30, since: now) }
         previous = now
         lastInput = now
         if !counted {
@@ -307,6 +315,19 @@ public final class ClientUsage {
             case .failed: $0.turns_failed += 1
             case .cancelled: $0.turns_cancelled += 1
             }
+        }
+    }
+
+    /// Asks the assistant for the messages it sent on its own that no app has counted, at most every ten minutes.
+    func countUnasked(_ owner: ObjectIdentifier, take: @MainActor (Double) async throws -> UnaskedCounts?) async {
+        guard owner == selected, enabled, previous != nil, let ledger, let since = ledger.since, now >= nextUnasked else { return }
+        nextUnasked = now + 600
+        guard let new = try? await take(since * 1000), new.delivered > 0 || new.noticed > 0 else { return }
+        // Turned off, or off and on again, while it answered: no longer this device's to report.
+        guard self.ledger?.key == ledger.key else { return }
+        update {
+            $0.unasked_delivered = ($0.unasked_delivered ?? 0) + new.delivered
+            $0.unasked_noticed = ($0.unasked_noticed ?? 0) + new.noticed
         }
     }
 

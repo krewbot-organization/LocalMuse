@@ -46,7 +46,13 @@ anonymity cannot be guaranteed. A pass establishes eligibility only. Counts are 
   per chat can match a terminal update, using the preceding user message on the same connection.
   Pending matches expire after 30 minutes or on deselection. Unmatched outcomes stay unknown. The protocol lacks a guaranteed reply-to
   link. Concurrent devices, queued turns, reconnects and app restarts can affect these estimates.
-  Outcomes count on the day observed and can differ from sends. Automated work has no separate metric.
+  Outcomes count on the day observed and can differ from sends. Automated work has no separate metric,
+  except the next one.
+- Where the assistant can send messages on its own, two numbers: how many it sent, and how many the person
+  answered or opened. The app asks the assistant for them at most every ten minutes while it's in front, only
+  for messages since this device began sharing. The assistant hands each one out once, so two devices don't
+  count it twice, and gives a guest's device none. They count on the day the app hears of them. Without any,
+  the report doesn't have these fields. Never what a message was about, or which one it was.
 - Chat creation, opening and acknowledged sends contribute to the distinct chat count. Only salted
   digests used for local deduplication are saved with the daily counters. Chat and message digests stay on the device.
 - OS major, model identifier, CPU family when available, RAM, processor count and compiled architecture
