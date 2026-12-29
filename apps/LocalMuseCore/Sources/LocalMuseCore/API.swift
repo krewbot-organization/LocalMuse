@@ -919,7 +919,7 @@ struct AuthKeyParams: Encodable { let authKey: String? }
 struct RelayEnrollParams: Encodable { let publicJwk: PublicJWK; let proof: String }
 struct EnabledParams: Encodable { let enabled: Bool }
 struct UnaskedCountsParams: Encodable { let since: Double }
-struct UnaskedCounts: Decodable, Equatable { let delivered: Int, noticed: Int }
+public struct UnaskedCounts: Decodable, Equatable, Sendable { public let delivered: Int, noticed: Int }
 struct AlphaParams: Encodable { let id: String; let enabled: Bool }
 struct BugReportParams: Encodable { let messageId: String; let note: String? }
 struct PowerParams: Encodable { let keepAwake: Bool?; let keepDiskAwake: Bool? }
