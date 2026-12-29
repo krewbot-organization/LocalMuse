@@ -1508,7 +1508,11 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   never made runnable (0644), with where it came from (account, sender, subject, message) noted in
   `from mail/.sources.json`. At most 10 files and 60 MB per call, 25 MB each, and only while the disk keeps 500 MB
   free (small hosted machines). It's its own tool, so background passes with an allow-list (the check-in) can't save
-  files. IMAP accounts first; Gmail and Outlook (apps) next.
+  files. Gmail and Outlook (apps): the agent gives the app, the message id and each attachment's id and name as
+  the app showed them; the server runs the app's attachment action itself (Gmail `GET_ATTACHMENT`, Outlook
+  `DOWNLOAD_OUTLOOK_ATTACHMENT`) and fetches the file from the https link Composio gives (no redirects, within the
+  size limit), so the bytes never pass through the model. Only while that action's permission is Allow; Ask or Off
+  is said, and the person can change it in Settings → Connections.
 - **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
   every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
   that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.

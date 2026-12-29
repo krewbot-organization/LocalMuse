@@ -7,6 +7,8 @@ import { join } from "node:path";
 import type { Approvals } from "../../src/approvals/approvals.ts";
 import type { Connections } from "../../src/connections/connections.ts";
 import type { AccountsApi } from "../../src/mail/accounts-api.ts";
+import type { MailAppFiles } from "../../src/connectors/connectors.ts";
+import { appFileOf, fetchCapped, notTheFile } from "../../src/connectors/mail-apps.ts";
 import { SAVE_LIMITS, safeFileName } from "../../src/mail/save-files.ts";
 import type { MailFile, SavedFileData } from "../../src/mail/types.ts";
 import type { McpCallContext } from "../../src/mcp/endpoint.ts";
@@ -20,6 +22,8 @@ let canDownload: boolean;
 let saved: number;
 /** A file number whose download fails, as a mail server that times out does. */
 let failing: number | undefined;
+/** The connected mail apps' accounts. */
+let apps: MailAppFiles[] = [];
 
 const api = {
   list: () => [{ id: "a", email: "me@example.org", provider: "icloud", connectedAt: 1 }],
@@ -53,9 +57,18 @@ const api = {
 const connections = { usable: () => true, refusal: () => undefined, permission: () => "allow" } as unknown as Connections;
 
 const run = async (args: object = {}) => {
-  const tool = mailCalendarTools(api, {} as Approvals, connections, undefined, ws, undefined, undefined, undefined, () => saved++).find(
-    (t) => t.name === "mail_save_files",
-  )!;
+  const tool = mailCalendarTools(
+    api,
+    {} as Approvals,
+    connections,
+    undefined,
+    ws,
+    undefined,
+    undefined,
+    undefined,
+    () => saved++,
+    () => apps,
+  ).find((t) => t.name === "mail_save_files")!;
   return tool.handler({ chatId: "c", timeZone: "UTC" } as McpCallContext, { threadId: "t1", messageId: "INBOX:7", ...args } as never);
 };
 const file = (number: number, name: string, text: string, type = "application/pdf") => {
@@ -75,6 +88,7 @@ beforeEach(() => {
   canDownload = true;
   saved = 0;
   failing = undefined;
+  apps = [];
 });
 afterEach(() => {
   Object.assign(SAVE_LIMITS, LIMITS);
@@ -176,4 +190,117 @@ test("a damaged sources note is started again, and a file is never told as not s
   const r = await run();
   expect(r.text).toContain("saved as from mail/__proto__");
   expect(Object.keys(JSON.parse(readFileSync(join(ws, "from mail", ".sources.json"), "utf8")))).toEqual(["__proto__"]);
+});
+
+/** A stand-in Gmail account: its attachments by id; records what it was asked. */
+function gmailApp(label: string, byId: Record<string, string>, asked: string[] = []): MailAppFiles {
+  return {
+    label,
+    download: async (messageId, attachmentId, name, most) => {
+      asked.push(`${messageId} ${attachmentId} ${name} ${most}`);
+      const text = byId[attachmentId];
+      if (text === undefined) return { problem: "Gmail: attachment not found" };
+      const data = Buffer.from(text);
+      return data.length > most ? { problem: "big" } : { data };
+    },
+  };
+}
+
+test("Gmail through the app: the attachments by id are saved under their names, the app named as their source", async () => {
+  const asked: string[] = [];
+  apps = [gmailApp("Gmail", { a1: "%PDF one", a2: "%PDF two" }, asked)];
+  const r = await run({
+    threadId: undefined,
+    messageId: "18c2f",
+    app: "gmail",
+    attachments: [
+      { id: "a1", name: "Week 1.pdf" },
+      { id: "a2", name: "../Week 2.pdf" },
+      { id: "nope", name: "gone.pdf" },
+    ],
+    from: "Quarry Weekly <reports@example.com>",
+    subject: "Weekly reports",
+  });
+  expect(r.text).toStartWith("From the email “Weekly reports” in Gmail:");
+  expect(r.text).toContain("1. “Week 1.pdf”: saved as from mail/Week 1.pdf");
+  expect(r.text).toContain("2. “../Week 2.pdf”: saved as from mail/Week 2.pdf");
+  expect(r.text).toContain("3. “gone.pdf”: not saved, Gmail: attachment not found");
+  expect(readFileSync(join(ws, "from mail", "Week 2.pdf"), "utf8")).toBe("%PDF two");
+  expect(asked[0]).toBe(`18c2f a1 Week 1.pdf ${SAVE_LIMITS.file}`);
+  const sources = JSON.parse(readFileSync(join(ws, "from mail", ".sources.json"), "utf8"));
+  expect(sources["Week 1.pdf"]).toMatchObject({ account: "Gmail", subject: "Weekly reports", messageId: "18c2f" });
+  expect(saved).toBe(1);
+});
+
+test("apps: one whose attachments can't be read says why; several accounts must be named; none connected is said", async () => {
+  apps = [{ label: "Outlook", why: "reading its attachments is off (Settings → Connections → Outlook)" }];
+  expect((await run({ app: "Outlook", attachments: [{ id: "x", name: "a.pdf" }] })).text).toBe(
+    "Outlook's attachments can't be saved: reading its attachments is off (Settings → Connections → Outlook).",
+  );
+  apps = [gmailApp("Gmail (me@example.org)", {}), gmailApp("Gmail (work@example.org)", { w: "x" })];
+  const several = await run({ app: "Gmail", attachments: [{ id: "w", name: "a.pdf" }] });
+  expect(several.text).toContain("give one of Gmail (me@example.org), Gmail (work@example.org)");
+  expect((await run({ app: "Gmail (work@example.org)", attachments: [{ id: "w", name: "a.pdf" }] })).text).toContain("saved as");
+  apps = [];
+  expect((await run({ app: "Gmail", attachments: [{ id: "w", name: "a.pdf" }] })).text).toBe("No Gmail or Outlook app is connected.");
+});
+
+test("an app's answer: a link to the file (https only) or the bytes themselves, wherever Composio wraps them", () => {
+  expect(appFileOf({ data: { file: { name: "a.pdf", mimetype: "application/pdf", s3url: "https://files.example/a?sig=1" } } })).toEqual({
+    url: "https://files.example/a?sig=1",
+  });
+  expect(appFileOf(JSON.stringify({ successful: true, data: { file: { s3url: "https://files.example/b" } } }))).toEqual({
+    url: "https://files.example/b",
+  });
+  expect(appFileOf({ data: { file: { s3url: "http://files.example/plain" } } })).toBeUndefined();
+  expect(appFileOf({ data: { contentBytes: Buffer.from("%PDF-1.4 page three").toString("base64") } })).toEqual({
+    bytes: Buffer.from("%PDF-1.4 page three"),
+  });
+  expect(appFileOf({ data: { message: "not found" } })).toBeUndefined();
+  // Composio's own link wins over another, wherever each is; a short or plain word isn't a file's bytes.
+  expect(appFileOf({ data: { url: "https://app.example/page", file: { s3url: "https://files.example/c" } } })).toEqual({
+    url: "https://files.example/c",
+  });
+  expect(appFileOf({ data: { contentBytes: "None", data: "abcdefghijklmnopqrstuvwxyz" } })).toBeUndefined();
+});
+
+test("a file from a link: within its limit, never over plain http or a redirect", async () => {
+  const served = (body: string, headers: Record<string, string> = {}) =>
+    (async () => new Response(body, { headers })) as unknown as typeof fetch;
+  expect(await fetchCapped(served("%PDF"), "https://files.example/a", 10)).toEqual({ data: Buffer.from("%PDF") });
+  expect(await fetchCapped(served("x".repeat(50)), "https://files.example/a", 10)).toEqual({ problem: "big" });
+  expect(await fetchCapped(served("x", { "content-length": "999" }), "https://files.example/a", 10)).toEqual({ problem: "big" });
+  expect(await fetchCapped(served("x"), "http://files.example/a", 10)).toEqual({ problem: "the file's link wasn't safe" });
+  for (const bad of [
+    "https://10.0.0.5/a",
+    "https://[::1]/a",
+    "https://localhost/a",
+    "https://box.internal/a",
+    "https://u:p@files.example/a",
+  ])
+    expect(await fetchCapped(served("x"), bad, 10)).toEqual({ problem: "the file's link wasn't safe" });
+  expect(await fetchCapped((async () => new Response(null)) as unknown as typeof fetch, "https://files.example/empty", 10)).toEqual({
+    data: Buffer.alloc(0),
+  });
+  let options: RequestInit | undefined;
+  await fetchCapped(
+    (async (_u: string, o: RequestInit) => ((options = o), new Response("x"))) as unknown as typeof fetch,
+    "https://f.example/",
+    10,
+  );
+  expect(options?.redirect).toBe("error");
+});
+
+test("what an app gives is checked before saving: an error page, a message or the wrong kind is refused", () => {
+  expect(notTheFile("Week 1.pdf", Buffer.from("%PDF-1.7 ..."))).toBeUndefined();
+  expect(notTheFile("Week 1.pdf", Buffer.from("<!DOCTYPE html><title>Access denied</title>"))).toBe(
+    "a web page or a message instead of the file",
+  );
+  expect(notTheFile("Week 1.pdf", Buffer.from('{"error":"expired"}'))).toBe("a web page or a message instead of the file");
+  expect(notTheFile("Week 1.pdf", Buffer.from("garbage"))).toBe("not a .pdf file");
+  expect(notTheFile("photo.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBeUndefined();
+  expect(notTheFile("costs.xlsx", Buffer.from("PK\x03\x04rest"))).toBeUndefined();
+  expect(notTheFile("page.html", Buffer.from("<!doctype html>"))).toBeUndefined();
+  expect(notTheFile("data.json", Buffer.from("{}"))).toBeUndefined();
+  expect(notTheFile("notes.bin", Buffer.from("anything"))).toBeUndefined();
 });
