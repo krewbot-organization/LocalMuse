@@ -1292,7 +1292,7 @@ struct CheckInCard: View {
             if let own = session.info?.proactive {
                 Toggle("Message me when it can help with something", isOn: .init(get: { own.enabled }, set: { on in run { try await session.setProactive(enabled: on) } }))
                     .disabled(!settings.enabled)
-                Text("At most \(own.perDay) a day, from 9:00 to 21:00, each saying where it's from. It looks things up and prepares; nothing is sent, bought, booked or deleted without your OK. You can also tell it “less” or “stop” in the chat.")
+                Text("At most \(own.perDay) a day, from \(Self.hour(9)) to \(Self.hour(21)), each saying where it's from. It looks things up and prepares; nothing is sent, bought, booked or deleted without your OK. You can also tell it “less” or “stop” in the chat.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
