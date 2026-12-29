@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
-import { contentsHtml } from "../../src/files/pdf-combine.ts";
+import { contentsHtml, printedPages } from "../../src/files/pdf-combine.ts";
 import type { McpCallContext } from "../../src/mcp/endpoint.ts";
 import { pdfTools, type Printer } from "../../src/mcp/tools/pdf.ts";
 
@@ -108,4 +108,29 @@ test("the contents page's text is escaped, never run", () => {
   expect(html).not.toContain("<script>");
   expect(html).toContain("&#60;script&#62;");
   expect(html).toContain("default-src 'none'");
+});
+
+test("a long contents list over two pages: the parts' first pages move by two", async () => {
+  const many = Array.from({ length: 3 }, (_, i) => `from mail/Week ${i + 1}.pdf`);
+  writeFileSync(join(ws, "from mail", "Week 3.pdf"), pdf("Week three"));
+  const twoPages: Printer = {
+    find: async () => "/fake/chrome",
+    print: async (_exe, html) => {
+      printed.push(html);
+      const rows = [...html.matchAll(/<td>([^<]*)<\/td><td class="n">(\d+)<\/td>/g)].map((m) => `${m[1]} ${m[2]}`);
+      return new Uint8Array(pdf(`Contents: ${rows.join(", ")}`, "Contents, page 2"));
+    },
+  };
+  const r = await run({ files: many, name: "All" }, twoPages);
+  expect(r.text).toBe("Saved All.pdf (6 pages: a contents page, then 3 files).");
+  expect((await pagesOf("All.pdf"))[0]).toBe("Contents: Week 1 3, Week 2 5, Week 3 6");
+});
+
+test("over the size limit in all: refused before anything is read in full", async () => {
+  writeFileSync(join(ws, "big.pdf"), Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(51 * 1024 * 1024)]));
+  expect((await run({ files: ["big.pdf"], name: "x" })).text).toBe("Over 50 MB in all: combine fewer files at once.");
+});
+
+test("pages the browser printed are counted from its page objects", () => {
+  expect(printedPages(new Uint8Array(pdf("a", "b", "c")))).toBe(3);
 });

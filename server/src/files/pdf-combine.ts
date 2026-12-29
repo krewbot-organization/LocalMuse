@@ -2,11 +2,11 @@
 // joining is pdf.js's (in unpdf, already a dependency): pages copied as they are, in the reader's process of its own
 // (no network, no files, limited memory and time: read-file.ts), as these are often files from outside. The contents page is HTML printed to
 // PDF by a short headless run of the Chrome or Chromium the browser uses (every script shows; our own PDF writer would
-// need fonts), on its own empty profile, in the browser's memory cap where there is one. No browser: no contents page.
+// need fonts), on its own empty profile. No browser: no contents page.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserCgroup, chromeSandboxWorks, findChrome } from "../browser/chrome.ts";
+import { chromeSandboxWorks, findChrome } from "../browser/chrome.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import { inReader } from "./file-text.ts";
 import { frame } from "./frames.ts";
@@ -110,11 +110,16 @@ export async function printHtml(exe: string, html: string, timeoutMs = PRINT_MS)
       `--print-to-pdf=${out}`,
       `file://${page}`,
     ];
-    const p = Bun.spawn(lowPriority([exe, ...args], process.platform, undefined, browserCgroup()), {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    const timer = setTimeout(() => p.kill(9), timeoutMs);
+    // Not in the browser's memory cap: short of memory there, the kernel could end the person's open browser for it. In a
+    // process group of its own, so a stuck run is stopped with everything it started.
+    const p = Bun.spawn(lowPriority([exe, ...args]), { stdout: "ignore", stderr: "ignore", detached: true });
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-p.pid, "SIGKILL");
+      } catch {
+        p.kill(9);
+      }
+    }, timeoutMs);
     const code = await p.exited;
     clearTimeout(timer);
     const bytes = (() => {
@@ -129,7 +134,23 @@ export async function printHtml(exe: string, html: string, timeoutMs = PRINT_MS)
       return undefined;
     }
     return new Uint8Array(bytes);
+  } catch (err) {
+    log.warn("the contents page couldn't be printed", { error: err instanceof Error ? err.message : String(err) });
+    return undefined;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch {
+      // Left for the system's temporary files.
+    }
   }
+}
+
+/** Pages of a PDF the browser printed here (ours, not from outside): its page objects counted. */
+export function printedPages(pdf: Uint8Array): number {
+  const n =
+    Buffer.from(pdf)
+      .toString("latin1")
+      .match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
+  return Math.max(1, n);
 }

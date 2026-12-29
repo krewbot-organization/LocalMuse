@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { bytesInside, copyInside, statInside } from "../../core/no-links.ts";
-import { contentsHtml, joinPdfs, pageCounts, printerChrome, printHtml, type PdfPart } from "../../files/pdf-combine.ts";
+import { contentsHtml, joinPdfs, pageCounts, printedPages, printerChrome, printHtml, type PdfPart } from "../../files/pdf-combine.ts";
 import { freeBytes, SAVE_LIMITS, safeFileName } from "../../mail/save-files.ts";
 import { defineTool } from "../endpoint.ts";
 
-export const PDF_LIMITS = { files: 50, bytes: 200 * 1024 * 1024 };
+/** The joining's process has 512 MB and holds the files about twice over while pdf.js reads them. */
+export const PDF_LIMITS = { files: 50, bytes: 50 * 1024 * 1024 };
 
 /** How the contents page is printed (tests replace it). */
 export interface Printer {
@@ -43,9 +44,11 @@ export function pdfTools(workspace: string | undefined, onSaved?: () => void, pr
             return { text: `${path}: give a path inside your workspace (e.g. from mail/Week 12.pdf).`, isError: true };
           const st = statInside(workspace, rel);
           if (!st?.isFile()) return { text: `${path} isn't a file in your workspace.`, isError: true };
-          if ((total += st.size) > PDF_LIMITS.bytes)
-            return { text: `Over ${PDF_LIMITS.bytes / 1024 / 1024} MB in all: combine fewer files at once.`, isError: true };
+          const tooMuch = { text: `Over ${PDF_LIMITS.bytes / 1024 / 1024} MB in all: combine fewer files at once.`, isError: true };
+          if (total + st.size > PDF_LIMITS.bytes) return tooMuch;
           const bytes = bytesInside(workspace, rel);
+          // What was read counts, not what the folder said a moment before.
+          if (bytes && (total += bytes.length) > PDF_LIMITS.bytes) return tooMuch;
           if (!bytes || bytes.subarray(0, 1024).indexOf("%PDF-") < 0)
             return { text: `${path} isn't a PDF: make it one first.`, isError: true };
           parts.push({
@@ -55,7 +58,7 @@ export function pdfTools(workspace: string | undefined, onSaved?: () => void, pr
                 .split("/")
                 .pop()!
                 .replace(/\.pdf$/i, ""),
-            bytes: new Uint8Array(bytes),
+            bytes,
           });
         }
         let counts: number[];
@@ -69,6 +72,7 @@ export function pdfTools(workspace: string | undefined, onSaved?: () => void, pr
           return /\.pdf$/i.test(safe) ? safe : `${safe}.pdf`;
         })();
         let first: Uint8Array | undefined;
+        let frontPages = 0;
         let note = "";
         if (contents !== false) {
           const exe = await printer.find();
@@ -86,10 +90,16 @@ export function pdfTools(workspace: string | undefined, onSaved?: () => void, pr
                 }),
               );
             };
-            // A long list may take more than one page: printed again with the parts' pages moved by that.
-            first = await printer.print(exe, html(1));
-            const front = first ? (await pageCounts([{ title: "contents", bytes: first }]))[0]! : 0;
-            if (first && front > 1) first = await printer.print(exe, html(front));
+            // A long list may take more than one page: printed again with the parts' pages moved by that, until it stays.
+            let front = 1;
+            for (let tries = 0; tries < 3; tries++) {
+              first = await printer.print(exe, html(front));
+              const took = first ? printedPages(first) : 0;
+              if (!first || took === front) break;
+              front = took;
+              if (tries === 2) first = undefined;
+            }
+            frontPages = first ? front : 0;
             if (!first) note = "\nThe contents page couldn't be printed, so it has none.";
           }
         }
@@ -111,7 +121,7 @@ export function pdfTools(workspace: string | undefined, onSaved?: () => void, pr
             return { text: "The new PDF couldn't be written in your workspace.", isError: true };
           }
           onSaved?.();
-          const pages = counts.reduce((a, b) => a + b, 0) + (first ? (await pageCounts([{ title: "contents", bytes: first }]))[0]! : 0);
+          const pages = counts.reduce((a, b) => a + b, 0) + frontPages;
           return {
             text: `Saved ${file} (${pages} page${pages === 1 ? "" : "s"}: ${first ? "a contents page, then " : ""}${parts.length} file${parts.length > 1 ? "s" : ""}).${note}`,
           };
