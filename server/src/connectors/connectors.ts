@@ -46,7 +46,6 @@ export interface ComposioApps {
 
 const log = logger("connectors");
 
-/** A connected mail app's account as search_everywhere searches it (Connectors.mailAppSources). */
 /** A connected mail app's account, for saving its attachments as files: how, or why not. */
 export interface MailAppFiles {
   label: string;
@@ -56,6 +55,7 @@ export interface MailAppFiles {
   download?: (messageId: string, attachmentId: string, name: string, most: number) => Promise<{ data: Buffer } | { problem: string }>;
 }
 
+/** A connected mail app's account as search_everywhere searches it (Connectors.mailAppSources). */
 export interface MailAppSource {
   label: string;
   /** Why it can't be searched here; the person isn't asked. */

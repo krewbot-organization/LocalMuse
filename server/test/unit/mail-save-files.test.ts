@@ -253,8 +253,15 @@ test("an app's answer: a link to the file (https only) or the bytes themselves, 
     url: "https://files.example/b",
   });
   expect(appFileOf({ data: { file: { s3url: "http://files.example/plain" } } })).toBeUndefined();
-  expect(appFileOf({ data: { contentBytes: Buffer.from("%PDF three").toString("base64") } })).toEqual({ bytes: Buffer.from("%PDF three") });
+  expect(appFileOf({ data: { contentBytes: Buffer.from("%PDF-1.4 page three").toString("base64") } })).toEqual({
+    bytes: Buffer.from("%PDF-1.4 page three"),
+  });
   expect(appFileOf({ data: { message: "not found" } })).toBeUndefined();
+  // Composio's own link wins over another, wherever each is; a short or plain word isn't a file's bytes.
+  expect(appFileOf({ data: { url: "https://app.example/page", file: { s3url: "https://files.example/c" } } })).toEqual({
+    url: "https://files.example/c",
+  });
+  expect(appFileOf({ data: { contentBytes: "None", data: "abcdefghijklmnopqrstuvwxyz" } })).toBeUndefined();
 });
 
 test("a file from a link: within its limit, never over plain http or a redirect", async () => {
@@ -264,6 +271,17 @@ test("a file from a link: within its limit, never over plain http or a redirect"
   expect(await fetchCapped(served("x".repeat(50)), "https://files.example/a", 10)).toEqual({ problem: "big" });
   expect(await fetchCapped(served("x", { "content-length": "999" }), "https://files.example/a", 10)).toEqual({ problem: "big" });
   expect(await fetchCapped(served("x"), "http://files.example/a", 10)).toEqual({ problem: "the file's link wasn't safe" });
+  for (const bad of [
+    "https://10.0.0.5/a",
+    "https://[::1]/a",
+    "https://localhost/a",
+    "https://box.internal/a",
+    "https://u:p@files.example/a",
+  ])
+    expect(await fetchCapped(served("x"), bad, 10)).toEqual({ problem: "the file's link wasn't safe" });
+  expect(await fetchCapped((async () => new Response(null)) as unknown as typeof fetch, "https://files.example/empty", 10)).toEqual({
+    data: Buffer.alloc(0),
+  });
   let options: RequestInit | undefined;
   await fetchCapped(
     (async (_u: string, o: RequestInit) => ((options = o), new Response("x"))) as unknown as typeof fetch,

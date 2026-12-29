@@ -236,30 +236,34 @@ export const MAIL_ATTACHMENTS: Record<
 
 /** Where an attachment action's answer has the file: a link to it (https only), or its bytes; undefined when neither. */
 export function appFileOf(data: unknown): { url: string } | { bytes: Buffer } | undefined {
-  let url: string | undefined;
+  // Composio's own file link first (s3url), then another link; bytes only from a field that holds a file's content.
+  const links: Record<"s3" | "other", string | undefined> = { s3: undefined, other: undefined };
   let b64: string | undefined;
   const walk = (v: unknown, depth: number) => {
-    if (url || depth > 6) return;
-    const o = rec(v);
-    if (!o) {
-      if (Array.isArray(v)) for (const x of v.slice(0, 5)) walk(x, depth + 1);
+    if (links.s3 || depth > 6) return;
+    if (Array.isArray(v)) {
+      for (const x of v.slice(0, 5)) walk(x, depth + 1);
       return;
     }
+    const o = rec(v);
+    if (!o) return;
     for (const [k, x] of Object.entries(o)) {
+      if (links.s3) return;
       const s = str(x);
-      if (s && /^(s3url|s3_url|url|download_url|downloadurl)$/i.test(k) && /^https:\/\//i.test(s)) url = s;
+      if (s && /^https:\/\//i.test(s) && /^(s3url|s3_url)$/i.test(k)) links.s3 = s;
+      else if (s && /^https:\/\//i.test(s) && /^(url|download_url|downloadurl)$/i.test(k)) links.other ??= s;
       else if (
         s &&
         !b64 &&
-        /^(contentbytes|content_bytes|data|file_content|base64)$/i.test(k) &&
-        /^[A-Za-z0-9+/_-]+=*$/.test(s.slice(0, 200)) &&
-        s.length >= 4
+        /^(contentbytes|content_bytes|file_content|base64)$/i.test(k) &&
+        /^[A-Za-z0-9+/_-]{16,}=*$/.test(s.replace(/\s/g, ""))
       )
-        b64 = s;
+        b64 = s.replace(/\s/g, "");
       else walk(x, depth + 1);
     }
   };
   walk(resultData(data) ?? data, 0);
+  const url = links.s3 ?? links.other;
   if (url) return { url };
   if (b64) return { bytes: Buffer.from(b64.replace(/-/g, "+").replace(/_/g, "/"), "base64") };
   return undefined;
@@ -268,9 +272,10 @@ export function appFileOf(data: unknown): { url: string } | { bytes: Buffer } | 
 /** A file from an https link, at most `most` bytes, within a minute; no redirects. */
 export async function fetchCapped(fetchFn: typeof fetch, url: string, most: number): Promise<{ data: Buffer } | { problem: string }> {
   try {
-    if (!url.startsWith("https://")) return { problem: "the file's link wasn't safe" };
+    if (!safeLink(url)) return { problem: "the file's link wasn't safe" };
     const res = await fetchFn(url, { signal: AbortSignal.timeout(60_000), redirect: "error" });
-    if (!res.ok || !res.body) return { problem: `the file couldn't be fetched (${res.status})` };
+    if (!res.ok) return { problem: `the file couldn't be fetched (${res.status})` };
+    if (!res.body) return { data: Buffer.alloc(0) };
     if (Number(res.headers.get("content-length") ?? 0) > most) {
       await res.body.cancel();
       return { problem: "big" };
@@ -286,4 +291,23 @@ export async function fetchCapped(fetchFn: typeof fetch, url: string, most: numb
   } catch (err) {
     return { problem: `the file couldn't be fetched (${err instanceof Error ? err.message : String(err)})` };
   }
+}
+
+/** An https link to a named host: not this machine, not an address (a file store is reached by its name). */
+function safeLink(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  return (
+    u.protocol === "https:" &&
+    !u.username &&
+    !u.password &&
+    host.includes(".") &&
+    !/^\[|^[\d.]+$/.test(host) &&
+    !/(^|\.)(localhost|local|internal|localdomain)$/.test(host)
+  );
 }
