@@ -3,7 +3,8 @@ import { maskSecrets } from "../telemetry/mask.ts";
 
 type Level = "debug" | "info" | "warn" | "error";
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
-const threshold: Level = (process.env.KREWBOT_LOG as Level) ?? (process.env.NODE_ENV === "test" ? "error" : "info");
+/** Read at each line: a test can turn a level on for a while. */
+const threshold = (): Level => (process.env.KREWBOT_LOG as Level) ?? (process.env.NODE_ENV === "test" ? "error" : "info");
 
 /** The last warnings and errors, whatever the log level, for the agent's status tool (secrets redacted). */
 const recent: string[] = [];
@@ -47,7 +48,7 @@ function emit(level: Level, scope: string, msg: string, extra?: Record<string, u
     recent.push(redact(line + rest).slice(0, 1000));
     if (recent.length > KEEP) recent.shift();
   }
-  if (order[level] < order[threshold]) return;
+  if (order[level] < order[threshold()]) return;
   (level === "error" || level === "warn" ? console.error : console.log)(masked(line + rest));
 }
 

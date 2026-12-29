@@ -1140,6 +1140,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     now: opts.clock,
     hosted: () => !!settingsFile.value.gateway?.url,
+    // Chrome in its memory cap (hosted): a page crash counts as lost to memory, like a close for it.
+    capped: () => browserCgroup() !== undefined,
     screenVideo,
     machine: opts.browserMachine ?? browserMachines,
     // An approval or a login card waiting on the user for a page: it doesn't move to the browser machine meanwhile.

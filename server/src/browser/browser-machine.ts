@@ -318,8 +318,16 @@ export class BrowserMachines {
    * MOVE_RETRY_MS. The memory watchdog's move (owner, 2026-12-27) asks only this.
    */
   canMove(): boolean {
+    return !this.moveBlock();
+  }
+
+  /** Why a move can't start now, for the log (owner, 2026-12-28); undefined when it can. */
+  moveBlock(): string | undefined {
     const c = this.state.credit;
-    return this.o.hosted() && this.now() >= this.moveAfter && !this.state.creditOut && !(c && c.usedSeconds >= c.creditSeconds);
+    if (!this.o.hosted()) return "not hosted";
+    if (this.state.creditOut || (c && c.usedSeconds >= c.creditSeconds)) return "no browser credit left";
+    if (this.now() < this.moveAfter) return "a browser machine start failed in the last 10 minutes";
+    return undefined;
   }
 
   /**

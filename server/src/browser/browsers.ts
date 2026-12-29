@@ -25,10 +25,16 @@ export const MAX_BROWSERS = 5;
 export const HOSTED_MAX_BROWSERS = 2;
 /** Why a browser was closed by something other than the agent, told when the agent uses it next (forAgent). */
 export const CRASHED = "its page crashed, most likely out of memory";
+/**
+ * A second page lost to memory in the same chat (a close for memory or a crash inside the browser's memory cap, owner,
+ * 2026-12-27/28): no more reopening, finish without it.
+ */
+const FINISH_WITHOUT =
+  "Don't open this page again: finish the task without it, and tell the user what you couldn't do or check because of it";
+export const CRASHED_AGAIN = `its page crashed again in this task, most likely out of memory. ${FINISH_WITHOUT}`;
 export const LOW_MEMORY = "the machine ran low on memory, so its least recently used browser was closed";
 /** A second close for memory in the same chat (owner, 2026-12-27): no more reopening, finish without it. */
-export const LOW_MEMORY_AGAIN =
-  "the machine ran low on memory again, so it was closed a second time in this task. Don't open this page again: finish the task without it, and tell the user what you couldn't do or check because of it";
+export const LOW_MEMORY_AGAIN = `the machine ran low on memory again, so it was closed a second time in this task. ${FINISH_WITHOUT}`;
 /** How many such reasons are kept (browser ids are never reused). */
 const CLOSED_WHY_KEPT = 50;
 export const IDLE_MS = 15 * 60_000;
@@ -57,6 +63,11 @@ export const MOVE_WAIT_MS = 40_000;
 const STEPS_WAIT_MS = 30_000;
 /** A started browser machine kept while something waits on the user, for the next looks (it sleeps after a minute). */
 const KEEP_READY_MS = 50_000;
+/**
+ * While the browser machine starts for a memory move, the agent's new steps and page opens wait this long at most
+ * (owner, 2026-12-28): past that they go on here, and the move waits for them as for any step under way.
+ */
+export const PREPARE_HOLD_MS = 25_000;
 /** Why a page is gone after a move that couldn't reopen it (told to the agent at its next use). */
 /** Why a session moves to the browser machine: throttled (D253, amended 2026-12-21) or short of memory (2026-12-27). */
 export type MoveReason = "cpu" | "memory";
@@ -158,6 +169,13 @@ export interface BrowsersOptions {
   pauseMs?: number;
   /** A hosted assistant: at most HOSTED_MAX_BROWSERS at once. */
   hosted?: () => boolean;
+  /**
+   * This server's own Chrome runs inside a memory cap (hosted): a page crash then counts as a page lost to memory, like a
+   * close for memory (owner, 2026-12-28).
+   */
+  capped?: () => boolean;
+  /** How long a memory move's start holds new steps and page opens (default PREPARE_HOLD_MS). */
+  prepareHoldMs?: number;
   /** A bot check the user solved is gone: the agent is told and carries on. */
   /** `card`: the bot check's "I need you in the browser" card (its person's: security #15). */
   onChallengeCleared?: (b: BrowserInfo, card?: string) => void;
@@ -201,6 +219,8 @@ export interface BrowsersOptions {
     wantsMove?(): boolean;
     /** A move could start now (credit left, no failed start lately), whatever the CPU: for a move for memory. */
     canMove?(): boolean;
+    /** Why a move can't start now (no credit, a failed start lately), for the log; undefined when it can. */
+    moveBlock?(): string | undefined;
     /** The browser machine started for a move, or undefined when it can't now. */
     ready?(): Promise<ReadyMachine | undefined>;
     moveFailed?(): void;
@@ -249,8 +269,14 @@ export class Browsers {
   private movedRemote = true;
   /** Why the last move happened: the agent is told (reopenedNote). */
   private movedFor: MoveReason = "cpu";
-  /** Browsers closed for memory, by chat: the second one in a chat tells the agent to finish without it. */
+  /** Pages lost to memory (closed for it, or crashed inside the cap), by chat: the second tells the agent to finish without it. */
   private memoryCloses = new Map<string, number>();
+  /** The browser machine starting for a memory move: new steps and page opens wait for it, until `until` at most. */
+  private startHold?: { done: Promise<void>; release: () => void; until: number };
+  /** Page opens waiting for a move (held or under way): a memory move goes ahead for them with no page left to move. */
+  private waitingOpens = 0;
+  /** Why the last memory move didn't happen, logged once per change. */
+  private noMoveWhy?: string;
   private stopped = false;
   private readonly now: () => number;
 
@@ -275,8 +301,9 @@ export class Browsers {
 
   /** One of the agent's browser steps: it waits for a move under way, and none starts under it. */
   async step<T>(fn: () => Promise<T>): Promise<T> {
-    // Waited only while a move is under way, and counted in the same tick: a move can't start in between.
-    while (this.moving) await this.afterMove();
+    // Waited only while a move is under way or starting, and counted in the same tick: a move can't start in between.
+    const until = Date.now() + MOVE_WAIT_MS;
+    while (this.mustWait(until)) await this.waitOnce(until);
     this.steps++;
     try {
       return await fn();
@@ -285,9 +312,23 @@ export class Browsers {
     }
   }
 
+  /**
+   * An agent's step or page open: waits while the browser machine starts for a memory move (at most until its hold
+   * ends: then it goes on here) and while a move is under way (at most MOVE_WAIT_MS in all). The caller counts itself
+   * in the same tick as the last look, so a move can't start in between.
+   */
+  private mustWait(until: number): boolean {
+    return !!this.moving || (!!this.startHold && Date.now() < Math.min(this.startHold.until, until));
+  }
+
+  private async waitOnce(until: number): Promise<void> {
+    if (this.moving) return this.afterMove(until);
+    const h = this.startHold;
+    if (h) await Promise.race([h.done, Bun.sleep(Math.min(h.until, until) - Date.now())]);
+  }
+
   /** Waits for a move under way, at most MOVE_WAIT_MS; past that, an error saying to try again. */
-  private async afterMove(): Promise<void> {
-    const until = Date.now() + MOVE_WAIT_MS;
+  private async afterMove(until = Date.now() + MOVE_WAIT_MS): Promise<void> {
     while (this.moving) {
       const left = until - Date.now();
       if (left <= 0)
@@ -333,49 +374,98 @@ export class Browsers {
       this.kept.ready.cancel();
       this.kept = undefined;
     }
-    if (gone) return false;
-    if (why === "memory" && this.takenOver()) return false;
+    // Started for memory: its reason goes with it, and so does the take-over rule.
+    if (this.kept?.why === "memory") why = "memory";
+    const memory = why === "memory";
+    if (gone) return this.noMove(why, this.goneWhy());
+    // For memory (owner, 2026-12-28) a step under way or a page opening doesn't stop it: they finish first, and the
+    // new ones wait. Only the person's own things do (typing, a bot check, a card, a take-over).
+    const free = () => (memory ? this.nothingWaiting() && !this.takenOver() : this.quiet());
     let ready: ReadyMachine | undefined;
     let readyAt: number;
     if (this.kept) {
-      // Used only once all is quiet; kept (with its own age) until then.
-      // Started for memory: its reason goes with it, and so does the take-over rule.
-      if (this.kept.why === "memory") why = "memory";
-      if (!this.quiet() || (why === "memory" && this.takenOver())) return false;
+      if (!free()) return this.noMove(why, this.busyWhy());
       ({ ready, at: readyAt } = this.kept);
       this.kept = undefined;
     } else {
-      if (!(why === "memory" ? m.canMove?.() : m.wantsMove?.()) || !this.quiet()) return false;
+      if (memory ? !m.canMove?.() : !m.wantsMove?.()) return this.noMove(why, m.moveBlock?.() ?? "the browser machine can't start now");
+      if (!free()) return this.noMove(why, this.busyWhy());
       this.preparing = true;
+      if (memory) {
+        let release!: () => void;
+        const done = new Promise<void>((r) => (release = r));
+        this.startHold = { done, release, until: Date.now() + (this.o.prepareHoldMs ?? PREPARE_HOLD_MS) };
+      }
       try {
         ready = await m.ready();
       } finally {
         this.preparing = false;
+        // A failed start: the held steps go on here.
+        if (!ready) this.endHold();
       }
-      if (!ready) return false;
+      if (!ready) return this.noMove(why, "the browser machine didn't start");
       readyAt = Date.now();
     }
     // From here nothing new starts (steps, opens and the user's input wait for it), and those under way finish first.
     let open!: () => void;
     this.moving = new Promise<void>((r) => (open = r));
+    this.endHold();
     try {
       const until = Date.now() + STEPS_WAIT_MS;
       while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
-      const still = !this.stopped && this.local && !this.moved && this.open.size > 0;
-      if (!still || this.steps || this.opening || !this.nothingWaiting() || (why === "memory" && this.takenOver())) {
+      // For memory, a page the agent is about to open counts: it closed its page while the machine started, and the
+      // new one opens over there.
+      const pages = this.open.size > 0 || (memory && this.waitingOpens > 0);
+      const still = !this.stopped && this.local && !this.moved && pages;
+      if (!still || this.steps || this.opening || !this.nothingWaiting() || (memory && this.takenOver())) {
         // Held up (typing, a card, a long step, a take-over): the started machine is kept for the next looks.
         if (still) this.kept = { ready, at: readyAt, why };
         else ready.cancel();
-        return false;
+        return this.noMove(
+          why,
+          !still
+            ? `${this.goneWhy()} once the browser machine was up${this.kept ? "" : ": it was let go"}`
+            : this.steps || this.opening
+              ? "a step still under way after 30 s: the browser machine is kept for the next look"
+              : `${this.busyWhy()}: the browser machine is kept for the next look`,
+        );
       }
       this.moved = true;
       this.movedFor = why;
+      this.noMoveWhy = undefined;
       await this.move(ready);
       return true;
     } finally {
       this.moving = undefined;
       open();
     }
+  }
+
+  private endHold(): void {
+    this.startHold?.release();
+    this.startHold = undefined;
+  }
+
+  /** Logs once per change why a memory move didn't happen (owner, 2026-12-28); false. */
+  private noMove(why: MoveReason, reason: string): false {
+    if (why === "memory" && reason !== this.noMoveWhy) {
+      this.noMoveWhy = reason;
+      log.info("no move to the browser machine for memory", { why: reason });
+    }
+    return false;
+  }
+
+  private goneWhy(): string {
+    if (this.stopped) return "stopping";
+    if (this.moved) return "moved already in this session";
+    if (!this.local) return this.context ? "on the browser machine already" : "no browser here";
+    return "no pages open";
+  }
+
+  private busyWhy(): string {
+    if (this.takenOver()) return "the person has taken a browser over";
+    if (!this.nothingWaiting()) return "waiting on the person (typing, a bot check, a card, an approval or a login)";
+    return "a step or a page opening under way";
   }
 
   /** For memory (owner, 2026-12-27): never while the person has taken a browser over. */
@@ -488,6 +578,7 @@ export class Browsers {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.endHold();
     this.kept?.ready.cancel();
     this.kept = undefined;
     clearInterval(this.timer);
@@ -680,7 +771,15 @@ export class Browsers {
           : "The assistant's browsers are all busy with other tasks right now. Tell the user, and ask what they'd like: try again later, carry on without a browser, or, if they agree, schedule a retry (create_schedule).",
       );
     }
-    while (this.moving) await this.afterMove();
+    const until = Date.now() + MOVE_WAIT_MS;
+    if (this.mustWait(until)) {
+      this.waitingOpens++;
+      try {
+        while (this.mustWait(until)) await this.waitOnce(until);
+      } finally {
+        this.waitingOpens--;
+      }
+    }
     const openedAt = this.now();
     this.opening++;
     let page: Tab;
@@ -745,7 +844,12 @@ export class Browsers {
   /** `page` is the browser's page now (opened, or reopened by a move): its events are its. */
   private attach(b: Open, page: Tab): void {
     b.page = page;
-    const offs = [page.on("close", () => b.page === page && this.forget(b.id, page.crashed ? CRASHED : undefined))];
+    const offs = [
+      page.on("close", () => {
+        // Counted once: a crashed page's close can come again (Chrome closing after it).
+        if (b.page === page && this.open.get(b.id) === b) this.forget(b.id, page.crashed ? this.crashedWhy(b.chatId) : undefined);
+      }),
+    ];
     const refresh = () =>
       void page
         .title()
@@ -767,7 +871,7 @@ export class Browsers {
     const why = this.closedWhy.get(id);
     if (!b && why)
       throw new Error(
-        why === LOW_MEMORY_AGAIN
+        why === LOW_MEMORY_AGAIN || why === CRASHED_AGAIN
           ? `Browser ${id} was closed: ${why}.`
           : `Browser ${id} was closed: ${why}. If the task still needs it, open the page again, with as few tabs and pages as you can.`,
       );
@@ -856,17 +960,35 @@ export class Browsers {
     if (!b) return undefined;
     const info = this.info(b);
     log.info("closing a browser: the machine is low on memory", { id: b.id });
-    const n = (this.memoryCloses.get(b.chatId) ?? 0) + 1;
-    this.memoryCloses.delete(b.chatId);
-    this.memoryCloses.set(b.chatId, n);
+    this.remember(b.id, this.lostToMemory(b.chatId) > 1 ? LOW_MEMORY_AGAIN : LOW_MEMORY);
+    await this.close(b.id);
+    await this.stopIfUnused();
+    return info;
+  }
+
+  /** One more page of this chat's task lost to memory (closed for it, or crashed in the cap): how many so far. */
+  private lostToMemory(chatId: string): number {
+    const n = (this.memoryCloses.get(chatId) ?? 0) + 1;
+    this.memoryCloses.delete(chatId);
+    this.memoryCloses.set(chatId, n);
     for (const old of this.memoryCloses.keys()) {
       if (this.memoryCloses.size <= CLOSED_WHY_KEPT) break;
       this.memoryCloses.delete(old);
     }
-    this.remember(b.id, n > 1 ? LOW_MEMORY_AGAIN : LOW_MEMORY);
-    await this.close(b.id);
-    await this.stopIfUnused();
-    return info;
+    return n;
+  }
+
+  /**
+   * Why a crashed page is gone: inside the cap here it counts as lost to memory, and the second in a task says to
+   * finish without it. `counted`: chats already counted for this crash (Chrome itself going takes all its pages at once).
+   */
+  private crashedWhy(chatId: string, counted?: Map<string, string>): string {
+    if (!this.local || !this.o.capped?.()) return CRASHED;
+    const seen = counted?.get(chatId);
+    if (seen) return seen;
+    const why = this.lostToMemory(chatId) > 1 ? CRASHED_AGAIN : CRASHED;
+    counted?.set(chatId, why);
+    return why;
   }
 
   private remember(id: string, why: string) {
@@ -1499,8 +1621,9 @@ export class Browsers {
       if (this.context !== launching()) return;
       // Not stopped by us (stopIfUnused clears the context first): it crashed, or the cap's kill took Chrome itself.
       this.context = undefined;
+      const counted = new Map<string, string>();
+      for (const [id, b] of [...this.open]) this.forget(id, this.crashedWhy(b.chatId, counted));
       this.local = false;
-      for (const id of [...this.open.keys()]) this.forget(id, CRASHED);
     });
   }
 

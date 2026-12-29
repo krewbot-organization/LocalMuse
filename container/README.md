@@ -141,11 +141,15 @@ memory cgroup limited to the machine's memory less 800 MB, and the server starts
 session can't thrash the whole machine and stall the server. Over the cap the kernel reclaims and kills inside Chrome
 only, its renderers first; the agent is told the page crashed when it uses it next. If the machine still reads as
 thrashing (memory pressure "full" at 20% or more for 30 s), the server moves its Chrome's pages to the browser
-machine (below), as after throttling. The kernel counts Chrome's own reclaim inside the cap in that reading, so when
+machine (below), as after throttling, without waiting for a pause in the agent's steps: while that machine starts,
+the agent's new steps and page opens wait (25 s at most, then they go on here), and the step under way finishes
+first. Only someone typing, a bot check, a card or a take-over holds the move up, and the log says why no move
+happened. The kernel counts Chrome's own reclaim inside the cap in that reading, so when
 no move can start (no browser credit, a failed start) the browsers stay open as long as the machine has 200 MB or
 more available, and only below that does the server close its least recently used browser, never one the user has
-taken over; the cloud is told on the next heartbeat. The second such close in a task tells the agent to finish
-without the page and say what's missing. Where there's no writable v1 memory controller (Docker on a cgroup v2 host),
+taken over; the cloud is told on the next heartbeat. A page crash inside the cap counts like such a close: the
+agent may open the page again once, and the second in a task tells it to finish without the page and say what's
+missing. Where there's no writable v1 memory controller (Docker on a cgroup v2 host),
 Chrome runs uncapped and a browser closes as soon as the machine thrashes.
 `container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
 page grows without end while a stand-in server's 100 ms timer is timed. With the cap the timer stays on time; with

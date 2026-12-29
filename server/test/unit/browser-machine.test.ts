@@ -305,12 +305,16 @@ describe("after a cold start, and a session moving away from throttling", () => 
     // Not throttled at all: no move for CPU, but one for memory may start.
     expect(m.wantsMove()).toBe(false);
     expect(m.canMove()).toBe(true);
+    expect(m.moveBlock()).toBeUndefined();
     expect(await m.ready()).toBeUndefined();
     expect(m.canMove()).toBe(false);
+    // Why, for the server's log when a move for memory doesn't happen.
+    expect(m.moveBlock()).toBe("a browser machine start failed in the last 10 minutes");
     clock.t += MOVE_RETRY_MS;
     expect(m.canMove()).toBe(true);
     m.creditUpdate(credit(30 * 3600));
     expect(m.canMove()).toBe(false);
+    expect(m.moveBlock()).toBe("no browser credit left");
   });
 
   test("a server restarted while throttled still moves after 2 minutes; a server without the meter (not hosted Linux) has no cold-start hour", async () => {
