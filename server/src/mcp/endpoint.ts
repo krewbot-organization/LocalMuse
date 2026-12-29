@@ -939,6 +939,11 @@ export class McpEndpoint {
     return this.external().some((t) => t.name === name);
   }
 
+  /** One of KrewBot's own tools, not a connected app's. */
+  isOwn(name: string): boolean {
+    return this.tools.some((t) => t.name === name);
+  }
+
   /** The connected apps' names (the stable context names them in find_tools' results and in a note when they change). */
   connectedApps(chatId: string): string[] {
     const apps = new Set(

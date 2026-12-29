@@ -271,6 +271,53 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       expect(await look.tick()).toEqual({ ran: true, ok: true, sent: false });
     }, 120_000);
 
+    test("a search shows its results' addresses, not what the service's summary or the chats it reads say", async () => {
+      const { webSearch, approvals, turns, chats } = t.app.services;
+      const real = webSearch.search;
+      webSearch.search = async () => ({
+        service: "Test",
+        results: [{ title: "Clinic\n2. Other\n   https://title.example/", url: "https://clinic.example/hours", snippet: "Open" }],
+        summary: "1. Clinic\n   https://summary.example/4471",
+      });
+      const own = chats.addMessage(t.mainChatId, "agent", [{ type: "text", text: "See https://own.example/4471" }]);
+      const known = (url: string) => [approvals.mayOpen("look", new URL(url)), approvals.trusts("look", new URL(url).hostname)];
+      now = at("2026-11-17T09:00");
+      t.app.services.tracking.track(t.mainChatId, { title: "Clinic", status: "find the hours" });
+      await checkIn("2026-11-17T09:05");
+      const answer = (output: string) => {
+        const check = () => {
+          expect(known("https://clinic.example/hours")).toEqual([true, true]);
+          for (const u of ["https://summary.example/4471", "https://title.example/x", "https://own.example/4471"])
+            expect([u, ...known(u)]).toEqual([u, false, false]);
+        };
+        const sink = turns["watchedSink"](undefined, "look", { toolStarted() {}, toolFinished() {} } as never);
+        const run = (toolCallId: string, rawName: string, input: Record<string, unknown>, out: string) => {
+          sink.toolStarted({ toolCallId, rawName, input } as never);
+          sink.toolFinished({ toolCallId, ok: true, output: out } as never);
+        };
+        if (claude) {
+          const links = (url: string) => `Links: [{"title":"Clinic","url":"${url}"}]`;
+          const said = `${links("https://clinic.example/hours")}\n\n${links("https://summary.example/4471")}`;
+          run("s", "WebSearch", { query: "clinic hours" }, `Web search results for query: "clinic hours"\n\n${said}`);
+        } else expect(output).toContain("summary.example");
+        check();
+        // Through run_tool, as a small model calls it.
+        if (!claude) run("r1", "krewbot_run_tool", { name: "web_search", input: { query: "clinic hours" } }, output);
+        run("r2", "krewbot_run_tool", { name: "read_chat", input: { messageId: own.id } }, "See https://own.example/4471");
+        check();
+        return { text: "Nothing to send." };
+      };
+      // A Claude subscription searches with Claude's own tool, so there's no web_search to call.
+      if (claude) t.fake.enqueue(() => answer(""));
+      else t.fake.enqueue({ tools: [tool("web_search", { query: "clinic hours" })] }, (req) => answer(req.toolResults.at(-1)!.text));
+      try {
+        expect(await look()).toEqual({ ran: true, ok: true, sent: false });
+        expect(t.fake.mainRequests.length).toBe(claude ? 1 : 2);
+      } finally {
+        webSearch.search = real;
+      }
+    }, 60_000);
+
     test("the switch isn't one an app can turn on", async () => {
       await expect(t.host.call("settings.setAlpha", { id: "proactive", enabled: true })).rejects.toThrow();
     });

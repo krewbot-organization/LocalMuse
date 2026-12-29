@@ -969,6 +969,13 @@ export class TurnRunner {
     }
   }
 
+  /** A call as the tool it runs: run_tool runs our own tools too (McpEndpoint), and an app's stays run_tool. */
+  private ownCall(name: string, input: unknown): { name: string; input: unknown } {
+    const inner = (input ?? {}) as { name?: unknown; input?: unknown };
+    if (name !== "run_tool" || typeof inner.name !== "string" || !this.mcp.isOwn(bareTool(inner.name))) return { name, input };
+    return { name: bareTool(inner.name), input: inner.input };
+  }
+
   /** The sink, with every call counted as a sign of life of the watched task, and the links results show kept (leakAsk). */
   private watchedSink(w: Watched | undefined, chatId: string, sink: TurnSink): TurnSink {
     const finished = sink.toolFinished;
@@ -978,25 +985,24 @@ export class TurnRunner {
       const calls = new Map<string, { name: string; input: unknown }>();
       sink.toolStarted = (t) => {
         this.approvals.wrote(chatId, t.input);
-        calls.set(t.toolCallId, { name: bareTool(t.rawName), input: t.input });
+        calls.set(t.toolCallId, this.ownCall(bareTool(t.rawName), t.input));
         started(t);
       };
       sink.toolFinished = (t) => {
         const call = calls.get(t.toolCallId);
         const name = call?.name ?? "";
         const web = /^(?:browser_|web_?search$|web_?fetch$)/i.test(name);
-        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words;
-        // its WebSearch lists what it found on a line of its own.
+        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words,
+        // and a search service may too: of a search, only its results' addresses.
         const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|web_search|WebSearch|webfetch|browser_\w+)$/.test(name);
-        const output = name === "WebSearch" ? (t.output.match(/^Links: \[.*$/gm) ?? []).join("\n") : t.output;
+        const found = foundBy(name, call?.input, t.output);
         const url = (call?.input as { url?: unknown } | undefined)?.url;
         const base = call?.name.startsWith("browser_")
           ? /^Browser page: (\S+)/m.exec(t.output)?.[1]
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok)
-          this.approvals.wasShown(chatId, output, { base, given: !web, words: !shows, found: foundBy(name, call.input, t.output) });
+        if (call && t.ok) this.approvals.wasShown(chatId, found?.join("\n") ?? t.output, { base, given: !web, words: !shows, found });
         finished(t);
       };
     }
@@ -2935,11 +2941,18 @@ export function approvedNote(id: number, action: string, says?: string): string 
   ].join("\n");
 }
 
-/** The addresses of a web search's results: not what else its answer holds, the query it repeats and the pages' words. */
+/**
+ * The addresses of a web search's results, read from its header down: not the query it repeats, nor what a result or the
+ * search service's summary says (a model wrote that, from the query too). Undefined for any other tool.
+ */
 export function foundBy(tool: string, input: unknown, output: string): string[] | undefined {
-  const query = String((input as { query?: unknown } | undefined)?.query ?? "").trim();
-  const results = query ? output.split(query).join(" ") : output;
-  if (tool === "web_search") return [...results.matchAll(/^\d+\. .*\n {3}(https?:\/\/\S+)$/gm)].map((m) => m[1]!);
-  if (tool !== "WebSearch") return undefined;
-  return (results.match(/^Links: \[.*$/gm) ?? []).flatMap((l) => [...l.matchAll(/"url":\s*"(https?:[^"\\]+)"/g)].map((m) => m[1]!));
+  if (tool !== "web_search" && tool !== "WebSearch") return undefined;
+  const query = String((input as { query?: unknown } | undefined)?.query ?? "");
+  const header = tool === "web_search" ? ` for “${query.trim()}”.\n` : `Web search results for query: "${query}"\n\n`;
+  const at = output.indexOf(header);
+  if (at < 0) return [];
+  const rest = output.slice(at + header.length);
+  if (tool === "web_search") return [...rest.split("\n\n")[0]!.matchAll(/^\d+\. .*\n {3}(https?:\/\/\S+)$/gm)].map((m) => m[1]!);
+  const links = /^Links: \[.*/.exec(rest)?.[0] ?? "";
+  return [...links.matchAll(/"url":\s*"(https?:[^"\\]+)"/g)].map((m) => m[1]!);
 }

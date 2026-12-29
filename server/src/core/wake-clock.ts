@@ -78,6 +78,7 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   "devices.setPushToken",
   "session.ongoingWork",
   "messages.activity",
+  "messages.takeUnaskedCounts", // for the daily usage counts
   "relay.status",
   "relay.enroll",
   // the Mac answering the agent's tool call
