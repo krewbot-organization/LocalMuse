@@ -1622,6 +1622,24 @@ describe("the shared start", () => {
     }
   }, 30_000);
 
+  // Every read of the shared start the model begins from now on; the returned wait ends once they've all finished (and the
+  // model noted the day), or fails after 10 s.
+  const settled = (lm: LocalModel) => {
+    const running = new Set<Promise<unknown>>();
+    const own = lm as unknown as { readStart(background: boolean): Promise<unknown> };
+    const read = own.readStart.bind(lm);
+    own.readStart = (background) => {
+      const p = read(background);
+      running.add(p);
+      void p.finally(() => running.delete(p));
+      return p;
+    };
+    return async () => {
+      for (const end = Date.now() + 10_000; running.size; await Promise.race([...running, Bun.sleep(50)]))
+        if (Date.now() > end) throw new Error("a read of the start didn't finish in 10 s");
+    };
+  };
+
   // A template that writes the date (Glimmer's: "Current date: …", from the Mac's clock and time zone) changes the start
   // every day, and a model kept loaded for days had every new chat read it in full.
   for (const dated of [true, false]) {
@@ -1666,40 +1684,39 @@ describe("the shared start", () => {
       });
       const idle = (lm as unknown as { idleCheck(): void }).idleCheck.bind(lm);
       const reads = () => lines().filter((e) => e.completion);
-      const settle = async (n: number) => {
-        for (let i = 0; i < 100 && asked < n; i++) await Bun.sleep(20);
-        await Bun.sleep(150);
-      };
+      // Waits for the reads begun so far (a check starts one at once, or not at all), not for a fixed time.
+      const settle = settled(lm);
       try {
         expect(await call(lm.gate, "c1", [start(), { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
+        await settle();
         expect([asked, reads().length]).toEqual([1, 1]);
         // Same day: nothing.
         idle();
-        await settle(2);
+        await settle();
         expect(asked).toBe(1);
 
         // Past midnight on the Mac, while a reply runs: not now.
         clock = Date.parse("2026-12-10T23:30:00Z");
         busy = true;
         idle();
-        await settle(2);
+        await settle();
         expect(asked).toBe(1);
         // Once it's done: read again. A dated start is new, read with the new date; an undated one is the same and isn't
         // read into the model again.
         busy = false;
         idle();
-        await settle(2);
+        await settle();
         expect([asked, reads().length]).toEqual([2, dated ? 2 : 1]);
         if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-11.");
         // Once a day: the next check that day does nothing.
         idle();
-        await settle(3);
+        await settle();
         expect(asked).toBe(2);
 
         // The Mac moved to another time zone, where it's still the 10th: that day's start.
         zone = "America/New_York";
         idle();
-        await settle(3);
+        await settle();
         expect([asked, reads().length]).toEqual([3, dated ? 3 : 1]);
         if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-10.");
 
@@ -1707,14 +1724,14 @@ describe("the shared start", () => {
         lm.unload();
         clock = Date.parse("2026-12-12T15:00:00Z");
         idle();
-        await settle(4);
+        await settle();
         expect(asked).toBe(3);
         expect(await call(lm.gate, "c2", [start(), { role: "user", content: "hello" }])).toContain("Hello from the Mac.");
-        await settle(4);
+        await settle();
         expect(asked).toBe(4);
         if (dated) expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-12.");
         idle();
-        await settle(5);
+        await settle();
         expect(asked).toBe(4);
       } finally {
         lm.stop();
@@ -1772,10 +1789,8 @@ describe("the shared start", () => {
       });
       const idle = (lm as unknown as { idleCheck(): void }).idleCheck.bind(lm);
       const reads = () => lines().filter((e) => e.completion);
-      const settle = async (n: number) => {
-        for (let i = 0; i < 100 && asked < n; i++) await Bun.sleep(20);
-        await Bun.sleep(150);
-      };
+      // Waits for the reads begun so far (a check starts one at once, or not at all), not for a fixed time.
+      const settle = settled(lm);
       try {
         expect(await call(lm.gate, "c1", [start(), { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
         // A re-read for another reason (an update) begins at 23:59 and is still running past midnight.
@@ -1784,17 +1799,17 @@ describe("the shared start", () => {
         clock = Date.parse("2026-12-10T22:59:00Z");
         lm.gate.stale = true;
         idle();
-        await settle(2);
+        expect(asked).toBe(2);
         clock = Date.parse("2026-12-10T23:01:00Z");
         idle();
         release();
         hold = undefined;
-        await Bun.sleep(300);
+        await settle();
         expect(asked).toBe(2);
         expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-10.");
         // It saved the 10th's start: the next check reads the 11th's.
         idle();
-        await settle(3);
+        await settle();
         expect(asked).toBe(3);
         expect(reads().at(-1)!.completion.text).toContain("Current date: 2026-12-11.");
       } finally {

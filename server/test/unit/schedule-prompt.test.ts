@@ -17,13 +17,25 @@ test("a task without a prompt is refused with whole calls, each valid for the to
     expect(r.isError).toBe(true);
     expect(r.text).toStartWith("A task needs `prompt`");
     const calls = examples(r.text);
-    expect(calls.map((c) => c.kind)).toEqual(["task", "reminder"]);
+    expect(calls.map((c) => c.kind)).toEqual(["reminder", "task", "reminder"]);
     for (const c of calls) expect(z.object(create.input).safeParse(c).success).toBe(true);
-    expect(calls[0]!.prompt).toBeString();
+    // First, its own call as a reminder: the same title and timing, ready to send.
+    expect(calls[0]).toEqual({ kind: "reminder", title: "Check the mail", cron: "0 9 * * *" });
+    expect(calls[1]!.prompt).toBeString();
   }
   // Both missing: one refusal names both.
   const both = (await run({ kind: "task", title: "Check the mail" })) as { text: string };
   expect(both.text).toStartWith("A task needs `prompt`, what to do when it runs, and exactly one of `at` or `cron`.");
+  expect(examples(both.text).map((c) => c.kind)).toEqual(["task", "reminder"]);
+  // A one-time one: its own call as a reminder keeps `at`.
+  const once = (await run({ kind: "task", title: "Call back", at: "2027-01-05T09:30" })) as { text: string };
+  expect(examples(once.text)[0]).toEqual({ kind: "reminder", title: "Call back", at: "2027-01-05T09:30" });
+});
+
+test("update_schedule: emptying a task's prompt is refused with what to do", async () => {
+  const update = scheduleTools({ get: () => ({ kind: "task" }) } as never).find((t) => t.name === "update_schedule")!;
+  const r = await update.handler({ chatId: "c", timeZone: "UTC" } as McpCallContext, { id: "s1", prompt: " " } as never);
+  expect(r).toEqual({ text: "A task keeps a prompt: give the new one in full, or leave `prompt` out to keep it as it is.", isError: true });
 });
 
 test("no time, or both: the refusal shows whole calls too", async () => {
