@@ -390,6 +390,8 @@ export class TurnRunner {
   private desktopWorkers = new Map<string, AbortController>();
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
+  /** Workers started in a turn of a message the owner sent: their desktop task is the owner's request too. */
+  private ownerWorkers = new Set<string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
@@ -609,6 +611,14 @@ export class TurnRunner {
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
     return this.ownerTurns.get(chatId) === "";
+  }
+
+  /**
+   * Whether the chat's running turn carries the owner's own request: a message they sent (not a schedule, check-in or
+   * notice), or a worker started for one. Decided here from the turn's origin, never from text in it.
+   */
+  ownerAsked(chatId: string): boolean {
+    return this.ownerTurn(chatId) || this.ownerWorkers.has(chatId);
   }
 
   desktopSignal(chatId: string): AbortSignal | undefined {
@@ -1320,8 +1330,10 @@ export class TurnRunner {
     // Native engine workers share the parent's MCP token, but finish independently of its turn.
     const desktop = new AbortController();
     this.desktopWorkers.set(worker.id, desktop);
+    if (this.ownerTurn(chatId)) this.ownerWorkers.add(worker.id);
     const finishDesktop = (cancel: boolean) => {
       this.desktopWorkers.delete(worker.id);
+      this.ownerWorkers.delete(worker.id);
       if (cancel) desktop.abort();
       this.env.desktopEnd?.(worker.id, desktop.signal);
     };

@@ -10,7 +10,17 @@ import type { ParamsOf, ResultOf } from "../protocol/methods.ts";
 import type { MacBridge } from "./mac-bridge.ts";
 
 type Target = { id: string; name: string };
-type Job = { task: string; chat: string; label: string; device?: string; waiting?: string; verify?: boolean; created: number };
+/** `asked`: the owner's own request (a message they sent), so its actions may take focus without the card's question. */
+type Job = {
+  task: string;
+  chat: string;
+  label: string;
+  device?: string;
+  waiting?: string;
+  verify?: boolean;
+  asked?: boolean;
+  created: number;
+};
 type State = ResultOf<"cua.control">;
 const failure = (text: string) => ({ text, isError: true });
 const key = "desktop.queue.v1";
@@ -98,6 +108,8 @@ export class CuaDriver implements ExternalToolSource {
       signal: (chat: string) => AbortSignal | undefined;
       resume: (chat: string, text: string, done: () => void) => void;
       untrusted: (chat: string) => void;
+      /** The chat's running turn is the owner's own request (from its origin, never its text). */
+      asked?: (chat: string) => boolean;
       label: (chat: string) => string;
       /** The user's time zone. */
       timeZone: () => string;
@@ -296,7 +308,8 @@ export class CuaDriver implements ExternalToolSource {
     if (!j.device) return "choose";
     const m = this.online(j.device);
     if (!m || m.locked || this.refreshing.has(j.device) || this.setup.has(j.device)) return "reconnect";
-    const r = await this.send(j.device, "claim", { task: j.task, label: j.label });
+    // A Mac too old to know `asked` ignores it and asks as before.
+    const r = await this.send(j.device, "claim", { task: j.task, label: j.label, ...(j.asked ? { asked: true } : {}) });
     return r.isError ? "reconnect" : r.text;
   }
   /** Why this job waits, from what the server knows and, for a queued one, the Mac's own status. */
@@ -401,6 +414,11 @@ export class CuaDriver implements ExternalToolSource {
       this.jobs.set(chat, j);
       this.save();
     }
+    // A second message in the same chat makes a waiting task the owner's request too; a later notice keeps it.
+    if (this.env.asked?.(chat) && !j.asked) {
+      j.asked = true;
+      this.save();
+    }
     if (!this.live.has(chat)) {
       this.live.set(chat, signal);
       const job = j;
@@ -462,7 +480,7 @@ export class CuaDriver implements ExternalToolSource {
     delete input.screenshot_out_file;
     const refused = refusal(tool, input, this.held(input));
     if (refused) return failure(refused);
-    const sent = await this.send(device, "run", { task: j.task, tool, input }, 120000);
+    const sent = await this.send(device, "run", { task: j.task, tool, input, ...(j.asked ? { asked: true } : {}) }, 120000);
     // Field values never reach the model (a browser or password manager may have filled a password), errors included.
     const masked = maskSecrets(sent.text);
     const at = `${typeof input.pid === "number" ? input.pid : "*"}:${typeof input.window_id === "number" ? input.window_id : "*"}`;

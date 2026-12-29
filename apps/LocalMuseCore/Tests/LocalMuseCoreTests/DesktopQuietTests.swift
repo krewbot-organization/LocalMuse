@@ -49,3 +49,16 @@ final class DesktopQuietTests: XCTestCase {
         XCTAssertTrue(DesktopQuiet.asks(personLast: now.addingTimeInterval(-3), now: now, quietSince: nil))
     }
 }
+
+final class DesktopTypingTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+
+    func testWaitsForATypingPauseInAnotherApp() {
+        XCTAssertTrue(DesktopQuiet.typing(lastKey: now.addingTimeInterval(-0.5), now: now, krewbotFront: false))
+        XCTAssertFalse(DesktopQuiet.typing(lastKey: now.addingTimeInterval(-2), now: now, krewbotFront: false))
+    }
+
+    func testTypingTheRequestInKrewBotDoesNotCount() {
+        XCTAssertFalse(DesktopQuiet.typing(lastKey: now.addingTimeInterval(-0.1), now: now, krewbotFront: true))
+    }
+}

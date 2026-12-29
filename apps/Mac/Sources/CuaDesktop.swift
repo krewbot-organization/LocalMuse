@@ -36,12 +36,11 @@ final class CuaDesktop {
     /// KrewBot's last own action, so its input isn't taken for the person's.
     private var own: DesktopQuiet.Own?
 
-    /// When the person last touched the mouse, trackpad or keyboard.
-    private func personLast() -> Date {
-        let since = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged, .scrollWheel,
-                     .leftMouseDragged, .rightMouseDragged].map {
-            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
-        }.min() ?? 1e9
+    /// When the person last touched the mouse, trackpad or keyboard (or, with `keys`, typed).
+    private func personLast(keys: Bool = false) -> Date {
+        let types: [CGEventType] = keys ? [.keyDown] : [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown,
+                                                       .flagsChanged, .scrollWheel, .leftMouseDragged, .rightMouseDragged]
+        let since = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1e9
         return DesktopQuiet.personLast(lastEvent: Date().addingTimeInterval(-since), own: own)
     }
 
@@ -155,6 +154,11 @@ final class CuaDesktop {
                     queue.append(Ticket(owner: owner, id: task, label: assistant + " · " + (args["label"]?.string ?? "Desktop")))
                     watch()
                 }
+                // The owner's own request (its server says so from the turn's origin): the request is the permission.
+                if args["asked"]?.bool == true, let i = queue.firstIndex(where: { $0.owner == owner && $0.id == task }) {
+                    queue[i].foregroundAllowed = true
+                    queue[i].focus = false
+                }
                 let first = queue[0]
                 if locked { return MacToolResult(text: "reconnect") }
                 if paused || first.owner != owner || first.id != task { return MacToolResult(text: "queued") }
@@ -185,12 +189,24 @@ final class CuaDesktop {
             queue[0].pid = pid ?? front?.processIdentifier
             queue[0].windowID = (input["window_id"] ?? target["window_id"])?.number.flatMap { Int(exactly: $0) }
             queue[0].step = name.replacingOccurrences(of: "_", with: " ").capitalized
+            if args["asked"]?.bool == true { queue[0].foregroundAllowed = true }
             let foreground = DesktopFocus.mayTakeFocus(tool: name, input: input)
             let person = personLast()
             if foreground && !queue[0].foregroundAllowed && DesktopQuiet.asks(personLast: person, now: Date(), quietSince: queue[0].quietSince) {
                 queue[0].focus = true
                 queue[0].quietSince = nil
                 return .error("focus")
+            }
+            // Allowed, but the person is typing in another app right now: wait for a short pause so keys don't land in the
+            // wrong window, then go on by itself. Stop, a lock or the queue's pause ends the wait at once.
+            if foreground && queue[0].foregroundAllowed {
+                let waiting = queue[0].id
+                let until = Date().addingTimeInterval(DesktopQuiet.typingCap)
+                while Date() < until, DesktopQuiet.typing(lastKey: personLast(keys: true), now: Date(),
+                                                          krewbotFront: NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier) {
+                    try await Task.sleep(for: .milliseconds(200))
+                    guard generation == epoch, !locked, !paused, queue.first?.owner == owner, queue.first?.id == waiting else { return .error("reconnect") }
+                }
             }
             let arguments = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
             let start = Date()

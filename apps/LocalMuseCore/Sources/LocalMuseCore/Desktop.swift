@@ -90,6 +90,16 @@ public enum DesktopQuiet {
         now.timeIntervalSince(personLast) < 10 || quietSince.map { personLast > $0 } == true
     }
 
+    /// An action that may take focus waits while the person types in another app than KrewBot: for a pause this long,
+    /// at most `typingCap`, then goes on by itself (no card).
+    public static let typingPause: TimeInterval = 2
+    public static let typingCap: TimeInterval = 10
+
+    /// Whether the person is typing elsewhere right now. Typing in KrewBot (sending the request) doesn't count.
+    public static func typing(lastKey: Date, now: Date, krewbotFront: Bool) -> Bool {
+        !krewbotFront && now.timeIntervalSince(lastKey) < typingPause
+    }
+
     /// Whether the waiting task goes on without the click: never while the Mac is locked or the queue is paused.
     public static func mayContinue(personLast: Date, now: Date, locked: Bool, paused: Bool) -> Bool {
         !locked && !paused && now.timeIntervalSince(personLast) >= wait
