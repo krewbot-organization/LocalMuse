@@ -1702,6 +1702,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     untrusted: (id) => approvals.readUntrusted(id),
     timeZone: () => userTimeZone(),
     signal: (id) => services.turns.desktopSignal(id),
+    asked: (id) => services.turns.ownerAsked(id),
     resume: (id, text, done) => {
       services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);
     },

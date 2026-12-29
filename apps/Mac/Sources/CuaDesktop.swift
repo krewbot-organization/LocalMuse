@@ -17,6 +17,8 @@ final class CuaDesktop {
         var windowID: Int?
         var focus = false
         var foregroundAllowed = false
+        /// When a quiet minute let this task go on without the click: the person's input after it makes focus ask again.
+        var quietSince: Date?
     }
     private var queue: [Ticket] = []
     var inUse: Bool { !queue.isEmpty }
@@ -31,6 +33,16 @@ final class CuaDesktop {
     private var names: Set<String> = []
     private var authorized: Set<String> = []
     private var lease: Task<Void, Never>?
+    /// KrewBot's last own action, so its input isn't taken for the person's.
+    private var own: DesktopQuiet.Own?
+
+    /// When the person last touched the mouse, trackpad or keyboard (or, with `keys`, typed).
+    private func personLast(keys: Bool = false) -> Date {
+        let types: [CGEventType] = keys ? [.keyDown] : [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown,
+                                                       .flagsChanged, .scrollWheel, .leftMouseDragged, .rightMouseDragged]
+        let since = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1e9
+        return DesktopQuiet.personLast(lastEvent: Date().addingTimeInterval(-since), own: own)
+    }
 
     func lock(_ value: Bool) {
         locked = value
@@ -103,7 +115,8 @@ final class CuaDesktop {
                 let labels = queue.map { $0.owner == owner ? $0.label : "Another assistant" }
                 return try json(["task": current ? queue.first?.id ?? "" : "", "paused": paused, "queue": labels, "focus": current && queue.first?.focus == true,
                                  "app": current ? queue.first?.app ?? "" : "",
-                                 "step": current ? queue.first?.step ?? "" : (queue.isEmpty ? "" : "Another assistant is active")] as [String: Any])
+                                 "step": current ? (queue.first?.focus == true ? DesktopQuiet.cardLine : queue.first?.step ?? "")
+                                     : (queue.isEmpty ? "" : "Another assistant is active")] as [String: Any])
             case "stop":
                 paused = true
                 let stoppedID = current ? queue.first?.id : nil
@@ -141,10 +154,21 @@ final class CuaDesktop {
                     queue.append(Ticket(owner: owner, id: task, label: assistant + " · " + (args["label"]?.string ?? "Desktop")))
                     watch()
                 }
+                // The owner's own request (its server says so from the turn's origin, per call): the request is the
+                // permission, for this call only. Nothing is kept on the ticket for a later turn that isn't theirs.
+                if args["asked"]?.bool == true, let i = queue.firstIndex(where: { $0.owner == owner && $0.id == task }) {
+                    queue[i].focus = false
+                }
                 let first = queue[0]
                 if locked { return MacToolResult(text: "reconnect") }
                 if paused || first.owner != owner || first.id != task { return MacToolResult(text: "queued") }
-                return MacToolResult(text: first.focus ? "focus" : "ready")
+                // Nobody has touched the Mac for a minute: go on without the click. Only this once (no foregroundAllowed),
+                // so when the person is back, the next action that takes focus asks again.
+                if first.focus, DesktopQuiet.mayContinue(personLast: personLast(), now: Date(), locked: locked, paused: paused) {
+                    queue[0].focus = false
+                    queue[0].quietSince = Date()
+                }
+                return MacToolResult(text: queue[0].focus ? "focus" : "ready")
             }
             guard op == "run", current, queue[0].id == task, !paused, !locked else { return .error("reconnect") }
             guard !busy else { return .error("Wait for the current desktop action to finish.") }
@@ -166,14 +190,29 @@ final class CuaDesktop {
             queue[0].windowID = (input["window_id"] ?? target["window_id"])?.number.flatMap { Int(exactly: $0) }
             queue[0].step = name.replacingOccurrences(of: "_", with: " ").capitalized
             let foreground = DesktopFocus.mayTakeFocus(tool: name, input: input)
-            let recentInput = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel].contains {
-                CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < 10
-            }
-            if foreground && !queue[0].foregroundAllowed && recentInput {
+            let allowed = queue[0].foregroundAllowed || args["asked"]?.bool == true
+            var person = personLast()
+            if foreground && !allowed && DesktopQuiet.asks(personLast: person, now: Date(), quietSince: queue[0].quietSince) {
                 queue[0].focus = true
+                queue[0].quietSince = nil
                 return .error("focus")
             }
+            // Allowed, but the person is typing in another app right now: wait for a short pause so keys don't land in the
+            // wrong window, then go on by itself. Stop, a lock or the queue's pause ends the wait at once.
+            if foreground && allowed {
+                let waiting = queue[0].id
+                let until = Date().addingTimeInterval(DesktopQuiet.typingCap)
+                while Date() < until, DesktopQuiet.typing(lastKey: personLast(keys: true), now: Date(),
+                                                          krewbotFront: NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier) {
+                    try await Task.sleep(for: .milliseconds(200))
+                    guard generation == epoch, !locked, !paused, queue.first?.owner == owner, queue.first?.id == waiting else { return .error("reconnect") }
+                }
+            }
+            // The person's keys during that wait are theirs, not KrewBot's (`own` below starts from here).
+            person = personLast()
             let arguments = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+            let start = Date()
+            defer { own = DesktopQuiet.Own(start: start, end: Date(), personBefore: person) }
             let result = try await driver.request("tools/call", ["name": name, "arguments": arguments])
             guard generation == epoch else { return .error("Desktop action interrupted.") }
             var parts: [String] = []

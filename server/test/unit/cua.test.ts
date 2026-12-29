@@ -11,7 +11,9 @@ function setup({
   claim = (): string => "ready",
   status = (): string | undefined => undefined,
   errors = {} as Record<string, string>,
+  asked = (_chat: string): boolean => false,
 } = {}) {
+  const calls: Record<string, unknown>[] = [];
   let frame = 0;
   const inputs: unknown[] = [];
   const db = openDatabase(":memory:");
@@ -33,6 +35,7 @@ function setup({
       };
     },
     known: () => true,
+    asked,
     label: (id) => id,
     owner: (id) => id !== "guest",
     signal: () => undefined,
@@ -51,6 +54,7 @@ function setup({
         if (e.type !== "mac.call") return;
         const { op, tool } = e.args;
         sent.push(id + ":" + op);
+        calls.push(e.args);
         if (op === "run") inputs.push(e.args.input);
         if (op === "run" && typeof tool === "string" && errors[tool]) {
           mac.result(id, e.callId, { text: errors[tool]!, isError: true });
@@ -117,6 +121,7 @@ function setup({
     resume,
     notes,
     sent,
+    calls,
     inputs,
     holds,
     clock,
@@ -553,6 +558,98 @@ test("a waiting desktop task says why: focus, behind a task that waits for a cli
     expect((await s.driver.call(s.ctx("sixth"), "cua_run_steps", {})).text).toContain(
       "I can't reach A right now. I'll continue when it's back.",
     );
+  } finally {
+    await s.close();
+  }
+}, 15000);
+
+// When nobody has touched the Mac for a minute, the Mac answers "ready" for a task that waited for the focus click.
+// A hosted assistant must still be awake to hear it, and its model checks the window before acting, as after the click.
+test("a hosted task waiting for the focus click stays awake and, once the Mac lets it go on, checks the window first", async () => {
+  let claim = "focus";
+  const s = setup({ claim: () => claim });
+  try {
+    s.register("A");
+    await until("tools", () => s.driver.list().length > 0);
+    const ctx = s.ctx("hosted");
+    expect((await s.driver.call(ctx, "cua_run_steps", {})).isError).toBeFalsy();
+    s.driver.end(ctx.chatId, ctx.desktopSignal);
+    expect(s.holds.active).toBe(1);
+    expect(s.sent).not.toContain("A:run");
+    claim = "ready";
+    await until("resumed", () => s.resume.length > 0, 6000);
+    expect(s.resume).toEqual(["hosted"]);
+    expect(s.notes[0]).toContain("Inspect the window again");
+    const next = s.ctx("hosted");
+    expect((await s.driver.call(next, "cua_run_steps", {})).text).toContain("Not sent: the previous action is unconfirmed");
+    expect(s.sent).not.toContain("A:run");
+    expect((await s.driver.call(next, "cua_get_window_state", {})).isError).toBeFalsy();
+    expect((await s.driver.call(next, "cua_run_steps", {})).text).toBe("run_steps");
+  } finally {
+    await s.close();
+  }
+}, 15000);
+
+// The owner's own message is the permission: its desktop task carries `asked` to the Mac, which then takes focus
+// without the card's question. KrewBot's own starts (schedules, check-ins, notices) don't. Decided from the turn's
+// origin by the server; a Mac too old to know `asked` ignores it and asks as before.
+test("a desktop task from the owner's message tells the Mac it was asked; a scheduled one doesn't", async () => {
+  let owner = true;
+  const s = setup({ asked: () => owner });
+  try {
+    s.register("A");
+    await until("tools", () => s.driver.list().length > 0);
+    const sent = (op: string) => s.calls.filter((c) => c.op === op);
+    const mine = s.ctx("mine");
+    expect((await s.driver.call(mine, "cua_run_steps", {})).text).toBe("run_steps");
+    expect(sent("claim").at(-1)).toMatchObject({ asked: true });
+    expect(sent("run").at(-1)).toMatchObject({ asked: true });
+    s.driver.end(mine.chatId, mine.desktopSignal);
+
+    owner = false;
+    const scheduled = s.ctx("scheduled");
+    expect((await s.driver.call(scheduled, "cua_run_steps", {})).text).toBe("run_steps");
+    expect(sent("claim").at(-1)).not.toHaveProperty("asked");
+    expect(sent("run").at(-1)).not.toHaveProperty("asked");
+  } finally {
+    await s.close();
+  }
+}, 15000);
+
+test("a second message in the same chat makes a waiting task the owner's request, and the notice after the wait keeps it", async () => {
+  let owner = false;
+  let claim = "focus";
+  const s = setup({ asked: () => owner, claim: () => claim });
+  try {
+    s.register("A");
+    await until("tools", () => s.driver.list().length > 0);
+    const claims = () => s.calls.filter((c) => c.op === "claim");
+    const first = s.ctx("chat");
+    await s.driver.call(first, "cua_run_steps", {});
+    s.driver.end(first.chatId, first.desktopSignal);
+    expect(claims().every((c) => !("asked" in c))).toBe(true);
+
+    // The owner writes in the same chat while the task waits.
+    owner = true;
+    const second = s.ctx("chat");
+    await s.driver.call(second, "cua_run_steps", {});
+    expect(claims().at(-1)).toMatchObject({ asked: true });
+    s.driver.end(second.chatId, second.desktopSignal);
+
+    // Another turn finds the task waiting (a schedule's note, a notice): not the owner's request, so no `asked`.
+    owner = false;
+    const other = s.ctx("chat");
+    await s.driver.call(other, "cua_run_steps", {});
+    expect(claims().at(-1)).not.toHaveProperty("asked");
+    s.driver.end(other.chatId, other.desktopSignal);
+
+    // The Mac lets it go on; the continuation this server resumes is still the owner's request.
+    claim = "ready";
+    await until("resumed", () => s.resume.length > 0, 6000);
+    const notice = s.ctx("chat");
+    await s.driver.call(notice, "cua_get_window_state", {});
+    expect((await s.driver.call(notice, "cua_run_steps", {})).text).toBe("run_steps");
+    expect(s.calls.filter((c) => c.op === "run").at(-1)).toMatchObject({ asked: true });
   } finally {
     await s.close();
   }
