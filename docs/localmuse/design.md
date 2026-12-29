@@ -1504,7 +1504,7 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   Mac folder only when the person names one, copied from there with the agent's file tools under their usual rules.
   No card: saving is a small change that can be undone (deleted in the Library); sending a saved file on keeps its
   card. These are other people's files, so each is saved as it came under a safe name of its own (the last part of
-  its name only, no control characters or leading dots, never over another file: "name (2)"), never through a link,
+  its name only, no control or invisible format characters, no leading dots, at most 200 bytes, never over another file: "name (2)"), never through a link,
   never made runnable (0644), with where it came from (account, sender, subject, message) noted in
   `from mail/.sources.json`. At most 10 files and 60 MB per call, 25 MB each, and only while the disk keeps 500 MB
   free (small hosted machines). It's its own tool, so background passes with an allow-list (the check-in) can't save

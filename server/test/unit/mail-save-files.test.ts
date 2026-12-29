@@ -18,6 +18,8 @@ let ws: string;
 let files: Array<MailFile & { data: Buffer }>;
 let canDownload: boolean;
 let saved: number;
+/** A file number whose download fails, as a mail server that times out does. */
+let failing: number | undefined;
 
 const api = {
   list: () => [{ id: "a", email: "me@example.org", provider: "icloud", connectedAt: 1 }],
@@ -42,6 +44,7 @@ const api = {
   }),
   downloadFile: async (_a: string, _m: string, n: number, most: number): Promise<SavedFileData | undefined> => {
     if (!canDownload) return undefined;
+    if (n === failing) throw new Error("The mail server took too long, or failed: try again");
     const f = files.find((x) => x.number === n)!;
     const { data, ...file } = f;
     return data.length > most ? { file, problem: "big" } : { file, data };
@@ -71,6 +74,7 @@ beforeEach(() => {
   ];
   canDownload = true;
   saved = 0;
+  failing = undefined;
 });
 afterEach(() => {
   Object.assign(SAVE_LIMITS, LIMITS);
@@ -143,5 +147,33 @@ test("safe names", () => {
   expect(safeFileName("..\\..\\x.exe")).toBe("x.exe");
   expect(safeFileName("a\u0000b:c?.pdf")).toBe("ab_c_.pdf");
   expect(safeFileName("...")).toBe("file");
-  expect(safeFileName(`${"n".repeat(300)}.pdf`)).toBe(`${"n".repeat(146)}.pdf`);
+  expect(safeFileName(`${"n".repeat(300)}.pdf`)).toBe(`${"n".repeat(196)}.pdf`);
+});
+
+test("a long name in another script is cut by bytes and saved; invisible marks that could fake a type are gone", async () => {
+  files = [file(1, `${"報告書".repeat(60)}.pdf`, "%PDF a"), file(2, "invoice\u202Efdp.exe", "MZ")];
+  const r = await run();
+  expect(r.text).not.toContain("not saved");
+  const name = r.text.match(/saved as from mail\/(\S+\.pdf)/)![1]!;
+  expect(Buffer.byteLength(name)).toBeLessThanOrEqual(200);
+  expect(name.endsWith("報.pdf") || name.endsWith("告.pdf") || name.endsWith("書.pdf")).toBe(true);
+  expect(r.text).toContain("saved as from mail/invoicefdp.exe");
+});
+
+test("one download failing doesn't hide the others: they're saved, told, and the Library hears of it", async () => {
+  failing = 2;
+  const r = await run();
+  expect(r.text).toContain("2. “../../.bashrc”: not saved, The mail server took too long");
+  expect(r.text).toContain("saved as from mail/Week 12.pdf");
+  expect(r.text).toContain("saved as from mail/run.sh");
+  expect(saved).toBe(1);
+});
+
+test("a damaged sources note is started again, and a file is never told as not saved because of it", async () => {
+  mkdirSync(join(ws, "from mail"));
+  writeFileSync(join(ws, "from mail", ".sources.json"), "null");
+  files = [file(1, "__proto__", "x", "text/plain")];
+  const r = await run();
+  expect(r.text).toContain("saved as from mail/__proto__");
+  expect(Object.keys(JSON.parse(readFileSync(join(ws, "from mail", ".sources.json"), "utf8")))).toEqual(["__proto__"]);
 });

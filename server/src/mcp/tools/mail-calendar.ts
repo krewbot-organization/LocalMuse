@@ -423,10 +423,19 @@ export function mailCalendarTools(
               lines.push(`${label}: not saved, the disk is almost full`);
               continue;
             }
-            const got = await api.downloadFile(a.id, messageId, n, Math.min(SAVE_LIMITS.file, SAVE_LIMITS.bytes - total));
+            let got: Awaited<ReturnType<typeof api.downloadFile>>;
+            try {
+              got = await api.downloadFile(a.id, messageId, n, Math.min(SAVE_LIMITS.file, SAVE_LIMITS.bytes - total));
+            } catch (err) {
+              // The others are still tried, and what was saved is still told.
+              lines.push(`${label}: not saved, ${err instanceof Error ? err.message : "it couldn't be downloaded"}`);
+              continue;
+            }
             if (!got) return { text: "Attachments of this account can't be saved.", isError: true };
             if (!got.data) {
-              lines.push(`${label}: not saved, ${got.problem === "big" ? "too big" : "it couldn't be downloaded: try again"}`);
+              lines.push(
+                `${label}: not saved, ${got.problem === "big" ? "bigger than it said: over the limit for one file or this call" : "it couldn't be downloaded: try again"}`,
+              );
               continue;
             }
             if (freeBytes(workspace) - got.data.length < SAVE_LIMITS.spare) {

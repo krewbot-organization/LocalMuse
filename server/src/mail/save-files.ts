@@ -2,9 +2,9 @@
 // workspace folder "from mail" (the Library shows the workspace on the Mac, the iPhone and hosted). A safe name of its
 // own (never a path, never over another file), never through a link, never made runnable; where each came from is
 // noted beside them. Within a size and count limit, and only while the disk keeps room to spare.
-import { lstatSync, mkdirSync, rmSync, statfsSync } from "node:fs";
+import { lstatSync, mkdirSync, statfsSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { bytesInside, copyInside } from "../core/no-links.ts";
+import { bytesInside, copyInside, statInside, writeInside } from "../core/no-links.ts";
 
 const MB = 1024 * 1024;
 export const SAVE_LIMITS = {
@@ -30,19 +30,31 @@ export interface MailSource {
   messageId: string;
 }
 
-/** A file's name as given by the mail, made safe: no folders, no control characters, no leading dots, not too long. */
+/** Bytes a saved name may take: file names are at most 255 bytes, and " (999)" may be added. */
+const NAME_BYTES = 200;
+
+/**
+ * A file's name as given by the mail, made safe: no folders, no control or invisible format characters (a right-to-left
+ * mark could show "x.exe" as "x.pdf"), no leading dots, at most NAME_BYTES bytes (whole characters, its extension kept).
+ */
 export function safeFileName(raw: string): string {
-  const ext = extname(raw.replace(/\\/g, "/"));
-  const name = basename(raw.replace(/\\/g, "/"))
-    // eslint-disable-next-line no-control-regex -- control characters are what this strips
-    .replace(/[\x00-\x1f\x7f]/g, "")
-    .replace(/[:*?"<>|]/g, "_")
-    .replace(/^[.\s]+/, "")
-    .trim();
-  if (!name) return `file${/^\.[\w-]{1,10}$/.test(ext) ? ext : ""}`;
-  if (name.length <= 150) return name;
-  const keep = ext.length <= 10 ? ext : "";
-  return name.slice(0, 150 - keep.length) + keep;
+  const clean = (t: string) =>
+    t
+      .replace(/[\p{Cc}\p{Cf}]/gu, "")
+      .replace(/[:*?"<>|]/g, "_")
+      .replace(/^[.\s]+/, "")
+      .trim();
+  const name = clean(basename(raw.replace(/\\/g, "/")));
+  const ext = extname(name);
+  if (!name || name === ext) return `file${/^\.[\p{L}\p{N}_-]{1,10}$/u.test(ext) ? ext : ""}`;
+  if (Buffer.byteLength(name) <= NAME_BYTES) return name;
+  const keep = Buffer.byteLength(ext) <= 20 ? ext : "";
+  let out = "";
+  for (const ch of basename(name, keep)) {
+    if (Buffer.byteLength(out + ch + keep) > NAME_BYTES) break;
+    out += ch;
+  }
+  return out + keep;
 }
 
 /** Free bytes on the disk the workspace is on. */
@@ -57,46 +69,44 @@ export function freeBytes(dir: string): number {
  * when the folder isn't a real folder (a link) or can't be written.
  */
 export function saveIntoWorkspace(workspace: string, rawName: string, data: Uint8Array, source: MailSource): string | undefined {
-  const dir = join(workspace, SAVE_DIR);
-  const there = lstatSync(dir, { throwIfNoEntry: false });
-  if (!there) mkdirSync(dir, { mode: 0o755 });
-  else if (!there.isDirectory()) return undefined;
-  const name = safeFileName(rawName);
-  const ext = extname(name);
-  const stem = basename(name, ext);
-  for (let i = 1; i < 1000; i++) {
-    const file = i === 1 ? name : `${stem} (${i})${ext}`;
-    const rel = `${SAVE_DIR}/${file}`;
-    try {
+  try {
+    const dir = join(workspace, SAVE_DIR);
+    if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir, { mode: 0o755, recursive: true });
+    if (!lstatSync(dir).isDirectory()) return undefined;
+    const name = safeFileName(rawName);
+    const ext = extname(name);
+    const stem = basename(name, ext);
+    for (let i = 1; i < 1000; i++) {
+      const file = i === 1 ? name : `${stem} (${i})${ext}`;
+      const rel = `${SAVE_DIR}/${file}`;
       // copyInside writes 0644 and only a new file (O_EXCL), never through a link.
       if (copyInside(workspace, rel, data)) {
         note(workspace, file, source);
         return rel;
       }
-      if (bytesInside(workspace, rel)?.equals(data)) return rel;
-    } catch {
-      return undefined;
+      // Sizes first: a big file there isn't read for nothing.
+      if (statInside(workspace, rel)?.size === data.length && bytesInside(workspace, rel)?.equals(data)) return rel;
     }
+  } catch {
+    // A link in the way, or the folder can't be written.
   }
   return undefined;
 }
 
+/** Notes where a saved file came from, in the folder's .sources.json (replaced in one step, never through a link). */
 function note(workspace: string, file: string, source: MailSource): void {
   const rel = `${SAVE_DIR}/${SOURCES}`;
-  let all: Record<string, MailSource & { savedAt: string }>;
   try {
-    all = JSON.parse(bytesInside(workspace, rel)?.toString("utf8") ?? "{}");
-  } catch {
-    all = {};
-  }
-  all[file] = { ...source, savedAt: new Date().toISOString() };
-  const json = Buffer.from(JSON.stringify(all, null, 1));
-  try {
-    // Replaced whole: removed first, then written as a new file (never through a link).
-    const path = join(workspace, rel);
-    const st = lstatSync(path, { throwIfNoEntry: false });
-    if (st) rmSync(path);
-    copyInside(workspace, rel, json);
+    let all: Record<string, unknown> = {};
+    try {
+      const had: unknown = JSON.parse(bytesInside(workspace, rel)?.toString("utf8") ?? "{}");
+      if (had && typeof had === "object" && !Array.isArray(had)) all = had as Record<string, unknown>;
+    } catch {
+      // Unreadable: started again.
+    }
+    const next = Object.assign(Object.create(null) as Record<string, unknown>, all);
+    next[file] = { ...source, savedAt: new Date().toISOString() };
+    writeInside(workspace, rel, JSON.stringify(next, null, 1), 0o644);
   } catch {
     // A note that can't be written doesn't undo the file.
   }
