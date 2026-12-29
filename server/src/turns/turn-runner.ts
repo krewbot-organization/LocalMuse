@@ -390,8 +390,12 @@ export class TurnRunner {
   private desktopWorkers = new Map<string, AbortController>();
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
-  /** Workers started in a turn of a message the owner sent: their desktop task is the owner's request too. */
+  /** Chats whose running turn carries a message the owner sent live (not one put back after a restart). */
+  private liveAsks = new Set<string>();
+  /** Workers started in such a turn: their desktop task is the owner's request too. */
   private ownerWorkers = new Set<string>();
+  /** Per chat, whether each worker its running turn asked for was asked in a live owner turn (in order of asking). */
+  private askedStarts = new Map<string, boolean[]>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
@@ -618,7 +622,7 @@ export class TurnRunner {
    * notice), or a worker started for one. Decided here from the turn's origin, never from text in it.
    */
   ownerAsked(chatId: string): boolean {
-    return this.ownerTurn(chatId) || this.ownerWorkers.has(chatId);
+    return this.liveAsks.has(chatId) || this.ownerWorkers.has(chatId);
   }
 
   desktopSignal(chatId: string): AbortSignal | undefined {
@@ -1330,7 +1334,8 @@ export class TurnRunner {
     // Native engine workers share the parent's MCP token, but finish independently of its turn.
     const desktop = new AbortController();
     this.desktopWorkers.set(worker.id, desktop);
-    if (this.ownerTurn(chatId)) this.ownerWorkers.add(worker.id);
+    // Counted when the worker was asked for, in this same turn: one reported later isn't the owner's request.
+    if (this.askedStarts.get(chatId)?.shift()) this.ownerWorkers.add(worker.id);
     const finishDesktop = (cancel: boolean) => {
       this.desktopWorkers.delete(worker.id);
       this.ownerWorkers.delete(worker.id);
@@ -2044,6 +2049,9 @@ export class TurnRunner {
     else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
     if (items.some((i) => i.kind === "user")) this.ownerTurns.set(chatId, asker ?? "");
     else this.ownerTurns.delete(chatId);
+    if (asker === "" && items.some((i) => i.kind === "user" && !i.resumed)) this.liveAsks.add(chatId);
+    else this.liveAsks.delete(chatId);
+    this.askedStarts.delete(chatId);
     // The go-aheads this turn's person now has start their minutes (approvals.ts GRANT_TTL_MS).
     this.approvals.pickedUp(chatId);
     // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
@@ -2331,6 +2339,8 @@ export class TurnRunner {
       outputs?.close();
       signal.removeEventListener("abort", onTurnStop);
       this.ownerTurns.delete(chatId);
+      this.liveAsks.delete(chatId);
+      this.askedStarts.delete(chatId);
       this.unwatch(watched);
       if (turnToken) this.mcp.revokeToken(turnToken);
       // Only turns the user started count towards hiding revealed tools (a schedule's run doesn't).
@@ -2471,7 +2481,10 @@ export class TurnRunner {
         reason: `All ${max} worker slots for chats are in use (one more is kept for scheduled tasks), so "${g.call.title}" is saved and waits its turn: it starts by itself when a slot frees, and you'll get its report like any worker's. Don't start it again. Carry on, and tell the user it's waiting its turn.`,
       };
     }
-    if (g.call.kind === "worker") this.startingWorkers.push(Date.now());
+    if (g.call.kind === "worker") {
+      this.startingWorkers.push(Date.now());
+      this.askedStarts.set(g.chatId, [...(this.askedStarts.get(g.chatId) ?? []), this.liveAsks.has(g.chatId)]);
+    }
     const verdict = this.leakAsk(g.chatId, g.call, evaluate(g.call, this.env.guardContext()));
     const vault = this.env.vault;
     if (g.call.kind !== "bash" || !vault || !Vault.uses(g.call.command) || verdict.tier === "deny") return this.decide(g, verdict, stream);

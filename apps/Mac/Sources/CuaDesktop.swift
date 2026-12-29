@@ -154,9 +154,9 @@ final class CuaDesktop {
                     queue.append(Ticket(owner: owner, id: task, label: assistant + " · " + (args["label"]?.string ?? "Desktop")))
                     watch()
                 }
-                // The owner's own request (its server says so from the turn's origin): the request is the permission.
+                // The owner's own request (its server says so from the turn's origin, per call): the request is the
+                // permission, for this call only. Nothing is kept on the ticket for a later turn that isn't theirs.
                 if args["asked"]?.bool == true, let i = queue.firstIndex(where: { $0.owner == owner && $0.id == task }) {
-                    queue[i].foregroundAllowed = true
                     queue[i].focus = false
                 }
                 let first = queue[0]
@@ -189,17 +189,17 @@ final class CuaDesktop {
             queue[0].pid = pid ?? front?.processIdentifier
             queue[0].windowID = (input["window_id"] ?? target["window_id"])?.number.flatMap { Int(exactly: $0) }
             queue[0].step = name.replacingOccurrences(of: "_", with: " ").capitalized
-            if args["asked"]?.bool == true { queue[0].foregroundAllowed = true }
             let foreground = DesktopFocus.mayTakeFocus(tool: name, input: input)
-            let person = personLast()
-            if foreground && !queue[0].foregroundAllowed && DesktopQuiet.asks(personLast: person, now: Date(), quietSince: queue[0].quietSince) {
+            let allowed = queue[0].foregroundAllowed || args["asked"]?.bool == true
+            var person = personLast()
+            if foreground && !allowed && DesktopQuiet.asks(personLast: person, now: Date(), quietSince: queue[0].quietSince) {
                 queue[0].focus = true
                 queue[0].quietSince = nil
                 return .error("focus")
             }
             // Allowed, but the person is typing in another app right now: wait for a short pause so keys don't land in the
             // wrong window, then go on by itself. Stop, a lock or the queue's pause ends the wait at once.
-            if foreground && queue[0].foregroundAllowed {
+            if foreground && allowed {
                 let waiting = queue[0].id
                 let until = Date().addingTimeInterval(DesktopQuiet.typingCap)
                 while Date() < until, DesktopQuiet.typing(lastKey: personLast(keys: true), now: Date(),
@@ -208,6 +208,8 @@ final class CuaDesktop {
                     guard generation == epoch, !locked, !paused, queue.first?.owner == owner, queue.first?.id == waiting else { return .error("reconnect") }
                 }
             }
+            // The person's keys during that wait are theirs, not KrewBot's (`own` below starts from here).
+            person = personLast()
             let arguments = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
             let start = Date()
             defer { own = DesktopQuiet.Own(start: start, end: Date(), personBefore: person) }

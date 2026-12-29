@@ -636,8 +636,14 @@ test("a second message in the same chat makes a waiting task the owner's request
     expect(claims().at(-1)).toMatchObject({ asked: true });
     s.driver.end(second.chatId, second.desktopSignal);
 
-    // The Mac lets it go on; the notice's turn isn't the owner's message, yet the task still is their request.
+    // Another turn finds the task waiting (a schedule's note, a notice): not the owner's request, so no `asked`.
     owner = false;
+    const other = s.ctx("chat");
+    await s.driver.call(other, "cua_run_steps", {});
+    expect(claims().at(-1)).not.toHaveProperty("asked");
+    s.driver.end(other.chatId, other.desktopSignal);
+
+    // The Mac lets it go on; the continuation this server resumes is still the owner's request.
     claim = "ready";
     await until("resumed", () => s.resume.length > 0, 6000);
     const notice = s.ctx("chat");

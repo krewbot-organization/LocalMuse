@@ -4,6 +4,9 @@ import { expect, test } from "bun:test";
 import { startTestServer } from "../support/harness.ts";
 
 type Starts = {
+  guard(g: { chatId: string; toolCallId: string; rawName: string; call: { kind: "worker"; title: string; brief: string } }): Promise<{
+    decision: string;
+  }>;
   workerStarted(
     chatId: string,
     engine: string,
@@ -20,7 +23,9 @@ test("an owner's message and the workers it starts count as asked; a notice's tu
     const { turns } = t.app.services;
     const chatId = (await t.host.call("chats.create", { title: "Desktop" })).chat.id;
     const seen: { chat: boolean; worker: boolean }[] = [];
-    const startWorker = (n: number) => {
+    const startWorker = async (n: number) => {
+      const brief = { kind: "worker" as const, title: "Open Chrome", brief: "Open Chrome." };
+      await (turns as unknown as Starts).guard({ chatId, toolCallId: `call-${n}`, rawName: "Task", call: brief });
       const w = (
         turns as unknown as Starts & { workerStarted(...a: unknown[]): { chatId: string; end(s: string, x: string): void } }
       ).workerStarted(chatId, "claude", { taskId: `task-${n}`, title: "Open Chrome", brief: "Open Chrome." });
@@ -28,10 +33,10 @@ test("an owner's message and the workers it starts count as asked; a notice's tu
       w.end("completed", "done");
       expect(turns.ownerAsked(w.chatId)).toBe(false);
     };
-    t.fake.enqueue(() => (startWorker(1), { text: "ok" }));
+    t.fake.enqueue(async () => (await startWorker(1), { text: "ok" }));
     turns.send(chatId, "Open Chrome for me");
     await turns.idle(chatId);
-    t.fake.enqueue(() => (startWorker(2), { text: "ok" }));
+    t.fake.enqueue(async () => (await startWorker(2), { text: "ok" }));
     turns.sendSystem(chatId, "The selected Mac is available again.", { hidden: true, asker: "" });
     await turns.idle(chatId);
     expect(seen).toEqual([
