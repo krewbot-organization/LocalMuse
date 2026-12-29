@@ -1,12 +1,12 @@
 // A hosted assistant's own Chrome, throttled for a while: its pages reopen on the browser machine (the same ids and
 // addresses), once quiet, at most once per session, and the agent is told at its next browser call so it carries on.
 // Stand-in engines here; the browser machine's own side (its start, the logins) is in browser-machine.test.ts.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReadyMachine } from "../../src/browser/browser-machine.ts";
-import { Browsers, INPUT_QUIET_MS, LOW_MEMORY, LOW_MEMORY_AGAIN, MOVE_FAILED } from "../../src/browser/browsers.ts";
+import { Browsers, CRASHED, CRASHED_AGAIN, INPUT_QUIET_MS, LOW_MEMORY, LOW_MEMORY_AGAIN, MOVE_FAILED } from "../../src/browser/browsers.ts";
 import type { Engine } from "../../src/browser/chrome.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import type { EventHub } from "../../src/core/events.ts";
@@ -18,7 +18,7 @@ const events = { publish() {} } as unknown as EventHub;
 
 /** A stand-in Chrome: its tabs remember their address, and close with it (as a real Chrome's do); `closed` once stopped. */
 function engine(name: string, o: { screencastFails?: boolean } = {}) {
-  const tabs: { url: string; sent: string[] }[] = [];
+  const tabs: { url: string; sent: string[]; crash: () => void }[] = [];
   const closers = new Set<() => void>();
   const e = {
     name,
@@ -26,11 +26,19 @@ function engine(name: string, o: { screencastFails?: boolean } = {}) {
     tabs,
     cdp: { close() {}, on: () => () => {} } as unknown as Engine["cdp"],
     newTab: async () => {
-      const state = { url: "about:blank", sent: [] as string[] };
-      tabs.push(state);
       const onClose = new Set<() => void>();
+      const state = {
+        url: "about:blank",
+        sent: [] as string[],
+        // Its renderer killed (Chrome's own out-of-memory, or the cap's): the page closes as crashed.
+        crash: () => {
+          tab.crashed = true;
+          onClose.forEach((h) => h());
+        },
+      };
+      tabs.push(state);
       closers.add(() => onClose.forEach((h) => h()));
-      return {
+      const tab = {
         cdp: e.cdp,
         crashed: false,
         close: async () => {},
@@ -49,7 +57,8 @@ function engine(name: string, o: { screencastFails?: boolean } = {}) {
         },
         viewport: async () => ({ width: 1280, height: 832 }),
         screenshot: async () => undefined,
-      } as unknown as Tab;
+      };
+      return tab as unknown as Tab;
     },
     setCookies: async () => {},
     close: async () => {
@@ -76,6 +85,7 @@ function machine(o: { ready?: () => Promise<ReadyMachine | undefined>; remote?: 
     local: (e: Engine) => e,
     wantsMove: () => m.want,
     canMove: () => m.credit,
+    moveBlock: () => (m.credit ? undefined : "no browser credit left"),
     ready:
       o.ready ??
       (async (): Promise<ReadyMachine> => {
@@ -92,7 +102,16 @@ function machine(o: { ready?: () => Promise<ReadyMachine | undefined>; remote?: 
 }
 
 function setup(
-  o: { machine?: ReturnType<typeof machine>; waiting?: Set<string>; now?: { t: number }; max?: number; noChromeHere?: () => boolean } = {},
+  o: {
+    machine?: ReturnType<typeof machine>;
+    waiting?: Set<string>;
+    now?: { t: number };
+    max?: number;
+    noChromeHere?: () => boolean;
+    capped?: boolean;
+    prepareHoldMs?: number;
+    stepsWaitMs?: number;
+  } = {},
 ) {
   const m = o.machine ?? machine();
   const locals: ReturnType<typeof engine>[] = [];
@@ -111,6 +130,9 @@ function setup(
     waitingOnUser: (id) => !!o.waiting?.has(id),
     now: () => clock.t,
     moveCheckMs: 3_600_000,
+    capped: () => o.capped ?? true,
+    prepareHoldMs: o.prepareHoldMs,
+    stepsWaitMs: o.stepsWaitMs,
   });
   return { b, m, locals, clock };
 }
@@ -618,5 +640,247 @@ test("memory, no MemAvailable to read: a capped browser closes, as before", asyn
   now = SUSTAINED_MS;
   await w.check();
   expect(() => b.forAgent(id, "run")).toThrow(LOW_MEMORY);
+  await b.stop();
+});
+
+// Dough, 2026-12-28 on the first build with the move: the agent's steps ran back to back, so the move (waiting for a
+// quiet look) was tried only once, 16 minutes in; the agent closed its page while the browser machine started, and the
+// started machine was let go without a word. Meanwhile the page crashed twice inside the cap and was opened again each
+// time. Owner, 2026-12-28: a memory move doesn't wait for quiet, it holds new steps and opens while the machine starts;
+// why no move happened is logged; a crash inside the cap counts like a close for memory.
+
+/** The info lines saying why a memory move didn't happen, while `fn` runs. */
+async function noMoveLines(fn: () => Promise<void>): Promise<string[]> {
+  // The test log prints errors only; these info lines are what the server logs hosted.
+  const level = process.env.KREWBOT_LOG;
+  process.env.KREWBOT_LOG = "info";
+  const spy = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await fn();
+    return spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("no move to the browser machine for memory"));
+  } finally {
+    spy.mockRestore();
+    if (level === undefined) delete process.env.KREWBOT_LOG;
+    else process.env.KREWBOT_LOG = level;
+  }
+}
+
+test("memory, the agent's steps run back to back: the move doesn't wait for a quiet look, and the steps carry on over there", async () => {
+  const { b, m, locals } = setup();
+  m.want = false;
+  const id = (await b.openPage("run", "https://heavy.test/results")).id;
+  let run = true;
+  const urls: string[] = [];
+  // Never a moment without a step: the next starts as the last ends.
+  const agent = (async () => {
+    while (run) await b.step(async () => (urls.push(b.forAgent(id, "run").url()), await Bun.sleep(40)));
+  })();
+  await Bun.sleep(10);
+  const { fire } = watchdog(b, { availMb: 300 });
+  await fire();
+  expect(m.asked).toBe(1);
+  expect(locals[0]!.closed).toBe(true);
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/results"]);
+  const before = urls.length;
+  await Bun.sleep(150);
+  run = false;
+  await agent;
+  // Not one step lost or failed: they went on, on the reopened page.
+  expect(urls.length).toBeGreaterThan(before);
+  expect(urls.every((u) => u === "https://heavy.test/results")).toBe(true);
+  await b.stop();
+});
+
+test("memory, the agent closes its page while the browser machine starts and opens the next one: it opens over there", async () => {
+  let up!: () => void;
+  const m = machine();
+  const plain = m.ready;
+  m.ready = async () => (await new Promise<void>((r) => (up = r)), plain());
+  m.want = false;
+  const { b, locals } = setup({ machine: m });
+  const first = (await b.openPage("run", "https://heavy.test/one")).id;
+  const moving = b.maybeMove("memory");
+  while (!b["preparing"]) await Bun.sleep(1);
+  await b.close(first);
+  let opened = false;
+  const next = b.openPage("run", "https://heavy.test/two").then((x) => ((opened = true), x));
+  await Bun.sleep(20);
+  // Held while the machine starts: not opened in the Chrome that's short of memory.
+  expect(opened).toBe(false);
+  up();
+  expect(await moving).toBe(true);
+  const two = (await next).id;
+  expect(m.cancelled).toBe(0);
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/two"]);
+  expect(locals.flatMap((e) => e.tabs.map((t) => t.url))).toEqual(["https://heavy.test/one"]);
+  expect(b.forAgent(two, "run").url()).toBe("https://heavy.test/two");
+  await b.stop();
+});
+
+test("memory, the agent closes its page while the browser machine starts and opens none: it's let go, and the log says why", async () => {
+  let up!: () => void;
+  const m = machine();
+  const plain = m.ready;
+  m.ready = async () => (await new Promise<void>((r) => (up = r)), plain());
+  m.want = false;
+  const { b } = setup({ machine: m });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  const lines = await noMoveLines(async () => {
+    const moving = b.maybeMove("memory");
+    while (!b["preparing"]) await Bun.sleep(1);
+    await b.close(id);
+    up();
+    expect(await moving).toBe(false);
+  });
+  expect(m.cancelled).toBe(1);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("no pages open once the browser machine was up: it was let go");
+  await b.stop();
+});
+
+test("memory, no browser credit: kept open, the steps aren't held, and why there's no move is logged once, not at every look", async () => {
+  const { b, m } = setup();
+  m.credit = false;
+  m.want = false;
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  const { fire } = watchdog(b, { availMb: 300 });
+  const lines = await noMoveLines(async () => {
+    for (let i = 0; i < 4; i++) {
+      await fire();
+      expect(b["startHold"]).toBeUndefined();
+      expect(await b.step(async () => b.forAgent(id, "run").url())).toBe("https://heavy.test/");
+    }
+  });
+  expect(m.asked).toBe(0);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("no browser credit left");
+  // A new reason is a new line.
+  const taken = await noMoveLines(async () => {
+    m.credit = true;
+    b["open"].get(id)!.takenOver = true;
+    await fire();
+  });
+  expect(taken).toHaveLength(1);
+  expect(taken[0]).toContain("the person has taken a browser over");
+  await b.stop();
+});
+
+test("memory, the browser machine slow to come up: the held step goes on here after the hold, not lost; the move waits for it", async () => {
+  let up!: () => void;
+  const m = machine();
+  const plain = m.ready;
+  m.ready = async () => (await new Promise<void>((r) => (up = r)), plain());
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 100 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  const moving = b.maybeMove("memory");
+  while (!b["preparing"]) await Bun.sleep(1);
+  let ran = false;
+  let finish!: () => void;
+  const step = b.step(async () => {
+    ran = true;
+    const url = b.forAgent(id, "run").url();
+    await new Promise<void>((r) => (finish = r));
+    return url;
+  });
+  await Bun.sleep(30);
+  expect(ran).toBe(false);
+  await Bun.sleep(150);
+  expect(ran).toBe(true);
+  // The machine comes up under that step: the move waits for it to finish, then goes.
+  up();
+  await Bun.sleep(30);
+  expect(m.remote.tabs).toHaveLength(0);
+  finish();
+  expect(await step).toBe("https://heavy.test/");
+  expect(await moving).toBe(true);
+  expect(b.forAgent(id, "run").url()).toBe("https://heavy.test/");
+  expect(m.remote.tabs).toHaveLength(1);
+  await b.stop();
+});
+
+test("memory, a step under way longer than the move waits: the machine is kept, and the held step goes on here, never failed", async () => {
+  const m = machine();
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 60, stepsWaitMs: 120 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let finishLong!: () => void;
+  const long = b.step(() => new Promise<void>((r) => (finishLong = r)));
+  const lines = await noMoveLines(async () => {
+    const moving = b.maybeMove("memory");
+    // Another chat's step arrives while the move waits for the long one.
+    const held = b.step(async () => b.forAgent(id, "run").url());
+    expect(await held).toBe("https://heavy.test/");
+    expect(await moving).toBe(false);
+  });
+  expect(lines).toEqual([expect.stringContaining("a step still under way after 30 s: the browser machine is kept")]);
+  expect(b.moveUnderWay()).toBe(true);
+  // Once the long step is over, the kept machine is used at the next look.
+  finishLong();
+  await long;
+  expect(await b.maybeMove("memory")).toBe(true);
+  expect(m.asked).toBe(1);
+  await b.stop();
+});
+
+test("memory, the browser machine doesn't start: the held step goes on here at once, and the log says why", async () => {
+  let up!: () => void;
+  const m = machine({ ready: async () => (await new Promise<void>((r) => (up = r)), undefined) });
+  m.want = false;
+  const { b, locals } = setup({ machine: m });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  const lines = await noMoveLines(async () => {
+    const moving = b.maybeMove("memory");
+    while (!b["preparing"]) await Bun.sleep(1);
+    const step = b.step(async () => b.forAgent(id, "run").url());
+    up();
+    expect(await moving).toBe(false);
+    expect(await step).toBe("https://heavy.test/");
+  });
+  expect(locals[0]!.closed).toBe(false);
+  expect(lines).toEqual([expect.stringContaining("the browser machine didn't start")]);
+  await b.stop();
+});
+
+test("a page crash inside the cap counts like a close for memory: it may be opened again once, the second says finish without it", async () => {
+  const { b, m, locals } = setup();
+  m.credit = false;
+  const one = (await b.openPage("run", "https://heavy.test/1")).id;
+  locals[0]!.tabs[0]!.crash();
+  expect(() => b.forAgent(one, "run")).toThrow(`Browser ${one} was closed: ${CRASHED}. If the task still needs it, open the page again`);
+  const two = (await b.openPage("run", "https://heavy.test/2")).id;
+  locals.at(-1)!.tabs.at(-1)!.crash();
+  let said = "";
+  try {
+    b.forAgent(two, "run");
+  } catch (err) {
+    said = String(err);
+  }
+  expect(said).toContain(`Browser ${two} was closed: ${CRASHED_AGAIN}.`);
+  expect(said).toContain("finish the task without it, and tell the user what you couldn't do or check");
+  expect(said).not.toContain("open the page again, with as few tabs");
+  // Per task: after the chat's reply a crash is a first one again; a close for memory and a crash count together.
+  await b.closeFinished("run");
+  const three = (await b.openPage("run", "https://heavy.test/3")).id;
+  expect(await b.closeForMemory()).toBeDefined();
+  expect(() => b.forAgent(three, "run")).toThrow(LOW_MEMORY);
+  const four = (await b.openPage("run", "https://heavy.test/4")).id;
+  locals.at(-1)!.tabs.at(-1)!.crash();
+  expect(() => b.forAgent(four, "run")).toThrow(CRASHED_AGAIN);
+  // Another chat's task has its own count.
+  const other = (await b.openPage("other", "https://news.test/")).id;
+  locals.at(-1)!.tabs.at(-1)!.crash();
+  expect(() => b.forAgent(other, "other")).toThrow(`${CRASHED}. If the task still needs it`);
+  await b.stop();
+});
+
+test("a page crash with no cap here (self-hosted): it's only a crash, never the finish-without-it message", async () => {
+  const { b, m, locals } = setup({ capped: false });
+  m.credit = false;
+  for (const n of [1, 2, 3]) {
+    const id = (await b.openPage("run", `https://heavy.test/${n}`)).id;
+    locals.at(-1)!.tabs.at(-1)!.crash();
+    expect(() => b.forAgent(id, "run")).toThrow(`${CRASHED}. If the task still needs it`);
+  }
   await b.stop();
 });
