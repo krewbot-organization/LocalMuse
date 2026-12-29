@@ -709,6 +709,9 @@ export const MIGRATIONS: string[] = [
     ('read-files', '~/Documents', CAST(strftime('%s', 'now') AS INTEGER) * 1000),
     ('read-files', '~/Desktop', CAST(strftime('%s', 'now') AS INTEGER) * 1000),
     ('read-files', '~/Downloads', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+  `,  // The morning brief: a repeating task marked as it (one per person), so other unasked messages can tell it apart.
+  `
+  ALTER TABLE schedules ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */

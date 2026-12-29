@@ -67,6 +67,10 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           .describe("Tasks need it: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
         ...watchInputs,
+        brief: z
+          .boolean()
+          .optional()
+          .describe("The user's morning brief, a repeating task they said yes to: kept short, and it replaces the one they had"),
       },
       handler: (ctx, args) => {
         // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
@@ -93,6 +97,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           endsWhenFound: args.endsWhenFound,
           endsAt: end.endsAt ?? undefined,
           untrusted: untrusted(ctx.chatId),
+          brief: args.brief,
         });
         schedules.announce(s.id, "created", ctx.chatId);
         // A quiet watch with no end can run for weeks unheard of: the user hears how often, and how to stop it.

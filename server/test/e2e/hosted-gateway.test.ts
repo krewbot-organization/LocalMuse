@@ -376,7 +376,7 @@ describe("Add device on a hosted assistant", () => {
       expect(system).toContain("never at home or on their Mac");
       expect(lastUser).not.toContain("from their Mac");
       // The guided setup's steps (krewbot_status lists them) leave out the iPhone they're on.
-      expect(t.app.services.setupSteps()).toEqual(["mail and calendar", "web search"]);
+      expect(t.app.services.setupSteps()).toEqual(["moving in from another AI", "mail and calendar", "morning brief", "web search"]);
     } finally {
       await t.stop();
       gw.stop();

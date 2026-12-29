@@ -68,6 +68,7 @@ import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { watchOutputs } from "../chats/made.ts";
+import { pastedNotesAt } from "../memory/moving-in.ts";
 
 const log = logger("turns");
 
@@ -1919,7 +1920,11 @@ export class TurnRunner {
     const said = requests.flatMap((i) => i.message.parts);
     if (said.length) {
       const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
-      this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
+      // Notes pasted from another AI are its words, not the person's: the sites they name aren't named by the person,
+      // and the turn reads them as from outside.
+      const pasted = pastedNotesAt(text);
+      this.approvals.newTurn(chatId, namedSites(pasted < 0 ? text : text.slice(0, pasted)), requests.at(-1)?.message.id);
+      if (pasted >= 0) this.approvals.readUntrusted(chatId);
     }
     // Attachments of messages that never reached the engine come with this turn too.
     const unsent = this.unsent.get(chatId) ?? [];
