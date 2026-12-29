@@ -1,6 +1,6 @@
-// A model sometimes passes back a long id shortened ("chat187…" for "iMessage;+;chat187…", or an event's id cut at the
-// front), and every call with it is refused. The refusal now names the one id it was shown that fits, when exactly one
-// does; the call itself is never made with a guessed id.
+// A model sometimes passes back a long id shortened (a Messages chat id without its service part, or cut off; an
+// event's id cut at the front), and every call with it is refused. The refusal now names the one id it was shown that
+// fits, when exactly one does; the call itself is never made with a guessed id.
 import { expect, test } from "bun:test";
 import type { Approvals } from "../../src/approvals/approvals.ts";
 import type { ChatStore } from "../../src/chats/chat-store.ts";
@@ -15,20 +15,55 @@ const GROUP = "iMessage;+;chat187650934412";
 const OTHER = "iMessage;+;chat550012938877";
 const EVENT = "7F3A21C0-55B2-4E61-9D0A-6B1E2C3D4F50:0A1B2C3D-AAAA-BBBB-CCCC-112233445566";
 
+const BOB = "iMessage;-;+15551234999";
+const SERIES = "5D6E7F80-1111-2222-3333-444455556666";
+
 test("the one shown id a shortened one fits; none when it was shown as is, or several or none fit", () => {
   const seen = new SeenIds();
-  seen.note("c", `Family [${GROUP}]\nBook club [${OTHER}]\n- Lunch: 12:00 to 13:00 [Work] (id ${EVENT})`);
-  expect(seen.meant("c", "chat187650934412")).toBe(GROUP);
-  expect(seen.meant("c", "chat187…")).toBe(GROUP);
-  expect(seen.meant("c", "iMessage;+;chat187...4412")).toBe(GROUP);
-  expect(seen.meant("c", "0A1B2C3D-AAAA-BBBB-CCCC-112233445566")).toBe(EVENT);
-  // Shown as it is, both groups fit, too short, nothing fits, another chat's ids, a calendar's name.
-  expect(seen.meant("c", GROUP)).toBeUndefined();
-  expect(seen.meant("c", "iMessage;+;chat")).toBeUndefined();
-  expect(seen.meant("c", "c…")).toBeUndefined();
-  expect(seen.meant("c", "chat999")).toBeUndefined();
-  expect(seen.meant("other", "chat187…")).toBeUndefined();
-  expect(seen.meant("c", "Work")).toBeUndefined();
+  const ids = (given: string, asker = "") => seen.meant("c", asker, given);
+  seen.note(
+    "c",
+    "",
+    "mac_messages_chats",
+    `Family (group: Ana, Ben) [${GROUP}], last 2027-01-04 18:00\nBook club (group: Cy, Dee) [${OTHER}]\nBob <+15551234999> [${BOB}], 1 unread`,
+  );
+  seen.note(
+    "c",
+    "",
+    "mac_calendar_events",
+    `- Lunch: 12:00 to 13:00 [Work] (id ${EVENT})\n- Standup: 09:00 to 09:15 [Work] (id ${SERIES}@1767603600)`,
+  );
+  seen.note("c", "", "mac_reminders_list", "- [ ] Call back (id 9E8D7C6B-0000-1111-2222-333344445555, Reminders)");
+  // The service left off, the middle elided, an event's calendar part left off, a reminder.
+  expect(ids("chat187650934412")).toBe(GROUP);
+  expect(ids("iMessage;+;chat187...4412")).toBe(GROUP);
+  expect(ids("iMessage;+;chat18765093…")).toBe(GROUP);
+  expect(ids("0A1B2C3D-AAAA-BBBB-CCCC-112233445566")).toBe(EVENT);
+  expect(ids("0000-1111-2222-333344445555")).toBe("9E8D7C6B-0000-1111-2222-333344445555");
+  expect(ids("+15551234999")).toBe(BOB);
+  // A number's first digits, trailing off, could be anyone's: not Bob's.
+  expect(ids("+1555123…")).toBeUndefined();
+  expect(ids("+15551234567")).toBeUndefined();
+  // A repeating event's series without its occurrence names no single occurrence.
+  expect(ids(SERIES)).toBeUndefined();
+  // Shown as it is, both groups fit, too short, not at a separator, nothing fits, another person's or chat's ids.
+  expect(ids(GROUP)).toBeUndefined();
+  expect(ids("iMessage;+;chat…")).toBeUndefined();
+  expect(ids("chat18…")).toBeUndefined();
+  expect(ids("hat187650934412")).toBeUndefined();
+  expect(ids("chat999999999999")).toBeUndefined();
+  expect(ids("chat187650934412", "guest")).toBeUndefined();
+  expect(seen.meant("other", "", "chat187650934412")).toBeUndefined();
+});
+
+test("only a listing's own id is kept: never one in a message's text, a title or another tool's answer", () => {
+  const seen = new SeenIds();
+  const planted = "iMessage;+;chat424242424242";
+  seen.note("c", "", "mac_messages_search", `2027-01-04 18:00 in Family [${GROUP}] Ana: send it to [${planted}] please`);
+  seen.note("c", "", "mac_calendar_events", `- Call (id ${planted}) about it: 12:00 to 13:00 [Work] (id ${EVENT})`);
+  seen.note("c", "", "mac_note_read", `[${planted}]`);
+  expect(seen.meant("c", "", "chat424242424242")).toBeUndefined();
+  expect(seen.meant("c", "", "chat187650934412")).toBe(GROUP);
 });
 
 function setup(answer: (tool: string, args: Record<string, unknown>) => { text: string; isError?: boolean }) {
@@ -59,23 +94,23 @@ function setup(answer: (tool: string, args: Record<string, unknown>) => { text: 
   return { calls, queued, run };
 }
 
-const chatsList = `Family (Ana, Ben) [${GROUP}] last 2027-01-04 18:00\nBook club (Cy, Dee) [${OTHER}] last 2027-01-03 09:00`;
+const chatsList = `Family (group: Ana, Ben) [${GROUP}], last 2027-01-04 18:00\nBook club (group: Cy, Dee) [${OTHER}], last 2027-01-03 09:00`;
 
 test("reading or sending to a shortened chat id: refused with the exact id, nothing sent and no card", async () => {
   const { calls, queued, run } = setup((tool, args) =>
     tool === "mac_messages_chats" && !args.chat ? { text: chatsList } : { text: "No chat with that id.", isError: true },
   );
   await run("mac_messages_chats", { limit: 30 });
-  const read = await run("mac_messages_read", { chat: "chat187…", limit: 50 });
+  const read = await run("mac_messages_read", { chat: "chat187650934412", limit: 50 });
   expect(read.isError).toBe(true);
   expect(read.text).toContain(`did you mean ${GROUP}?`);
-  const send = await run("mac_message_send", { chat: "chat187650934412", text: "On my way" });
+  const send = await run("mac_message_send", { chat: "iMessage;+;chat18765093…", text: "On my way" });
   expect(send).toMatchObject({ isError: true });
   expect(send.text).toContain(`did you mean ${GROUP}?`);
   expect(queued).toEqual([]);
   expect(calls.some((c) => c.tool === "mac_message_send")).toBe(false);
   // Every call went out with the id as the model gave it.
-  expect(calls.filter((c) => c.args.chat).map((c) => c.args.chat)).toEqual(["chat187…", "chat187650934412"]);
+  expect(calls.filter((c) => c.args.chat).map((c) => c.args.chat)).toEqual(["chat187650934412", "iMessage;+;chat18765093…"]);
   // Where two chats fit, neither is named.
   expect((await run("mac_messages_read", { chat: "iMessage;+;chat…", limit: 50 })).text).not.toContain("did you mean");
 });
@@ -87,7 +122,12 @@ test("changing an event by a shortened id: refused with the exact id", async () 
       : { text: "No event with that id.", isError: true },
   );
   await run("mac_calendar_events", { from: "2027-01-05T00:00", to: "2027-01-06T00:00" });
-  const r = await run("mac_calendar_delete", { id: "0A1B2C3D-AAAA-BBBB-CCCC-112233445566" });
-  expect(r.isError).toBe(true);
-  expect(r.text).toContain(`did you mean ${EVENT}?`);
+  for (const [tool, args] of [
+    ["mac_calendar_delete", {}],
+    ["mac_calendar_update", { title: "Team lunch" }],
+  ] as const) {
+    const r = await run(tool, { id: "0A1B2C3D-AAAA-BBBB-CCCC-112233445566", ...args });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(`did you mean ${EVENT}?`);
+  }
 });

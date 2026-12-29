@@ -21,6 +21,9 @@ test("a task without a prompt is refused with whole calls, each valid for the to
     for (const c of calls) expect(z.object(create.input).safeParse(c).success).toBe(true);
     expect(calls[0]!.prompt).toBeString();
   }
+  // Both missing: one refusal names both.
+  const both = (await run({ kind: "task", title: "Check the mail" })) as { text: string };
+  expect(both.text).toStartWith("A task needs `prompt`, what to do when it runs, and exactly one of `at` or `cron`.");
 });
 
 test("no time, or both: the refusal shows whole calls too", async () => {

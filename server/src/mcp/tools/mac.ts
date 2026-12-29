@@ -279,8 +279,8 @@ export function macTools(
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     // The ids it shows are kept; a refusal of a shortened one names the id it meant.
-    if (r.isError) r.text = seen.hint(ctx.chatId, args.chat ?? args.id, r.text);
-    else seen.note(ctx.chatId, r.text);
+    if (r.isError) r.text = seen.hint(ctx.chatId, account, args.chat ?? args.id, r.text);
+    else seen.note(ctx.chatId, account, tool, r.text);
     const mac = bridge.nameOf(account);
     // The Mac app matches the words as written; how to widen an empty search is said here (no Mac update needed).
     const query = typeof args.query === "string" ? args.query : "";
@@ -407,7 +407,7 @@ export function macTools(
       const refused = connections.refusal(apple[0], apple[1]);
       if (refused) return refused;
       const r = await bridge.call("mac_calendar_events", { id: args.id, json: true }, false, undefined, account);
-      if (r.isError) return { ...r, text: seen.hint(ctx.chatId, args.id, r.text) };
+      if (r.isError) return { ...r, text: seen.hint(ctx.chatId, account, args.id, r.text) };
       const ev = JSON.parse(r.text) as MacEvent;
       // An all-day event given a time of day is no longer all day.
       const timed = ev.allDay && args.allDay === undefined && [args.start, args.end].some((x) => typeof x === "string" && x.length > 10);
@@ -771,7 +771,7 @@ export function macTools(
           const line = found.isError ? "" : found.text.split("\n")[0]!;
           if (!line.includes(`[${args.chat}]`))
             return {
-              text: seen.hint(ctx.chatId, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
+              text: seen.hint(ctx.chatId, account, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
               isError: true,
             };
           recipient = line.slice(0, line.indexOf(` [${args.chat}]`));

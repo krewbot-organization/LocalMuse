@@ -45,7 +45,7 @@ const watchInputs = {
 
 /** Whole create_schedule calls, one per kind, for its refusals. */
 const WHOLE_CALLS =
-  'For example, a task: {"kind":"task","title":"Weekly summary","prompt":"Sum up this week\'s unanswered mail and list what needs a reply.","cron":"0 9 * * 1"}; a watch: the same with "watch":true (and "until" if the user gave an end); a reminder: {"kind":"reminder","title":"Call the dentist","at":"2027-01-05T09:30"}.';
+  'For example, a task: {"kind":"task","title":"Weekly summary","prompt":"Sum up this week\'s unanswered mail and list what needs a reply.","cron":"0 9 * * 1"}; a watch: the same with "watch":true (and "until" if the user gave an end); a reminder: {"kind":"reminder","title":"Take the bins out","cron":"0 19 * * 2"}, or once with "at":"<local date-time>" in place of "cron".';
 
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
 /** `untrusted`: whether the chat read something from outside since the person last wrote (Approvals.afterUntrusted). */
@@ -72,7 +72,10 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
         // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
         // a whole call, so the next one has everything.
         if (args.kind === "task" && !args.prompt?.trim())
-          return { text: `A task needs \`prompt\`, what to do when it runs. ${WHOLE_CALLS}`, isError: true };
+          return {
+            text: `A task needs \`prompt\`, what to do when it runs${!args.at === !args.cron ? ", and exactly one of `at` or `cron`" : ""}. ${WHOLE_CALLS}`,
+            isError: true,
+          };
         const when = pickWhen(args, ctx.timeZone);
         if ("error" in when) return { ...when.error, text: `${when.error.text} ${WHOLE_CALLS}` };
         const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
