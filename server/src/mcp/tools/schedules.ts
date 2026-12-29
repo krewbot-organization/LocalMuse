@@ -43,6 +43,10 @@ const watchInputs = {
   exact: z.boolean().optional().describe("Tasks: true only if the user set this exact cadence"),
 };
 
+/** Whole create_schedule calls, one per kind, for its refusals. */
+const WHOLE_CALLS =
+  'For example, a task: {"kind":"task","title":"Weekly summary","prompt":"Sum up this week\'s unanswered mail and list what needs a reply.","cron":"0 9 * * 1"}; a watch: the same with "watch":true (and "until" if the user gave an end); a reminder: {"kind":"reminder","title":"Take the bins out","cron":"0 19 * * 2"}, or once with "at":"<local date-time>" in place of "cron".';
+
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
 /** `untrusted`: whether the chat read something from outside since the person last wrote (Approvals.afterUntrusted). */
 export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) => boolean = () => false) {
@@ -52,7 +56,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       name: "create_schedule",
       title: "Create a reminder or scheduled task",
       description:
-        "Create a reminder (a notification on the user's devices, also posted in this chat; you don't run) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted), or a watch that tracks something for the user (a price, a parcel, a reply) and tells them when it happens. \"Tell me when X answers\" always makes one: never say you can only check when asked. Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
+        "Create a reminder (a notification on the user's devices, also posted in this chat; you don't run) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted), or a watch that tracks something for the user (a price, a parcel, a reply) and tells them when it happens. \"Tell me when X answers\" always makes one: never say you can only check when asked. Give exactly one of `at` or `cron`, and for a task its `prompt`. Times are in the user's time zone. Confirm to the user in one line.",
       input: {
         kind: z.enum(["reminder", "task"]),
         title: z.string().min(1).max(200).describe("Short name shown in notifications and on the Schedules screen"),
@@ -60,13 +64,20 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           .string()
           .max(10_000)
           .optional()
-          .describe("For tasks: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
+          .describe("Tasks need it: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
         ...watchInputs,
       },
       handler: (ctx, args) => {
+        // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
+        // a whole call, so the next one has everything.
+        if (args.kind === "task" && !args.prompt?.trim())
+          return {
+            text: `A task needs \`prompt\`, what to do when it runs${!args.at === !args.cron ? ", and exactly one of `at` or `cron`" : ""}. ${WHOLE_CALLS}`,
+            isError: true,
+          };
         const when = pickWhen(args, ctx.timeZone);
-        if ("error" in when) return when.error;
+        if ("error" in when) return { ...when.error, text: `${when.error.text} ${WHOLE_CALLS}` };
         const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
         if (often) return { text: often, isError: true };
         const end = pickEnd(args.until, ctx.timeZone);
