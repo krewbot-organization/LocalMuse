@@ -1513,6 +1513,13 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   `DOWNLOAD_OUTLOOK_ATTACHMENT`) and fetches the file from the https link Composio gives (no redirects, within the
   size limit), so the bytes never pass through the model. Only while that action's permission is Allow; Ask or Off
   is said, and the person can change it in Settings → Connections.
+- **Combining PDFs** (`pdf_combine`, 2026-12-29): PDFs of the workspace (saved mail attachments, say) joined into one
+  new PDF there, in the order given, with a contents page first that lists each part's title and the page it starts
+  on. The joining is pdf.js's (in unpdf), run in the file reader's own locked-down process (no network, no files,
+  limited memory and time), as these are often other people's files; at most 50 files and 50 MB. The contents page is
+  HTML printed to PDF by a short headless run of the Chrome or Chromium already on the machine (every script shows),
+  on an empty profile and outside the browser's memory cap; with no browser there, the PDF has no contents page and
+  the agent says so. Nothing is installed for it, and no file is changed or replaced.
 - **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
   every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
   that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.
