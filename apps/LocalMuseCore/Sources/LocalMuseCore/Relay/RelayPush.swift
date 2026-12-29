@@ -4,7 +4,7 @@
 // extension can check who signed an alert and for whom. Nothing else goes in that group: the device key, passes
 // and the server credentials stay in the app's own.
 //
-// The assistant seals an lm-alert JWS {aid, did, title, body, chatId?, browserId?, iat} signed with its identity key. The
+// The assistant seals an lm-alert JWS {aid, did, title, body, chatId?, messageId?, browserId?, iat} signed with its identity key. The
 // extension opens it with each aid's push key until one does, verifies the signature against that aid's key,
 // checks the did is its own and the alert is under 7 days old; anything else shows only the relay's generic text.
 import CryptoKit
@@ -142,6 +142,7 @@ public enum SignedAlert {
         var info = untrusted(userInfo)
         guard let sealed = userInfo["sealed"] as? String, let alert = open(sealed, store: store, now: now) else { return (nil, nil, nil, nil, info) }
         if let chatId = alert.chatId { info["chatId"] = chatId }
+        if let messageId = alert.messageId { info["messageId"] = messageId }
         if let browserId = alert.browserId { info["browserId"] = browserId }
         if let friendId = alert.friendId { info["friendId"] = friendId }
         let aid = alert.aid ?? ""
@@ -154,7 +155,7 @@ public enum SignedAlert {
     /// the signed alert says what a tap does.
     public static func untrusted(_ userInfo: [AnyHashable: Any]) -> [AnyHashable: Any] {
         var info = userInfo
-        for key in ["sealed", "chatId", "browserId", "friendId", "unsent", NotificationKeys.assistant] { info.removeValue(forKey: key) }
+        for key in ["sealed", "chatId", "messageId", "browserId", "friendId", "unsent", NotificationKeys.assistant] { info.removeValue(forKey: key) }
         return info
     }
 

@@ -123,6 +123,8 @@ public final class AppActions {
     /// The assistant `pending` is for (a tapped notification's, by aid or server id), with several paired: the app
     /// switches to it, and only that assistant's RootView runs the action. nil: whichever is in front.
     public var pendingAssistant: String?
+    /// The message whose notification was tapped, until its assistant has been told (Session.messageTapped).
+    public var tappedMessage: String?
     /// A Settings page to open next (`SettingsPage` raw value, e.g. "alpha" from "Friends is an alpha feature").
     public var settingsPage: String?
 

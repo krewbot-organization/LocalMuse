@@ -46,6 +46,8 @@ public struct SealedPush: Decodable, Equatable, Sendable {
     public var title: String
     public var body: String
     public var chatId: String?
+    /// The message it's about: opening it is reported back (messages.tapped).
+    public var messageId: String?
     /// A "needs you in the browser" alert: tapping opens this browser, the user in control.
     public var browserId: String?
     /// A new friend: tapping opens what to share with them.
@@ -53,10 +55,11 @@ public struct SealedPush: Decodable, Equatable, Sendable {
     /// The assistant that signed it (the aid whose push key opened it); nil until checked.
     public var aid: String?
 
-    public init(title: String, body: String, chatId: String? = nil, browserId: String? = nil, friendId: String? = nil, aid: String? = nil) {
+    public init(title: String, body: String, chatId: String? = nil, messageId: String? = nil, browserId: String? = nil, friendId: String? = nil, aid: String? = nil) {
         self.title = title
         self.body = body
         self.chatId = chatId
+        self.messageId = messageId
         self.browserId = browserId
         self.friendId = friendId
         self.aid = aid
