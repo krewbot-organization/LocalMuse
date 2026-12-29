@@ -8,7 +8,7 @@ import type { Approvals } from "../../src/approvals/approvals.ts";
 import type { Connections } from "../../src/connections/connections.ts";
 import type { AccountsApi } from "../../src/mail/accounts-api.ts";
 import type { MailAppFiles } from "../../src/connectors/connectors.ts";
-import { appFileOf, fetchCapped } from "../../src/connectors/mail-apps.ts";
+import { appFileOf, fetchCapped, notTheFile } from "../../src/connectors/mail-apps.ts";
 import { SAVE_LIMITS, safeFileName } from "../../src/mail/save-files.ts";
 import type { MailFile, SavedFileData } from "../../src/mail/types.ts";
 import type { McpCallContext } from "../../src/mcp/endpoint.ts";
@@ -289,4 +289,18 @@ test("a file from a link: within its limit, never over plain http or a redirect"
     10,
   );
   expect(options?.redirect).toBe("error");
+});
+
+test("what an app gives is checked before saving: an error page, a message or the wrong kind is refused", () => {
+  expect(notTheFile("Week 1.pdf", Buffer.from("%PDF-1.7 ..."))).toBeUndefined();
+  expect(notTheFile("Week 1.pdf", Buffer.from("<!DOCTYPE html><title>Access denied</title>"))).toBe(
+    "a web page or a message instead of the file",
+  );
+  expect(notTheFile("Week 1.pdf", Buffer.from('{"error":"expired"}'))).toBe("a web page or a message instead of the file");
+  expect(notTheFile("Week 1.pdf", Buffer.from("garbage"))).toBe("not a .pdf file");
+  expect(notTheFile("photo.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBeUndefined();
+  expect(notTheFile("costs.xlsx", Buffer.from("PK\x03\x04rest"))).toBeUndefined();
+  expect(notTheFile("page.html", Buffer.from("<!doctype html>"))).toBeUndefined();
+  expect(notTheFile("data.json", Buffer.from("{}"))).toBeUndefined();
+  expect(notTheFile("notes.bin", Buffer.from("anything"))).toBeUndefined();
 });

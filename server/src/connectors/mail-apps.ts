@@ -311,3 +311,42 @@ function safeLink(url: string): boolean {
     !/(^|\.)(localhost|local|internal|localdomain)$/.test(host)
   );
 }
+
+/** The first bytes files of a kind start with (a few common kinds; others aren't checked this way). */
+const MAGIC: Record<string, (head: Buffer) => boolean> = {
+  pdf: (h) => h.subarray(0, 1024).includes("%PDF-"),
+  png: (h) => h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  jpg: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff,
+  jpeg: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff,
+  gif: (h) => h.subarray(0, 4).toString("latin1") === "GIF8",
+  ...Object.fromEntries(
+    ["zip", "docx", "xlsx", "pptx", "odt", "ods", "odp"].map((k) => [
+      k,
+      (h: Buffer) => h.subarray(0, 4).toString("latin1") === "PK\x03\x04",
+    ]),
+  ),
+};
+/** Kinds that are text, which may rightly start like a web page or data. */
+const TEXT_KINDS = new Set(["html", "htm", "xml", "json", "txt", "csv", "tsv", "md", "svg", "ics", "eml", "vcf", "log"]);
+
+/**
+ * Why what an app gave for a file isn't that file (an error page, a message, the wrong kind), or undefined when it may
+ * well be: checked before saving, so a wrong answer ends in a message rather than a broken file.
+ */
+export function notTheFile(name: string, data: Uint8Array): string | undefined {
+  if (!data.length) return undefined;
+  const head = Buffer.from(data.subarray(0, 2048));
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  if (!TEXT_KINDS.has(ext)) {
+    const start = head
+      .toString("latin1")
+      .replace(/^\uFEFF/, "")
+      .trimStart()
+      .slice(0, 64)
+      .toLowerCase();
+    if (/^(<!doctype html|<html|<head|<body|<\?xml|\{\s*"|\[\s*[{"])/.test(start)) return "a web page or a message instead of the file";
+  }
+  const magic = MAGIC[ext];
+  if (magic && !magic(head)) return `not a .${ext} file`;
+  return undefined;
+}

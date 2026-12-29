@@ -25,7 +25,7 @@ import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { asData, CALENDAR_READS, type AppCalendarRead } from "./calendar-events.ts";
-import { appFileOf, fetchCapped, type AppMail, MAIL_ATTACHMENTS, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
+import { appFileOf, fetchCapped, notTheFile, type AppMail, MAIL_ATTACHMENTS, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
 import { COMPOSIO_CALLBACK, ComposioError, needsSignIn, type ComposioClient, type ComposioField } from "../apps/composio.ts";
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
@@ -1045,8 +1045,15 @@ export class Connectors {
             }
             const where = appFileOf(raw);
             if (!where) return { problem: `${app.name} didn't give the file` };
-            if ("bytes" in where) return where.bytes.length > most ? { problem: "big" } : { data: where.bytes };
-            return fetchCapped(this.fetchFile, where.url, most);
+            const got =
+              "bytes" in where
+                ? where.bytes.length > most
+                  ? { problem: "big" }
+                  : { data: where.bytes }
+                : await fetchCapped(this.fetchFile, where.url, most);
+            // A wrong answer ends in a message, never a broken file.
+            const wrong = "data" in got ? notTheFile(fileName, got.data) : undefined;
+            return wrong ? { problem: `${app.name} gave ${wrong}: nothing was saved` } : got;
           },
         };
       });
