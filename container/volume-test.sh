@@ -10,8 +10,11 @@ img=lm-volume-test
 vol=lm-volume-test-$$
 trap 'docker volume rm -f "$vol" >/dev/null 2>&1 || true' EXIT
 docker build -q -t "$img" - >/dev/null <<'DOCKER'
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends gocryptfs rsync fuse3 procps && rm -rf /var/lib/apt/lists/* \
+FROM debian:trixie-slim
+# gocryptfs as in the image (container/Dockerfile): from backports, 2.6 or later.
+RUN echo "deb http://deb.debian.org/debian trixie-backports main" >/etc/apt/sources.list.d/backports.list \
+ && apt-get update && apt-get install -y --no-install-recommends rsync fuse3 procps \
+ && apt-get install -y --no-install-recommends -t trixie-backports gocryptfs && rm -rf /var/lib/apt/lists/* \
  && groupadd -g 2000 lmshare && useradd -r -m krewbot -G lmshare && useradd -r -M agent -G lmshare
 DOCKER
 # The daemon keeps its output open, so the steps write to a file, printed at the end.
