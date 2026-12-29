@@ -17,13 +17,15 @@ export const IGNORED_BEFORE_ONE_A_DAY = 3;
 interface Row {
   id: string;
   source: string;
-  kind: "look" | "date";
+  /** brief: what a morning brief said. Used up as a source; no message of its own, so in no count or gap. */
+  kind: "look" | "date" | "brief";
   pass_id: string | null;
   text: string;
   prepared: string | null;
   sent_at: number;
   tapped_at: number | null;
   agent_told: number;
+  counted: number;
 }
 
 /**
@@ -67,13 +69,36 @@ export class Unasked {
       .query("SELECT * FROM unasked_messages WHERE kind = 'look' ORDER BY sent_at DESC, id DESC LIMIT ?")
       .all(IGNORED_BEFORE_ONE_A_DAY) as Row[];
     if (rows.length < IGNORED_BEFORE_ONE_A_DAY) return false;
-    return rows.every((r, i) => {
-      if (r.tapped_at !== null) return false;
-      const until = i ? rows[i - 1]!.sent_at : Number.MAX_SAFE_INTEGER;
-      return !this.db
-        .query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND hidden = 0 AND created_at > ? AND created_at <= ? LIMIT 1")
-        .get(this.chats.mainChatId(), r.sent_at, until);
-    });
+    return rows.every((r, i) => !this.reacted(r, rows[i - 1]));
+  }
+
+  /** Whether the person opened it or wrote in the main chat, before the next one came. */
+  private reacted(r: Row, next?: Row): boolean {
+    if (r.tapped_at !== null) return true;
+    return !!this.db
+      .query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND hidden = 0 AND created_at > ? AND created_at <= ? LIMIT 1")
+      .get(this.chats.mainChatId(), r.sent_at, next?.sent_at ?? Number.MAX_SAFE_INTEGER);
+  }
+
+  /**
+   * How many were sent, and how many the person reacted to, that no app has counted yet: numbers only, each handed out
+   * once, so two devices don't count one twice. `since`: when this device began sharing; earlier ones stay uncounted.
+   */
+  takeCounts(since: number): { delivered: number; noticed: number } {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .query("SELECT * FROM unasked_messages WHERE kind = 'look' AND sent_at >= ? ORDER BY sent_at DESC, id DESC LIMIT 100")
+        .all(since) as Row[];
+      const taken = { delivered: 0, noticed: 0 };
+      rows.forEach((r, i) => {
+        const state = this.reacted(r, rows[i - 1]) ? 2 : 1;
+        if (state <= r.counted) return;
+        if (!r.counted) taken.delivered++;
+        if (state === 2) taken.noticed++;
+        this.db.query("UPDATE unasked_messages SET counted = ? WHERE id = ?").run(state, r.id);
+      });
+      return taken;
+    })();
   }
 
   used(source: string): boolean {
@@ -108,6 +133,30 @@ export class Unasked {
     this.record({ id: messageId, source: `dates:${messageId}`, kind: "date", text, at: this.now() });
   }
 
+  /** The person opened its notification: a reaction, as an answer is. Any other message's id does nothing. */
+  tapped(messageId: string): void {
+    this.db.query("UPDATE unasked_messages SET tapped_at = ? WHERE id = ? AND tapped_at IS NULL").run(this.now(), messageId);
+  }
+
+  /** What a morning brief told the person: its text, and what it was about, which no look brings up again. */
+  briefSaid(runId: string, text: string, sources: string[]): void {
+    const add = this.db.query(
+      "INSERT OR IGNORE INTO unasked_messages (id, source, kind, text, sent_at, agent_told) VALUES (?1, ?1, 'brief', ?2, ?3, 1)",
+    );
+    this.db.transaction(() => {
+      add.run(`brief:${runId}`, text, this.now());
+      for (const s of new Set(sources)) add.run(s, "", this.now());
+    })();
+  }
+
+  /** What the briefs of the last days said. */
+  briefs(since: number): string[] {
+    const rows = this.db
+      .query("SELECT text FROM unasked_messages WHERE kind = 'brief' AND text != '' AND sent_at >= ? ORDER BY sent_at")
+      .all(since);
+    return (rows as Row[]).map((r) => r.text);
+  }
+
   private record(m: { id: string; source: string; kind: Row["kind"]; passId?: string; text: string; prepared?: string; at: number }): void {
     this.db
       .query("INSERT INTO unasked_messages (id, source, kind, pass_id, text, prepared, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -115,7 +164,7 @@ export class Unasked {
   }
 
   latest(limit: number): Row[] {
-    return this.db.query("SELECT * FROM unasked_messages ORDER BY sent_at DESC, id DESC LIMIT ?").all(limit) as Row[];
+    return this.db.query("SELECT * FROM unasked_messages WHERE kind != 'brief' ORDER BY sent_at DESC, id DESC LIMIT ?").all(limit) as Row[];
   }
 
   /** What the main chat's agent hasn't been told about its own unasked messages: what it had prepared for each. Once. */

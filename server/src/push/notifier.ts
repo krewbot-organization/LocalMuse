@@ -9,6 +9,8 @@ export interface Notice {
   title: string;
   body: string;
   chatId?: string;
+  /** The message it's about: a tap on it is reported back (messages.tapped). */
+  messageId?: string;
   /** Opens this browser's live view, the user in control (a "needs you in the browser" alert). */
   browserId?: string;
   /** Opens what to share with this new friend (friends.md, 2026-11-27). */

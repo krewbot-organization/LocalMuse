@@ -1042,6 +1042,12 @@ public struct CheckInSettings: Codable, Hashable, Sendable {
     public var lastRunAt: Int64?
 }
 
+/// Messages the assistant sends without being asked: on or off, and at most how many a day.
+public struct ProactiveSettings: Codable, Hashable, Sendable {
+    public var enabled: Bool
+    public var perDay: Int
+}
+
 public struct ServerInfo: Codable, Hashable, Sendable {
     public struct Model: Codable, Hashable, Sendable {
         /// A `ProviderId` ("claude-subscription", "anthropic", …); kept as a string so newer providers decode.
@@ -1079,6 +1085,8 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     public var model: Model
     public var tailscale: TailscaleState
     public var checkIn: CheckInSettings
+    /// Absent where it isn't offered (and from older servers): no switch.
+    public var proactive: ProactiveSettings?
     public var webSearch: WebSearchInfo
     /// Absent from servers before the passcode (design §17).
     public var passcode: PasscodeInfo?

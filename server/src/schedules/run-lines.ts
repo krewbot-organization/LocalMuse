@@ -59,3 +59,32 @@ export function runLines(text: string): RunLines {
     .trim();
   return { ...(tell ? { tell } : {}), found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes", report };
 }
+
+const COVERED = new RegExp(`${LEAD}covered${SEP}(.*)$`, "i");
+/** A line of ids alone, as a list below `Covered:` has them. */
+const IDS = /^[\s>*•[`-]*(?:gmail|cal|app|todo):\S/;
+/** A brief is a few lines: more ids than this isn't what it said. */
+const COVERED_MAX = 10;
+
+/** A morning brief's `Covered: gmail:…, todo:…` line (or list): the ids it names, and the text without it. */
+export function coveredLine(text: string): { ids: string[]; text: string } {
+  const kept: string[] = [];
+  let named: string | undefined;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const rest = COVERED.exec(lines[i]!)?.[1]?.trim();
+    const list = rest === "" && IDS.test(lines[i + 1] ?? "");
+    // "Covered: insurance pays" is the report's own.
+    if (rest === undefined || !(list || IDS.test(rest) || /^\W*none\W*$/i.test(rest))) {
+      kept.push(lines[i]!);
+      continue;
+    }
+    named = rest;
+    if (list) while (IDS.test(lines[i + 1] ?? "")) named += `, ${lines[++i]!.trim()}`;
+  }
+  const ids = (named ?? "")
+    .split(/[>\s,;`*•[\]-]+(?=(?:gmail|cal|app|todo):)/)
+    .map((id) => id.replace(/[\s,;.`*\]]+$/, ""))
+    .filter((id) => /^(?:gmail|cal|app|todo):\S/.test(id));
+  return { ids: ids.slice(0, COVERED_MAX), text: kept.join("\n") };
+}

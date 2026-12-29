@@ -714,6 +714,15 @@ public extension Connection {
         let params = CheckInParams(enabled: enabled, startHour: startHour, endHour: endHour, everyHours: everyHours)
         return try await call("settings.setCheckIn", params, as: InfoResult.self).info
     }
+    func setProactive(enabled: Bool) async throws -> ServerInfo {
+        try await call("settings.setProactive", EnabledParams(enabled: enabled), as: InfoResult.self).info
+    }
+    /// For the daily usage counts: how many messages went out unasked since `since` (ms), and how many were answered or opened.
+    func takeUnaskedCounts(since: Double) async throws -> UnaskedCounts {
+        try await call("messages.takeUnaskedCounts", UnaskedCountsParams(since: since), as: UnaskedCounts.self)
+    }
+    /// The person opened the app from this message's notification.
+    func messageTapped(_ id: String) async throws { _ = try await call("messages.tapped", ["messageId": id], as: OkResult.self) }
     /// Ends the first run: the assistant greets the user, which also checks the model works.
     func finishSetup() async throws -> ServerInfo { try await call("setup.finish", as: InfoResult.self).info }
     func migrationStatus() async throws -> MigrationStatus { try await call("migration.status", as: MigrationStatus.self) }
@@ -909,6 +918,8 @@ struct AuthKeyParams: Encodable { let authKey: String? }
 /// `proof` is always sent; optional only so the params fixture from before it still checks.
 struct RelayEnrollParams: Encodable { let publicJwk: PublicJWK; let proof: String }
 struct EnabledParams: Encodable { let enabled: Bool }
+struct UnaskedCountsParams: Encodable { let since: Double }
+public struct UnaskedCounts: Decodable, Equatable, Sendable { public let delivered: Int, noticed: Int }
 struct AlphaParams: Encodable { let id: String; let enabled: Bool }
 struct BugReportParams: Encodable { let messageId: String; let note: String? }
 struct PowerParams: Encodable { let keepAwake: Bool?; let keepDiskAwake: Bool? }

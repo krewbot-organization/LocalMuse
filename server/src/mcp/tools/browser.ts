@@ -2,7 +2,6 @@
 import { NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
 import { z } from "zod";
 import { type Act, controlAt, focusedControl, onlyReads, placeOf, signedInAt, type SiteCookie } from "../../browser/reads-only.ts";
-import { carriesAnything } from "../../permissions/uploads.ts";
 import type { Approvals } from "../../approvals/approvals.ts";
 import { NOBODY_TO_ASK } from "../../approvals/nobody.ts";
 import {
@@ -342,13 +341,13 @@ export function browserTools(
   /** Pages of such a run that opened a link that may have signed the browser in: any session cookie counts from then on. */
   const maySignIn = new WeakSet<Tab>();
 
-  /** An address such a run may open: one carrying data only when a result in this run showed it, as for WebFetch. */
+  /** An address a run nobody follows may open (Approvals.mayOpen), as for WebFetch. */
   const lookUrl = (chatId: string, address: string): string => {
     const url = checkUrl(address);
     const u = new URL(url);
-    if (carriesAnything(u) && !approvals.seenLink(chatId, u))
+    if (!approvals.mayOpen(chatId, u))
       throw new Error(
-        "This run opens a link carrying text only when a page or result here showed it. Open the site itself and go on from there.",
+        "This run opens an address only when a page or result here showed it or the person wrote it; else a site's front page. Open that, or find the page with a web search, and go on from there.",
       );
     return url;
   };
@@ -370,13 +369,20 @@ export function browserTools(
     const at = [place, ...(control ? [control] : [])];
     const signed = !before || !now || at.some((x) => x.stored || (x.host && signedInAt(x.host, now, maySignIn.has(p) ? now : before)));
     // What has the focus inside another page's frame can't be told from here: as if signed in there.
-    if (!signed && !control?.frame) return undefined;
-    const ok = onlyReads(control, ref ? await inspect(p, ref) : await focused(p), act);
+    // Someone may have sent it to a site neither the person nor its own search named: what's typed, chosen or pressed
+    // there would reach them. A page number too, on a site that asks for a code.
+    const unknown = [place, ...(control ? [control] : [])].find((x) => !approvals.trusts(ctx.chatId, x.host));
+    if (!signed && !unknown && !control?.frame) return undefined;
+    const ok = onlyReads(control, ref ? await inspect(p, ref) : await focused(p), act, !!unknown);
     if (ok === true) return undefined;
     if (ok) {
       if (new URL(ok.open).hostname !== place.host) maySignIn.add(p);
       return ok;
     }
+    if (unknown)
+      return {
+        refused: `Neither the person nor a web search of yours in this run named ${unknown.host || "this site"} (or a mail did), so this run only reads there: links, and what opens or closes. If this is the step to take next, offer it in your message.`,
+      };
     return {
       refused: `The browser is signed in at ${hostOf(p.url())}, and this run only reads there: links, search, filters and what opens or closes. If this is the step to take next, offer it in your message.`,
     };

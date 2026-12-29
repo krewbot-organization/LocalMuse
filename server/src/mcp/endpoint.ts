@@ -361,6 +361,11 @@ export class McpEndpoint {
     return this.tokens.get(token)?.turnId;
   }
 
+  /** The chat or background run a live token belongs to. */
+  chatOf(token: string): string | undefined {
+    return this.tokens.get(token)?.chatId;
+  }
+
   revokeToken(token: string): void {
     this.tokens.delete(token);
     for (const [id, sess] of this.sessions) {
@@ -937,6 +942,11 @@ export class McpEndpoint {
   hasTool(name: string): boolean {
     if (this.tools.some((t) => t.name === name && !t.passOnly && (t.alpha?.() ?? true))) return true;
     return this.external().some((t) => t.name === name);
+  }
+
+  /** One of KrewBot's own tools, not a connected app's. */
+  isOwn(name: string): boolean {
+    return this.tools.some((t) => t.name === name);
   }
 
   /** The connected apps' names (the stable context names them in find_tools' results and in a note when they change). */

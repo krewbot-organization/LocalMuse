@@ -57,6 +57,8 @@
     "timeZone": "Europe/Rome"
   },
   "session.ongoingWork": {},
+  "messages.tapped": {"messageId":"m1"},
+  "messages.takeUnaskedCounts": {"since":1700000000000},
   "messages.activity": {"messageId":"m1"},
   "turn.cancel": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
@@ -508,6 +510,9 @@
   "settings.setSearchKey": {
     "service": "tavily",
     "key": "tvly-example"
+  },
+  "settings.setProactive": {
+    "enabled": false
   },
   "settings.setCheckIn": {
     "enabled": true,

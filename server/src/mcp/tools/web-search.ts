@@ -64,6 +64,12 @@ export function webSearchTools(search: WebSearch, log: SearchLog, approvals: App
           try {
             const out = await search.search(query.trim(), ctx.chatId);
             log.record(ctx.turnId, query.trim(), out.results);
+            if (ctx.chatId)
+              approvals.searchFound(
+                ctx.chatId,
+                query,
+                out.results.map((r) => r.url),
+              );
             const told = out.fallback ? notice(ctx) : undefined;
             const lines = out.results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`);
             return {

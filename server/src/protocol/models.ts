@@ -1539,6 +1539,8 @@ export const ServerInfo = Type.Object({
     CheckInSettings,
     Type.Object({ lastRunAt: Type.Optional(Type.Integer({ description: "Last run that called the model" })) }),
   ]),
+  /** Messages the assistant sends without being asked. Absent: not offered here, so no switch. */
+  proactive: Type.Optional(ProactiveSettings),
   passcode: Type.Object({
     set: Type.Boolean(),
     version: Type.Optional(

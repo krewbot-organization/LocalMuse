@@ -333,6 +333,10 @@ export class Settings {
     return next;
   }
 
+  setProactive(change: Partial<ProactiveSettings>): void {
+    this.file.update((d) => void (d.proactive = { ...this.proactive, ...change }));
+  }
+
   /** Called by the model proxy when the provider accepts or rejects the token. */
   setModelStatus(status: ModelStatus) {
     if (kvGet(this.db, "model.status") === status) return;

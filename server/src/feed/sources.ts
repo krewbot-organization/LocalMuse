@@ -15,6 +15,8 @@ export interface CheckedSource {
   searchQuery?: string;
   /** The one name of a mail thread or event, whichever of its ids was given. */
   key?: string;
+  /** A mail thread's sender, by address: a name can say anything. */
+  address?: string;
 }
 
 /** Confirms a Feed post's source is real before it is shown (feed-design.md §5); returns a refusal otherwise. */
@@ -79,7 +81,13 @@ export class CheckedFeedSources implements FeedSources {
         if (kind === "gmail") {
           const t = await this.api.threadInfo(a.id, id);
           // A mail thread in an IMAP account (`gmail:` is the name from before Composio): no web page to link to.
-          return { sourceType: "gmail", sourceRef, sourceLabel: senderName(t.from), key: `gmail:${t.threadId ?? id}` };
+          return {
+            sourceType: "gmail",
+            sourceRef,
+            sourceLabel: senderName(t.from),
+            key: `gmail:${t.threadId ?? id}`,
+            address: addressIn(t.from),
+          };
         }
         const e = await this.api.getEvent(a.id, id);
         return {
@@ -127,6 +135,9 @@ export class CheckedFeedSources implements FeedSources {
     };
   }
 }
+
+/** "Anna Rossi <anna@acme.com>" → "anna@acme.com": the last one, since a name can hold another. */
+const addressIn = (from: string) => (/<([^<>\s]+@[^<>\s]+)>[^<>]*$/.exec(from)?.[1] ?? /\S+@\S+/.exec(from)?.[0])?.toLowerCase();
 
 /** "Anna Rossi <anna@acme.com>" → "Anna Rossi"; a bare address stays as it is. */
 function senderName(from: string): string {

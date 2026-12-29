@@ -68,6 +68,8 @@ export class ScriptedModel {
   readonly searches: Array<{ query: string; headers: Record<string, string> }> = [];
   /** Results for a server-side web search; throwing makes the search fail with a 500. */
   searchResults: (query: string) => Array<{ title: string; url: string }> = () => [];
+  /** What the search's model writes itself, before it searches and after. */
+  searchProse: { before?: string; after?: string } = {};
 
   /** `hostname`: where it listens (default every interface, so a container on this machine reaches it). */
   constructor(o: { hostname?: string } = {}) {
@@ -97,6 +99,7 @@ export class ScriptedModel {
     this.authHeaders.length = 0;
     this.searches.length = 0;
     this.searchResults = () => [];
+    this.searchProse = {};
     this.titling = () => ({ text: "Test chat" });
     this.titlingRequests.length = 0;
     this.remembering = () => ({ text: "[]" });
@@ -181,6 +184,7 @@ export class ScriptedModel {
       role: "assistant",
       model: body.model,
       content: [
+        ...(this.searchProse.before ? [{ type: "text", text: this.searchProse.before }] : []),
         { type: "server_tool_use", id, name: "web_search", input: { query } },
         {
           type: "web_search_tool_result",
@@ -193,7 +197,7 @@ export class ScriptedModel {
             page_age: "1 day ago",
           })),
         },
-        { type: "text", text: `Found ${results.length} results.` },
+        { type: "text", text: this.searchProse.after ?? `Found ${results.length} results.` },
       ],
       stop_reason: "end_turn",
       stop_sequence: null,

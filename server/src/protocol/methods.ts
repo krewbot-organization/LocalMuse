@@ -24,6 +24,7 @@ import {
   Chat,
   Worker,
   CheckInSettings,
+  ProactiveSettings,
   Device,
   MaxDevices,
   FeedPost,
@@ -262,6 +263,16 @@ export const Methods = {
   "session.ongoingWork": {
     params: Type.Object({ address: ActivityAddress }),
     result: Type.Object({ chatId: Type.Optional(Id) }),
+  },
+  /** The person opened the app from this message's notification: one it sent without being asked counts as noticed. */
+  "messages.tapped": { params: Type.Object({ messageId: Id }), result: Ok },
+  /**
+   * For the app's daily usage counts, where the person shares them: how many messages went out unasked since `since`
+   * (when this device began sharing), and how many were answered or opened. Each is handed out once.
+   */
+  "messages.takeUnaskedCounts": {
+    params: Type.Object({ since: Type.Number() }),
+    result: Type.Object({ delivered: Type.Integer({ minimum: 0 }), noticed: Type.Integer({ minimum: 0 }) }),
   },
   "messages.activity": {
     params: Type.Object({
@@ -1231,6 +1242,8 @@ export const Methods = {
     result: Info,
   },
   "settings.setCheckIn": { params: Type.Partial(CheckInSettings), result: Info },
+  // Messages the assistant sends without being asked: the switch beside the check-in's (server.info `proactive`).
+  "settings.setProactive": { params: Type.Partial(ProactiveSettings), result: Info },
   // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
   "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
   "memory.set": {
