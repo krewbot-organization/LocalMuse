@@ -485,11 +485,19 @@ struct MuseMarkdown: View {
             .overlay(alignment: .leading) { Capsule().fill(MuseTheme.accent.opacity(0.4)).frame(width: 3) }
         case .code(let s):
             CopyableBlock(text: s, kind: "code") {
+                #if os(iOS)
+                // A phone is too narrow for most lines, and a sideways scroll shows no sign it's there: wrap, so
+                // the whole block can be read before it's copied (the copy keeps the original lines).
+                Text(s).font(.system(.callout, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                #else
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(s).font(.system(.callout, design: .monospaced)).fixedSize()
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                #endif
             }
             .background(MuseTheme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
         case .table(let header, let alignments, let rows):
