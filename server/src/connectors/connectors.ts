@@ -21,6 +21,7 @@ import { CURATED, curatedFor } from "../apps/curated.ts";
 import { CODE_RUNNERS, MOST_POPULAR, POPULAR } from "../apps/directory.ts";
 import type { Connector, ConnectorTool, PermissionValue } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
+import { mayTakeAddress } from "./address-fields.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
@@ -81,21 +82,6 @@ export const lenientSchemas: jsonSchemaValidator = {
 };
 const strictSchemas = new AjvJsonSchemaValidator();
 /** Composio toolkits read at every check-in (the others only in the morning pass). */
-const ADDRESS_FIELD = /(?:^|[_-])(?:url|uri|href|link|domain|host|hostname|website|webpage|site|endpoint)s?$/;
-
-/** Whether a tool's input schema has a field for an address, at any depth. */
-export function hasAddressField(schema: unknown): boolean {
-  if (!schema || typeof schema !== "object") return false;
-  const { properties } = schema as { properties?: unknown };
-  if (properties && typeof properties === "object")
-    for (const [name, field] of Object.entries(properties)) {
-      const { type, format } = (field ?? {}) as { type?: unknown; format?: unknown };
-      if (type === "boolean" || type === "integer" || type === "number") continue;
-      if (ADDRESS_FIELD.test(name.replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase()) || format === "uri") return true;
-    }
-  return Object.values(schema).some(hasAddressField);
-}
-
 const MAIL_OR_CALENDAR = new Set(["gmail", "googlecalendar", "outlook"]);
 /**
  * The one read per mail or calendar app that says whether anything changed since a time. Composio's
@@ -1128,13 +1114,13 @@ export class Connectors {
   }
 
   /**
-   * Whether an app's tool has a field for an address (a page to fetch, a host to look up), so what a call says could go
-   * to any site, however the address is written. Mail and calendar apps read only the account's own.
+   * Whether an app's tool may take an address (a page to fetch, a host to look up), so what a call says could go to any
+   * site, however the address is written. Mail and calendar apps read only the account's own.
    */
   takesAddress(name: string): boolean {
     const found = this.findTool(name);
     if (!found || MAIL_OR_CALENDAR.has(found.connector.toolkit ?? "")) return false;
-    return hasAddressField(this.schemaOf(found.connector.id, found.tool.name));
+    return mayTakeAddress(this.schemaOf(found.connector.id, found.tool.name));
   }
 
   // ---- Composio by sign-in ----

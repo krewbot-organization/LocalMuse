@@ -124,7 +124,11 @@ export class Unasked {
    */
   post(m: { source: string; passId: string; text: string; prepared?: string }, perDay: number): { id: string } | { refused: string } {
     const refused = this.refusal(m, perDay);
-    if (refused) return { refused };
+    return refused ? { refused } : this.put(m);
+  }
+
+  /** Posts one that `refusal` let through a moment ago, when something was done for it since (its draft saved). */
+  put(m: { source: string; passId: string; text: string; prepared?: string }): { id: string } {
     return this.db.transaction(() => {
       const message = this.chats.addMessage(this.chats.mainChatId(), "agent", [{ type: "text", text: m.text }]);
       this.record({ ...m, id: message.id, kind: "look", at: message.createdAt });

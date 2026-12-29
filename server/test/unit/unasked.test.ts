@@ -2,7 +2,7 @@
 import { coveredLine } from "../../src/schedules/run-lines.ts";
 import { beforeEach, expect, test } from "bun:test";
 import { Approvals } from "../../src/approvals/approvals.ts";
-import { hasAddressField } from "../../src/connectors/connectors.ts";
+import { mayTakeAddress } from "../../src/connectors/address-fields.ts";
 import { ChatStore } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { type Db, openDatabase } from "../../src/db/database.ts";
@@ -393,11 +393,41 @@ test("a brief's Covered line: its ids, and the report without it", () => {
   expect(coveredLine(`Covered: ${Array.from({ length: 30 }, (_, i) => `gmail:${i}`).join(", ")}`).ids).toHaveLength(10);
 });
 
-test("an app tool with a field for an address, at any depth, is told from one without", () => {
-  const has = (properties: object) => hasAddressField({ type: "object", properties });
-  for (const p of [{ url: {} }, { page_url: { type: "string" } }, { baseUrl: {} }, { host: {} }, { id: { type: "string", format: "uri" } }])
-    expect([p, has(p)]).toEqual([p, true]);
-  expect(has({ requests: { type: "array", items: { type: "object", properties: { urls: { type: "array" } } } } })).toBe(true);
-  for (const p of [{ query: {}, id: {}, siteId: {}, cloudId: {} }, { include_link: { type: "boolean" } }, { curl: {} }])
-    expect([p, has(p)]).toEqual([p, false]);
+test("an app tool that may take an address is told from one that plainly doesn't", () => {
+  const str = { type: "string" };
+  const takes = (properties: object, rest: object = {}) => mayTakeAddress({ type: "object", properties, ...rest });
+  const names =
+    "url page_url baseUrl host url_or_id urlOrId url1 url_list urlToScrape urls_to_crawl weburl permalink domain_name hostName web_address src server origin fqdn subdomain pageURL links";
+  for (const n of names.split(" ")) expect([n, takes({ [n]: str })]).toEqual([n, true]);
+  for (const f of [
+    { type: "string", format: "uri" },
+    { type: "array", items: { type: "string", format: "uri-reference" } },
+    { anyOf: [{ type: "string", format: "uri" }, { type: "null" }] },
+    { $ref: "#/$defs/Page" },
+    { $ref: "#/$defs/Missing" },
+    { type: "string", description: "The URL of the page" },
+    { type: "string", pattern: "^https?://" },
+    { type: "array", items: { type: "object", properties: { urls: { type: "array", items: str } } } },
+    // Says nothing about what it takes.
+    { type: "object" },
+    { type: "array" },
+    {},
+    true,
+  ])
+    expect([f, takes({ target: f }, { $defs: { Page: { type: "string", format: "uri" } } })]).toEqual([f, true]);
+  for (const s of [undefined, null, {}, { type: "object" }, { type: "object", patternProperties: { ".*": str } }])
+    expect([s, mayTakeAddress(s)]).toEqual([s, true]);
+  expect(takes({ query: str }, { additionalProperties: true })).toBe(true);
+
+  for (const f of [
+    { query: str, id: str, siteId: str, server_id: str, email_address: str, curl: str },
+    { include_link: { type: "boolean" }, site: { type: "string", enum: ["news", "web"] } },
+    { filter: { type: "object", properties: { status: str, tags: { type: "array", items: str } } } },
+    { node: { $ref: "#/$defs/Node" } },
+  ])
+    expect([f, takes(f, { $defs: { Node: { type: "object", properties: { name: str, next: { $ref: "#/$defs/Node" } } } } })]).toEqual([
+      f,
+      false,
+    ]);
+  expect(mayTakeAddress({ type: "object", properties: {}, additionalProperties: false })).toBe(false);
 });

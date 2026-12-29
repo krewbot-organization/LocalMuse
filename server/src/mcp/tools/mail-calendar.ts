@@ -559,7 +559,16 @@ export function mailCalendarTools(
           async () => {
             const save = () => api.createDraft(a.id, { ...mail, attachments: files.files });
             if (approvals.neverAsks(ctx.chatId)) {
-              approvals.holdDraft(ctx.chatId, { account: a.email, to: mail.to, cc: mail.cc ?? [], save });
+              approvals.holdDraft(ctx.chatId, {
+                account: a.email,
+                to: mail.to,
+                cc: mail.cc ?? [],
+                save: () => {
+                  // The person may have turned drafts off meanwhile.
+                  if (!connections.usable([connectionOf(a, "mail")], "drafts")) throw new Error("drafts are off");
+                  return save();
+                },
+              });
               return {
                 text: "Draft ready: it's saved when you send your message, and KrewBot adds a line with who it's to. With no message there's no draft; another draft replaces this one.",
               };

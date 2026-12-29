@@ -192,11 +192,9 @@ export class Look {
         model: this.d.model(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
-        // Its prompt and words hold the person's mail and chats, which they didn't write to KrewBot.
-        untraced: true,
         krewbotTools: LOOK_TOOLS,
         signal: AbortSignal.timeout(LONGEST_MS),
-        refuse: (call) => (++steps > MAX_STEPS ? "That's the step limit for this run: finish now." : this.refuse(call)),
+        refuse: (call) => (++steps > MAX_STEPS ? "That's the step limit for this run: finish now." : this.refuse(call, passId)),
       });
     } catch (err) {
       result = { ok: false, text: "", error: String(err), toolCalls: [] };
@@ -211,10 +209,12 @@ export class Look {
   }
 
   /** An allow-list. What would need an approval is refused further on (Approvals.neverAsk). */
-  private refuse(call: NeutralCall): string | undefined {
+  private refuse(call: NeutralCall, passId: string): string | undefined {
     if (call.kind === "safe" || call.kind === "search" || call.kind === "fetch") return undefined;
     if (call.kind === "krewbot") {
       if (call.tool.includes("__")) return this.d.apps.backgroundRefusal(call.tool, { morning: true });
+      // A draft is saved with the message: none after it.
+      if (call.tool === "mail_draft" && this.d.unasked.sentBy(passId)) return "The message has gone: finish now.";
       if (LOOK_TOOLS.has(call.tool)) return undefined;
     }
     if (call.kind === "read" && !/(?:^|\/|\{|,)\.\.|^[/~]/.test(call.pattern ?? "") && !call.path.split("/").includes("..")) {
@@ -225,30 +225,41 @@ export class Look {
 
   /** message_person: the source is checked, the line saying where it comes from is ours, and the rules decide (Unasked.post). */
   async send(passId: string, m: { source: string; text: string; prepared?: string }): Promise<string | true> {
+    if (this.sending) return "Another message of this run is on its way: wait for its answer.";
+    this.sending = true;
+    try {
+      return await this.sendOne(passId, m);
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  private sending = false;
+
+  private async sendOne(passId: string, m: { source: string; text: string; prepared?: string }): Promise<string | true> {
     const source = await this.source(m.source.trim(), passId);
     if ("refused" in source) return source.refused;
     if (!this.d.approvals.mayPassOn(LOOK_ID, m.text)) return NOT_YOUR_LINK;
     const perDay = this.on() ? this.d.settings().perDay : 0;
+    const refused = this.d.unasked.refusal({ source: source.key, passId }, perDay);
+    if (refused) return refused;
     const draft = this.d.approvals.heldDraft(LOOK_ID);
+    let line = "";
     if (draft) {
-      // Saved only with a message that may go, so there's none the person wasn't told of.
-      const refused = this.d.unasked.refusal({ source: source.key, passId }, perDay);
-      if (refused) return refused;
+      // Saved only with a message that may go. From here the message goes whatever happens, so there's no draft the
+      // person wasn't told of; a save that failed may still have reached the mailbox, so it isn't tried again.
       this.d.approvals.holdDraft(LOOK_ID, undefined);
-      try {
-        await draft.save();
-      } catch (err) {
-        return `Not sent: the draft couldn't be saved (${cut(err instanceof Error ? err.message : String(err), 200)}). Write it again, or send your message without speaking of a draft.`;
-      }
+      line = await Promise.resolve()
+        .then(() => draft.save())
+        .then(
+          () => draftLine(draft, true),
+          (err) => (log.warn("a look's draft wasn't saved", { error: String(err) }), draftLine(draft, false)),
+        );
     }
-    const text = `${m.text.trim()}\n\n${draft ? `${draftLine(draft)}\n\n` : ""}(${source.from})`;
-    const r = this.d.unasked.post({ source: source.key, passId, text, prepared: m.prepared }, perDay);
-    if ("refused" in r) {
-      if (draft) log.warn("a look's draft was saved, but its message could no longer go");
-      return r.refused;
-    }
+    const text = `${m.text.trim()}\n\n${line && `${line}\n\n`}(${source.from})`;
+    const r = this.d.unasked.put({ source: source.key, passId, text, prepared: m.prepared });
     source.used?.();
-    this.d.alert(this.d.chats.mainChatId(), r.id, m.text.trim());
+    this.d.alert(this.d.chats.mainChatId(), r.id, line ? `${m.text.trim()}\n\n${line}` : m.text.trim());
     return true;
   }
 
@@ -458,8 +469,8 @@ export const plain = (s: string) =>
   );
 
 /** What the person is told of a draft, whatever the message says: that it's there, not sent, and who it's to. */
-const draftLine = (d: HeldDraft) =>
-  `Draft saved in ${addressOf(d.account)}, not sent. To: ${d.to.map(addressOf).join(", ")}${d.cc.length ? `. Cc: ${d.cc.map(addressOf).join(", ")}` : ""}`;
+const draftLine = (d: HeldDraft, saved: boolean) =>
+  `${saved ? `Draft saved in ${addressOf(d.account)}, not sent` : `A draft in ${addressOf(d.account)} may not have been saved: look in Drafts. Nothing was sent`}. To: ${d.to.map(addressOf).join(", ")}${d.cc.length ? `. Cc: ${d.cc.map(addressOf).join(", ")}` : ""}`;
 
 /** An email address, as code: its end says whose it is, so a long one is shortened in the middle. */
 export const addressOf = (a: string) => {

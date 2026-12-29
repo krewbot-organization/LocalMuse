@@ -1322,7 +1322,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useUntrusted((id) => approvals.readUntrusted(id));
   mcp.refuseApp = (chatId, name, input) => {
     if (!approvals.neverAsks(chatId)) return undefined;
-    if (connectors.takesAddress(name))
+    // Called with nothing, it's handed nothing.
+    if (Object.keys(input ?? {}).length && connectors.takesAddress(name))
       return "This run doesn't use app tools that take an address. Open the page in the browser if a mail or a search showed it, or offer the step in your message.";
     if (!approvals.mayHand(chatId, name, input))
       return "This run hands an app only an address that app, a mail, a page or a search here showed it, or the person wrote. Do without it, or offer the step in your message.";

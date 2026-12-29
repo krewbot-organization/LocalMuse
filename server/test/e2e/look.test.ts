@@ -183,13 +183,13 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
     test("it reads memory only, and a guest's dates stay with the guest", () => {
       const { look } = t.app.services;
       const root = look["d"].readableRoots[0]!;
-      const refused = (path: string) => look["refuse"]({ kind: "read", path });
+      const refused = (path: string) => look["refuse"]({ kind: "read", path }, "look x");
       expect(refused(`${root}/USER.md`)).toBeUndefined();
       expect(refused(`${root}/../../secret.txt`)).toBeDefined();
       for (const pattern of ["../../**", "/etc/*", "~/*", "a/../../*", "{../x,y}"])
-        expect(look["refuse"]({ kind: "read", path: root, pattern })).toBeDefined();
-      expect(look["refuse"]({ kind: "read", path: root, pattern: "**/*.md" })).toBeUndefined();
-      expect(look["refuse"]({ kind: "krewbot", tool: "browser_button_does" })).toBeDefined();
+        expect(look["refuse"]({ kind: "read", path: root, pattern }, "look x")).toBeDefined();
+      expect(look["refuse"]({ kind: "read", path: root, pattern: "**/*.md" }, "look x")).toBeUndefined();
+      expect(look["refuse"]({ kind: "krewbot", tool: "browser_button_does" }, "look x")).toBeDefined();
       const today = { ...look["d"].facts.recent(1)[0]!, id: "g", text: "Guest's surgery", asker: "guest", day: "2026-11-12" };
       const real = look["d"].facts.comingUp;
       look["d"].facts.comingUp = () => [today];
@@ -354,12 +354,51 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
           { tools: [draft("ann@example.com")] },
           { tools: [draft("bob_b@example.com")] },
           { tools: [tool("message_person", { source: `todo:${item.id}`, text: "I wrote to Ann for you." })] },
-          { text: "Sent." },
+          { tools: [draft("late@example.com")] },
+          (req) => {
+            expect(req.toolResults.at(-1)!.text).toContain("The message has gone");
+            return { text: "Sent." };
+          },
         );
         expect(await look()).toEqual({ ran: true, ok: true, sent: true });
         expect(saved).toEqual(["bob_b@example.com"]);
         expect(textOf((await messages()).at(-1)!)).toContain(
           "I wrote to Ann for you.\n\nDraft saved in `me@example.com`, not sent. To: `bob_b@example.com`. Cc: `cc_1@example.com`\n\n(From your To-do list",
+        );
+        // Two messages at once: one goes, with its draft's line, also when the person writes while it's saved.
+        const both = todo("Ask for a third offer");
+        const twin = todo("Ask for a fourth offer");
+        await checkIn("2026-11-20T09:05");
+        box.provider.createDraft = async (m) => {
+          saved.push(m.to.join());
+          await Bun.sleep(50);
+          t.app.services.chats.addMessage(t.mainChatId, "user", [{ type: "text", text: "Hello" }]);
+          return { id: "d2" };
+        };
+        const before = (await messages()).length;
+        const { look: own, approvals } = t.app.services;
+        const mail = { account: "me@example.com", to: ["ann@example.com"], cc: [] };
+        approvals.holdDraft("look", { ...mail, save: () => box.provider.createDraft({ to: mail.to, body: "x" }) });
+        const r = await Promise.all([both, twin].map((i) => own.send("look twin", { source: `todo:${i.id}`, text: `About ${i.title}.` })));
+        expect(r).toEqual([true, expect.stringContaining("on its way")]);
+        expect(saved).toEqual(["bob_b@example.com", "ann@example.com"]);
+        expect((await messages()).slice(before).map(textOf)).toEqual(["Hello", expect.stringContaining("not sent. To: `ann@example.com`")]);
+        // A save that failed may have gone through: told as such, never tried again.
+        const last = todo("Ask for a fifth offer");
+        await checkIn("2026-11-21T09:05");
+        box.provider.createDraft = async (m) => {
+          saved.push(m.to.join());
+          throw new Error("connection lost");
+        };
+        t.fake.enqueue(
+          { tools: [draft("eve@example.com")] },
+          { tools: [tool("message_person", { source: `todo:${last.id}`, text: "I wrote a draft." })] },
+          { text: "Sent." },
+        );
+        expect(await look()).toEqual({ ran: true, ok: true, sent: true });
+        expect(saved.filter((x) => x === "eve@example.com").length).toBe(1);
+        expect(textOf((await messages()).at(-1)!)).toContain(
+          "may not have been saved: look in Drafts. Nothing was sent. To: `eve@example.com`",
         );
       } finally {
         box.provider.createDraft = real;
