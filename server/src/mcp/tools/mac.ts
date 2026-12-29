@@ -15,6 +15,7 @@ import { sensitiveKinds } from "../../telemetry/mask.ts";
 import { localToInstant, withSeconds } from "../../schedules/recurrence.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
+import { SeenIds } from "../seen-ids.ts";
 
 const iso = z.string().max(40).describe("Local date-time in the user's time zone, like 2026-11-07T15:00");
 
@@ -241,6 +242,7 @@ export function macTools(
   /** This computer's home folder, when KrewBot runs on the person's Mac (their folders may not be under /Users). */
   home?: string,
 ) {
+  const seen = new SeenIds();
   /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
   const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
   /** A card asking for a Mac permission, except in a read made for search_everywhere: that asks nothing. */
@@ -276,6 +278,9 @@ export function macTools(
     }
     // `needs` kept: an approved call that stopped here stays approved (withApproval).
     if (r.needs) return { text: ask(ctx, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
+    // The ids it shows are kept; a refusal of a shortened one names the id it meant.
+    if (r.isError) r.text = seen.hint(ctx.chatId, args.chat ?? args.id, r.text);
+    else seen.note(ctx.chatId, r.text);
     const mac = bridge.nameOf(account);
     // The Mac app matches the words as written; how to widen an empty search is said here (no Mac update needed).
     const query = typeof args.query === "string" ? args.query : "";
@@ -402,7 +407,7 @@ export function macTools(
       const refused = connections.refusal(apple[0], apple[1]);
       if (refused) return refused;
       const r = await bridge.call("mac_calendar_events", { id: args.id, json: true }, false, undefined, account);
-      if (r.isError) return r;
+      if (r.isError) return { ...r, text: seen.hint(ctx.chatId, args.id, r.text) };
       const ev = JSON.parse(r.text) as MacEvent;
       // An all-day event given a time of day is no longer all day.
       const timed = ev.allDay && args.allDay === undefined && [args.start, args.end].some((x) => typeof x === "string" && x.length > 10);
@@ -765,7 +770,10 @@ export function macTools(
           const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 1 }, false, undefined, account);
           const line = found.isError ? "" : found.text.split("\n")[0]!;
           if (!line.includes(`[${args.chat}]`))
-            return { text: `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`, isError: true };
+            return {
+              text: seen.hint(ctx.chatId, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
+              isError: true,
+            };
           recipient = line.slice(0, line.indexOf(` [${args.chat}]`));
         }
         const body = [args.text, args.file && `File: ${args.file}`].filter(Boolean).join("\n");
