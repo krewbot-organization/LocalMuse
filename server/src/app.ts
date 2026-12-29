@@ -35,6 +35,7 @@ import { followSent, followUpTools } from "./mcp/tools/follow-up.ts";
 import { searchEverywhereTools } from "./mcp/tools/search-everywhere.ts";
 import { chatSearchTools } from "./mcp/tools/chat-search.ts";
 import { attachmentTools } from "./mcp/tools/attachments.ts";
+import { pdfTools } from "./mcp/tools/pdf.ts";
 import { scheduleTools } from "./mcp/tools/schedules.ts";
 import { trackingTools } from "./mcp/tools/tracking.ts";
 import { workerTools } from "./mcp/tools/workers.ts";
@@ -2603,6 +2604,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       chatSnapshots.retakeAll();
     }),
     ...attachmentTools(services.library, approvals, events),
+    ...pdfTools(paths.workspace, () => events.publish({ type: "library.changed" })),
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
     ...scheduleTools(services.schedules, (id) => approvals.afterUntrusted(id)),

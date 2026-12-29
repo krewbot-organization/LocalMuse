@@ -1,6 +1,7 @@
 // Reads the text of one file from outside (an email's attachment): the file on stdin, the answer as JSON on stdout.
 // In a process of its own, which gives up the network and takes a memory limit before it reads a byte (lockdown.ts)
 // and which the server stops at a time limit (file-text.ts). In the compiled server: `krewbot-server read-file <kind>`.
+import { unframe } from "./frames.ts";
 import { lockDown } from "./lockdown.ts";
 import { Collected, excelText, TooBig, wordText } from "./office-text.ts";
 import { stripHtml } from "./html-text.ts";
@@ -10,6 +11,7 @@ import type { FileKind, FileText } from "./file-text.ts";
 const MAX_TEXT = 2_000_000;
 
 export async function readFileFromStdin(args: string[]): Promise<void> {
+  if (args[0] === "pdf-pages" || args[0] === "pdf-join") return pdfWork(args[0]);
   let answer: FileText;
   try {
     // Loaded before: afterwards no file can be opened, its own neither.
@@ -83,3 +85,40 @@ function plainText(data: Uint8Array): string {
 }
 
 if (import.meta.main) await readFileFromStdin(process.argv.slice(2));
+
+/**
+ * PDFs from outside (pdf-combine.ts), each on stdin as its length (4 bytes) and its bytes. "pdf-pages": their page
+ * counts as JSON ({pages} or {bad: the index of one that can't be read}); "pdf-join": one PDF of them all, in order.
+ */
+async function pdfWork(mode: "pdf-pages" | "pdf-join"): Promise<void> {
+  let out: Uint8Array | string = "";
+  try {
+    await import("unpdf/pdfjs");
+    const { getDocumentProxy } = await import("unpdf");
+    lockDown();
+    const parts = unframe(new Uint8Array(await Bun.stdin.arrayBuffer()));
+    if (mode === "pdf-pages") {
+      const pages: number[] = [];
+      for (const [i, p] of parts.entries()) {
+        try {
+          pages.push((await getDocumentProxy(p, { verbosity: 0 })).numPages);
+        } catch {
+          out = JSON.stringify({ bad: i });
+          break;
+        }
+      }
+      if (!out) out = JSON.stringify({ pages });
+    } else if (parts.length) {
+      const [base, ...rest] = parts;
+      const doc = await getDocumentProxy(base!, { verbosity: 0 });
+      // pdf.js's page editor: the document itself (null), then each other one's pages.
+      const joined = await (
+        doc as unknown as { extractPages(p: Array<{ document: Uint8Array | null }>): Promise<Uint8Array | null> }
+      ).extractPages([{ document: null }, ...rest.map((document) => ({ document }))]);
+      if (joined?.length) out = joined;
+    }
+  } catch {
+    out = "";
+  }
+  await Bun.write(Bun.stdout, out);
+}
