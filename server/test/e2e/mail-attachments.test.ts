@@ -135,6 +135,15 @@ describe.skipIf(!dockerAvailable)("attachments", () => {
     expect(await run("mail_read", { threadId: "<mixed@example.com>", file: 1 })).toContain("give its messageId too");
   });
 
+  test("a file downloads as it came, any type, and not past the limit", async () => {
+    const { id } = (await mail().readThread("<mixed@example.com>")).messages[0]!;
+    const got = await mail().downloadFile(id, 2, 1024 * 1024);
+    expect(got.file.name).toBe("photo.jpg");
+    expect(got.data?.equals(PNG)).toBe(true);
+    expect((await mail().downloadFile(id, 1, 10)).problem).toBe("big");
+    await expect(mail().downloadFile(id, 4, 1024)).rejects.toThrow("give a number from 1 to 3");
+  });
+
   test("a long file is read on from where it stopped", async () => {
     const run = tools();
     const args = { threadId: "<long@example.com>", messageId: (await mail().readThread("<long@example.com>")).messages[0]!.id, file: 1 };

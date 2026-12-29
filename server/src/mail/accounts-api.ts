@@ -14,6 +14,7 @@ import type {
   NewEvent,
   OpenedFile,
   OutgoingMail,
+  SavedFileData,
 } from "./types.ts";
 
 export class AccountsApi {
@@ -46,6 +47,11 @@ export class AccountsApi {
   }
   async openFile(accountId: string, messageId: string, number: number): Promise<OpenedFile> {
     return (await this.of(accountId)).openFile(messageId, number);
+  }
+  /** A mail's file as it is; undefined where the account's provider can't give files. */
+  async downloadFile(accountId: string, messageId: string, number: number, most: number): Promise<SavedFileData | undefined> {
+    const p = await this.of(accountId);
+    return p.downloadFile ? p.downloadFile(messageId, number, most) : undefined;
   }
   async createDraft(accountId: string, mail: OutgoingMail): Promise<{ id: string }> {
     return (await this.of(accountId)).createDraft(mail);
