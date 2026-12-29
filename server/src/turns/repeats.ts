@@ -32,6 +32,8 @@ export const STOP_QUICK = 20;
 export const REPEAT_NOTE = "I kept getting the same answer, so I stopped. Send a message to carry on, or tell me another way to do it.";
 /** A scheduled run's result (its Schedules row) when it was stopped for repeating. */
 export const REPEAT_RESULT = "failed: stopped, it kept repeating the same step";
+/** Why a call made while the model is giving its last words isn't run. */
+export const WORDS_ONLY = "No tools now: answer in words.";
 /** The model's last request after a stop: words only, no tools. */
 export const REPEAT_LAST_WORDS =
   "You were stopped: you kept making the same calls without getting anywhere. Don't call any tool now. In a few sentences, tell the user what is done and where you got stuck.";

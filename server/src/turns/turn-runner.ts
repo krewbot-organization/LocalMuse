@@ -60,7 +60,7 @@ import {
   type CpuReader,
 } from "./stuck.ts";
 import { canonicalToolName, CUT_OFF, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
-import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats } from "./repeats.ts";
+import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats, WORDS_ONLY } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
@@ -2375,7 +2375,7 @@ export class TurnRunner {
    * and after a stop for that, none is. A card's call is one to wait on, not a failure.
    */
   private async counted(w: Watched | undefined, g: GuardRequest, next: () => Promise<GuardDecision>): Promise<GuardDecision> {
-    if (w?.wordsOnly) return { decision: "deny", reason: "No tools now: answer in words." };
+    if (w?.wordsOnly) return { decision: "deny", reason: WORDS_ONLY };
     const refusal = w && g.input !== undefined ? w.repeats.refusal(g.toolCallId, g.rawName, g.input) : undefined;
     if (refusal) return { decision: "deny", reason: refusal };
     if (w && g.input !== undefined) w.repeats.started(g.toolCallId, g.rawName, g.input);
