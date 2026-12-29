@@ -2,7 +2,7 @@
 // reach stdout, where a hosted assistant's provider keeps it; ordinary log text is left alone.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { logger, setPrintMask } from "../../src/core/log.ts";
-import { maskSecrets } from "../../src/telemetry/mask.ts";
+import { maskCodes, maskJson, maskSecrets } from "../../src/telemetry/mask.ts";
 
 afterEach(() => setPrintMask((t) => maskSecrets(t)));
 
@@ -81,4 +81,64 @@ test("a card in other groupings is still masked", async () => {
   const { maskSecrets } = await import("../../src/telemetry/mask.ts");
   for (const card of ["4111 1111-1111 1111", "41111111 11111111", "4222 2222 22222", "411111 1111111111", "4111-111111-11111-1"])
     expect(maskSecrets(`card ${card}`)).toBe("card [CARD]");
+});
+
+test("what's shared has no one-time or door codes and nothing a link carries after its address; other numbers stay", () => {
+  for (const [text, masked] of [
+    ["Your code is 604918", "Your code is [CODE]"],
+    ["604918 is your verification code", "[CODE] is your verification code"],
+    ["code 604 918, then", "code [CODE], then"],
+    ["door code #4826", "door code #[CODE]"],
+    ["The code for the front door is 4826.", "The code for the front door is [CODE]."],
+    ["Bestätigungscode: 604918", "Bestätigungscode: [CODE]"],
+    ["il codice è 604918", "il codice è [CODE]"],
+    ["PIN 4826", "PIN [CODE]"],
+    ["open https://a.example/visit?t=tok_9f now", "open https://a.example/visit?[…] now"],
+    ["https://a.example/x#access_token=abc", "https://a.example/x?[…]"],
+    ["a.example/visit?t=tok", "a.example/visit?[…]"],
+  ] as const) {
+    expect(maskJson<{ text: string }>({ text }, [], [], true)).toEqual({ text: masked });
+    expect(maskCodes(masked)).toBe(masked);
+  }
+  for (const text of [
+    "error code 500",
+    "zip code 10115",
+    "exit code 1",
+    "code since 2026-12-29",
+    "flight KL1642",
+    "https://a.example/x",
+    "ready? #4",
+  ])
+    expect(maskCodes(text)).toBe(text);
+  // Logs and the check on search words go on as before.
+  expect(maskSecrets("code 604918 https://a.example/?q=1")).toBe("code 604918 https://a.example/?q=1");
+});
+
+test("JSON written as text stays JSON, with its values masked", () => {
+  const value = {
+    note: 'He said "open https://a.example/?t=tok"\nYour code:\n604918',
+    code: 500,
+    list: ["https://a.example/#k=v", { pin: "PIN 4826" }],
+  };
+  expect(JSON.parse(maskCodes(JSON.stringify(value)))).toEqual({
+    note: 'He said "open https://a.example/?[…]"\nYour code:\n[CODE]',
+    code: 500,
+    list: ["https://a.example/?[…]", { pin: "PIN [CODE]" }],
+  });
+  // JSON in JSON, as a tool's result in a report.
+  expect(JSON.parse(JSON.parse(maskCodes(JSON.stringify(JSON.stringify(value)))) as string)).toMatchObject({ code: 500 });
+  expect(maskCodes("[1] code 604918")).toBe("[1] code [CODE]");
+});
+
+test("long texts of any kind don't hold it up", () => {
+  const start = performance.now();
+  for (const text of [
+    "code" + " ".repeat(200_000),
+    "https://a.b/".repeat(16_000),
+    "code " + "is ".repeat(60_000),
+    "a.".repeat(100_000),
+    "1234 is " + "a ".repeat(90_000),
+  ])
+    maskCodes(text);
+  expect(performance.now() - start).toBeLessThan(5_000);
 });

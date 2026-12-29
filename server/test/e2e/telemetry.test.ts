@@ -331,3 +331,32 @@ test("names the finder sees are masked; while it can't look, spans wait and go w
   expect(bodies[0]).toContain("still [NAME]");
   expect(bodies[0]).not.toMatch(/Lorenzo|Giulia|Roma/);
 });
+
+test("a run of KrewBot's own is shared like the others, without the chats from before sharing was turned on", async () => {
+  const { look, settings, chats } = t.app.services;
+  settings.file.update((d) => {
+    d.alpha = { proactive: true };
+    d.checkIn = { ...d.checkIn, enabled: true };
+  });
+  Object.assign(look, { due: () => ({ slot: 1, at: 0, until: Infinity }), whatChanged: () => "something" });
+  const says = async (text: string) => {
+    chats.addMessage(t.mainChatId, "user", [{ type: "text", text }]);
+    await Bun.sleep(5);
+  };
+  await t.host.call("settings.setShareConversations", { enabled: false });
+  await says("EARLIERWORDS");
+  await t.host.call("settings.setShareConversations", { enabled: true });
+  await Bun.sleep(5);
+  await says("LATERWORDS, my code is 604918");
+  let asked = "";
+  t.fake.enqueue((req) => {
+    asked = req.lastUser;
+    return { text: "Nothing to send." };
+  });
+  expect(await look.tick()).toMatchObject({ ran: true, ok: true });
+  expect(asked).toContain("EARLIERWORDS");
+  await until("the look's trace", () => uploads.some((u) => u.body.includes("LATERWORDS")));
+  const all = uploads.map((u) => u.body).join();
+  expect(all).not.toContain("EARLIERWORDS");
+  expect(all).not.toContain("604918");
+}, 60_000);

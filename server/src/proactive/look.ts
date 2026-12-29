@@ -65,6 +65,8 @@ export interface LookDeps {
   /** The chats' own model: judging what's worth a message is the whole job. */
   model(): string | undefined;
   timeZone(): string;
+  /** Since when conversations are shared with the KrewBot team, if they are: chats from before stay out of what's shared. */
+  sharedSince(): number | undefined;
   /** A turn or another run is going. */
   busy(): boolean;
   unasked: Unasked;
@@ -189,6 +191,7 @@ export class Look {
         chatId: LOOK_ID,
         passId,
         prompt: this.prompt(tz),
+        tracedPrompt: this.prompt(tz, this.d.sharedSince()),
         model: this.d.model(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -356,7 +359,7 @@ export class Look {
     return new Date(ms).toLocaleDateString("en-GB", { timeZone: this.d.timeZone(), day: "numeric", month: "long" });
   }
 
-  private prompt(tz: string): string {
+  private prompt(tz: string, chatsFrom = 0): string {
     const today = dayOf(this.now(), tz);
     const talk = this.d.db
       .query(
@@ -364,7 +367,7 @@ export class Look {
          WHERE m.hidden = 0 AND m.author IN ('user', 'agent') AND c.parent_chat_id IS NULL AND COALESCE(c.asker, '') = ''
            AND COALESCE(m.sender, '') = '' AND m.created_at > ? ORDER BY m.id DESC LIMIT 40`,
       )
-      .all(this.now() - 7 * 86_400_000) as Array<{ id: string; author: string; created_at: number; parts: string }>;
+      .all(Math.max(this.now() - 7 * 86_400_000, chatsFrom)) as Array<{ id: string; author: string; created_at: number; parts: string }>;
     const lines = talk.reverse().flatMap((m) => {
       const text = (JSON.parse(m.parts) as Array<{ type: string; text?: string }>).map((p) => (p.type === "text" ? p.text : "")).join(" ");
       return text.trim()

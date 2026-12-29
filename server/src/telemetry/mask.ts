@@ -214,17 +214,51 @@ export function maskSecrets(
 }
 
 /**
+ * A link's part after "?" or "#": it may sign someone in. Without a scheme only where it holds a value (a.example/x?k=v).
+ * Every repetition here has a limit, so a long text can't hold the server up.
+ */
+const LINK_REST =
+  /(https?:\/\/[^\s?#"'<>`\\]{1,500}|(?<![\p{L}\p{N}@./-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,20}(?:\/[^\s?#"'<>`\\]{0,500})?(?=[?#][^\s"'<>`\\=]{0,100}=))[?#][^\s"'<>`\\]+/gu;
+/** What a code is called, in the languages people write in: "code", "Türcode", "codice", "PIN", "one-time password". */
+const CODE_NAME = String.raw`(?:\p{L}{0,30}codes?|c[oó]dice|c[oó]digo|pins?|otp|tan|one[- ]time password|einmalpasswort)`;
+/** Codes that open nothing: an error's, a place's, a shop's. */
+const HARMLESS_CODE = /(?:^|[^\p{L}])(?:error|exit|status|response|http|source|zip|postal|post|country|area|qr|bar|line)[ -]?codes?$/iu;
+const CODE_AFTER = new RegExp(
+  String.raw`((?:(?<![\p{L}\p{N}])\p{L}{1,30}[ -])?(?<![\p{L}\p{N}])${CODE_NAME})((?:\s{1,3}(?:number|no\.?|for|to|of|the|your|my|new|is|was|ist|lautet|è|es|est|für|die|der|per|la|il|front|back|door|gate|garage|building|house|account)(?![\p{L}\p{N}])){0,8}\s{0,3}[:=#"'“*(-]{0,4}\s{0,3}[#*]?)((?=[A-Z-]{0,9}\d)[A-Z0-9]{2,10}(?:[ -]\d{2,6}(?![\p{L}\p{N}]|[-/.:]\d))?)(?![\p{L}\p{N}])`,
+  "giu",
+);
+const CODE_BEFORE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}.,-])(?:[A-Z]{1,3}-)?\d{3,4}[ -]?\d{0,6}(?=["”*]{0,3}\s{1,3}(?:is|ist|è|es|est)\s{1,3}(?:\p{L}{1,30}\s{1,3}){0,4}?${CODE_NAME}(?![\p{L}\p{N}]))`,
+  "giu",
+);
+
+/** One-time and door codes, and what a link carries after its address: for what's shared with the KrewBot team only. */
+export function maskCodes(text: string): string {
+  // JSON written as text (a trace's input): value by value, so it stays JSON.
+  if (/^\s*[[{"]/.test(text))
+    try {
+      return JSON.stringify(JSON.parse(text), (_, v: unknown) => (typeof v === "string" ? maskCodes(v) : v));
+    } catch {
+      // Ordinary text.
+    }
+  return text
+    .replace(LINK_REST, "$1?[…]")
+    .replace(CODE_BEFORE, "[CODE]")
+    .replace(CODE_AFTER, (m, name: string, between: string) => (HARMLESS_CODE.test(name) ? m : `${name}${between}[CODE]`));
+}
+
+/**
  * OTLP's own fields that are never user data: IDs (hex) and times (nanoseconds as a string of up to 19 digits, which
  * the card check would sometimes take for a card number). Left exactly as they are.
  */
 const ID_KEYS = new Set(["traceId", "spanId", "parentSpanId", "startTimeUnixNano", "endTimeUnixNano", "timeUnixNano"]);
 
 /** Every string in a JSON value (an OTLP request) masked in place; IDs and times are left alone. Returns the value. */
-export function maskJson<T>(value: T, known: Iterable<string> = [], names: Iterable<string> = []): T {
+export function maskJson<T>(value: T, known: Iterable<string> = [], names: Iterable<string> = [], codes = false): T {
   const knownList = [...known];
   const nameList = [...names];
   const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return maskSecrets(v, knownList, nameList);
+    if (typeof v === "string") return maskSecrets(codes ? maskCodes(v) : v, knownList, nameList);
     if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) v[i] = walk(v[i]);
       return v;
