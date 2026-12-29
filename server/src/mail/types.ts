@@ -36,6 +36,12 @@ export interface OpenedFile extends MailFile {
   pages?: number;
   problem?: FileProblem;
 }
+/** A mail's file as it is, for saving: its bytes, or why there are none ("big": past the limit; "failed": not downloaded). */
+export interface SavedFileData {
+  file: MailFile;
+  data?: Buffer;
+  problem?: "big" | "failed";
+}
 /** "type": not of a kind that's read. "mail": it has some of the words, but its email's text, to look for the others, didn't come. */
 export type FileProblem = NonNullable<FileText["problem"]> | "type" | "mail";
 
@@ -127,6 +133,8 @@ export interface AccountProvider {
   searchFiles(query: string, max: number, share: number): Promise<FileSearch | undefined>;
   /** A mail's file by its number, read. */
   openFile(messageId: string, number: number): Promise<OpenedFile>;
+  /** A mail's file by its number, its bytes (any type), at most `most`. Absent where a provider can't give them. */
+  downloadFile?(messageId: string, number: number, most: number): Promise<SavedFileData>;
   createDraft(mail: OutgoingMail): Promise<{ id: string }>;
   send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
   /** Moves one message to Archive, Trash, Junk, the inbox or a named folder; returns its id there. */

@@ -1498,6 +1498,17 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
   emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
   ask). Each tool takes an optional account and defaults to all accounts.
+- **Saving attachments as files** (`mail_save_files`, 2026-12-29): reading an attachment keeps its text in memory
+  only; to work with the files themselves (one PDF made of the week's reports, say), the agent saves an email's
+  attachments into the workspace folder "from mail", which the Library shows on the Mac, the iPhone and hosted. A
+  Mac folder only when the person names one, copied from there with the agent's file tools under their usual rules.
+  No card: saving is a small change that can be undone (deleted in the Library); sending a saved file on keeps its
+  card. These are other people's files, so each is saved as it came under a safe name of its own (the last part of
+  its name only, no control or invisible format characters, no leading dots, at most 200 bytes, never over another file: "name (2)"), never through a link,
+  never made runnable (0644), with where it came from (account, sender, subject, message) noted in
+  `from mail/.sources.json`. At most 10 files and 60 MB per call, 25 MB each, and only while the disk keeps 500 MB
+  free (small hosted machines). It's its own tool, so background passes with an allow-list (the check-in) can't save
+  files. IMAP accounts first; Gmail and Outlook (apps) next.
 - **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
   every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
   that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.

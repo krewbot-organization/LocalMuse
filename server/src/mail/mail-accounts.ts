@@ -164,6 +164,7 @@ export class MailAccounts {
       threadInfo: (t) => mail.threadInfo(t),
       searchFiles: (q, max, share) => mail.searchFiles(q, max, share),
       openFile: (id, n) => mail.openFile(id, n),
+      downloadFile: (id, n, most) => mail.downloadFile(id, n, most),
       createDraft: (m) => mail.createDraft(m),
       send: (m) => mail.send(m),
       moveMail: (id, to) => mail.moveMail(id, to),
