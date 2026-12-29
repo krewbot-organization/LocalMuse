@@ -352,10 +352,7 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<
-    string,
-    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; afterNotes?: boolean }
-  >();
+  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; afterNotes?: boolean }>();
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
   newTurn(chatId: string, named: string[] = [], requestId?: string): void {

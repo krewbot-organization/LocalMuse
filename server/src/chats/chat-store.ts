@@ -802,9 +802,7 @@ export class ChatStore {
     const rows = this.db
       .query("SELECT * FROM messages WHERE chat_id = ? AND id > ? AND id < ? AND author = 'agent' ORDER BY id DESC LIMIT 20")
       .all(chatId, prev?.id ?? "", beforeId) as MessageRow[];
-    return rows
-      .flatMap((r) => toMessage(r).parts.map((p) => (p.type === "text" ? p.text : "")))
-      .join("\n");
+    return rows.flatMap((r) => toMessage(r).parts.map((p) => (p.type === "text" ? p.text : ""))).join("\n");
   }
 
   /** Messages strictly between two ids (either end open), oldest first. */

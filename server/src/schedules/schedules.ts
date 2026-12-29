@@ -326,7 +326,10 @@ export class Schedules {
     validatePrompt(s.kind, s.prompt);
     const brief = !!s.brief;
     if (brief && (s.kind !== "task" || !("cron" in s.when) || s.watch))
-      throw new RpcError(ErrorCodes.InvalidParams, "The morning brief is a repeating task (`cron`), not a reminder, a one-time task or a watch");
+      throw new RpcError(
+        ErrorCodes.InvalidParams,
+        "The morning brief is a repeating task (`cron`), not a reminder, a one-time task or a watch",
+      );
     const next = nextRun(s.when, s.timeZone, this.now());
     if (next === undefined) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
     if (s.endsAt !== undefined) {
@@ -361,9 +364,9 @@ export class Schedules {
     if (brief) {
       // One brief per person: the one they had is replaced.
       const creator = this.row(id).creator ?? "";
-      const old = this.db
-        .query("SELECT id FROM schedules WHERE brief = 1 AND id != ? AND IFNULL(creator, '') = ?")
-        .all(id, creator) as { id: string }[];
+      const old = this.db.query("SELECT id FROM schedules WHERE brief = 1 AND id != ? AND IFNULL(creator, '') = ?").all(id, creator) as {
+        id: string;
+      }[];
       this.db.query("UPDATE schedules SET brief = 1 WHERE id = ?").run(id);
       for (const o of old) {
         this.replaced.set(id, this.row(o.id).title);

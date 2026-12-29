@@ -39,7 +39,14 @@ live(
     const ask = async (text: string) => {
       show("person", text);
       const r = await t.ask(chat, text);
-      show(`agent (tools: ${tools(r).map((p) => p.rawName.replace(/^mcp__krewbot__/, "")).join(", ") || "none"})`, textOf(r));
+      show(
+        `agent (tools: ${
+          tools(r)
+            .map((p) => p.rawName.replace(/^mcp__krewbot__/, ""))
+            .join(", ") || "none"
+        })`,
+        textOf(r),
+      );
       expect(r.status).toBe("complete");
       return r;
     };
@@ -67,7 +74,14 @@ live(
     const ask = async (text: string) => {
       show("person", text);
       const r = await t.ask(chat.id, text);
-      show(`agent (tools: ${tools(r).map((p) => p.rawName.replace(/^mcp__krewbot__/, "")).join(", ") || "none"})`, textOf(r));
+      show(
+        `agent (tools: ${
+          tools(r)
+            .map((p) => p.rawName.replace(/^mcp__krewbot__/, ""))
+            .join(", ") || "none"
+        })`,
+        textOf(r),
+      );
       expect(r.status).toBe("complete");
       return r;
     };
@@ -88,7 +102,14 @@ live(
     for (const text of ["Help me set things up please.", "No, this is my first one."]) {
       show("person", text);
       const r = await t.ask(chat.id, text);
-      show(`agent (tools: ${tools(r).map((p) => p.rawName.replace(/^mcp__krewbot__/, "")).join(", ") || "none"})`, textOf(r));
+      show(
+        `agent (tools: ${
+          tools(r)
+            .map((p) => p.rawName.replace(/^mcp__krewbot__/, ""))
+            .join(", ") || "none"
+        })`,
+        textOf(r),
+      );
     }
   },
   600_000,
@@ -100,7 +121,14 @@ live(
     const { chat } = await t.host.call("chats.create", { title: "Later" });
     show("person", "I want to import my stuff from ChatGPT.");
     const r = await t.ask(chat.id, "I want to import my stuff from ChatGPT.");
-    show(`agent (tools: ${tools(r).map((p) => p.rawName.replace(/^mcp__krewbot__/, "")).join(", ") || "none"})`, textOf(r));
+    show(
+      `agent (tools: ${
+        tools(r)
+          .map((p) => p.rawName.replace(/^mcp__krewbot__/, ""))
+          .join(", ") || "none"
+      })`,
+      textOf(r),
+    );
     expect(textOf(r)).toContain(MOVING_IN_HEADING);
   },
   600_000,
