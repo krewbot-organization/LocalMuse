@@ -295,9 +295,12 @@ export class CuaDriver implements ExternalToolSource {
     if (s.paused) return { why: "paused", mac };
     // The Mac names the task ahead only when it is this server's own; another assistant's stays anonymous.
     const ahead = typeof s.task === "string" && s.task ? [...this.jobs.values()].find((x) => x.task === s.task) : undefined;
-    if (ahead === j) return { why: s.focus ? "focus" : "behind", mac };
-    if (ahead) return { why: "behind", mac, ahead: ahead.label, click: !!s.focus || ahead.waiting === "focus" };
-    return { why: "behind", mac, mine: !(s.task === "" && Array.isArray(s.queue) && s.queue.length > 0) };
+    // First in line, or a queue the Mac shows empty (a lock it hasn't reported yet, a task that just ended): no other task to name.
+    if (ahead === j || (Array.isArray(s.queue) && !s.queue.length))
+      return s.focus && ahead === j ? { why: "focus", mac } : { why: "soon", mac };
+    // Only the Mac's own focus flag: the card shows the Allow button only while it is set.
+    if (ahead) return { why: "behind", mac, ahead: ahead.label, click: !!s.focus };
+    return { why: "behind", mac, mine: s.task === "" ? false : undefined };
   }
   private async poll() {
     if (!this.enabled || this.asleep || this.polling) return;
@@ -441,7 +444,7 @@ export class CuaDriver implements ExternalToolSource {
         j.verify = true;
         j.waiting = r.text === "focus" ? "focus" : "reconnect";
         this.save();
-        return { text: waitText(await this.why(j, r.text === "focus" ? "focus" : "queued")) + " " + check };
+        return { text: waitText(await this.why(j, r.text === "focus" ? "focus" : "reconnect")) + " " + check };
       }
       if (tool === "click" && /capture binding failed/i.test(r.text)) {
         this.invalidCapture.add(signal);

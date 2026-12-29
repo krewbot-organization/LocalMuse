@@ -501,7 +501,7 @@ test("a hosted machine stays awake while a desktop task waits on a connected Mac
 test("a waiting desktop task says why: focus, behind a task that waits for a click, another assistant, paused, locked, gone", async () => {
   let claim = "focus";
   let status: string | undefined;
-  const s = setup({ claim: () => claim, status: () => status, errors: { hotkey: "focus" } });
+  const s = setup({ claim: () => claim, status: () => status, errors: { hotkey: "focus", set_value: "reconnect" } });
   try {
     s.register("A");
     await until("tools", () => s.driver.list().length > 0);
@@ -534,6 +534,18 @@ test("a waiting desktop task says why: focus, behind a task that waits for a cli
     expect((await s.driver.call(s.ctx("fourth"), "cua_run_steps", {})).text).toContain(
       'The desktop queue on A is paused. Click "Resume queue" on the desktop card, and I\'ll continue.',
     );
+    // The Mac shows nothing ahead (a lock it hasn't reported yet): no other task is named.
+    status = JSON.stringify({ task: "", paused: false, focus: false, queue: [] });
+    expect((await s.driver.call(s.ctx("empty"), "cua_run_steps", {})).text).toContain(
+      "A isn't ready for this task yet. I'll continue when it is.",
+    );
+    // A run the Mac cut off, then no status answer: the Mac can't be reached, not "another task".
+    claim = "ready";
+    status = undefined;
+    const cut = await s.driver.call(s.ctx("cut"), "cua_set_value", {});
+    expect(cut.text).toContain("I can't reach A right now.");
+    expect(cut.text).toContain("Inspect the window again");
+    claim = "queued";
     s.mac.setLocked("A", true);
     expect((await s.driver.call(s.ctx("fifth"), "cua_run_steps", {})).text).toContain("A is locked. Unlock it, and I'll continue.");
     s.mac.setLocked("A", false);

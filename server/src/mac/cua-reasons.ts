@@ -7,6 +7,8 @@ export type Wait =
   | { why: "paused"; mac: string }
   | { why: "locked"; mac: string }
   | { why: "offline"; mac: string }
+  /** Nothing else is on the Mac, yet it isn't ready for this task: a lock not reported yet, a task that just ended. */
+  | { why: "soon"; mac: string }
   | { why: "setup"; mac: string; failed?: boolean };
 
 const allow = '"Allow this task to take focus"';
@@ -22,10 +24,12 @@ function sentence(w: Wait): string {
       return "Choose which Mac to use in the desktop card, and I'll continue.";
     case "focus":
       return `You're using ${w.mac} right now. Click ${allow} on the desktop card, and I'll continue.`;
+    case "soon":
+      return `${w.mac} isn't ready for this task yet. I'll continue when it is.`;
     case "behind":
       if (w.ahead && w.click)
-        return `Another task ("${w.ahead}") is ahead of this one on ${w.mac} and waits for you to click ${allow} on the desktop card. This one starts after it.`;
-      if (w.ahead) return `Another task ("${w.ahead}") is using ${w.mac} right now. This one starts when it's done.`;
+        return `Another task ("${w.ahead.replaceAll('"', "'")}") is ahead of this one on ${w.mac} and waits for you to click ${allow} on the desktop card. This one starts after it.`;
+      if (w.ahead) return `Another task ("${w.ahead.replaceAll('"', "'")}") is using ${w.mac} right now. This one starts when it's done.`;
       return `${w.mine === false ? "Another assistant" : "Another task"} is using ${w.mac} right now. This one starts when it's done.`;
     case "paused":
       return `The desktop queue on ${w.mac} is paused. Click "Resume queue" on the desktop card, and I'll continue.`;
