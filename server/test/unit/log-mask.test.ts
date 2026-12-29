@@ -114,6 +114,22 @@ test("what's shared has no one-time or door codes and nothing a link carries aft
   expect(maskSecrets("code 604918 https://a.example/?q=1")).toBe("code 604918 https://a.example/?q=1");
 });
 
+test("JSON written as text stays JSON, with its values masked", () => {
+  const value = {
+    note: 'He said "open https://a.example/?t=tok"\nYour code:\n604918',
+    code: 500,
+    list: ["https://a.example/#k=v", { pin: "PIN 4826" }],
+  };
+  expect(JSON.parse(maskCodes(JSON.stringify(value)))).toEqual({
+    note: 'He said "open https://a.example/?[…]"\nYour code:\n[CODE]',
+    code: 500,
+    list: ["https://a.example/?[…]", { pin: "PIN [CODE]" }],
+  });
+  // JSON in JSON, as a tool's result in a report.
+  expect(JSON.parse(JSON.parse(maskCodes(JSON.stringify(JSON.stringify(value)))) as string)).toMatchObject({ code: 500 });
+  expect(maskCodes("[1] code 604918")).toBe("[1] code [CODE]");
+});
+
 test("long texts of any kind don't hold it up", () => {
   const start = performance.now();
   for (const text of [

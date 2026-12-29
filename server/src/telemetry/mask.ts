@@ -218,7 +218,7 @@ export function maskSecrets(
  * Every repetition here has a limit, so a long text can't hold the server up.
  */
 const LINK_REST =
-  /(https?:\/\/[^\s?#"'<>`]{1,500}|(?<![\p{L}\p{N}@./-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,20}(?:\/[^\s?#"'<>`]{0,500})?(?=[?#][^\s"'<>`=]{0,100}=))[?#][^\s"'<>`]+/gu;
+  /(https?:\/\/[^\s?#"'<>`\\]{1,500}|(?<![\p{L}\p{N}@./-])(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,20}(?:\/[^\s?#"'<>`\\]{0,500})?(?=[?#][^\s"'<>`\\=]{0,100}=))[?#][^\s"'<>`\\]+/gu;
 /** What a code is called, in the languages people write in: "code", "Türcode", "codice", "PIN", "one-time password". */
 const CODE_NAME = String.raw`(?:\p{L}{0,30}codes?|c[oó]dice|c[oó]digo|pins?|otp|tan|one[- ]time password|einmalpasswort)`;
 /** Codes that open nothing: an error's, a place's, a shop's. */
@@ -233,11 +233,19 @@ const CODE_BEFORE = new RegExp(
 );
 
 /** One-time and door codes, and what a link carries after its address: for what's shared with the KrewBot team only. */
-export const maskCodes = (text: string): string =>
-  text
+export function maskCodes(text: string): string {
+  // JSON written as text (a trace's input): value by value, so it stays JSON.
+  if (/^\s*[[{"]/.test(text))
+    try {
+      return JSON.stringify(JSON.parse(text), (_, v: unknown) => (typeof v === "string" ? maskCodes(v) : v));
+    } catch {
+      // Ordinary text.
+    }
+  return text
     .replace(LINK_REST, "$1?[…]")
     .replace(CODE_BEFORE, "[CODE]")
     .replace(CODE_AFTER, (m, name: string, between: string) => (HARMLESS_CODE.test(name) ? m : `${name}${between}[CODE]`));
+}
 
 /**
  * OTLP's own fields that are never user data: IDs (hex) and times (nanoseconds as a string of up to 19 digits, which
