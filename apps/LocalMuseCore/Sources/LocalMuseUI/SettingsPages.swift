@@ -670,8 +670,11 @@ struct SettingsPageView: View {
                     get: { session.info?.shareConversations ?? false },
                     set: { on in run { try await session.setShareConversations(on) } }))
                     .disabled(session.info?.shareConversations == nil)
-                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys, card numbers and personal details (names, emails, phone numbers, addresses) are removed on this device first. Your name and email aren't added (this assistant is an anonymous ID), but a detail it doesn't recognise can still get through. Off: conversations are not shared.")
+                Text("Shares your chats and KrewBot’s background work, including parts of your memory, mail and calendar. Filters out passwords and card numbers first, and contact details where it recognizes them. Off by default.")
                     .font(.caption).foregroundStyle(.secondary)
+                Link("Learn more", destination: CloudSetupFlow.sharingURL)
+                    .font(.caption)
+                    .accessibilityIdentifier("privacy.share.more")
             }
             // Absent when this server can't send reports (or is older): nothing to switch.
             if let offers = session.info?.bugReports {

@@ -247,9 +247,10 @@ A damaged installation may require downloading the model again.
    user has no such machine: KrewBot support, info@krewbot.com, resets it.)
 
 4. _Ask_ whether they want to share their conversations with the KrewBot team to help improve it
-   (secrets and personal details like names, emails and phone numbers are hidden first; an anonymous ID per install). The default is no: change
-   nothing. Only if they say yes, set `"telemetry": {"shareConversations": true}` in settings.json and run
-   `krewbot settings check`. They can turn it off any time in Settings → Privacy & Security.
+   (their chats and KrewBot's background work, including parts of their memory, mail and calendar; passwords and card
+   numbers are filtered out first, and contact details where KrewBot recognizes them; more at
+   https://krewbot.com/privacy#sharing). The default is no: change nothing. Only if they say yes, set
+   `"telemetry": {"shareConversations": true}` in settings.json and run `krewbot settings check`. They can turn it off any time in Settings → Privacy & Security.
 
    **Client privacy.** Separately, relay-connected Mac and iPhone apps default to sharing pseudonymous
    daily app usage when a reporting endpoint is configured. Each device has its own switch in Settings →
@@ -471,7 +472,7 @@ full JSON Schema with each key's description.
 | `connections.off` | `[]` | Apple apps turned off (`apple_calendar`, `apple_reminders`, `apple_contacts`): their tools disappear |
 | `connections.permissions` | reading, drafts, new events, moving and flagging mail (`organize`) and adding contacts (`change_contacts`) allowed; sending asks, and so do moving mail to the trash or junk and editing a contact unless `organize` / `change_contacts` is set to `"allow"` explicitly | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
 | `apps.askEveryChange` | `false` | Ask before every change, not only the consequential ones above: apps, and also mail moved or flagged, contacts added and KrewBot's own notes edited (unless `organize` / `change_contacts` is set explicitly) |
-| `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: no conversation traces are sent |
+| `telemetry.shareConversations` | `false` | Share chats and KrewBot's background work with the KrewBot team to improve it, including parts of memory, mail and calendar (passwords and card numbers are filtered out first, and contact details where KrewBot recognizes them; the assistant's ID, no name). `false`: none of this is sent |
 | `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
 | `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, dates of birth, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |

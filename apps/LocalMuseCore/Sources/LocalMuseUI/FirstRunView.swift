@@ -160,10 +160,17 @@ public struct FirstRunView: View {
                             .opacity(local.available ? 1 : 0.5)
                         }
                         Divider()
-                        ShareCheckbox(on: $share, title: "Share my conversations to help improve KrewBot",
-                                      detail: "Sent to the KrewBot team with secrets and personal details like names, emails and phone numbers hidden. You can change this any time in Settings.")
-                            .accessibilityIdentifier("firstrun.share")
-                            .padding(14)
+                        VStack(alignment: .leading, spacing: 4) {
+                            ShareCheckbox(on: $share, title: "Share my conversations to help improve KrewBot",
+                                          detail: "Shares your chats and KrewBot’s background work, including parts of your memory, mail and calendar. Filters out passwords and card numbers first, and contact details where it recognizes them. Change it any time in Settings.")
+                                .accessibilityIdentifier("firstrun.share")
+                            // Beside the checkbox, not in it: a tap on it mustn't tick the box.
+                            Link("Learn more", destination: CloudSetupFlow.sharingURL)
+                                .font(.caption)
+                                .padding(.leading, 34)
+                                .accessibilityIdentifier("firstrun.share.more")
+                        }
+                        .padding(14)
                         Divider()
                         ShareCheckbox(on: Binding(get: { reportUsage }, set: { ClientUsage.shared.setEnabled($0) }),
                                       title: "Share app usage on this device",
