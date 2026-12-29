@@ -1694,6 +1694,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **For the apps:** `server.info` has `proactive` where it's on, `settings.setProactive` switches it, `messages.tapped`
   reports an opened notification, and `messages.takeUnaskedCounts` hands out two numbers for the daily usage counts. The
   apps don't use them yet.
+- **Drafts** are held and saved only together with a message that may go; KrewBot's own line says that there's one, that
+  it isn't sent, and who it's to (`Approvals.holdDraft`).
+- **Not traced:** a look isn't part of shared conversations at all, and a brief's trace leaves out what looks said.
 - **With the morning brief:** neither says what the other said. The owner's brief is told which mails and To-dos looks
   brought up (meetings stay on the day's calendar), and ends with a `Covered:` line of ids, taken off before the report
   is told; no look uses those again (`Look.forBrief`). A brief isn't one of the day's 3.

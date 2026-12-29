@@ -331,3 +331,32 @@ test("names the finder sees are masked; while it can't look, spans wait and go w
   expect(bodies[0]).toContain("still [NAME]");
   expect(bodies[0]).not.toMatch(/Lorenzo|Giulia|Roma/);
 });
+
+test("a run of KrewBot's own isn't traced at all, and a morning brief's trace leaves out what those runs said", async () => {
+  const { look, turns, settings } = t.app.services;
+  settings.file.update((d) => {
+    d.alpha = { proactive: true };
+    d.checkIn = { ...d.checkIn, enabled: true };
+  });
+  Object.assign(look, { due: () => ({ slot: 1, at: 0, until: Infinity }), whatChanged: () => "something" });
+  t.fake.enqueue({ text: "Nothing to send, LOOKWORDS." });
+  expect(await look.tick()).toMatchObject({ ran: true, ok: true });
+
+  const env = turns["env"];
+  const real = env.brief;
+  env.brief = () => ({ ask: "You've messaged them about SAIDWORDS", others: true, posted: async () => {} });
+  let asked = "";
+  t.fake.enqueueWorker((req) => {
+    asked = req.lastUser;
+    return { text: "Clear day.\nCovered: none\nResult: clear\nTell the user: no" };
+  });
+  try {
+    await turns.runScheduled(t.mainChatId, "s1", "Brief", "BRIEFPROMPT", false);
+  } finally {
+    env.brief = real;
+  }
+  expect(asked).toContain("SAIDWORDS");
+  await until("the brief's trace", () => uploads.some((u) => u.body.includes("BRIEFPROMPT")));
+  const all = uploads.map((u) => u.body).join();
+  for (const w of ["LOOKWORDS", "[KrewBot look]", "SAIDWORDS"]) expect([w, all.includes(w)]).toEqual([w, false]);
+}, 60_000);

@@ -102,6 +102,14 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
+/** A draft a run nobody follows wrote: saved with the message that tells of it, never on its own. */
+export interface HeldDraft {
+  account: string;
+  to: string[];
+  cc: string[];
+  save(): Promise<unknown>;
+}
+
 /** Every text in a call's input, its fields' names too. */
 const wordsIn = (v: unknown): string[] =>
   typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flat().flatMap(wordsIn) : [];
@@ -399,6 +407,7 @@ export class Approvals {
       /** Sites a mail, an event or an app item named, its sender's too; and hosts the run's own web searches found. */
       pointedAt?: Set<string>;
       found?: Set<string>;
+      draft?: HeldDraft;
       /** Addresses each connected app showed, for calls to that app. */
       byApp?: Map<string, Set<string>>;
       afterNotes?: boolean;
@@ -566,6 +575,14 @@ export class Approvals {
         ...[addressIn(text)].filter((u) => u !== undefined),
       ].every((u) => theirs?.has(u.href) || this.mayOpen(runId, u)),
     );
+  }
+
+  holdDraft(runId: string, draft: HeldDraft | undefined): void {
+    this.turns.set(runId, { ...(this.turns.get(runId) ?? { untrusted: false, named: [] }), draft });
+  }
+
+  heldDraft(runId: string): HeldDraft | undefined {
+    return this.turns.get(runId)?.draft;
   }
 
   /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */

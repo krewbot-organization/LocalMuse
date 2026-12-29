@@ -557,7 +557,14 @@ export function mailCalendarTools(
           "drafts",
           { tool: "mail_draft", args: { ...mail, account: a.email }, action },
           async () => {
-            const d = await api.createDraft(a.id, { ...mail, attachments: files.files });
+            const save = () => api.createDraft(a.id, { ...mail, attachments: files.files });
+            if (approvals.neverAsks(ctx.chatId)) {
+              approvals.holdDraft(ctx.chatId, { account: a.email, to: mail.to, cc: mail.cc ?? [], save });
+              return {
+                text: "Draft ready: it's saved when you send your message, and KrewBot adds a line with who it's to. With no message there's no draft; another draft replaces this one.",
+              };
+            }
+            const d = await save();
             return { text: `Draft saved in ${a.email} (draft ${d.id}).` };
           },
         );

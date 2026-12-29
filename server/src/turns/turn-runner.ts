@@ -785,6 +785,9 @@ export class TurnRunner {
     return { ...rest, ...(listedForm.krewbotTools ? { krewbotTools: listedForm.krewbotTools } : {}) };
   }
 
+  /** Words in a chat's prompt that stay out of its trace: what looks said, in a morning brief's run. */
+  private readonly untraced = new Map<string, string>();
+
   private async runHiddenHeld(t: HiddenTurn): Promise<HiddenTurnResult> {
     if (this.frozen) return { ok: false, text: "", error: this.frozen, toolCalls: [] };
     if (this.shuttingDown) return { ok: false, text: "", error: "The server is stopping", toolCalls: [] };
@@ -1700,6 +1703,7 @@ export class TurnRunner {
     if (untrusted) this.approvals.readUntrusted(worker.id);
     const link = this.env.brief?.(scheduleId);
     if (link?.others) this.approvals.readUntrusted(worker.id);
+    if (link) this.untraced.set(worker.id, link.ask);
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
     const reply = await this.systemReply(
@@ -1708,7 +1712,10 @@ export class TurnRunner {
       {
         asker,
       },
-    ).finally(() => this.mcp.scheduleRunEnded(worker.id));
+    ).finally(() => {
+      this.mcp.scheduleRunEnded(worker.id);
+      this.untraced.delete(worker.id);
+    });
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
     // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
@@ -2173,7 +2180,10 @@ export class TurnRunner {
           // What the user wrote (several queued messages: all of them); a turn the system started says so.
           input: asked.length
             ? asked.map((i) => textOf(i.message)).join("\n\n")
-            : `[system] ${items.map((i) => textOf(i.message)).join("\n")}`,
+            : `[system] ${items
+                .map((i) => textOf(i.message))
+                .join("\n")
+                .replaceAll(this.untraced.get(chatId) || "\0", "")}`,
           tags: [chat.kind === "main" ? "main-chat" : "side-chat", ...(asked.length ? [] : ["system"])],
           ...(gapS !== undefined ? { metadata: { turnGapS: String(gapS) } } : {}),
         }),

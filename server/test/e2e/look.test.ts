@@ -331,6 +331,41 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       }
     }, 60_000);
 
+    test("a draft is saved only with the message that tells of it, and who it's to is KrewBot's line", async () => {
+      const saved: string[] = [];
+      const real = box.provider.createDraft;
+      box.provider.createDraft = async (m) => (saved.push(m.to.join()), { id: "d1" });
+      const draft = (to: string) =>
+        tool("mail_draft", { to: [to], cc: ["cc_1@example.com"], subject: "Offer", body: "Hello", account: "me@example.com" });
+      const todo = (title: string) => t.app.services.tracking.track(t.mainChatId, { title, status: "open" }).item;
+      try {
+        // No message: no draft.
+        todo("Ask for an offer");
+        await checkIn("2026-11-18T09:05");
+        t.fake.enqueue({ tools: [draft("ann@example.com")] }, (req) => {
+          expect(req.toolResults.at(-1)!.text).toContain("saved when you send your message");
+          return { text: "Nothing to send." };
+        });
+        expect(await look()).toEqual({ ran: true, ok: true, sent: false });
+        expect(saved).toEqual([]);
+        const item = todo("Ask for another offer");
+        await checkIn("2026-11-19T09:05");
+        t.fake.enqueue(
+          { tools: [draft("ann@example.com")] },
+          { tools: [draft("bob_b@example.com")] },
+          { tools: [tool("message_person", { source: `todo:${item.id}`, text: "I wrote to Ann for you." })] },
+          { text: "Sent." },
+        );
+        expect(await look()).toEqual({ ran: true, ok: true, sent: true });
+        expect(saved).toEqual(["bob_b@example.com"]);
+        expect(textOf((await messages()).at(-1)!)).toContain(
+          "I wrote to Ann for you.\n\nDraft saved in `me@example.com`, not sent. To: `bob_b@example.com`. Cc: `cc_1@example.com`\n\n(From your To-do list",
+        );
+      } finally {
+        box.provider.createDraft = real;
+      }
+    }, 60_000);
+
     test("an app is called only with addresses a look could open; a chat's calls stay as they are", async () => {
       const { mcp, connectors } = t.app.services;
       const real = [mcp["external"], connectors["findTool"], connectors["schemaOf"]] as const;
