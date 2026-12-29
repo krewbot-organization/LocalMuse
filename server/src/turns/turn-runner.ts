@@ -242,6 +242,8 @@ export interface HiddenTurn {
    * person's messages and what the owner shares with them, which neither agreed to upload.
    */
   untraced?: boolean;
+  /** What its trace shows as the prompt, where that isn't all of it. */
+  tracedPrompt?: string;
   /**
    * `friends`: a friend session (answering, side chat, drafting). Its usage carries this source (decision of
    * 2026-11-25: an "Answering friends" line in Usage), and the free models refusing it never warns the owner or
@@ -838,7 +840,7 @@ export class TurnRunner {
     try {
       let outcome = await traced(
         t.untraced ? undefined : this.env.telemetry,
-        this.traceInfo(kind, runtime.engine, { input: t.prompt, tags: ["background"] }),
+        this.traceInfo(kind, runtime.engine, { input: t.tracedPrompt ?? t.prompt, tags: ["background"] }),
         sink,
         (traceSink) =>
           runtime.runTurn(

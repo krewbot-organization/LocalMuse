@@ -820,6 +820,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
       "warning",
     ),
   );
+  // Since when conversations are shared: a report leaves out chats from before (a look's prompt quotes the last week's).
+  const sharing = () => {
+    const since = kvGet(db, "telemetry.sharedSince");
+    if (!settings.shareConversations) kvSet(db, "telemetry.sharedSince", "");
+    else if (!since) kvSet(db, "telemetry.sharedSince", String((opts.clock ?? Date.now)()));
+  };
+  sharing();
+  settingsFile.onChange(sharing);
   // Critical settings changed by editing the file on the server: say so on every device.
   settingsFile.onChange((next, prev, edited) => {
     if (!edited || !settings.setupDone) return;
@@ -2894,6 +2902,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     limitedUntil: passLimitLifts,
     model: () => settings.model.model || undefined,
     timeZone: () => userTimeZone(),
+    sharedSince: () => Number(kvGet(db, "telemetry.sharedSince")) || undefined,
     busy: () => services.turns.busyCount() > 0,
     unasked,
     tracking: services.tracking,

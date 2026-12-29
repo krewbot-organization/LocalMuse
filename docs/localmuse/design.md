@@ -3536,6 +3536,9 @@ under the AI choices, on the Mac and the iPhone, saved when a choice is picked; 
 - **Masking** (`telemetry/mask.ts`), on every string of an upload: the vault's values a command used this run,
   private keys, API keys and tokens (Anthropic, OpenAI, Langfuse, GitHub, Slack, AWS, Google), JWTs, bearer
   tokens, `password: …`-style values, and card numbers (Luhn-checked). Media isn't uploaded.
+  Uploads also lose one-time and door codes, and what a link carries after "?" or "#" (`maskCodes`); logs and the check
+  on search words don't use that. A look's prompt quotes the last week's chats: its trace leaves out those from before
+  sharing was turned on (`telemetry.sharedSince`).
 
 **Usage and metrics** (decisions of 2026-11-22): what the model calls use, for the user and for whoever runs
 the assistant. Apart from sharing conversations: numbers only, and on whatever that switch says.

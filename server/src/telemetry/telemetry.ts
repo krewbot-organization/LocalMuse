@@ -128,7 +128,7 @@ export class Telemetry {
    * the finder sees in what's left. Undefined when the finder can't look now: then it isn't sent.
    */
   async redact<T>(value: T): Promise<T | undefined> {
-    const masked = maskJson(value, this.known, this.o.names?.() ?? []);
+    const masked = maskJson(value, this.known, this.o.names?.() ?? [], true);
     const finder = this.o.finder?.();
     if (!finder) return masked;
     if (this.o.busy?.()) return undefined;
