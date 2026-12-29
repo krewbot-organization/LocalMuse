@@ -61,10 +61,10 @@ struct AccountSection: View {
     @ViewBuilder private var signedOut: some View {
         if account.deleted {
             Section {
-                Label("Your KrewBot account was deleted.", systemImage: "trash").foregroundStyle(MuseTheme.danger)
+                Label("Your KrewBot account is being deleted. This finishes by itself.", systemImage: "trash").foregroundStyle(MuseTheme.danger)
                     .accessibilityIdentifier("account.deleted")
             } footer: {
-                Text(session.isHosted ? "Your hosted assistant was deleted with it." : "Your assistant on your Mac isn't affected.")
+                Text(session.isHosted ? "Your hosted assistant is being deleted with it." : "Your assistant on your Mac isn't affected.")
             }
         }
         Section {
@@ -283,7 +283,7 @@ struct AccountSection: View {
 
     /// What Delete account does.
     static func deleteMessage(_ status: AccountStatus?) -> String {
-        let words = "Your KrewBot account and your private server are deleted, with its guests. An assistant on your Mac keeps running, and this \(AttestError.deviceWord) stays connected to it."
+        let words = "Your KrewBot account and your private server are deleted, with its guests. This can't be undone. An assistant on your Mac keeps running, and this \(AttestError.deviceWord) stays connected to it."
         // A Stripe subscription is cancelled with the account.
         if status?.deleteCancelsStripe == true {
             return words + " Deleting your account cancels your KrewBot Cloud subscription now. The unused days are refunded to your card."

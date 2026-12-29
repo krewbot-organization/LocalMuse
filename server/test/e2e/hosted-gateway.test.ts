@@ -185,11 +185,13 @@ describe("a hosted machine resumed, then replaced", () => {
 });
 
 describe("deleted with its account", () => {
-  test("a goodbye answer: every device is told (an alert, and the main chat), then lm-goodbye, once", async () => {
+  test("a goodbye answer: every device is told (an alert, and the main chat), then lm-goodbye, once, then the hand-over at once, though busy", async () => {
     const { gw, files } = await machineFiles(1);
-    const t = await startTestServer({ onMac: false, ...files, heartbeatMs: 1100 });
+    // A long idle window: only the goodbye can bring the hand-over.
+    const t = await startTestServer({ onMac: false, ...files, idleMs: 600_000, heartbeatMs: 1100 });
     try {
       await until("a heartbeat", () => gw.of("lm-heartbeat").length > 0);
+      t.app.services.clock.hold("a long task");
       // The open apps also hear it as an event, which they remember (they stop trying to reach it).
       const deleted = t.host.waitFor((e) => e.type === "server.deleted", 20_000);
       const alert = t.host.waitFor((e) => e.type === "alert" && e.body === "This assistant was deleted with its account.", 20_000);
@@ -199,11 +201,11 @@ describe("deleted with its account", () => {
       const [bye] = await until("the goodbye", () => gw.of("lm-goodbye").length > 0 && gw.of("lm-goodbye"));
       expect(bye).toMatchObject({ aid: gw.assistant.aid, generation: 1 });
       expect(typeof bye!.nonce).toBe("string");
-      const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+      const { messages } = t.app.services.chats.listMessages(t.mainChatId);
       expect(JSON.stringify(messages)).toContain("This assistant was deleted with its account.");
-      // Later heartbeats still answer goodbye: it's said once.
-      const after = gw.of("lm-heartbeat").length;
-      await until("another heartbeat", () => gw.of("lm-heartbeat").length > after);
+      // Then it takes no new work: the hand-over at once (no device reaches it, nothing due starts), said once.
+      const [idle] = await until("the hand-over", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 20_000);
+      expect(idle).toMatchObject({ aid: gw.assistant.aid, generation: 1 });
       expect(gw.of("lm-goodbye")).toHaveLength(1);
     } finally {
       await t.stop();
@@ -225,11 +227,11 @@ describe("deleted with its account", () => {
       expect(typeof bye!.nonce).toBe("string");
       // A fresh nonce: the gateway had seen the first one, and would have refused it as replayed.
       expect(gw.refused).toEqual([{ kind: "lm-goodbye", error: "internal" }]);
-      const after = gw.of("lm-heartbeat").length;
-      await until("another heartbeat", () => gw.of("lm-heartbeat").length > after);
+      // Taken the second time: only then the hand-over (until then, heartbeats carry the retry).
+      await until("the hand-over", () => gw.of("lm-idle").length > 0, 20_000);
       expect(gw.of("lm-goodbye")).toHaveLength(1);
       expect(alerts).toBe(1);
-      const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+      const { messages } = t.app.services.chats.listMessages(t.mainChatId);
       expect(JSON.stringify(messages).split("This assistant was deleted with its account.")).toHaveLength(2);
     } finally {
       await t.stop();

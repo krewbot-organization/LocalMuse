@@ -45,7 +45,7 @@ export interface WakeClock {
    * The gateway asks for the idle hand-over now (this month's hours are used up): a hosted machine hands over at
    * once, whatever is running or due. Nothing elsewhere.
    */
-  handOverNow?(): void;
+  handOverNow?(reason?: string): void;
 }
 
 /**
@@ -448,9 +448,9 @@ export class GatewayClock extends WakeRecord implements WakeClock {
    * later if none comes): the usual one at once, even with work running or due. Running work freezes with the
    * machine, as work that starts while asking already does, and carries on if it's woken again.
    */
-  handOverNow(): void {
+  handOverNow(reason = "this month's hours are used up"): void {
     if (this.stopped || this.asleep) return;
-    log.info("the gateway asks for the hand-over now: this month's hours are used up");
+    log.info(`the hand-over now: ${reason}`);
     clearTimeout(this.timer);
     this.stopMaintenance("now");
     void this.askToSleep(true);
