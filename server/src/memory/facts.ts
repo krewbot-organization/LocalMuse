@@ -87,6 +87,13 @@ export class Facts {
     );
   }
 
+  /** The owner's latest active facts, newest first. */
+  recent(limit: number): Fact[] {
+    return this.db
+      .query("SELECT * FROM facts WHERE status = 'active' AND quiet = 0 AND COALESCE(asker, '') = '' ORDER BY at DESC LIMIT ?")
+      .all(limit) as Fact[];
+  }
+
   /**
    * Active dated facts whose next day is from `today` to MENTION_DAYS after it, not yet mentioned for that day, and
    * not hushed: the check-in's "coming up". Days are the person's (YYYY-MM-DD).

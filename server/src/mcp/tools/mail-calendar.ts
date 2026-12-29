@@ -546,6 +546,8 @@ export function mailCalendarTools(
       handler: async (ctx, { account: email, ...mail }) => {
         const a = writeAccount("mail", email);
         if (!isAccount(a)) return a;
+        if (approvals.neverAsks(ctx.chatId) && mail.attachments?.length)
+          return { text: "No files go into a draft in this run: name them in your message instead.", isError: true };
         const files = attach(mail.attachments);
         if ("text" in files) return files;
         const action = `Save a draft in ${a.email} to ${mail.to.join(", ")}${mail.subject ? ` “${mail.subject}”` : ""}${files.names ? ` · Attached: ${files.names}` : ""}`;

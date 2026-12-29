@@ -109,6 +109,9 @@ const TINY_VALUE = /^([a-z0-9]{0,3}|true|false|yes|no|on|off)$/i;
  */
 export const carriesData = (u: URL) => [...u.searchParams.values()].some((v) => !TINY_VALUE.test(v)) || u.pathname.length > 100;
 
+/** The same, for a run nobody follows: any query, fragment or user name a link holds, however small its parts. */
+export const carriesAnything = (u: URL) => !!(u.search || u.hash || u.username || u.password) || u.pathname.length > 100;
+
 /**
  * The links a text shows, as `sameLink` matches them: whole ones, and a page's own (`/path?query`, `href="…"`).
  * Opening one sends nothing of the person's: its data came with what was read.

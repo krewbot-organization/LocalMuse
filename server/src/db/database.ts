@@ -710,6 +710,22 @@ export const MIGRATIONS: string[] = [
     ('read-files', '~/Desktop', CAST(strftime('%s', 'now') AS INTEGER) * 1000),
     ('read-files', '~/Downloads', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
   `,
+  // Messages the assistant sent without being asked (proactive/unasked.ts): what each was about, so none comes twice.
+  // Kept when the message itself is deleted.
+  `
+  CREATE TABLE unasked_messages (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    pass_id TEXT,
+    text TEXT NOT NULL,
+    prepared TEXT,
+    sent_at INTEGER NOT NULL,
+    tapped_at INTEGER,
+    agent_told INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX unasked_sent ON unasked_messages(sent_at);
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

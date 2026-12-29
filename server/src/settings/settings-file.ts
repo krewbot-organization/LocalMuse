@@ -11,6 +11,7 @@ import { logger } from "../core/log.ts";
 import { isValidTimeZone } from "../schedules/recurrence.ts";
 import {
   CheckInSettings,
+  type ProactiveSettings,
   ConnectionId,
   FriendSharing,
   AVATAR_COLORS,
@@ -174,6 +175,22 @@ export const SettingsSchema = Type.Object(
           everyHours: Type.Optional(Type.Integer({ minimum: 1, maximum: 12, description: "Hours between runs (default 2)" })),
         },
         { additionalProperties: false },
+      ),
+    ),
+    proactive: Type.Optional(
+      Type.Object(
+        {
+          enabled: Type.Optional(
+            Type.Boolean({ description: "The assistant may message the person first with something useful it found (default true)" }),
+          ),
+          perDay: Type.Optional(
+            Type.Integer({ minimum: 1, maximum: 3, description: "At most this many such messages a day (default 3, the most there is)" }),
+          ),
+        },
+        {
+          additionalProperties: false,
+          description: "Messages the person didn't ask for, sent after a check-in: off when the check-in is. Alpha `proactive`",
+        },
       ),
     ),
     logs: Type.Optional(
@@ -810,6 +827,7 @@ export function relayUrlOf(data: SettingsData, fallback: string | null = DEFAULT
 }
 
 export const CHECK_IN_DEFAULTS: CheckInSettings = { enabled: true, startHour: 7, endHour: 22, everyHours: 2 };
+export const PROACTIVE_DEFAULTS: ProactiveSettings = { enabled: true, perDay: 3 };
 
 /** What's wrong with a settings.json text, or [] when it's fine. */
 export function checkSettings(text: string): string[] {

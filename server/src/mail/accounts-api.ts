@@ -39,7 +39,7 @@ export class AccountsApi {
   async readThread(accountId: string, threadId: string, messageId?: string): Promise<Found<MailMessage>> {
     return (await this.of(accountId)).readThread(threadId, messageId);
   }
-  async threadInfo(accountId: string, threadId: string): Promise<{ from: string; subject: string }> {
+  async threadInfo(accountId: string, threadId: string): Promise<{ from: string; subject: string; threadId?: string }> {
     return (await this.of(accountId)).threadInfo(threadId);
   }
   async searchFiles(accountId: string, query: string, max: number, share: number): Promise<FileSearch | undefined> {

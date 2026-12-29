@@ -731,7 +731,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("bugReport.preview", async ({ messageId }) => ({ report: await s.bugReports.preview(messageId) }));
   r.on("settings.setAlpha", ({ id, enabled }, { device }) => {
     const feature = ALPHA_FEATURES.find((f) => f.id === id);
-    if (!feature) throw RpcError.notFound("Alpha feature");
+    if (!feature || "hidden" in feature) throw RpcError.notFound("Alpha feature");
     if (id === "cua" && enabled && s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
     if (enabled && !alphaOn(s.settings.file.value, feature.id)) s.critical.announce(device, `Turning on ${feature.title} (alpha)`);
     s.settings.file.update((d) => {

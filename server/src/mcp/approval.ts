@@ -1,4 +1,5 @@
 import type { Approvals, Asks } from "../approvals/approvals.ts";
+import { NOBODY_TO_ASK } from "../approvals/nobody.ts";
 import { ANY_SITE, FORM_ON } from "../permissions/any-site.ts";
 import type { McpCallContext, ToolResult } from "./endpoint.ts";
 
@@ -24,6 +25,7 @@ export async function withApproval(
   act: () => Promise<ToolResult>,
   what: Asks = {},
 ): Promise<ToolResult> {
+  if (approvals.neverAsks(ctx.chatId)) return { text: NOBODY_TO_ASK, isError: true };
   // A scan never ticks an opt-in (owner 2026-12-21): no card, the run unticks it or skips the contest.
   if (what.optIns?.length && approvals.scheduled(ctx.chatId))
     return {

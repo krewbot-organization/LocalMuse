@@ -6,7 +6,9 @@ import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
+import { carriesAnything } from "../permissions/uploads.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
+import { NOBODY_TO_ASK } from "../approvals/nobody.ts";
 import { AFTER_APPROVED, REJECTED, type Approvals } from "../approvals/approvals.ts";
 import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { FOLLOWS_END, RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
@@ -963,6 +965,32 @@ export class TurnRunner {
   private watchedSink(w: Watched | undefined, chatId: string, sink: TurnSink): TurnSink {
     const finished = sink.toolFinished;
     sink = { ...sink, toolFinished: (t) => (this.approvals.sawLinks(chatId, t.output), finished(t)) };
+    if (this.approvals.neverAsks(chatId)) {
+      const started = sink.toolStarted;
+      const calls = new Map<string, { name: string; input: unknown }>();
+      sink.toolStarted = (t) => {
+        this.approvals.wrote(chatId, t.input);
+        calls.set(t.toolCallId, { name: bareTool(t.rawName), input: t.input });
+        started(t);
+      };
+      sink.toolFinished = (t) => {
+        const call = calls.get(t.toolCallId);
+        const name = call?.name ?? "";
+        const web = /^(?:browser_|web_?search$|web_?fetch$)/i.test(name);
+        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words;
+        // its WebSearch lists what it found on a line of its own.
+        const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|web_search|WebSearch|webfetch|browser_\w+)$/.test(name);
+        const output = name === "WebSearch" ? (t.output.match(/^Links: \[.*$/gm) ?? []).join("\n") : t.output;
+        const url = (call?.input as { url?: unknown } | undefined)?.url;
+        const base = call?.name.startsWith("browser_")
+          ? /^Browser page: (\S+)/m.exec(t.output)?.[1]
+          : typeof url === "string"
+            ? url
+            : undefined;
+        if (call && t.ok) this.approvals.wasShown(chatId, output, { base, given: !web, words: !shows });
+        finished(t);
+      };
+    }
     if (!w) return sink;
     const sign = () => w.watch.sign(Date.now());
     // Our own tools' calls, whose results may be marked to wait on (ToolResult.wait).
@@ -2339,7 +2367,8 @@ export class TurnRunner {
   private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
     if (verdict.tier !== "allow") return verdict;
     if (call.kind === "search") return privateSearch(call.query) ?? verdict;
-    const urls = dataLinks(call);
+    const alone = this.approvals.neverAsks(chatId);
+    const urls = alone && call.kind === "fetch" && URL.canParse(call.url) ? [new URL(call.url)].filter(carriesAnything) : dataLinks(call);
     if (!urls.length) return verdict;
     const requestId = this.approvals.requestId(chatId);
     const request = requestId ? textOf(this.chats.getMessage(requestId)) : "";
@@ -2347,7 +2376,7 @@ export class TurnRunner {
     for (const url of urls) {
       const sensitive = privateQuery(url);
       if (sensitive) return sensitive;
-      if (publicSearchLink(url, request)) continue;
+      if (!alone && publicSearchLink(url, request)) continue;
       if (!this.approvals.knownSite(chatId, url.hostname) && !this.approvals.seenLink(chatId, url)) links.push(url);
     }
     if (!links.length) return verdict;
@@ -2458,6 +2487,7 @@ export class TurnRunner {
       stream?.toolStatus(g.toolCallId, g.rawName, "denied");
       return { decision: "deny", reason: blockedMessage(verdict) };
     }
+    if (this.approvals.neverAsks(g.chatId)) return { decision: "deny", reason: NOBODY_TO_ASK };
     const key = callKey(g.call);
     // The user set this kind and scope to Always (decision 3): it runs without a card.
     const asks = verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : []);

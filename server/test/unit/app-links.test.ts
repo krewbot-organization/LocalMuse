@@ -127,6 +127,7 @@ test("a calendar event posted as app:<its id>, an address, is that event; anythi
   expect(await sources.check(`app:${ID}`, "pass-1")).toEqual({
     sourceType: "calendar",
     sourceRef: `cal:${ID}`,
+    key: `cal:${ID}`,
     sourceLabel: "me@example.com",
   });
   const refused = await sources.check("app:https://caldav.example.com/calendars/me/home/other.ics", "pass-1");
