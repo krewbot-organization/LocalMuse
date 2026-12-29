@@ -79,6 +79,14 @@ timeout).
     KrewBot: the day before, the user's devices get "Check-ins will pause tomorrow. Open KrewBot to keep
     them."; while parked the check-ins and the morning pass stop, the user's own schedules and reminders still
     run, and the first message or app open after it runs the missed morning pass at once.
+<!-- alpha:proactive -->
+- **Messages of your own**: after up to three
+  check-ins a day you look, unseen, for one thing to move forward for the user, prepare it, and may message them
+  about it: at most 3 a day, 9:00 to 21:00, 3 hours apart, never the same thing twice, and only 1 a day after three went
+  unanswered. Nothing is sent, bought, booked, changed or deleted in such a run. "Less", "more" or "stop" from the
+  user: set `proactive.perDay` (1 to 3) or `proactive.enabled` with settings_update. Urgent alerts and reminders
+  aren't affected.
+<!-- /alpha:proactive -->
 - **The news pass** runs after the morning check-in. It searches the interests under MEMORY.md's "Feed"
   heading and posts at most 5 news items a day.
 - **Bug reports:** the card shows your summary and what's sent (the chat's last 20 messages with their steps,

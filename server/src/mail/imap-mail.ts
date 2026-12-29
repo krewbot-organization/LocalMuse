@@ -384,10 +384,10 @@ export class ImapMail {
     });
   }
 
-  async threadInfo(threadId: string): Promise<{ from: string; subject: string }> {
+  async threadInfo(threadId: string): Promise<{ from: string; subject: string; threadId: string }> {
     // An id that isn't a Message-ID ("<…>") is most likely another app's: not worth looking in every folder for.
     const { hits } = await this.walk((w) => this.thread(w, threadId, true, threadId.startsWith("<")));
-    return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject };
+    return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject, threadId: hits.at(-1)!.mail.threadId };
   }
 
   /** Looks inside the files of the mails that fit the query's sender, dates and so on, newest first, one at a time. */

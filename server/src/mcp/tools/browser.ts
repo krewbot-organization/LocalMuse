@@ -1,7 +1,9 @@
 /// <reference lib="dom" />
 import { NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
 import { z } from "zod";
-import type { Approvals } from "../../approvals/approvals.ts";
+import { type Act, controlAt, focusedControl, onlyReads, placeOf, signedInAt, type SiteCookie } from "../../browser/reads-only.ts";
+import { carriesAnything } from "../../permissions/uploads.ts";
+import { type Approvals, NOBODY_TO_ASK } from "../../approvals/approvals.ts";
 import {
   ACTION_SNAPSHOT_MAX,
   approvalKey,
@@ -164,6 +166,8 @@ export function browserTools(
   const botCheck = async (ctx: McpCallContext, id: string, p: Tab): Promise<ToolResult | undefined> => {
     let found = await browsers.challengeLeft(p);
     if (!found) return undefined;
+    if (approvals.neverAsks(ctx.chatId))
+      return { text: `${hostOf(p.url())} wants a person here (a bot check, or it refuses this browser). Go on without this site.` };
     // A captcha: the site's cookies from the user's browser, then the page again (decisions of 2026-11-22).
     if (found.kind === "user") {
       const borrowed = await siteLogins?.afterChallenge(ctx.chatId, p.url());
@@ -332,8 +336,66 @@ export function browserTools(
     return { browsers: lines.join("; "), approvals: asks.join("; ") };
   };
 
+  /** The cookies the browser had when a run nobody follows opened its page; undefined: they couldn't be read. */
+  const cookiesBefore = new WeakMap<Tab, SiteCookie[] | undefined>();
+  /** Pages of such a run that opened a link that may have signed the browser in: any session cookie counts from then on. */
+  const maySignIn = new WeakSet<Tab>();
+
+  /** An address such a run may open: one carrying data only when a result in this run showed it, as for WebFetch. */
+  const lookUrl = (chatId: string, address: string): string => {
+    const url = checkUrl(address);
+    const u = new URL(url);
+    if (carriesAnything(u) && !approvals.seenLink(chatId, u))
+      throw new Error(
+        "This run opens a link carrying text only when a page or result here showed it. Open the site itself and go on from there.",
+      );
+    return url;
+  };
+
+  /**
+   * A step in a run nobody follows, on a site the browser is signed in to: undefined, go on; an address, open that instead
+   * of pressing the link; or why it's refused.
+   */
+  const readsOnly = async (
+    ctx: McpCallContext,
+    p: Tab,
+    act: Act,
+    ref?: string,
+  ): Promise<{ open: string } | { refused: string } | undefined> => {
+    if (!approvals.neverAsks(ctx.chatId)) return undefined;
+    const [place, control] = await Promise.all([placeOf(p), ref ? controlAt(p, ref) : focusedControl(p)]);
+    const before = cookiesBefore.get(p);
+    const now = await browsers.cookies().catch(() => undefined);
+    const at = [place, ...(control ? [control] : [])];
+    const signed = !before || !now || at.some((x) => x.stored || (x.host && signedInAt(x.host, now, maySignIn.has(p) ? now : before)));
+    // What has the focus inside another page's frame can't be told from here: as if signed in there.
+    if (!signed && !control?.frame) return undefined;
+    const ok = onlyReads(control, ref ? await inspect(p, ref) : await focused(p), act);
+    if (ok === true) return undefined;
+    if (ok) {
+      if (new URL(ok.open).hostname !== place.host) maySignIn.add(p);
+      return ok;
+    }
+    return {
+      refused: `The browser is signed in at ${hostOf(p.url())}, and this run only reads there: links, search, filters and what opens or closes. If this is the step to take next, offer it in your message.`,
+    };
+  };
+
   /** Opens a browser for the chat, or says what the user has to do first (setup card, profiles, Chrome access). */
   const openFor = async (chatId: string, url: string): Promise<{ id: string; page: Tab } | string> => {
+    if (approvals.neverAsks(chatId)) {
+      const mine = browsers.list(chatId)[0];
+      if (mine) return `You have browser ${mine.id} open already: use it, or close it (browser_close) first.`;
+      // With the sessions the browser has; no new ones are brought over. One browser stays free for their chats.
+      if (!browsers.opensQuietly() || profiles?.pending() || browsers.list().length >= browsers.max - 1)
+        return "No browser is free for this run: go on without one.";
+      const to = url === "about:blank" ? url : lookUrl(chatId, url);
+      const before = await browsers.cookies().catch(() => undefined);
+      const opened = await browsers.openPage(chatId, to);
+      cookiesBefore.set(opened.page, before);
+      if (to !== "about:blank" && approvals.givenLink(chatId, new URL(to))) maySignIn.add(opened.page);
+      return opened;
+    }
     // The user's own Chrome not set up yet: one card asks for everything it needs; the agent waits.
     const wait = await setup?.check(chatId);
     if (wait) return wait;
@@ -388,6 +450,7 @@ export function browserTools(
    */
   const fillVault = async (chatId: string, p: Tab, text: string, compact = false): Promise<{ text: string } | string> => {
     const host = hostOf(p.url());
+    if (approvals.neverAsks(chatId) && new RegExp(PLACEHOLDER).test(text)) return NOBODY_TO_ASK;
     let out = text;
     for (const [whole, name] of [...text.matchAll(PLACEHOLDER)]) {
       if (whole.includes(".")) return "Logins aren't typed: use browser_login.";
@@ -527,10 +590,14 @@ export function browserTools(
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
-            const url = checkUrl(args.url);
-            const ask = await siteLogins?.before(ctx.chatId, url);
-            if (ask) return { text: ask };
-            await logins?.(url, ctx.chatId).catch(() => {});
+            const quiet = approvals.neverAsks(ctx.chatId);
+            const url = quiet ? lookUrl(ctx.chatId, args.url) : checkUrl(args.url);
+            if (quiet && approvals.givenLink(ctx.chatId, new URL(url))) maySignIn.add(p);
+            if (!quiet) {
+              const ask = await siteLogins?.before(ctx.chatId, url);
+              if (ask) return { text: ask };
+              await logins?.(url, ctx.chatId).catch(() => {});
+            }
             await p.goto(url, 30_000);
           }
           return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
@@ -577,12 +644,14 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
+          const kept = await readsOnly(ctx, p, "click", byRef(args.ref));
+          if (kept && "refused" in kept) return { text: kept.refused };
           const info = await inspect(p, args.ref);
           const wait = buttons.check(ctx, args.browser, p, info, "click");
-          if (wait) return { text: wait };
+          if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
           const asks = !!clickNeedsApproval(info);
           const click = async () => {
-            await p.click(byRef(args.ref));
+            await (kept ? p.goto(checkUrl(kept.open), 30_000) : p.click(byRef(args.ref)));
             const r = await after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`, asks);
             // The order needs card details (the page put the focus on an empty card field): the user's to enter.
             const hint = await focusedCardHint(p);
@@ -628,6 +697,8 @@ export function browserTools(
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
           const ref = byRef(args.ref);
+          const kept = await readsOnly(ctx, p, "type", ref);
+          if (kept && "refused" in kept) return { text: kept.refused };
           if (await p.callOn(ref, (el: HTMLInputElement) => el.type === "password").catch(() => false)) {
             return {
               text: "That's a password field: use browser_login (logging in or setting a new password), which asks the user and fills it without you seeing it.",
@@ -646,7 +717,7 @@ export function browserTools(
           if (!args.submit) return after(ctx, args.browser, p, "Typed.");
           const info = await focused(p, ref);
           const wait = info && buttons.check(ctx, args.browser, p, info, "Enter");
-          if (wait) return { text: wait };
+          if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
           const asks = !!info && !!keyNeedsApproval("Enter", info);
           const press = async () => {
             await p.focus(ref);
@@ -677,6 +748,8 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
+          const kept = await readsOnly(ctx, p, "select", byRef(args.ref));
+          if (kept && "refused" in kept) return { text: kept.refused };
           const picked = await p.select(byRef(args.ref), args.values);
           return after(ctx, args.browser, p, `Selected ${picked.map((v) => `“${v}”`).join(", ")}.`);
         }),
@@ -692,10 +765,12 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = page(ctx, args.browser);
+          const kept = await readsOnly(ctx, p, { key: args.key });
+          if (kept) return { text: "refused" in kept ? kept.refused : "Open this link with browser_click." };
           const info = await focused(p);
           const key = pressKey(args.key);
           const wait = info && key && buttons.check(ctx, args.browser, p, info, key);
-          if (wait) return { text: wait };
+          if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
           const asks = !!keyNeedsApproval(args.key, info);
           const press = async () => {
             await p.press(args.key);

@@ -43,7 +43,7 @@ for ownership and consent terms. For changes, follow the [verification process](
   - **Notifier** (alerts for devices that aren't connected): APNs with the owner's key (§16).
   - **ModelAccess** (how the agent reaches a model): the local key proxy (§6).
   - **WakeClock** (when there's work next, and whether some is running): the server's own timers. Each
-    source of timed work (schedules, the check-in, the news pass, approvals' reminders) reports its next
+    source of timed work (schedules, the check-in, the look, the news pass, approvals' reminders) reports its next
     due time, and running turns hold the machine awake, so a host that suspends idle machines knows when
     to wake this one.
 
@@ -597,7 +597,7 @@ PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
   sends the gateway `lm-idle {nextDueAt, nextUserDueAt, lastUseAt}` (`lastUseAt`: the last message sent or
   `devices.opened`); the gateway suspends the machine and starts it
   again when that time comes. `nextDueAt` is the earliest of everything the wake clock knows
-  (schedules, the check-in and its morning pass, the news pass, approvals' reminders); `nextUserDueAt` the
+  (schedules, the check-in and its morning pass, the look, the news pass, approvals' reminders); `nextUserDueAt` the
   earliest of the person's own scheduled tasks and reminders only (the owners registered with `user`: the
   schedules), since a parked assistant is woken only for these (cloud §5.3); `null` when there's none. If the gateway doesn't take it, the link comes back and the window
   restarts. **After a scheduled run (Cost 3, 2026-11-12):** when a scheduled run finishes (a schedule
@@ -1639,6 +1639,30 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   schedules, saves drafts, and edits Tracking, the Feed and feed.md. Nothing that sends, schedules,
   installs, browses, searches the web or changes settings, so email content can't leave or run later.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
+
+**Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):
+
+- **What it is:** after up to three check-ins a day the assistant goes over chats, plans, mail, calendar and To-do, does
+  the first part of one thing worth it, and may send one message about it. Sending nothing is the usual result. A
+  hidden run of its own on the chats' model, for the owner's main chat; the check-in keeps its narrower tools.
+- **When a message may go, checked as it's sent** (`unasked.ts`): at most 3 a day (settings.json `proactive.perDay`
+  lowers it), from 9:00 to 21:00 in the person's time zone, 3 hours apart, one per look, with the main chat quiet for 30
+  minutes. A remembered date counts as one. After three in a row without a reaction: one a day until the person
+  writes. Urgent alerts, reminders and results the person asked for aren't counted or held back.
+- **Never twice:** each names its source (a mail thread, an event, a To-do, a chat, a remembered fact, an idea). The
+  server checks it exists, writes the "(From …)" line, and never takes the same source again. A To-do made from a mail
+  is the same source as the mail.
+- **What it may do:** read mail, calendars, chats and To-do, search and read the web, use the browser, save mail drafts.
+  No shell, settings, schedules, installs or memory edits. Whatever would show a card in a chat is refused, whatever is
+  set to Always (`Approvals.neverAsk`), and offered in the message instead.
+- **In the browser** it uses the sessions the browser has and brings no logins over. Where the browser is signed in it only
+  reads (`src/browser/reads-only.ts`): a link is opened by its address; a search, a filter form with one "Filter"
+  button, paging and what opens or closes work; other buttons, switches, typing and shortcut keys are refused, by what
+  the control is and not its label.
+  An address with a query, a fragment or a long
+  path opens only when a result in that run showed it and the run didn't write it itself; WebFetch the same.
+- **Cheap skip:** nothing new since the last look (messages, To-do, due dates, what the check-in found): no model call.
+- What it had worked out goes to the chat's agent with the person's next message, marked as information.
 
 **Tracking** (one screen, curated):
 

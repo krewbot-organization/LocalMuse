@@ -122,7 +122,7 @@ export interface AccountProvider {
   searchMail(query: string, max: number): Promise<Found<MailSummary>>;
   /** With `messageId`, only that message's text is read; the others come without. */
   readThread(threadId: string, messageId?: string): Promise<Found<MailMessage>>;
-  threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
+  threadInfo(threadId: string): Promise<{ from: string; subject: string; threadId?: string }>;
   /** Looks for the query's words inside files; undefined for a query without any. `share`: how many accounts are searched at once. */
   searchFiles(query: string, max: number, share: number): Promise<FileSearch | undefined>;
   /** A mail's file by its number, read. */

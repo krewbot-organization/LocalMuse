@@ -60,6 +60,8 @@ off-paths (and their tests) in the same PR, update the spec ("stable since <date
 
 - **Registry:** `ALPHA_FEATURES` in server/src/settings/features.ts (id, title, one-line description);
   `alphaOn(settings, id)` is true only for `alpha.<id> === true` (a feature not listed is always on).
+- **Not listed yet:** a feature with `hidden: true` is turned on in settings.json only; the apps aren't told about it
+  (`proactive`, design.md §11).
 - **server.info `alpha`:** `[{id, title, description, enabled}]` for every alpha feature; republished
   (`server.updated`) when one is turned on or off. Absent from older servers: the apps then treat nothing as alpha.
 - **settings.setAlpha `{id, enabled}`:** the apps' switch. On is announced (`Critical.announce`); an unknown id is

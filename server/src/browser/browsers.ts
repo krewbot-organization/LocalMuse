@@ -1,3 +1,4 @@
+import type { SiteCookie } from "./reads-only.ts";
 import { dirname, join } from "node:path";
 import { rm } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync } from "node:fs";
@@ -688,24 +689,28 @@ export class Browsers {
   }
 
   /** The site's cookies in the browser, by name and lifetime only (is it signed in already?). */
-  async cookieNames(site: string): Promise<{ name: string; expires: number; persistent: boolean; httpOnly: boolean }[]> {
+  async cookieNames(site: string): Promise<SiteCookie[]> {
+    return (await this.cookies()).filter((c) => {
+      const d = c.domain.replace(/^\./, "");
+      return d === site || d.endsWith(`.${site}`);
+    });
+  }
+
+  /** Every cookie in the browser, without its value. */
+  async cookies(): Promise<SiteCookie[]> {
     const { cookies } = await (
       await this.ctx()
     ).cdp.send<{
       cookies: { name: string; domain: string; expires: number; session: boolean; httpOnly: boolean }[];
     }>("Storage.getCookies");
     // CDP's times are seconds since 1970; the check takes Chrome's (microseconds since 1601).
-    return cookies
-      .filter((c) => {
-        const d = c.domain.replace(/^\./, "");
-        return d === site || d.endsWith(`.${site}`);
-      })
-      .map((c) => ({
-        name: c.name,
-        expires: (c.expires * 1000 + 11_644_473_600_000) * 1000,
-        persistent: !c.session,
-        httpOnly: c.httpOnly,
-      }));
+    return cookies.map((c) => ({
+      name: c.name,
+      domain: c.domain,
+      expires: (c.expires * 1000 + 11_644_473_600_000) * 1000,
+      persistent: !c.session,
+      httpOnly: c.httpOnly,
+    }));
   }
 
   /** How many browsers may be open at once, across all chats and workers. */
@@ -782,6 +787,11 @@ export class Browsers {
 
   list(chatId?: string): BrowserInfo[] {
     return [...this.open.values()].filter((b) => !chatId || this.accessible(b, chatId)).map((b) => this.info(b));
+  }
+
+  /** Whether a page can open without the person seeing or doing anything: their own Chrome asks to be allowed first. */
+  opensQuietly(): boolean {
+    return this.engine !== "your-chrome" || !!this.context;
   }
 
   async openPage(chatId: string, url: string): Promise<{ id: string; page: Tab }> {

@@ -1280,6 +1280,13 @@ export const CheckInSettings = Type.Object({
 });
 export type CheckInSettings = Static<typeof CheckInSettings>;
 
+/** Messages the assistant sends without being asked (settings.json `proactive`); they follow the check-in's switch too. */
+export const ProactiveSettings = Type.Object({
+  enabled: Type.Boolean(),
+  perDay: Type.Integer({ minimum: 1, maximum: 3, description: "At most this many a day" }),
+});
+export type ProactiveSettings = Static<typeof ProactiveSettings>;
+
 /** The glows the assistant's face can have in the apps (settings.json `appearance.avatarColor`). */
 export const AVATAR_COLORS = ["coral", "ocean", "forest", "sunset", "lilac", "mono"] as const;
 export const Appearance = Type.Object({

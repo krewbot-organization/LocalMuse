@@ -100,6 +100,10 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
+/** What a run that never asks is told instead of a card (Approvals.neverAsk). */
+export const NOBODY_TO_ASK =
+  "Not done: this needs the person's OK, and nobody is asked in this run. Don't try another way. Get everything ready up to this step and offer the step in your message: they can say yes in the chat.";
+
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
   onDecision?: (approval: Approval, waiting: boolean) => void;
@@ -133,6 +137,7 @@ export class Approvals {
 
   /** Queue an action for approval. The same pending action in the same chat isn't queued twice. */
   queue(chatId: string, tool: string, inputKey: string, action: string, what: Asks = {}): Approval {
+    if (this.neverAsks(chatId)) throw new Error(NOBODY_TO_ASK);
     const existing = this.db
       .query("SELECT * FROM approvals WHERE chat_id = ? AND input_key = ? AND status = 'pending'")
       .get(chatId, inputKey) as Row | null;
@@ -352,7 +357,24 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string> }>();
+  private turns = new Map<
+    string,
+    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; wrote?: string[]; given?: Set<string> }
+  >();
+
+  /**
+   * Runs with nobody there to ask (a look, proactive/look.ts): what would need an approval is refused, never queued, and
+   * a standing Always, given for what the person asks for, doesn't count.
+   */
+  private unasked = new Set<string>();
+
+  neverAsk(runId: string): void {
+    this.unasked.add(runId);
+  }
+
+  neverAsks(chatId: string): boolean {
+    return this.unasked.has(chatId);
+  }
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
   newTurn(chatId: string, named: string[] = [], requestId?: string): void {
@@ -383,10 +405,41 @@ export class Approvals {
     this.turns.set(chatId, turn);
   }
 
+  /** What a run nobody follows wrote in its calls: a link of its own that a result repeats isn't one it was shown. */
+  wrote(runId: string, input: unknown): void {
+    const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
+    const words = (v: unknown): string[] =>
+      typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
+    turn.wrote = [...(turn.wrote ?? []), ...words(input).map((w) => w.replaceAll("&amp;", "&"))];
+    this.turns.set(runId, turn);
+  }
+
+  /**
+   * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
+   * itself. `given`: not from a search or a page, so from the person's mail, calendar or chats.
+   */
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean }): void {
+    const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
+    const seen = (turn.seen ??= new Set());
+    for (const l of linksIn(text)) {
+      if (seen.size >= MAX_SEEN_LINKS) break;
+      if (turn.wrote?.some((w) => w.includes(l)) || !URL.canParse(l, from.base)) continue;
+      const { href } = new URL(l, from.base);
+      seen.add(href);
+      if (from.given) (turn.given ??= new Set()).add(href);
+    }
+    this.turns.set(runId, turn);
+  }
+
+  /** Whether an address came from the person's own mail, calendar or chats: opening it may sign the browser in. */
+  givenLink(runId: string, u: URL): boolean {
+    return !!this.turns.get(runId)?.given?.has(u.href);
+  }
+
   /** A link shown in a result this turn (a page's own link): its data came from there, not from the person. */
   seenLink(chatId: string, u: URL): boolean {
     const seen = this.turns.get(chatId)?.seen;
-    return !!seen && sameLink(u, seen);
+    return !!seen && (this.neverAsks(chatId) ? seen.has(u.href) : sameLink(u, seen));
   }
 
   afterUntrusted(chatId: string): boolean {
@@ -396,7 +449,8 @@ export class Approvals {
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */
   knownSite(chatId: string, host: string): boolean {
     return (
-      (this.turns.get(chatId)?.named ?? []).some((n) => scopeCovers("upload", n, host)) || this.isAlways([{ kind: "upload", scope: host }])
+      (this.turns.get(chatId)?.named ?? []).some((n) => scopeCovers("upload", n, host)) ||
+      (!this.neverAsks(chatId) && this.isAlways([{ kind: "upload", scope: host }]))
     );
   }
 
