@@ -1930,19 +1930,18 @@ export class TurnRunner {
       // (reworded, translated, or with the heading taken out).
       const pasted = pastedNotesAt(text);
       const answersPrompt = pastedNotesAt(this.chats.agentTextSincePerson(chatId, requests[0]!.message.id)) >= 0;
-      const notes = pasted >= 0 || answersPrompt;
-      const own = answersPrompt ? "" : pasted < 0 ? text : text.slice(0, pasted);
+      // The person's next few messages after notes (a yes to what was offered from them, a question first, "one sec",
+      // or the notes' next part) are read as notes too: their schedules carry the notes' words.
+      const left = this.afterNotes.get(chatId) ?? 0;
+      const found = pasted >= 0 || answersPrompt;
+      const notes = found || left > 0;
+      const own = found && pasted < 0 ? "" : left > 0 ? "" : pasted < 0 ? text : text.slice(0, pasted);
       this.approvals.newTurn(chatId, namedSites(own), requests.at(-1)?.message.id);
       if (notes) this.approvals.readUntrusted(chatId);
-      // The answers after them (a yes to what was offered from them, maybe after a question or a correction) write
-      // schedules from their words: for the person's next few messages.
-      const left = this.afterNotes.get(chatId) ?? 0;
-      if (notes) this.afterNotes.set(chatId, NOTES_FOLLOW);
-      else if (left > 0) {
-        this.approvals.followsNotes(chatId);
-        if (left > 1) this.afterNotes.set(chatId, left - 1);
-        else this.afterNotes.delete(chatId);
-      }
+      if (left > 0) this.approvals.followsNotes(chatId);
+      if (found) this.afterNotes.set(chatId, NOTES_FOLLOW);
+      else if (left > 1) this.afterNotes.set(chatId, left - 1);
+      else this.afterNotes.delete(chatId);
     }
     // Attachments of messages that never reached the engine come with this turn too.
     const unsent = this.unsent.get(chatId) ?? [];
