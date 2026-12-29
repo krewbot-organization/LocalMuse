@@ -36,6 +36,8 @@ export function free(): number {
 }
 
 export type FileKind = "pdf" | "word" | "excel" | "text" | "html";
+/** The reader's other work on files from outside: a PDF's pages counted, PDFs joined (pdf-combine.ts). */
+export type ReaderMode = "pdf-pages" | "pdf-join";
 const PROBLEMS = ["scan", "password", "old", "broken", "big", "slow", "memory", "hungry", "failed"] as const;
 export interface FileText {
   text?: string;
@@ -91,7 +93,7 @@ export function macProfile(own: string, home = homedir()): string {
 }
 
 /** Exported for the tests. */
-export function command(kind: FileKind): string[] {
+export function command(kind: FileKind | ReaderMode): string[] {
   const reader = COMPILED
     ? [process.execPath, "read-file", kind]
     : [process.execPath, "--smol", join(import.meta.dir, "read-file.ts"), kind];
@@ -133,6 +135,39 @@ const ANSWER = 13 * 1024 * 1024;
 
 /** Exported for the tests, which give it a process that misbehaves. */
 export async function readIn(argv: string[], data: Uint8Array, ms: number, memory = READER_MEMORY, room = free()): Promise<FileText> {
+  const got = await runReader(argv, data, ms, ANSWER, memory, room);
+  if ("problem" in got) return { problem: got.problem };
+  try {
+    return checked(JSON.parse(got.bytes.toString("utf8")));
+  } catch {
+    return { problem: "failed" };
+  }
+}
+
+/**
+ * Another piece of work for the reader's process (a ReaderMode), taking turns with the reading of files: its answer as it
+ * came, at most `max` bytes, or why there's none.
+ */
+export async function inReader(
+  mode: ReaderMode,
+  data: Uint8Array,
+  ms: number,
+  max: number,
+): Promise<{ bytes: Buffer } | { problem: NonNullable<FileText["problem"]> }> {
+  const run = last.then(() => runReader(command(mode), data, ms, max));
+  last = run.catch(() => {});
+  return run;
+}
+
+/** The reader's process run on `data`: what it wrote, or why not. */
+async function runReader(
+  argv: string[],
+  data: Uint8Array,
+  ms: number,
+  max: number,
+  memory = READER_MEMORY,
+  room = free(),
+): Promise<{ bytes: Buffer } | { problem: NonNullable<FileText["problem"]> }> {
   const allowed = Math.min(memory, room - SPARE);
   if (allowed < LEAST) return { problem: "memory" };
   // In a process group of its own: stopped with whatever it may have started.
@@ -171,12 +206,12 @@ export async function readIn(argv: string[], data: Uint8Array, ms: number, memor
     let size = 0;
     for (let part = await answer.read(); !part.done; part = await answer.read()) {
       parts.push(part.value);
-      if ((size += part.value.length) > ANSWER) stop("failed");
+      if ((size += part.value.length) > max) stop("failed");
     }
     if (stopped) return { problem: stopped };
     // Ended without an answer: it crashed, or the machine was out of memory.
     if ((await proc.exited) !== 0 || !size) return { problem: "failed" };
-    return checked(JSON.parse(Buffer.concat(parts).toString("utf8")));
+    return { bytes: Buffer.concat(parts) };
   } catch {
     return { problem: stopped ?? "failed" };
   } finally {
