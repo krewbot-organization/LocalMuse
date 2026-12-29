@@ -40,7 +40,14 @@ export class CheckedFeedSources implements FeedSources {
     if (!m) return `source_ref must be app:<url>, gmail:<threadId>, cal:<eventId> or web:<url>, got "${sourceRef}"`;
     const [, kind, id] = m as unknown as [string, string, string];
     if (kind === "web") return this.web(id, turnId);
-    if (kind === "app") return this.app(id, turnId);
+    if (kind === "app") {
+      const app = this.app(id, turnId);
+      if (typeof app !== "string") return app;
+      // A calendar account's event id is often its address (a URL): posted as app:<it>, it's still that event.
+      const event = await this.check(`cal:${id}`, turnId).catch(() => undefined);
+      if (event && typeof event !== "string") return event;
+      return `${app} A calendar event from calendar_list is cal:<its event id, whole>.`;
+    }
     const accounts = this.accounts.list().filter((a) => a.status === "ok" && (kind === "gmail" ? hasMail(a) : hasCalendar(a)));
     // A Gmail thread this run read through an app (Composio's Gmail): its own link, built from its id. With only
     // the app connected, "gmail:<id>" was refused as "No mail or calendar account is connected", and the

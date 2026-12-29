@@ -113,3 +113,23 @@ test("a mail account that couldn't look everywhere doesn't stop the app's thread
   // Nobody else has it: the failure is told, not "there's no such thread".
   await expect(sources.check("gmail:18f2b", "pass-1")).rejects.toThrow("Not searched: Archive.");
 });
+
+test("a calendar event posted as app:<its id>, an address, is that event; anything else is told the cal: form", async () => {
+  const ID = "https://caldav.example.com/calendars/me/home/4f2c9e1a.ics";
+  const cal = {
+    list: () => [{ id: "a", email: "me@example.com", status: "ok", kinds: ["calendar"], provider: "caldav" }],
+    getEvent: (_a: string, id: string) =>
+      id === ID
+        ? Promise.resolve({ id, summary: "Dentist", htmlLink: undefined, attendees: [] })
+        : Promise.reject(new AccountApiError(404, "Not found")),
+  } as never;
+  const sources = new CheckedFeedSources(cal, cal, { found: () => undefined } as never, new AppLinkLog());
+  expect(await sources.check(`app:${ID}`, "pass-1")).toEqual({
+    sourceType: "calendar",
+    sourceRef: `cal:${ID}`,
+    sourceLabel: "me@example.com",
+  });
+  const refused = await sources.check("app:https://caldav.example.com/calendars/me/home/other.ics", "pass-1");
+  expect(refused).toStartWith("App posts must use an item's own link");
+  expect(refused).toEndWith("A calendar event from calendar_list is cal:<its event id, whole>.");
+});
