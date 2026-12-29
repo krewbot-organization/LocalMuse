@@ -1,4 +1,5 @@
 import { landmarks } from "./cua-landmarks.ts";
+import { waitText, type Wait } from "./cua-reasons.ts";
 import { randomToken } from "../core/ids.ts";
 import { kvGet, kvSet, type Db } from "../db/database.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -272,6 +273,32 @@ export class CuaDriver implements ExternalToolSource {
     const r = await this.send(j.device, "claim", { task: j.task, label: j.label });
     return r.isError ? "reconnect" : r.text;
   }
+  /** Why this job waits, from what the server knows and, for a queued one, the Mac's own status. */
+  private async why(j: Job, state: string): Promise<Wait> {
+    if (!j.device || state === "choose") return { why: "choose" };
+    const mac = this.targets.get(j.device)?.name || "the Mac";
+    if (state === "focus") return { why: "focus", mac };
+    const m = this.online(j.device);
+    if (!m) return { why: "offline", mac };
+    if (m.locked) return { why: "locked", mac };
+    if (this.setup.has(j.device)) return { why: "setup", mac, failed: true };
+    if (this.refreshing.has(j.device)) return { why: "setup", mac };
+    if (state !== "queued" && state !== "reconnect") return { why: "offline", mac };
+    let s: { task?: unknown; paused?: unknown; focus?: unknown; queue?: unknown } | undefined;
+    try {
+      const r = await this.send(j.device, "status", {}, 4000);
+      if (!r.isError) s = JSON.parse(r.text);
+    } catch {
+      /* a Mac going away */
+    }
+    if (!s) return state === "queued" ? { why: "behind", mac } : { why: "offline", mac };
+    if (s.paused) return { why: "paused", mac };
+    // The Mac names the task ahead only when it is this server's own; another assistant's stays anonymous.
+    const ahead = typeof s.task === "string" && s.task ? [...this.jobs.values()].find((x) => x.task === s.task) : undefined;
+    if (ahead === j) return { why: s.focus ? "focus" : "behind", mac };
+    if (ahead) return { why: "behind", mac, ahead: ahead.label, click: !!s.focus || ahead.waiting === "focus" };
+    return { why: "behind", mac, mine: !(s.task === "" && Array.isArray(s.queue) && s.queue.length > 0) };
+  }
   private async poll() {
     if (!this.enabled || this.asleep || this.polling) return;
     this.polling = true;
@@ -366,12 +393,7 @@ export class CuaDriver implements ExternalToolSource {
       j.waiting = state;
       j.verify = true;
       this.save();
-      return {
-        text:
-          state === "choose"
-            ? "Ask the owner to select a Mac in the desktop card. Do not retry."
-            : "Desktop task queued. End this turn. You will be notified when the same Mac is available. Do not retry.",
-      };
+      return { text: waitText(await this.why(j, state)) };
     }
     const tool = name.slice(4);
     // Reads (list_windows, list_apps, …) never act, so a paused or unconfirmed turn can still look around.
@@ -419,7 +441,7 @@ export class CuaDriver implements ExternalToolSource {
         j.verify = true;
         j.waiting = r.text === "focus" ? "focus" : "reconnect";
         this.save();
-        return { text: "Desktop paused. End the turn and wait for a notification. " + check };
+        return { text: waitText(await this.why(j, r.text === "focus" ? "focus" : "queued")) + " " + check };
       }
       if (tool === "click" && /capture binding failed/i.test(r.text)) {
         this.invalidCapture.add(signal);
