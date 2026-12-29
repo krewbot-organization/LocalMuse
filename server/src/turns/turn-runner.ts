@@ -994,15 +994,17 @@ export class TurnRunner {
         // A search's results come from the search itself (Approvals.searchFound): its text may be a model's, written from the query.
         if (/^web_?search$/i.test(name)) return finished(t);
         const web = /^(?:browser_|web_?fetch$)/i.test(name);
-        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words.
-        const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|webfetch|browser_\w+)$/.test(name);
+        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words,
+        // and a connected app may too: its links aren't ones to open.
+        const shows = /^(?:mail_search|mail_read|calendar_list|webfetch|browser_\w+)$/.test(name);
         const url = (call?.input as { url?: unknown } | undefined)?.url;
         const base = call?.name.startsWith("browser_")
           ? /^Browser page: (\S+)/m.exec(t.output)?.[1]
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok) this.approvals.wasShown(chatId, t.output, { base, given: !web, words: !shows, app: name.includes("__") });
+        if (call && t.ok)
+          this.approvals.wasShown(chatId, t.output, { base, given: !web, words: !shows, app: name === "run_tool" || name.includes("__") });
         finished(t);
       };
     }

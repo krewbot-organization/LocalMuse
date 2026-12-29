@@ -308,13 +308,19 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
         run("r1", { name: "web_search", input: { query } }, output);
         run("r2", { name: "read_chat", input: { messageId: own.id } }, "See https://own.example/4471");
         check();
-        // An app's item names a site as a mail does, called directly too.
-        const app = (rawName: string) => {
-          sink.toolStarted({ toolCallId: "a", rawName, input: {} } as never);
-          sink.toolFinished({ toolCallId: "a", ok: true, output: "Book at https://clinic.example/book" } as never);
-        };
-        app("mcp__krewbot__notes__fetch");
-        expect(known(found)).toEqual([true, false]);
+        // An app's item names a site as a mail does, and its links aren't ones to open, whichever way it's called.
+        for (const [rawName, site] of [
+          ["mcp__krewbot__notes__fetch", "one.example"],
+          ["krewbot_run_tool", "two.example"],
+        ]) {
+          approvals.searchFound("look", query, [`https://${site}/hours`]);
+          expect(known(`https://${site}/hours`)).toEqual([true, true]);
+          sink.toolStarted({ toolCallId: "a", rawName, input: { name: "notes__fetch", input: {} } } as never);
+          sink.toolFinished({ toolCallId: "a", ok: true, output: `Book at https://${site}/r/4471` } as never);
+          expect(known(`https://${site}/hours`)).toEqual([true, false]);
+          expect(known(`https://${site}/r/4471`)).toEqual([false, false]);
+          expect(known(`https://${site}/`)).toEqual([true, false]);
+        }
         return { text: "Nothing to send." };
       });
       try {
