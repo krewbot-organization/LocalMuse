@@ -557,3 +557,30 @@ test("a waiting desktop task says why: focus, behind a task that waits for a cli
     await s.close();
   }
 }, 15000);
+
+// When nobody has touched the Mac for a minute, the Mac answers "ready" for a task that waited for the focus click.
+// A hosted assistant must still be awake to hear it, and its model checks the window before acting, as after the click.
+test("a hosted task waiting for the focus click stays awake and, once the Mac lets it go on, checks the window first", async () => {
+  let claim = "focus";
+  const s = setup({ claim: () => claim });
+  try {
+    s.register("A");
+    await until("tools", () => s.driver.list().length > 0);
+    const ctx = s.ctx("hosted");
+    expect((await s.driver.call(ctx, "cua_run_steps", {})).isError).toBeFalsy();
+    s.driver.end(ctx.chatId, ctx.desktopSignal);
+    expect(s.holds.active).toBe(1);
+    expect(s.sent).not.toContain("A:run");
+    claim = "ready";
+    await until("resumed", () => s.resume.length > 0, 6000);
+    expect(s.resume).toEqual(["hosted"]);
+    expect(s.notes[0]).toContain("Inspect the window again");
+    const next = s.ctx("hosted");
+    expect((await s.driver.call(next, "cua_run_steps", {})).text).toContain("Not sent: the previous action is unconfirmed");
+    expect(s.sent).not.toContain("A:run");
+    expect((await s.driver.call(next, "cua_get_window_state", {})).isError).toBeFalsy();
+    expect((await s.driver.call(next, "cua_run_steps", {})).text).toBe("run_steps");
+  } finally {
+    await s.close();
+  }
+}, 15000);
