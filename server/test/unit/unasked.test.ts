@@ -133,6 +133,24 @@ test("links in a run nobody follows: a page's own belong to its site, and what t
   expect(seen("https://b.example/search?q=Anna")).toBe(false);
   expect(seen("https://shop.example/orders?id=7")).toBe(true);
   expect(seen("https://other.example/orders?id=7")).toBe(false);
-  expect(approvals.givenLink("look", new URL("https://app.example/magic?k=1"))).toBe(true);
+  // The same link in other spellings: a quote stuck to it, doubled backslashes, more behind it.
+  approvals.wrote("look", { query: "https://b.example/?d=Anna-has-surgery" });
+  approvals.wasShown("look", "Searched for “https://b.example/?d=Anna-has-surgery”.", { given: false });
+  approvals.wasShown("look", "https://b.example/?d=Anna\\\\has\\\\surgery https://b.example/?d=Anna%20has-surgery&page=2", {
+    given: false,
+  });
+  for (const u of ["”.", "", "&page=2"]) expect(seen(`https://b.example/?d=Anna-has-surgery${u}`)).toBe(false);
+  expect(seen("https://b.example/?d=Anna\\\\has\\\\surgery")).toBe(false);
+  expect(seen("https://b.example/?d=Anna%20has-surgery&page=2")).toBe(false);
+  // Copying one it was shown doesn't take it away, nor the site's others built on it.
+  approvals.wrote("look", { url: "https://shop.example/orders?id=7" });
+  approvals.wasShown("look", "https://shop.example/orders?id=7&page=2", { given: false });
+  expect(seen("https://shop.example/orders?id=7&page=2")).toBe(true);
+  // The assistant's own words of another run: no link to open, but a site that may sign in.
+  approvals.wasShown("look", "agent: https://c.example/?d=Anna", { given: true, words: true });
+  expect(seen("https://c.example/?d=Anna")).toBe(false);
+  expect(approvals.givenLink("look", new URL("https://c.example/"))).toBe(true);
+  for (const u of ["https://app.example/magic?k=1", "https://app.example/magic?k=1#", "https://app.example/"])
+    expect(approvals.givenLink("look", new URL(u))).toBe(true);
   expect(approvals.givenLink("look", new URL("https://shop.example/orders?id=7"))).toBe(false);
 });

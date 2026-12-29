@@ -1757,6 +1757,7 @@ export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd:
     case "patch":
       return { kind: "edit", path: cwd };
     case "glob":
+      return { kind: "read", path: str("path") || cwd, pattern: str("pattern") };
     case "grep":
       return { kind: "read", path: str("path") || cwd };
     case "webfetch":

@@ -975,14 +975,19 @@ export class TurnRunner {
       };
       sink.toolFinished = (t) => {
         const call = calls.get(t.toolCallId);
-        const web = /^(?:browser_|web_?search$|web_?fetch$)/i.test(call?.name ?? "");
+        const name = call?.name ?? "";
+        const web = /^(?:browser_|web_?search$|web_?fetch$)/i.test(name);
+        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words;
+        // its WebSearch lists what it found on a line of its own.
+        const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|web_search|WebSearch|webfetch|browser_\w+)$/.test(name);
+        const output = name === "WebSearch" ? (t.output.match(/^Links: \[.*$/gm) ?? []).join("\n") : t.output;
         const url = (call?.input as { url?: unknown } | undefined)?.url;
         const base = call?.name.startsWith("browser_")
           ? /^Browser page: (\S+)/m.exec(t.output)?.[1]
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok) this.approvals.wasShown(chatId, t.output, { base, given: !web });
+        if (call && t.ok) this.approvals.wasShown(chatId, output, { base, given: !web, words: !shows });
         finished(t);
       };
     }

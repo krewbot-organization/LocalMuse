@@ -215,7 +215,7 @@ export class Look {
       if (call.tool.includes("__")) return this.d.apps.backgroundRefusal(call.tool, { morning: true });
       if (LOOK_TOOLS.has(call.tool)) return undefined;
     }
-    if (call.kind === "read" && !call.path.split("/").includes("..")) {
+    if (call.kind === "read" && !/(?:^|\/|\{|,)\.\.|^[/~]/.test(call.pattern ?? "") && !call.path.split("/").includes("..")) {
       if (this.d.readableRoots.some((r) => call.path === r || call.path.startsWith(r.endsWith("/") ? r : `${r}/`))) return undefined;
     }
     return "Not available in this run. If it's the step you'd take next, offer it in your message.";
@@ -271,7 +271,12 @@ export class Look {
     }
     const found = await this.d.sources.check(ref, passId);
     if (typeof found === "string") return { refused: found };
-    if (this.d.tracking.openItems().some((i) => i.sourceRef === found.sourceRef && i.urgent)) return told;
+    // An urgent To-do has told them already, whichever of the mail's ids it holds.
+    for (const i of this.d.tracking.openItems()) {
+      if (!i.urgent || !i.sourceRef) continue;
+      const its = /^(?:gmail|cal):/.test(i.sourceRef) ? await this.d.sources.check(i.sourceRef, passId).catch(() => undefined) : undefined;
+      if (i.sourceRef === found.sourceRef || (found.key && typeof its === "object" && its.key === found.key)) return told;
+    }
     const from =
       found.sourceType === "gmail" ? "From your mail" : found.sourceType === "calendar" ? "From your calendar" : "From your apps";
     return { key: found.key ?? found.sourceRef, from: found.sourceLabel ? `${from}: ${plain(found.sourceLabel)}` : from };

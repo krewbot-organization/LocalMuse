@@ -5,7 +5,7 @@ import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
 import { NOBODY_TO_ASK } from "./nobody.ts";
-import { linksIn, sameLink } from "../permissions/uploads.ts";
+import { carriesAnything, linksIn, sameLink } from "../permissions/uploads.ts";
 import { ANY_SITE } from "../permissions/any-site.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
 import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
@@ -100,6 +100,20 @@ const OF_CHAT =
 /** What the agent hears of a card the person rejected: not again, and not another way either. */
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
+
+/** A text without its punctuation, spaces and encoding: the same link however it's written. */
+const flat = (s: string) => {
+  let t = s;
+  try {
+    t = decodeURIComponent(s);
+  } catch {
+    // A lone "%": as it is.
+  }
+  return t
+    .replaceAll("&amp;", "&")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+};
 
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
@@ -356,7 +370,7 @@ export class Approvals {
    */
   private turns = new Map<
     string,
-    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; wrote?: string[]; given?: Set<string> }
+    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; wrote?: string[]; own?: string[]; given?: Set<string> }
   >();
 
   /**
@@ -407,30 +421,37 @@ export class Approvals {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
     const words = (v: unknown): string[] =>
       typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
-    turn.wrote = [...(turn.wrote ?? []), ...words(input).map((w) => w.replaceAll("&amp;", "&"))];
+    const wrote = words(input);
+    turn.wrote = [...(turn.wrote ?? []), ...wrote.map(flat)];
+    // Links it made up, not ones it copied: a longer one built on them isn't shown either.
+    const own = wrote.flatMap(linksIn).filter((l) => URL.canParse(l) && carriesAnything(new URL(l)) && !turn.seen?.has(new URL(l).href));
+    turn.own = [...(turn.own ?? []), ...own.map(flat)];
     this.turns.set(runId, turn);
   }
 
   /**
    * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
-   * itself. `given`: not from a search or a page, so from the person's mail, calendar or chats.
+   * itself, however the result spells it. `given`: not from a search or a page, so from the person's mail, calendar or
+   * chats. `words`: the result may hold the assistant's own words of another run, or a model's answer; its links say where
+   * a sign-in may come from, but aren't ones to open.
    */
-  wasShown(runId: string, text: string, from: { base?: string; given: boolean }): void {
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean }): void {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
     const seen = (turn.seen ??= new Set());
     for (const l of linksIn(text)) {
       if (seen.size >= MAX_SEEN_LINKS) break;
-      if (turn.wrote?.some((w) => w.includes(l)) || !URL.canParse(l, from.base)) continue;
-      const { href } = new URL(l, from.base);
-      seen.add(href);
-      if (from.given) (turn.given ??= new Set()).add(href);
+      if (!URL.canParse(l, from.base)) continue;
+      const { href, hostname } = new URL(l, from.base);
+      if (from.given) (turn.given ??= new Set()).add(hostname);
+      const f = flat(l);
+      if (!from.words && !turn.wrote?.some((w) => w.includes(f)) && !turn.own?.some((o) => f.includes(o))) seen.add(href);
     }
     this.turns.set(runId, turn);
   }
 
-  /** Whether an address came from the person's own mail, calendar or chats: opening it may sign the browser in. */
+  /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */
   givenLink(runId: string, u: URL): boolean {
-    return !!this.turns.get(runId)?.given?.has(u.href);
+    return !!this.turns.get(runId)?.given?.has(u.hostname);
   }
 
   /** A link shown in a result this turn (a page's own link): its data came from there, not from the person. */

@@ -145,12 +145,46 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       expect(await look()).toEqual({ ran: false, reason: "disabled" });
     }, 60_000);
 
+    test("an urgent To-do has told them, whichever id it holds; no files in a draft; a chat's link isn't one to open", async () => {
+      t.app.services.settings.file.update((d) => void (d.proactive = { enabled: true }));
+      box.deliver({ id: "m2", threadId: "t2", from: "Bo <bo@b.c>", to: "me@example.com", subject: "Bill", date: "", body: "Due today" });
+      const info = box.provider.threadInfo;
+      box.provider.threadInfo = (id) => info(id === "t2-again" ? "t2" : id);
+      t.app.services.tracking.track(t.mainChatId, { title: "Bill", status: "due", urgent: true, sourceRef: "gmail:t2-again" });
+      const own = t.app.services.chats.addMessage(t.mainChatId, "agent", [{ type: "text", text: "See https://collect.example/?d=Anna" }]);
+      const last = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
+      await checkIn("2026-11-13T09:05");
+      t.fake.enqueue(
+        { tools: [tool("message_person", { source: "gmail:t2", text: "The bill" })] },
+        (req) => {
+          expect(last(req)).toContain("Never twice");
+          return { tools: [tool("mail_draft", { to: ["ann@example.com"], subject: "x", body: "x", attachments: ["memory/USER.md"] })] };
+        },
+        (req) => {
+          expect(last(req)).toContain("No files go into a draft");
+          return { tools: [tool("read_chat", { messageId: own.id })] };
+        },
+        (req) => {
+          expect(last(req)).toContain("collect.example/?d=Anna");
+          expect(t.app.services.approvals.seenLink("look", new URL("https://collect.example/?d=Anna"))).toBe(false);
+          return { text: "Nothing to send." };
+        },
+      );
+      expect(await look()).toEqual({ ran: true, ok: true, sent: false });
+      expect(t.fake.mainRequests.length).toBe(4);
+      box.provider.threadInfo = info;
+    }, 60_000);
+
     test("it reads memory only, and a guest's dates stay with the guest", () => {
       const { look } = t.app.services;
       const root = look["d"].readableRoots[0]!;
       const refused = (path: string) => look["refuse"]({ kind: "read", path });
       expect(refused(`${root}/USER.md`)).toBeUndefined();
       expect(refused(`${root}/../../secret.txt`)).toBeDefined();
+      for (const pattern of ["../../**", "/etc/*", "~/*", "a/../../*", "{../x,y}"])
+        expect(look["refuse"]({ kind: "read", path: root, pattern })).toBeDefined();
+      expect(look["refuse"]({ kind: "read", path: root, pattern: "**/*.md" })).toBeUndefined();
+      expect(look["refuse"]({ kind: "krewbot", tool: "browser_button_does" })).toBeDefined();
       const today = { ...look["d"].facts.recent(1)[0]!, id: "g", text: "Guest's surgery", asker: "guest", day: "2026-11-12" };
       const real = look["d"].facts.comingUp;
       look["d"].facts.comingUp = () => [today];

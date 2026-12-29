@@ -56,6 +56,8 @@ export interface Control extends Place {
   search: boolean;
   /** It sends a form that only searches, as Enter in its box does. */
   searches: boolean;
+  /** What the search form's button says, which Enter presses too: "Delete" beside a search box doesn't search. */
+  sendsAs?: string;
   /** It's a list or tick box of a form that may only filter, or the button that sends it. That button's label decides. */
   filter?: string;
   /** It's in a list of pages. */
@@ -95,7 +97,12 @@ function describeControl(el: Element): Control {
   const buttons = parts.filter(isSubmit);
   const plain = !!form && !parts.some((e) => e.tagName === "TEXTAREA" || kind(e) === "file") && !form.querySelector("[contenteditable]");
   // Ticks beside a search box are mostly rows to act on. A list there stays as the page set it.
-  const searchForm = plain && texts.length > 0 && texts.every(isSearch) && !parts.some(isTick);
+  // Nor one that names an action of its own.
+  const acts = (e: Element) =>
+    kind(e) === "hidden" &&
+    /^_?(?:action|cmd|command|op|operation|do|task|method)$/i.test(e.getAttribute("name") || "") &&
+    !/^(?:|get|search|find|query)$/i.test((e as HTMLInputElement).value);
+  const searchForm = plain && texts.length > 0 && texts.every(isSearch) && !parts.some((e) => isTick(e) || acts(e));
   const filterForm =
     plain &&
     !texts.length &&
@@ -113,8 +120,8 @@ function describeControl(el: Element): Control {
   }
   let stored = false;
   try {
-    stored = Object.keys(localStorage).some(
-      (k) => /(?:access|refresh|id|auth|session|user)[-_.]?token|^(?:persist:)?auth|jwt/i.test(k) && !!localStorage.getItem(k),
+    stored = [localStorage, sessionStorage].some((s) =>
+      Object.keys(s).some((k) => /token|jwt|auth|session[-_.]?(?:id|key)|^session$/i.test(k) && !!s.getItem(k)),
     );
   } catch {
     // The page may not use storage: it keeps no login there.
@@ -124,7 +131,7 @@ function describeControl(el: Element): Control {
   return {
     host: location.hostname,
     stored,
-    frame: tag === "iframe" || tag === "frame",
+    frame: ["iframe", "frame", "object", "embed"].includes(tag),
     link,
     opens:
       !sends &&
@@ -133,8 +140,9 @@ function describeControl(el: Element): Control {
       (tag === "summary" || role === "tab" || c.hasAttribute("aria-expanded") || (!!popup && popup !== "false")),
     search: isSearch(c) && (!form || searchForm),
     searches: sends && searchForm && c === buttons[0] && !c.hasAttribute("formaction"),
+    ...(searchForm && buttons[0] ? { sendsAs: label(buttons[0]) } : {}),
     ...(filterForm && (choice || sends) ? { filter: label(buttons[0]!) } : {}),
-    paging: !!c.closest("nav, [role=navigation], [aria-label*=pagina i], [class*=pagina i]"),
+    paging: !!c.closest("[aria-label*=pagina i], [class*=pagina i]"),
     submits: sends,
     whole: el === c && !c.querySelector(`${controls}, [onclick]`),
   };
@@ -155,6 +163,8 @@ const SHOWS = new RegExp(
   ].join("|")})$`,
   "iu",
 );
+/** And of a search box's button. */
+const FINDS = /^(?:|go|ok|find|look up|🔍|🔎)$/iu;
 /** Words a bar or dialog may also use for the thing it's about ("Close" on a ticket). Escape closes a pop-up. */
 const BARE = /^(?:x|close|dismiss|skip|later)$/i;
 
@@ -165,6 +175,7 @@ export function onlyReads(c: Control | undefined, info: ElementInfo | undefined,
   const key = typeof act === "object" ? act.key : undefined;
   if (key === "Escape" || key === "Tab" || key === "Shift+Tab" || key === "PageDown" || key === "PageUp") return true;
   if (c?.frame) return false;
+  if (c?.sendsAs !== undefined && !SHOWS.test(c.sendsAs) && !FINDS.test(c.sendsAs)) c = { ...c, search: false, searches: false };
   if (key && /^(?:Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(key)) {
     // On a list, a tick or a slider they change it.
     return !c || c.opens || c.searches || !!c.link || c.search;

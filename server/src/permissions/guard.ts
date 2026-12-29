@@ -10,7 +10,8 @@ import { carriesData, fetchedUrls, literalReads, sendsData } from "./uploads.ts"
  */
 export type NeutralCall =
   | { kind: "bash"; command: string }
-  | { kind: "read"; path: string }
+  /** `pattern`: the file names it lists, under `path`. */
+  | { kind: "read"; path: string; pattern?: string }
   | { kind: "edit"; path: string }
   | { kind: "fetch"; url: string }
   | { kind: "search"; query: string } // the engine's own web search (Claude Code's WebSearch)

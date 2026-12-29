@@ -90,3 +90,14 @@ test("keys: moving around, yes; a site's shortcuts and what changes a list or pr
   expect(may({ filter: "Filter" }, "", { key: "ArrowDown" }, { tag: "select" })).toBe(false);
   expect(may({ search: true }, "", { key: "Enter" }, { textInput: true })).toBe(true);
 });
+
+test("a search form is one by its button too, which Enter presses", () => {
+  for (const sendsAs of ["", "Go", "Search", "Cerca"]) {
+    expect(may({ searches: true, submits: true, sendsAs }, sendsAs)).toBe(true);
+    expect(may({ search: true, sendsAs }, "", { key: "Enter" })).toBe(true);
+  }
+  for (const sendsAs of ["Löschen", "Delete rows"]) {
+    expect(may({ searches: true, submits: true, sendsAs }, sendsAs)).toBe(false);
+    expect(may({ search: true, sendsAs }, "", { key: "Enter" })).toBe(false);
+  }
+});

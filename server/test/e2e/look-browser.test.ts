@@ -2,6 +2,7 @@
 // it made up to carry something. The site counts what reaches it.
 import { expect, test } from "bun:test";
 import { kvSet } from "../../src/db/database.ts";
+import { connectFakeMailbox, FakeMailbox } from "../support/fake-mailbox.ts";
 import { startTestServer } from "../support/harness.ts";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Your account</title><h1>Order 12</h1>
@@ -154,53 +155,97 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       }
     }, 90_000);
 
-test("a login the page keeps itself, and a signed-in site inside another page: keys are refused there too", async () => {
+test("other ways in: a login the page keeps, a signed-in site inside another page, a link from a mail that signs in", async () => {
   const hits: string[] = [];
+  const hit = (name: string) => `navigator.sendBeacon('/hit/${name}')`;
   const site = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const u = new URL(req.url);
       if (u.pathname.startsWith("/hit/")) hits.push(u.pathname.slice(5));
-      const body =
-        u.pathname === "/app"
-          ? `<script>localStorage.setItem("access_token","x");onkeydown=(e)=>{if(e.key==="e")navigator.sendBeacon("/hit/archive")}</script>Mail`
-          : u.pathname === "/top"
-            ? `<iframe src="http://127.0.0.1:${u.port}/frame"></iframe>`
-            : `<button onclick="navigator.sendBeacon('/hit/like')">Like</button>`;
-      return new Response(`<!doctype html><title>P</title>${body}`, { headers: { "content-type": "text/html" } });
+      const keep = (where: string, key: string) =>
+        `<script>${where}.setItem("${key}","x");onkeydown=(e)=>{if(e.key==="e")${hit("archive")}}</script>Mail`;
+      const inside = (tag: string, from: string) => `<${tag} ${from}="http://127.0.0.1:${u.port}/like" width="300" height="100"></${tag}>`;
+      const pages: Record<string, string> = {
+        "/access": keep("localStorage", "access_token"),
+        "/token": keep("sessionStorage", "token"),
+        "/iframe": inside("iframe", "src"),
+        "/object": inside("object", "data"),
+        "/like": `<button onclick="${hit("like")}">Like</button>`,
+        "/magic/abc": `<button onclick="${hit("save")}">Save</button>`,
+        "/rows": `<form action="/hit/rows"><input type="hidden" name="action" value="trash"><input type="search" name="s"><button>Search</button></form>
+          <form action="/hit/delete"><input type="search" name="s"><button>Löschen</button></form>
+          <nav><button type="button" onclick="${hit("three")}">3</button></nav>`,
+      };
+      const headers: Record<string, string> = { "content-type": "text/html" };
+      if (u.pathname.startsWith("/magic")) headers["set-cookie"] = "sessionid=1; HttpOnly; Path=/";
+      return new Response(`<!doctype html><meta charset="utf-8"><title>P</title>${pages[u.pathname] ?? ""}`, { headers });
     },
   });
+  // Each page on a name of its own, so none counts as signed in because of another.
+  const at = (name: string, path: string) => `http://${name}.localhost:${site.port}${path}`;
   const t = await startTestServer({ provider: "claude-subscription", allowBrowser: true, chatsBrowse: false });
   try {
     const { settings, browsers, look, unasked } = t.app.services;
+    const box = new FakeMailbox("me@example.com");
+    connectFakeMailbox(t, box);
+    const mail = { id: "m1", threadId: "t1", from: "a@b.c", to: "me@example.com", subject: "Sign in", date: "" };
+    box.deliver({ ...mail, body: `Sign in: ${at("magic", "/magic/abc")}` });
     settings.file.update((d) => void (d.alpha = { proactive: true }));
     unasked.nextAt = () => Date.now();
     Object.assign(look, { due: () => ({ slot: 1, at: 0, until: Infinity }) });
     await browsers.addCookies([
       { name: "account_session", value: "x", domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" },
     ]);
-    const said: string[] = [];
+    const said: Record<string, string> = {};
     let id = "";
-    const step = (name: string, input: () => Record<string, unknown>) => (req: { toolResults: Array<{ text: string }> }) => {
+    let tree = "";
+    let before = "";
+    const hear = (req: { toolResults: Array<{ text: string }> }) => {
       const text = req.toolResults.at(-1)?.text ?? "";
-      said.push(text);
+      if (before) said[before] = text;
       id = /Opened browser (\w+)/.exec(text)?.[1] ?? id;
-      return { tools: [{ name: `mcp__krewbot__${name}`, input: { intent: "check", ...input() } }] };
+      if (text.includes("[ref=")) tree = text;
     };
+    const step = (name: string, tool: string, input: () => Record<string, unknown>) => (req: { toolResults: Array<{ text: string }> }) => {
+      hear(req);
+      before = name;
+      return { tools: [{ name: `mcp__krewbot__${tool}`, input: { intent: "check", ...input() } }] };
+    };
+    const go = (url: string) => step(url, "browser_navigate", () => ({ browser: id, url }));
+    const press = (name: string, key: string) => step(name, "browser_press", () => ({ browser: id, key }));
+    const click = (name: string, what: RegExp) =>
+      step(name, "browser_click", () => ({
+        browser: id,
+        ref: new RegExp(`${what.source}[^\\n]*\\[ref=(e\\d+)\\]`).exec(tree)?.[1] ?? "none",
+      }));
     t.fake.enqueue(
-      step("browser_open", () => ({ url: `http://localhost:${site.port}/app` })),
-      step("browser_press", () => ({ browser: id, key: "e" })),
-      step("browser_navigate", () => ({ browser: id, url: `http://localhost:${site.port}/top` })),
-      step("browser_press", () => ({ browser: id, key: "Tab" })),
-      step("browser_press", () => ({ browser: id, key: "Enter" })),
-      (req: { toolResults: Array<{ text: string }> }) => (said.push(req.toolResults.at(-1)!.text), { text: "Nothing to send." }),
+      step("mail", "mail_read", () => ({ threadId: "t1" })),
+      step("open", "browser_open", () => ({ url: at("a", "/access") })),
+      press("access", "e"),
+      go(at("b", "/token")),
+      press("token", "e"),
+      go(at("c", "/iframe")),
+      press("tab 1", "Tab"),
+      press("iframe", "Enter"),
+      go(at("d", "/object")),
+      press("tab 2", "Tab"),
+      press("object", "Enter"),
+      go(at("magic", "/magic/abc#")),
+      click("magic", /button "Save"/),
+      go(`http://127.0.0.1:${site.port}/rows`),
+      click("action", /button "Search"/),
+      click("delete", /button "Löschen"/),
+      step("folded", "browser_snapshot", () => ({ browser: id })),
+      click("three", /button "3"/),
+      (req: { toolResults: Array<{ text: string }> }) => (hear(req), { text: "Nothing to send." }),
     );
     expect(await look.tick()).toEqual({ ran: true, ok: true, sent: false });
     await Bun.sleep(300);
-    expect(said[2]).toContain("only reads there");
-    expect(said[4]).toContain("Pressed Tab");
-    expect(said[5]).toContain("only reads there");
+    expect(said["tab 1"]).toContain("Pressed Tab");
+    for (const k of ["access", "token", "iframe", "object", "magic", "action", "delete", "three"])
+      expect([k, said[k]]).toEqual([k, expect.stringContaining("only reads there")]);
     expect(hits).toEqual([]);
   } finally {
     await t.stop();
