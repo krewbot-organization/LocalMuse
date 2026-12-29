@@ -69,15 +69,26 @@ final class MacToolsHost: MacHost {
     static let maxText = 40_000
 
     /// Each assistant gets Messages only with its own switch (MacUse, security #27); this is what Full Disk Access allows.
-    var messagesReadable: Bool { Messages.readable }
+    /// Asked fresh here (Settings, turning Messages on), which also updates the answer the tool list keeps.
+    var messagesReadable: Bool {
+        let readable = Messages.readable
+        Self.messagesReadableKept.set(readable)
+        return readable
+    }
+    /// The tool list is read on the main thread for every Mac call: Messages' readability (a file opened and read)
+    /// is asked there at most every 10 s, and DeviceCheck's support (a synchronous call to another process) once.
+    static let messagesReadableKept = KeptAnswer(keep: 10) { Messages.readable }
     /// Not an agent tool: a fresh DeviceCheck token, so the server this app runs can attest its assistant with the
     /// relay without asking anyone (design §4, "Assistant attestation"). Only the published build lists it (a
     /// self-built app's tokens never check out), and only where DeviceCheck works; the server takes it only from
     /// the app running it.
     static let deviceCheckTool = "mac_devicecheck_token"
-    var deviceCheckTools: [String] { PublishedBuild.isPublished && DCDevice.current.isSupported ? [Self.deviceCheckTool] : [] }
+    static let deviceCheckSupported = KeptAnswer { PublishedBuild.isPublished && DCDevice.current.isSupported }
+    var deviceCheckTools: [String] { Self.deviceCheckSupported.value ? [Self.deviceCheckTool] : [] }
 
-    var availableTools: [String] { Self.baseTools + (messagesReadable ? Self.messagesTools : []) + deviceCheckTools }
+    var availableTools: [String] {
+        Self.baseTools + (Self.messagesReadableKept.value ? Self.messagesTools : []) + deviceCheckTools
+    }
 
     func enableMessages() async throws {
         guard Messages.readable else {

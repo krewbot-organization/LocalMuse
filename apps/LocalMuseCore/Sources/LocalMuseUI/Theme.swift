@@ -429,12 +429,15 @@ struct MuseMarkdown: View {
     let text: String
     /// While streaming: the last this-many characters fade in (the newest words are lightest).
     var fadeTail = 0
+    /// While streaming: keeps the finished lines' parse, so each new piece of text parses only what follows them.
+    var cache: MarkdownBlocksCache? = nil
 
     var body: some View {
-        let blocks = Self.blocks(text)
+        let blocks = cache?.blocks(text) ?? Self.blocks(text)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                view(block, fade: i == blocks.count - 1 ? fadeTail : 0)
+                // Equatable: a block that hasn't changed (all but the growing last one, while streaming) isn't drawn again.
+                MarkdownBlockView(block: block, fade: i == blocks.count - 1 ? fadeTail : 0).equatable()
             }
         }
         .textSelection(.enabled)
@@ -442,7 +445,7 @@ struct MuseMarkdown: View {
         .environment(\.openURL, OpenURLAction { AgentLink.url($0) != nil ? .systemAction : .discarded })
     }
 
-    enum Block {
+    enum Block: Equatable {
         case paragraph(String)
         case heading(Int, String)
         case bullet(Int, String)
@@ -455,7 +458,7 @@ struct MuseMarkdown: View {
         case rule
     }
 
-    @ViewBuilder private func view(_ block: Block, fade: Int) -> some View {
+    @ViewBuilder fileprivate func view(_ block: Block, fade: Int) -> some View {
         switch block {
         case .paragraph(let s):
             paragraphs(s.components(separatedBy: "\n\n"), fade: fade).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
@@ -592,7 +595,7 @@ struct MuseMarkdown: View {
     }
 
     private func inline(_ s: String, fade: Int = 0) -> Text {
-        var a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        var a = Self.attributed(s)
         let n = min(fade, a.characters.count)
         if n > 0 {
             // Three steps of lightness over the tail: oldest of the new words darkest.
@@ -626,76 +629,112 @@ struct MuseMarkdown: View {
     }
 
     static func blocks(_ text: String) -> [Block] {
+        var parser = BlockParser()
+        parser.take(text.components(separatedBy: "\n"))
+        return parser.finished()
+    }
+
+    /// Inline Markdown (emphasis, code, links) of one block's text, parsed once: while a reply streams, every frame
+    /// draws its blocks again, and only the growing one has new text.
+    static func attributed(_ s: String) -> AttributedString {
+        let key = s as NSString
+        if let kept = inlineKept.object(forKey: key) { return kept.value }
+        #if DEBUG
+        inlineParses += 1
+        #endif
+        let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        inlineKept.setObject(KeptText(a), forKey: key)
+        return a
+    }
+    final class KeptText { let value: AttributedString; init(_ value: AttributedString) { self.value = value } }
+    nonisolated(unsafe) static let inlineKept: NSCache<NSString, KeptText> = { let c = NSCache<NSString, KeptText>(); c.countLimit = 2_000; return c }()
+    #if DEBUG
+    nonisolated(unsafe) static var inlineParses = 0
+    #endif
+
+    /// Splits text into blocks line by line (blocks(_:)); its state can be kept between lines, so a streaming reply
+    /// resumes after its finished lines (MarkdownBlocksCache).
+    struct BlockParser {
         var result: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
+        var inQuote = false
+
         // Paragraphs a blank line apart are one block, and so are a quote's lines, so each selects as a whole.
-        func flush() {
+        private mutating func flush() {
             guard !paragraph.isEmpty else { return }
             let p = paragraph.joined(separator: "\n")
             if case .paragraph(let before) = result.last { result[result.count - 1] = .paragraph(before + "\n\n" + p) } else { result.append(.paragraph(p)) }
             paragraph = []
         }
-        var inQuote = false
-        let lines = text.components(separatedBy: "\n")
-        var i = 0
-        while i < lines.count {
-            let raw = lines[i]
-            i += 1
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            let quoteGoesOn = inQuote
-            inQuote = false
-            if line.hasPrefix("```") {
-                if let c = code { result.append(.code(c.joined(separator: "\n"))); code = nil } else { flush(); code = [] }
-                continue
-            }
-            if code != nil { code?.append(raw); continue }
-            if line.isEmpty { flush(); continue }
-            // A table: a row of cells, then a |---|:---:| line, then rows until a line without a pipe.
-            if line.contains("|"), i < lines.count, let alignments = tableAlignments(lines[i]) {
-                let header = tableCells(line)
-                if header.count == alignments.count {
-                    flush()
-                    i += 1
-                    var rows: [[String]] = []
-                    while i < lines.count {
-                        let next = lines[i].trimmingCharacters(in: .whitespaces)
-                        guard !next.isEmpty, next.contains("|") else { break }
-                        let cells = tableCells(next)
-                        rows.append(Array((cells + Array(repeating: "", count: header.count)).prefix(header.count)))
-                        i += 1
-                    }
-                    result.append(.table(header, alignments, rows))
+
+        /// Takes `lines` in order. `before(i)` is told before line i is taken, with the state so far.
+        mutating func take(_ lines: [String], before: ((Int, BlockParser) -> Void)? = nil) {
+            var i = 0
+            while i < lines.count {
+                before?(i, self)
+                let raw = lines[i]
+                i += 1
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                let quoteGoesOn = inQuote
+                inQuote = false
+                if line.hasPrefix("```") {
+                    if let c = code { result.append(.code(c.joined(separator: "\n"))); code = nil } else { flush(); code = [] }
                     continue
                 }
-            }
-            let indent = (raw.prefix(while: { $0 == " " }).count) / 2
-            if line.hasPrefix("#") {
-                flush()
-                let level = line.prefix(while: { $0 == "#" }).count
-                result.append(.heading(level, String(line.dropFirst(level)).trimmingCharacters(in: .whitespaces)))
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
-                flush()
-                result.append(.bullet(indent, String(line.dropFirst(2))))
-            } else if let dot = line.firstIndex(where: { $0 == "." || $0 == ")" }), dot != line.startIndex,
-                      line[..<dot].allSatisfy(\.isNumber), line[line.index(after: dot)...].hasPrefix(" ") {
-                flush()
-                result.append(.numbered(String(line[..<dot]), String(line[line.index(dot, offsetBy: 2)...])))
-            } else if line.hasPrefix(">") {
-                flush()
-                let q = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
-                if quoteGoesOn, case .quote(let before) = result.last { result[result.count - 1] = .quote(before + "\n" + q) } else { result.append(.quote(q)) }
-                inQuote = true
-            } else if line == "---" || line == "***" {
-                flush()
-                result.append(.rule)
-            } else {
-                paragraph.append(line)
+                if code != nil { code?.append(raw); continue }
+                if line.isEmpty { flush(); continue }
+                // A table: a row of cells, then a |---|:---:| line, then rows until a line without a pipe.
+                if line.contains("|"), i < lines.count, let alignments = MuseMarkdown.tableAlignments(lines[i]) {
+                    let header = MuseMarkdown.tableCells(line)
+                    if header.count == alignments.count {
+                        flush()
+                        i += 1
+                        var rows: [[String]] = []
+                        while i < lines.count {
+                            let next = lines[i].trimmingCharacters(in: .whitespaces)
+                            guard !next.isEmpty, next.contains("|") else { break }
+                            let cells = MuseMarkdown.tableCells(next)
+                            rows.append(Array((cells + Array(repeating: "", count: header.count)).prefix(header.count)))
+                            i += 1
+                        }
+                        result.append(.table(header, alignments, rows))
+                        continue
+                    }
+                }
+                let indent = (raw.prefix(while: { $0 == " " }).count) / 2
+                if line.hasPrefix("#") {
+                    flush()
+                    let level = line.prefix(while: { $0 == "#" }).count
+                    result.append(.heading(level, String(line.dropFirst(level)).trimmingCharacters(in: .whitespaces)))
+                } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                    flush()
+                    result.append(.bullet(indent, String(line.dropFirst(2))))
+                } else if let dot = line.firstIndex(where: { $0 == "." || $0 == ")" }), dot != line.startIndex,
+                          line[..<dot].allSatisfy(\.isNumber), line[line.index(after: dot)...].hasPrefix(" ") {
+                    flush()
+                    result.append(.numbered(String(line[..<dot]), String(line[line.index(dot, offsetBy: 2)...])))
+                } else if line.hasPrefix(">") {
+                    flush()
+                    let q = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    if quoteGoesOn, case .quote(let before) = result.last { result[result.count - 1] = .quote(before + "\n" + q) } else { result.append(.quote(q)) }
+                    inQuote = true
+                } else if line == "---" || line == "***" {
+                    flush()
+                    result.append(.rule)
+                } else {
+                    paragraph.append(line)
+                }
             }
         }
-        if let c = code { result.append(.code(c.joined(separator: "\n"))) }
-        flush()
-        return result
+
+        /// The blocks, with an unclosed code block and the last paragraph ended.
+        func finished() -> [Block] {
+            var p = self
+            if let c = p.code { p.result.append(.code(c.joined(separator: "\n"))) }
+            p.flush()
+            return p.result
+        }
     }
 
     /// A table row's cells: the outer pipes are optional, `\|` is a pipe inside a cell, and `<br>` (as some models
@@ -1103,5 +1142,57 @@ struct MuseLabelStyle: LabelStyle {
             configuration.icon
             configuration.title
         }
+    }
+}
+
+/// One block of MuseMarkdown. Equatable, so SwiftUI draws it again only when its text or fade changed.
+struct MarkdownBlockView: View, Equatable {
+    let block: MuseMarkdown.Block
+    let fade: Int
+    var body: some View { MuseMarkdown(text: "").view(block, fade: fade) }
+}
+
+/// A streaming reply's block split, kept between its frames: the state after its last finished line (one with
+/// the next line complete too, which a table's look-ahead reads) is kept, and new text that starts with those
+/// lines is parsed only from there. Gives exactly MuseMarkdown.blocks(_:) for any text.
+final class MarkdownBlocksCache {
+    /// The text up to the kept state: whole lines, each with its "\n".
+    private var prefix = ""
+    private var state = MuseMarkdown.BlockParser()
+    private var last: (text: String, blocks: [MuseMarkdown.Block])?
+    #if DEBUG
+    /// Lines parsed so far (tests).
+    private(set) var linesParsed = 0
+    #endif
+
+    func blocks(_ text: String) -> [MuseMarkdown.Block] {
+        if let last, last.text == text { return last.blocks }
+        var parser = MuseMarkdown.BlockParser()
+        var base = ""
+        if !prefix.isEmpty, text.utf8.starts(with: prefix.utf8) {
+            parser = state
+            base = prefix
+        }
+        let rest = String(decoding: text.utf8.dropFirst(base.utf8.count), as: UTF8.self)
+        let lines = rest.components(separatedBy: "\n")
+        #if DEBUG
+        linesParsed += lines.count
+        #endif
+        // Lines 0...i must be whole (the last line may still grow): the state before line i is kept when i < count - 1.
+        var keptAt = 0
+        var kept: MuseMarkdown.BlockParser?
+        parser.take(lines) { i, s in
+            if i < lines.count - 1 { keptAt = i; kept = s }
+        }
+        if let kept, keptAt > 0 {
+            prefix = base + lines[0..<keptAt].joined(separator: "\n") + "\n"
+            state = kept
+        } else if base.isEmpty {
+            prefix = ""
+            state = MuseMarkdown.BlockParser()
+        }
+        let blocks = parser.finished()
+        last = (text, blocks)
+        return blocks
     }
 }

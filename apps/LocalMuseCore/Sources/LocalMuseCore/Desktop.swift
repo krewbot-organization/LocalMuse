@@ -6,14 +6,14 @@ struct DesktopControl: Encodable {
     var task: String? = nil
 }
 
-public struct DesktopState: Decodable, Sendable {
-    public struct Mac: Decodable, Identifiable, Sendable {
+public struct DesktopState: Decodable, Equatable, Sendable {
+    public struct Mac: Decodable, Equatable, Identifiable, Sendable {
         public let id, name, app, step: String
         public let online, paused, focus: Bool
         public let task: String?
         public let queue: [String]
     }
-    public struct Choice: Decodable, Identifiable, Sendable {
+    public struct Choice: Decodable, Equatable, Identifiable, Sendable {
         public let task, label: String
         public var id: String { task }
     }

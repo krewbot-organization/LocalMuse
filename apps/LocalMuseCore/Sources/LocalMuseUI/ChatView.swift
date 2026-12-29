@@ -1636,26 +1636,38 @@ struct StreamingMarkdown: View {
     @State private var target = 0
     /// No new text for a moment: nothing is arriving, so nothing fades.
     @State private var idle = false
+    /// The finished lines' parse, kept from frame to frame (MarkdownBlocksCache).
+    @State private var blocks = MarkdownBlocksCache()
+    /// Whether the reveal loop runs; it stops once it has caught up, and new text starts it again (`run`).
+    @State private var loop = RevealLoop()
+    @State private var run = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    final class RevealLoop { var running = false }
 
     var body: some View {
         let count = text.count
         let visible = min(shown ?? count, count)
-        MuseMarkdown(text: String(text.prefix(visible)), fadeTail: Self.fadeTail(visible: visible, count: count, streaming: streaming, idle: idle))
+        MuseMarkdown(text: String(text.prefix(visible)), fadeTail: Self.fadeTail(visible: visible, count: count, streaming: streaming, idle: idle),
+                     cache: blocks)
             .onChange(of: count, initial: true) { _, n in
                 target = n
                 idle = false
+                if streaming && !loop.running { run += 1 }
             }
             .task(id: count) {
                 try? await Task.sleep(for: .milliseconds(StreamingMarkdown.idleAfterMs))
                 if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { idle = true } }
             }
-            .task(id: streaming) {
+            .task(id: streaming ? run : -1) {
                 guard streaming, !reduceMotion else { shown = nil; return }
                 if shown == nil { shown = max(0, target - 40) }
+                loop.running = true
+                defer { loop.running = false }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(16))
-                    guard let s = shown, s < target else { continue }
+                    // Caught up: the loop stops (no wake-ups 60 times a second while a tool runs); new text starts it again.
+                    guard let s = shown, s < target else { return }
                     shown = s + max(1, (target - s) / 10)
                 }
             }
