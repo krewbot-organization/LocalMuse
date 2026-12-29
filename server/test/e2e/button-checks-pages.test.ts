@@ -23,11 +23,18 @@ import { type Button, type Lang, NOT_LISTED, shopPages, WORDS } from "../support
 
 const LANGS = Object.keys(WORDS) as Lang[];
 let extra = "";
+/** Pages shown inside frames, by name; and how often a press in one reached its server. */
+const frames: Record<string, string> = {};
+let hits = 0;
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (req) => {
-    const [, lang, page] = decodeURIComponent(new URL(req.url).pathname).split("/");
+    const { pathname } = new URL(req.url);
+    if (pathname === "/hit") return (hits++, new Response("ok"));
+    if (pathname.startsWith("/frame/"))
+      return new Response(frames[pathname.slice(7)] ?? "", { headers: { "content-type": "text/html; charset=utf-8" } });
+    const [, lang, page] = decodeURIComponent(pathname).split("/");
     const html = lang === "extra" ? extra : lang && lang in WORDS ? shopPages(lang as Lang)[page!]?.html : undefined;
     return new Response(html ?? "", { headers: { "content-type": "text/html; charset=utf-8" } });
   },
@@ -570,6 +577,102 @@ describe("on less usual pages", () => {
   });
 });
 
+describe("a key on something inside a frame, with the browser tools", () => {
+  const framed: Record<string, () => string> = {
+    "this site's frame": () => `<iframe src="http://127.0.0.1:${server.port}/frame/in" width=500 height=400></iframe>`,
+    "another site's frame": () => `<iframe src="http://localhost:${server.port}/frame/in" width=500 height=400></iframe>`,
+    "a frame in a frame": () => `<iframe src="http://127.0.0.1:${server.port}/frame/outer" width=550 height=450></iframe>`,
+    "an object's page": () => `<object data="http://localhost:${server.port}/frame/in" type="text/html" width=500 height=400></object>`,
+    "a frame in a closed shadow root": () =>
+      `<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML =
+        '<iframe src="http://localhost:${server.port}/frame/in" width=500 height=400></iframe>'</script>`,
+  };
+  /** Shows `inner` in a frame of each kind in turn. */
+  const inFrame = async (kind: string, inner: string) => {
+    frames.in = `<!doctype html><meta charset="utf-8"><body>${inner}
+      <script>document.addEventListener("click",(e)=>{const b=e.target.closest("[data-hit]");if(b&&b.type!=="submit")fetch("/hit")})</script></body>`;
+    frames.outer = `<!doctype html><body><iframe src="http://localhost:${server.port}/frame/in" width=500 height=400></iframe></body>`;
+    await show(framed[kind]!());
+    await Bun.sleep(300);
+    hits = 0;
+  };
+  /** Moves the focus with Tab, as the assistant does, until `selector` has it (in whichever frame). */
+  const tabTo = async (selector: string) => {
+    for (let i = 0; i < 12; i++) {
+      const at = await page.evaluateAll((sel: string) => (document.activeElement?.matches(sel) ? true : undefined), selector);
+      if (at.length) return;
+      expect(await say("browser_press", { key: "Tab" })).toStartWith("Pressed Tab");
+    }
+    throw new Error(`no focus on ${selector}`);
+  };
+  const PAYS = `<p>84,00 €</p><input autocomplete="cc-number"><button type="button" data-hit>Pay €84</button>`;
+  const SENDS = `<p>84,00 €</p><input autocomplete="cc-number"><button type="button" data-hit>Send</button>`;
+
+  for (const kind of Object.keys(framed))
+    test(`${kind}: Enter and Space on a paying button bring the Buy card; on Send, it's held`, async () => {
+      for (const key of ["Enter", "Space", "NumpadEnter", "Control+Enter"]) {
+        await inFrame(kind, PAYS);
+        await tabTo("[data-hit]");
+        expect(await say("browser_press", { key })).toContain("queued as #");
+        expect(cards().sort((a, b) => b.id - a.id)[0]!.kind).toBe("purchase");
+      }
+      await inFrame(kind, SENDS);
+      await tabTo("[data-hit]");
+      expect(await say("browser_press", { key: "Enter" })).toStartWith("Not pressed");
+      await Bun.sleep(200);
+      expect(hits).toBe(0);
+    });
+
+  test("everyday keys in a frame don't ask: a search, a cookie banner, a video, a comment box, Tab through a form", async () => {
+    const before = cards().length;
+    const said: string[] = [];
+    const press = async (key: string) => void said.push(await say("browser_press", { key }));
+    for (const kind of Object.keys(framed)) {
+      await inFrame(
+        kind,
+        `<form role="search" onsubmit="event.preventDefault();fetch('/hit')"><input type="search" name="q" data-q></form>
+        <div><p>We use cookies.</p><button type="button" data-hit data-ok>Accept all</button></div>
+        <div><button type="button" data-hit data-play aria-label="Play video">▶</button></div>
+        <form><label>Name <input name="name"></label><label>Email <input type="email" name="email"></label>
+        <label>Comment <textarea name="comment" data-c></textarea></label></form>`,
+      );
+      await tabTo("[data-q]");
+      await press("Enter");
+      await tabTo("[data-ok]");
+      await press("Enter");
+      await tabTo("[data-play]");
+      await press("Space");
+      for (let i = 0; i < 3; i++) await press("Tab");
+      await tabTo("[data-c]");
+      await press("Shift+Enter");
+      await press("a");
+      await Bun.sleep(200);
+      expect(hits).toBe(3);
+    }
+    // And with another tab in front.
+    await inFrame(
+      "another site's frame",
+      `<form role="search" onsubmit="event.preventDefault();fetch('/hit')"><input type="search" data-q></form>`,
+    );
+    await tabTo("[data-q]");
+    const other = await browsers.openPage(chats.create("Elsewhere").id, `http://127.0.0.1:${server.port}/`);
+    await press("Enter");
+    await Bun.sleep(200);
+    expect(hits).toBe(1);
+    await browsers.close(other.id);
+    expect(said.filter((t) => !t.startsWith("Pressed"))).toEqual([]);
+    expect(cards().length).toBe(before);
+  }, 180_000);
+
+  test("Space in a frame with nothing focused inside, another tab in front, scrolls without asking", async () => {
+    await inFrame("another site's frame", `<p style="height:2000px">A map, or a video's page.</p>`);
+    await page.evaluate(() => document.querySelector("iframe")!.focus());
+    const other = await browsers.openPage(chats.create("Elsewhere too").id, `http://127.0.0.1:${server.port}/`);
+    for (let i = 0; i < 2; i++) expect(await say("browser_press", { key: "Space" })).toStartWith("Pressed Space");
+    await browsers.close(other.id);
+  });
+});
+
 describe("a held press, through the browser-harness gate", () => {
   test("held, then through once it doesn't pay", async () => {
     await show(PAYMENT + BUTTON);
@@ -606,6 +709,16 @@ describe("a held press, through the browser-harness gate", () => {
   test("Enter on it is held as well", async () => {
     await show(PAYMENT + BUTTON);
     await page.evaluate(() => document.querySelector<HTMLElement>("[data-hit]")!.focus());
+    const down = await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r" }, session);
+    expect(down.error?.message).toStartWith("KrewBot: Not pressed");
+    expect(await presses()).toBe(0);
+  });
+  test("Enter on it is held while another tab is in front", async () => {
+    await show(PAYMENT + BUTTON);
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-hit]")!.focus());
+    await browsers.openPage(chats.create("Other").id, `http://127.0.0.1:${server.port}/`);
+    for (let i = 0; i < 50 && (await page.evaluate(() => document.hasFocus())); i++) await Bun.sleep(100);
+    expect(await page.evaluate(() => document.hasFocus())).toBe(false);
     const down = await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r" }, session);
     expect(down.error?.message).toStartWith("KrewBot: Not pressed");
     expect(await presses()).toBe(0);

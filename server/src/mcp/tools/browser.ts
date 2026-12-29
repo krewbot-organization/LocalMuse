@@ -13,6 +13,7 @@ import {
   clickNeedsApproval,
   describeAction,
   focused,
+  focusedForKey,
   hasLoginForm,
   passwordForm,
   inspect,
@@ -774,11 +775,15 @@ export function browserTools(
           const p = page(ctx, args.browser);
           const kept = await readsOnly(ctx, p, { key: args.key });
           if (kept) return { text: "refused" in kept ? kept.refused : "Open this link with browser_click." };
-          const info = await focused(p);
           const key = pressKey(args.key);
+          // Where the key goes, through frames; not checked, it isn't pressed.
+          const found = key ? await focusedForKey(p) : await focused(p);
+          if (found === "unknown")
+            return { text: "KrewBot couldn't check where the focus is (the page may be changing): look again, then press the key." };
+          const info = found;
           const wait = info && key && buttons.check(ctx, args.browser, p, info, key);
           if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
-          const asks = !!keyNeedsApproval(args.key, info);
+          const asks = !!keyNeedsApproval(key ? args.key.replace(/[^+]*$/, key) : args.key, info);
           const press = async () => {
             await p.press(args.key);
             return after(ctx, args.browser, p, `Pressed ${args.key}.`, asks);

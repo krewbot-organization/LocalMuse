@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { BIRTH_FIELD, formDetails, optIns, words } from "./details.ts";
 import { money, moneyIn, type PaymentSigns, paysInWords, saidAmounts } from "./pays.ts";
-import type { Tab } from "./tab.ts";
+import { keyFor, type Tab } from "./tab.ts";
 import { sensitiveKinds } from "../telemetry/mask.ts";
 
 /** The full snapshot (browser_snapshot) and the shorter one each action returns. */
@@ -340,6 +340,67 @@ export function byRef(ref: string): string {
 /** What an element is, what form it belongs to and whether clicking it would submit it. */
 export async function inspect(page: Tab, ref: string): Promise<ElementInfo> {
   return page.callOn(byRef(ref), describeElement.toString());
+}
+
+/** What a frame says about its focus (FOCUS_IN_FRAME): its focused element, unless that's one of its frames. */
+export interface Focus {
+  top: boolean;
+  /** document.hasFocus(): true only when the window is in front. */
+  has: boolean;
+  /** Its focused element is an <iframe>: the focus is further in. */
+  frame: boolean;
+  /** The frame's host. */
+  host?: string;
+  info?: ElementInfo;
+}
+
+/** Runs in every frame (Tab.evaluateAll). A key goes to the focused element even when the window isn't in front. */
+export const focusInFrame = (): string => `() => {
+  const top = window === window.top;
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  const frame = !!el && /^(I?FRAME|OBJECT|EMBED)$/.test(el.tagName);
+  const none = !el || el === document.body || el === document.documentElement || frame;
+  return { top, has: document.hasFocus(), frame, host: location.hostname, info: none ? undefined : (${describeElement.toString()})(el) };
+}`;
+
+/**
+ * Where a key goes: the innermost frame of those with the focus; when no frame has it (the window isn't in front),
+ * the top frame's element, or the one inside the <iframe> focused there. "unknown" when that can't be told: the
+ * focus is in a frame that couldn't be read (`unread`), so the key doesn't go through.
+ */
+export function focusTarget<F extends Focus>(all: F[], unread = false): F | undefined | "unknown" {
+  const has = all.filter((f) => f.has);
+  const inner = all.filter((f) => !f.top && f.info);
+  if (has.length) {
+    // Each frame on the way to the focus says it's in a frame, the last one what has it. A frame's element
+    // under a closed shadow root says it isn't one: the frame inside it wins, and two of them can't be told.
+    const leaves = has.filter((f) => !f.frame);
+    const inside = leaves.filter((f) => !f.top);
+    if (inside.length > 1) return "unknown";
+    return inside[0] ?? leaves[0] ?? "unknown";
+  }
+  const top = all.find((f) => f.top);
+  if (!top) return "unknown";
+  // The window isn't in front: a focused element in the top frame and one in a frame can't both be it.
+  if (!top.frame) return top.info && inner.length ? "unknown" : top.info ? top : undefined;
+  if (inner.length === 1) return inner[0];
+  // Nothing focused inside, when every frame was read and answered.
+  return inner.length === 0 && !unread && all.some((f) => !f.top) ? undefined : "unknown";
+}
+
+/**
+ * What Enter or Space goes to: the focused element in whichever frame has it (a payment provider's frame pays),
+ * or "unknown" when that can't be told.
+ */
+export async function focusedForKey(page: Pick<Tab, "evaluateAll">): Promise<ElementInfo | undefined | "unknown"> {
+  let unread = false;
+  const all = await page.evaluateAll<undefined, Focus>(focusInFrame(), undefined, () => (unread = true)).catch(() => undefined);
+  const f = all ? focusTarget(all, unread) : "unknown";
+  if (f === "unknown") return f;
+  if (!f?.info) return undefined;
+  if (!f.top && f.host && PAYMENT_FRAMES.test(f.host)) f.info.paymentFrame = true;
+  return f.info;
 }
 
 /** What Enter or Space would act on: the focused element (or this one). */
@@ -814,9 +875,10 @@ export function clickNeedsApproval(info: ElementInfo): string | undefined {
 
 /** The keys that press a button, whatever modifiers come with them. */
 export function pressKey(key: string): "Enter" | "Space" | undefined {
-  const main = key.split("+").at(-1)!.trim().toLowerCase();
-  if (main === "enter" || main === "numpadenter") return "Enter";
-  return main === "space" || key.endsWith(" ") ? "Space" : undefined;
+  // As Tab.press sends it: by its key, code, text or key code, whatever the agent called it.
+  const k = keyFor(key);
+  if (/^(numpad)?enter$/i.test(k.key) || /Enter$/.test(k.code) || k.text === "\r" || k.windowsVirtualKeyCode === 13) return "Enter";
+  return k.key === " " || k.code === "Space" || k.text === " " || k.windowsVirtualKeyCode === 32 ? "Space" : undefined;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   isTextBox,
   keyNeedsApproval,
   describeElementSource,
+  focusedForKey,
   PAYMENT_FRAMES,
   sendsSensitive,
   type ElementInfo,
@@ -111,9 +112,10 @@ export function commitKey(p: {
   text?: string;
   windowsVirtualKeyCode?: number;
 }): "Enter" | "Space" | undefined {
-  if (p.key === "Enter" || p.code === "Enter" || p.code === "NumpadEnter" || p.text === "\r" || p.windowsVirtualKeyCode === 13)
+  // A text with a carriage return in it ("\r\n", "\rx") presses as Enter does.
+  if (p.key === "Enter" || p.code === "Enter" || p.code === "NumpadEnter" || /\r/.test(p.text ?? "") || p.windowsVirtualKeyCode === 13)
     return "Enter";
-  if (p.key === " " || p.code === "Space" || p.text === " " || p.windowsVirtualKeyCode === 32) return "Space";
+  if (p.key === " " || p.code === "Space" || / /.test(p.text ?? "") || p.windowsVirtualKeyCode === 32) return "Space";
   return undefined;
 }
 
@@ -183,14 +185,6 @@ const DESCRIBE_THIS = `function () {
   }
   return (${describeElementSource()})(this);
 }`;
-/** Runs in every frame: the focused element, in the frame that has the focus (not a frame's own <iframe>). */
-const FOCUSED = `() => {
-  if (!document.hasFocus()) return undefined;
-  let el = document.activeElement;
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  if (!el || el === document.body || el === document.documentElement || /^I?FRAME$/.test(el.tagName)) return undefined;
-  return (${describeElementSource()})(el);
-}`;
 /** Whether the page is a checkout (ElementInfo.checkout), read in the top frame whatever has the focus. */
 const CHECKOUT_PAGE = `() => {
   const el = document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body;
@@ -213,7 +207,7 @@ interface Client {
   untaps: Map<unknown, () => void>;
   queue: Promise<unknown>;
   /** Key presses already let through at key-down: their char isn't asked about again. */
-  pass: Set<string>;
+  pass: Map<string, string>;
 }
 
 export class HarnessGate {
@@ -265,7 +259,7 @@ export class HarnessGate {
       tops: new Set(),
       untaps: new Map(),
       queue: Promise.resolve(),
-      pass: new Set(),
+      pass: new Map(),
     };
   }
 
@@ -387,6 +381,7 @@ export class HarnessGate {
   private async check(c: Client, id: string, page: Tab, m: Msg): Promise<string | undefined> {
     const p = m.params ?? {};
     if (m.method === "Input.dispatchMouseEvent") {
+      if (p.type === "mousePressed") for (const k of ["Enter", "Space"]) c.pass.delete(`${m.sessionId} key ${k}`);
       // KrewBot's window is hidden: without a fresh frame the press lands nowhere (Tab.paint).
       if (p.type === "mousePressed") await page.paint();
       if (!checkedPress(p)) return undefined;
@@ -425,25 +420,30 @@ export class HarnessGate {
     }
     if (m.method !== "Input.dispatchKeyEvent") return undefined;
     const key = commitKey(p);
+    // A key let through counts for its own char only: any other key may have moved the focus since.
+    if (!key && p.type !== "keyUp") for (const k of ["Enter", "Space"]) c.pass.delete(`${m.sessionId} key ${k}`);
     if (!key) return undefined;
     const press = `${m.sessionId} key ${key}`;
     if (p.type === "keyUp") return void c.pass.delete(press);
-    if (p.type === "char" && c.pass.has(press)) return undefined;
     const mods = [p.modifiers & 2 && "Control", p.modifiers & 4 && "Meta", p.modifiers & 1 && "Alt", p.modifiers & 8 && "Shift"].filter(
       Boolean,
     );
     const combo = [...mods, key].join("+");
     // The focus may be inside a frame (LinkedIn's chat box): every frame is asked.
-    const found = await page.evaluateAll<undefined, ElementInfo | undefined>(FOCUSED).catch(() => undefined);
-    if (!found) return "KrewBot couldn't check where the focus is (the page may be changing): look again, then press the key.";
-    const info = found.find(Boolean);
+    const info = await focusedForKey(page);
+    if (info === "unknown") return "KrewBot couldn't check where the focus is (the page may be changing): look again, then press the key.";
+    // Its char goes on only to what its key-down went to: the focus may have moved since (another session's Tab).
+    const target = info
+      ? JSON.stringify([info.tag, info.name, info.button, info.submits, info.composer, info.editable, info.paymentFrame])
+      : "";
+    if (p.type === "char" && c.pass.get(press) === target) return undefined;
     const unclear = info && this.hooks?.unclear?.(c.chatId, id, page, info, key);
     const held =
       unclear ??
       (info && keyNeedsApproval(combo, info)
         ? await this.decide(c, id, page, `Press ${combo} in`, info, key === "Enter" && info.composer && !info.search)
         : undefined);
-    if (!held) c.pass.add(press);
+    if (!held) c.pass.set(press, target);
     return held;
   }
 

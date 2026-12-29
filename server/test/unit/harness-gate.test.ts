@@ -4,7 +4,7 @@
 // Page.setDocumentContent through, input in a frame's session skipped the hit test, a key code 13 wasn't Enter,
 // and js() could read a typed password back in a form masking misses.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { fillLogin } from "../../src/browser/actions.ts";
+import { fillLogin, focusedForKey, focusTarget, isPurchase } from "../../src/browser/actions.ts";
 import type { Browsers } from "../../src/browser/browsers.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import {
@@ -238,6 +238,37 @@ describe("through the gate, with a stand-in page", () => {
     expect(JSON.stringify(events)).not.toContain("sid=secret");
   });
 
+  test("a key let through counts for its own char only: after Tab moved the focus to Send, its char is held", async () => {
+    const send = { tag: "button", name: "Send", button: true, editable: false, fields: [], context: "" };
+    const now: { info?: unknown } = {};
+    (page as any).evaluateAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
+    gate.hooks = { approve: async () => "KrewBot: Not pressed: queued as #1" } as never;
+    const n = forwarded("Input.dispatchKeyEvent").length;
+    expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter" }, "H1")).error).toBeUndefined();
+    expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab" }, "H1")).error).toBeUndefined();
+    now.info = send;
+    const r = await call("Input.dispatchKeyEvent", { type: "char", text: "\r" }, "H1");
+    expect(r.error?.message).toStartWith("KrewBot: Not pressed");
+    expect(forwarded("Input.dispatchKeyEvent")).toHaveLength(n + 2);
+    gate.hooks = undefined;
+    delete (page as any).evaluateAll;
+  });
+
+  test("a char goes on only to what its key-down went to: the focus moved by another session, it's checked again", async () => {
+    const send = { tag: "button", name: "Send", button: true, editable: false, fields: [], context: "" };
+    const now: { info?: unknown } = {};
+    (page as any).evaluateAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
+    gate.hooks = { approve: async () => "KrewBot: Not pressed: queued as #1" } as never;
+    expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter" }, "H1")).error).toBeUndefined();
+    now.info = send;
+    expect((await call("Input.dispatchKeyEvent", { type: "char", text: "\r" }, "H1")).error?.message).toStartWith("KrewBot: Not pressed");
+    // A carriage return anywhere in a key's text presses as Enter.
+    for (const text of ["\r\n", "\rx"])
+      expect((await call("Input.dispatchKeyEvent", { type: "char", text }, "H1")).error?.message).toStartWith("KrewBot: Not pressed");
+    gate.hooks = undefined;
+    delete (page as any).evaluateAll;
+  });
+
   test("text or a digit typed into a card's field is refused; a vault placeholder and other fields go through", async () => {
     const field = (label: string) => ({ auto: "", words: label, label, contact: false, empty: true, others: [], framed: false, host: "" });
     let focused = field("card number");
@@ -319,4 +350,50 @@ test("the login card's fill marks the page, so the harness's js() waits for the 
   };
   expect(await fillLogin(page as unknown as Tab, undefined, "hunter2")).toBe(true);
   expect(page.secretTyped).toBe(true);
+});
+
+describe("where a key goes", () => {
+  const btn = { tag: "button" } as never;
+  const box = { tag: "input" } as never;
+  const at = (top: boolean, has: boolean, frame: boolean, info?: never) => ({ top, has, frame, info });
+  const target = (...all: ReturnType<typeof at>[]) => {
+    const f = focusTarget(all);
+    return f === "unknown" ? f : f?.info;
+  };
+  test("the frame with the focus", () => {
+    expect(target(at(true, true, true), at(false, true, false, box))).toBe(box);
+    expect(target(at(true, true, false))).toBeUndefined();
+    // Nested: the middle frame's focus is a frame too.
+    expect(target(at(true, true, true), at(false, true, true), at(false, true, false, btn))).toBe(btn);
+  });
+  test("no frame has it (the window isn't in front): the top frame's element, or the one inside its focused frame", () => {
+    expect(target(at(true, false, false, btn))).toBe(btn);
+    expect(target(at(true, false, true), at(false, false, false, box))).toBe(box);
+  });
+  test("can't tell: no top frame, a focused frame that couldn't be read, or not one frame inside", () => {
+    expect(target()).toBe("unknown");
+    expect(target(at(true, true, true))).toBe("unknown");
+    expect(target(at(true, false, true))).toBe("unknown");
+    expect(target(at(true, false, true), at(false, false, false, box), at(false, false, false, btn))).toBe("unknown");
+  });
+  test("a frame under a closed shadow root: its host says it isn't a frame, the frame inside wins", () => {
+    expect(target(at(true, true, false, btn), at(false, true, false, box))).toBe(box);
+    expect(target(at(true, true, false, btn), at(false, true, false, box), at(false, true, false, btn))).toBe("unknown");
+    expect(target(at(true, false, false, btn), at(false, false, false, box))).toBe("unknown");
+  });
+  test("a frame with nothing focused inside: nothing, when every frame was read", () => {
+    expect(focusTarget([at(true, false, true), at(false, false, false)])).toBeUndefined();
+    expect(focusTarget([at(true, false, true), at(false, false, false)], true)).toBe("unknown");
+  });
+});
+
+test("a key on something inside a payment provider's frame pays, whatever it says", async () => {
+  const page = {
+    evaluateAll: async () => [
+      { top: true, has: true, frame: true, host: "shop.example" },
+      { top: false, has: true, frame: false, host: "js.stripe.com", info: { tag: "button", name: "Continue", context: "" } },
+    ],
+  } as unknown as Tab;
+  const info = await focusedForKey(page);
+  expect(info !== "unknown" && info && isPurchase(info)).toBe(true);
 });
