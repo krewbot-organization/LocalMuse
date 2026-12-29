@@ -31,6 +31,8 @@ export const CRASHED = "its page crashed, most likely out of memory";
  */
 const FINISH_WITHOUT =
   "Don't open this page again: finish the task without it, and tell the user what you couldn't do or check because of it";
+/** Pages of a chat crashing within this of each other crashed together: one loss to memory, not several. */
+export const CRASH_TOGETHER_MS = 5_000;
 export const CRASHED_AGAIN = `its page crashed again in this task, most likely out of memory. ${FINISH_WITHOUT}`;
 export const LOW_MEMORY = "the machine ran low on memory, so its least recently used browser was closed";
 /** A second close for memory in the same chat (owner, 2026-12-27): no more reopening, finish without it. */
@@ -273,6 +275,8 @@ export class Browsers {
   private movedFor: MoveReason = "cpu";
   /** Pages lost to memory (closed for it, or crashed inside the cap), by chat: the second tells the agent to finish without it. */
   private memoryCloses = new Map<string, number>();
+  /** Each chat's last counted crash, for crashes together counted once. */
+  private lastCrash = new Map<string, { at: number; why: string }>();
   /** The browser machine starting for a memory move: new steps and page opens wait for it, until `until` at most. */
   private startHold?: { done: Promise<void>; release: () => void; until: number };
   /** Page opens waiting for a move (held or under way): a memory move goes ahead for them with no page left to move. */
@@ -999,14 +1003,21 @@ export class Browsers {
 
   /**
    * Why a crashed page is gone: inside the cap here it counts as lost to memory, and the second in a task says to
-   * finish without it. `counted`: chats already counted for this crash (Chrome itself going takes all its pages at once).
+   * finish without it. Pages of a chat that crash together (within CRASH_TOGETHER_MS: one squeeze, or Chrome itself
+   * going) are one loss (owner, 2026-12-29): the task keeps its second chance.
    */
-  private crashedWhy(chatId: string, counted?: Map<string, string>): string {
+  private crashedWhy(chatId: string): string {
     if (!this.local || !this.o.capped?.()) return CRASHED;
-    const seen = counted?.get(chatId);
-    if (seen) return seen;
+    const now = this.now();
+    const last = this.lastCrash.get(chatId);
+    if (last && now - last.at <= CRASH_TOGETHER_MS) return last.why;
     const why = this.lostToMemory(chatId) > 1 ? CRASHED_AGAIN : CRASHED;
-    counted?.set(chatId, why);
+    this.lastCrash.delete(chatId);
+    this.lastCrash.set(chatId, { at: now, why });
+    for (const old of this.lastCrash.keys()) {
+      if (this.lastCrash.size <= CLOSED_WHY_KEPT) break;
+      this.lastCrash.delete(old);
+    }
     return why;
   }
 
@@ -1029,6 +1040,7 @@ export class Browsers {
     const now = this.now();
     // Its task is over: the next one's first close for memory is a first close again.
     this.memoryCloses.delete(chatId);
+    this.lastCrash.delete(chatId);
     const done = [...this.open.values()].filter((b) => {
       if (!this.accessible(b, chatId)) return false;
       if (b.shown?.replied && b.shown.asker === (this.o.asker?.(chatId) ?? "")) b.shown.replied = false;
@@ -1640,8 +1652,7 @@ export class Browsers {
       if (this.context !== launching()) return;
       // Not stopped by us (stopIfUnused clears the context first): it crashed, or the cap's kill took Chrome itself.
       this.context = undefined;
-      const counted = new Map<string, string>();
-      for (const [id, b] of [...this.open]) this.forget(id, this.crashedWhy(b.chatId, counted));
+      for (const [id, b] of [...this.open]) this.forget(id, this.crashedWhy(b.chatId));
       this.local = false;
     });
   }

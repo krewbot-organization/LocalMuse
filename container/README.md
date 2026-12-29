@@ -147,8 +147,8 @@ first. Only someone typing, a bot check, a card or a take-over holds the move up
 happened. The kernel counts Chrome's own reclaim inside the cap in that reading, so when
 no move can start (no browser credit, a failed start) the browsers stay open as long as the machine has 200 MB or
 more available, and only below that does the server close its least recently used browser, never one the user has
-taken over; the cloud is told on the next heartbeat. A page crash inside the cap counts like such a close: the
-agent may open the page again once, and the second in a task tells it to finish without the page and say what's
+taken over; the cloud is told on the next heartbeat. A page crash inside the cap counts like such a close (pages that crash
+together count once): the agent may open the page again once, and the second in a task tells it to finish without the page and say what's
 missing. Where there's no writable v1 memory controller (Docker on a cgroup v2 host),
 Chrome runs uncapped and a browser closes as soon as the machine thrashes.
 `container/browser-memory-test.sh` checks the cap on a real hosted kernel (a throwaway 2 GB machine of the image): a
