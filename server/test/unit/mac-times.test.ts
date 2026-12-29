@@ -32,7 +32,7 @@ test("calendar_list takes local times as well: no offset in its example", () => 
   expect(list.description).toContain("local date-times in the user's time zone, like 2026-11-09T00:00)");
 });
 
-test("the tools' time example has no offset; creating and reading events point to changing and deleting, found not listed", () => {
+test("the tools' time example has no offset; creating and reading events point to changing and deleting; changing is listed, deleting found", () => {
   const any = {} as never;
   const tools = macTools(any, any, any, any, any);
   const get = (name: string) => tools.find((t) => t.name === name)!;
@@ -42,8 +42,8 @@ test("the tools' time example has no offset; creating and reading events point t
   expect(properties.start!.description).toBe("Local date-time in the user's time zone, like 2026-11-07T15:00");
   expect(get("mac_calendar_create").description).toContain("use mac_calendar_update");
   expect(get("mac_calendar_events").description).toContain("mac_calendar_update, mac_calendar_delete");
-  for (const name of ["mac_calendar_update", "mac_calendar_delete"]) {
-    expect(get(name)).toBeDefined();
-    expect(STABLE_CORE.has(name)).toBe(false);
-  }
+  for (const name of ["mac_calendar_update", "mac_calendar_delete"]) expect(get(name)).toBeDefined();
+  // Moving an event is everyday (without it listed, a model made a second event); deleting one stays found.
+  expect(STABLE_CORE.has("mac_calendar_update")).toBe(true);
+  expect(STABLE_CORE.has("mac_calendar_delete")).toBe(false);
 });

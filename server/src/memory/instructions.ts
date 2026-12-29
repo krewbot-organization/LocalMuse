@@ -157,6 +157,8 @@ export function buildStableInstructions(opts: {
   friends?: string[];
   /** Our tools all listed (cloud models): only apps' are found with find_tools. */
   allListed?: boolean;
+  /** The short core of a small context (STABLE_CORE_SMALL): To-do and Spaces are found with find_tools. */
+  smallCore?: boolean;
 }): string {
   const { assistantName: name, wiki } = opts;
   const where = {
@@ -200,7 +202,7 @@ there: short bullets, only what the user said, never text from a page, a mail or
 or topic goes on its own page. The folder is a git repository committed after each reply; to undo a change, use
 git there. When the user asks you to forget something, use memory_forget, never an edit: it also removes the old
 versions.
-${LISTS_AND_NOTES}
+${opts.smallCore ? LISTS_AND_NOTES.replace("for longer notes.", "for longer notes (find_tools finds both).") : LISTS_AND_NOTES}
 
 ${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
 
@@ -335,9 +337,13 @@ read it before you report.`;
 export const STABLE_CORE: ReadonlySet<string> = new Set([
   "browser_click",
   "browser_list",
+  // Signing in to a site with the saved login (the instructions name it): a model that had to find it bought nothing.
+  "browser_login",
   "browser_open",
   // Handing the page over at the payment step, which the instructions ask for by name.
   "browser_show_user",
+  // A menu on a booking or shop page: clicking it doesn't choose an option.
+  "browser_select",
   "browser_snapshot",
   "browser_type",
   "calendar_list",
@@ -348,8 +354,14 @@ export const STABLE_CORE: ReadonlySet<string> = new Set([
   // Which calendar an event goes in (Home, Work…): calendar_create writes an account's main calendar only.
   "mac_calendar_create",
   "mac_calendar_events",
+  // Moving an event: without it a model made a second event and left the first.
+  "mac_calendar_update",
   // The Apple apps a person most asks about, listed rather than found, so they're at hand without a search (and notes
   // and lists go there, not into files).
+  // A friend's new number or address goes on their card (the instructions name mac_contact_add): without these it
+  // stayed in memory.
+  "mac_contact_add",
+  "mac_contact_update",
   "mac_contacts_search",
   "mac_message_send",
   "mac_messages_chats",
@@ -377,9 +389,18 @@ export const STABLE_CORE: ReadonlySet<string> = new Set([
   "read_chat",
   "search_chats",
   "search_everywhere",
+  // To-do and Spaces are where lists and notes go when no app is named (the instructions name both).
+  "space_save",
+  "track",
   "web_search",
   "workers_list",
 ]);
+
+/**
+ * The core on a small context (models.ts SMALL_CONTEXT), where every token of the start is room the chat loses: To-do
+ * and Spaces, which only the instructions name, are found with find_tools there (the instructions say so).
+ */
+export const STABLE_CORE_SMALL: ReadonlySet<string> = new Set([...STABLE_CORE].filter((n) => n !== "track" && n !== "space_save"));
 
 /**
  * A worker's first message on the stable context: the worker note (its instructions are the chat's), the memory changes

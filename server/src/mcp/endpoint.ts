@@ -121,6 +121,11 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    */
   core?: boolean;
   /**
+   * For a model the person runs, which lists it on the stable context's short core: a shorter description, and its
+   * input listed without lengths and patterns (still checked on every call). Cloud lists keep the full ones.
+   */
+  brief?: string;
+  /**
    * What find_tools matches as this tool's name, in place of its name and title: `track` is the To-do list, and a
    * search for tracking a price or a parcel shouldn't rank it first.
    */
@@ -162,6 +167,24 @@ export interface ExternalToolSource {
   searchable?(): string[];
   /** Called when its tools may have changed (added, removed, switched on, off or to Deny). */
   onChange?(fn: () => void): void;
+}
+
+/** Validation limits a brief listing leaves out of a tool's input schema: the call is still checked against them. */
+const LEAN_DROP = new Set(["$schema", "minLength", "maxLength", "pattern", "format", "additionalProperties", "minItems", "maxItems"]);
+
+/** A JSON schema without LEAN_DROP's keywords, at any depth (a property named like one stays). */
+export function leanSchema(schema: object): object {
+  const walk = (x: unknown, inProperties = false): unknown =>
+    Array.isArray(x)
+      ? x.map((v) => walk(v))
+      : x && typeof x === "object"
+        ? Object.fromEntries(
+            Object.entries(x)
+              .filter(([k]) => inProperties || !LEAN_DROP.has(k))
+              .map(([k, v]) => [k, walk(v, !inProperties && k === "properties")]),
+          )
+        : x;
+  return walk(schema) as object;
 }
 
 /** An app with more tools than this keeps them behind find_tools, revealed per chat (design §15). */
@@ -443,10 +466,16 @@ export class McpEndpoint {
     return this.tools.filter((t) => !t.passOnly && (t.alpha?.() ?? true) && (!core || core.has(t.name)));
   }
 
-  /** A tool's description, with its how-to on the stable context. */
-  private described(t: { name: string; description: string }, stable?: boolean): string {
+  /** A tool's description, with its how-to on the stable context (its brief on a short core). */
+  private described(t: { name: string; description: string; brief?: string }, stable?: boolean): string {
     const howTo = stable ? this.stable?.howTo(t.name) : undefined;
-    return howTo ? `${t.description}\n\n${howTo}` : t.description;
+    const text = this.briefed(t, stable) ? t.brief! : t.description;
+    return howTo ? `${text}\n\n${howTo}` : text;
+  }
+
+  /** The tool is listed with its brief: it has one, on the stable context's short core (a model the person runs). */
+  private briefed(t: { brief?: string }, stable?: boolean): boolean {
+    return !!(stable && t.brief && this.stable?.core());
   }
 
   /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */
@@ -700,7 +729,7 @@ export class McpEndpoint {
       name: t.name,
       title: t.title,
       description: this.described(t, stable),
-      inputSchema: z.toJSONSchema(z.object(t.input)) as { type: "object" },
+      inputSchema: (this.briefed(t, stable) ? leanSchema : (x: object) => x)(z.toJSONSchema(z.object(t.input))) as { type: "object" },
       annotations: { readOnlyHint: t.readOnly ?? false },
     });
     server.setRequestHandler(ListToolsRequestSchema, async () => {
