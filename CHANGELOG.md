@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.36](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.35...v1.7.36) (2026-12-29)
+
+
+### Bug Fixes
+
+* check key presses on the focused element in every frame ([#432](https://github.com/krewbot-organization/LocalMuse/issues/432)) ([de0237c](https://github.com/krewbot-organization/LocalMuse/commit/de0237c6308c76e989fba6eb777656cf4742d2de))
+
 ## [1.7.35](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.34...v1.7.35) (2026-12-29)
 
 
