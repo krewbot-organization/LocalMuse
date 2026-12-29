@@ -4,7 +4,7 @@
 // only a token and opaque bytes; the app's notification service extension opens them.
 //
 // What's sealed is an lm-alert JWS signed by this assistant's key: claims {aid, did, title, body,
-// chatId?, browserId?, friendId?, kind?, join?, iat} (kind "account-join": a KrewBot account card). The extension checks it against the key it pinned when it paired, that `did` is its own and
+// chatId?, messageId?, browserId?, friendId?, kind?, join?, iat} (kind "account-join": a KrewBot account card). The extension checks it against the key it pinned when it paired, that `did` is its own and
 // that it's at most 7 days old; anything else shows only the relay's generic text. The body is cut so the
 // sealed result fits the relay's 3,000 characters.
 //
@@ -78,6 +78,7 @@ export interface AlertClaims {
   title: string;
   body: string;
   chatId?: string;
+  messageId?: string;
   browserId?: string;
   friendId?: string;
   kind?: "account-join";
@@ -103,6 +104,7 @@ export async function alertFor(
     title: [...n.title].slice(0, 200).join(""),
     body: keep < chars.length ? `${chars.slice(0, keep).join("")}…` : n.body,
     ...(n.chatId ? { chatId: n.chatId } : {}),
+    ...(n.messageId ? { messageId: n.messageId } : {}),
     ...(n.browserId ? { browserId: n.browserId } : {}),
     ...(n.friendId ? { friendId: n.friendId } : {}),
     ...(n.kind ? { kind: n.kind } : {}),

@@ -79,10 +79,11 @@ describe("push notifications", () => {
 
     phone.close();
     await until("the phone disconnected", () => !targets()[0]?.connected);
-    events.publish({ type: "alert", chatId: t.mainChatId, title: "Daily summary", body: "Your summary is ready." });
+    events.publish({ type: "alert", chatId: t.mainChatId, messageId: "m1", title: "Daily summary", body: "Your summary is ready." });
     const r = await until("the alert pushed", () => apns.received[before]);
     expect(r.body.aps.alert).toEqual({ title: "Daily summary", body: "Your summary is ready." });
     expect(r.body.chatId).toBe(t.mainChatId);
+    expect(r.body.messageId).toBe("m1");
   });
 
   test("a waiting approval is pushed once, however often it's updated; reminders push again", async () => {

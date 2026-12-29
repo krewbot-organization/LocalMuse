@@ -125,6 +125,7 @@ export class ApnsNotifier implements Notifier {
       : {
           aps: { alert: { title: n.title, body: n.body }, sound: "default" },
           ...(n.chatId ? { chatId: n.chatId } : {}),
+          ...(n.messageId ? { messageId: n.messageId } : {}),
           ...(n.browserId ? { browserId: n.browserId } : {}),
           ...(n.friendId ? { friendId: n.friendId } : {}),
         };

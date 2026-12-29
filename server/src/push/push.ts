@@ -232,6 +232,7 @@ function noticeOf(e: EventEnvelope, announced: Set<number>): Notice | undefined 
         title: e.title,
         body: e.body,
         chatId: e.chatId,
+        ...(e.messageId ? { messageId: e.messageId } : {}),
         ...(e.browserId ? { browserId: e.browserId } : {}),
         ...(e.friendId ? { friendId: e.friendId } : {}),
       };

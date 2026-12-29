@@ -1670,7 +1670,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **When a message may go, checked as it's sent** (`unasked.ts`): at most 3 a day (settings.json `proactive.perDay`
   lowers it), from 9:00 to 21:00 in the person's time zone, 3 hours apart, one per look, with the main chat quiet for 30
   minutes. A remembered date counts as one. After three in a row without a reaction: one a day until the person
-  writes. Urgent alerts, reminders and results the person asked for aren't counted or held back.
+  writes or opens one from its notification (`messages.tapped`). Urgent alerts, reminders and results the person asked for aren't counted or held back.
 - **Never twice:** each names its source (a mail thread, an event, a To-do, a chat, a remembered fact, an idea). The
   server checks it exists, writes the "(From …)" line, and never takes the same source again. A To-do made from a mail
   is the same source as the mail.
@@ -1683,6 +1683,17 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   the control is and not its label.
   An address with a query, a fragment or a long
   path opens only when a result in that run showed it and the run didn't write it itself; WebFetch the same.
+  Any other address opens only when a result showed it or the person wrote it in a chat; else a site's front page.
+  It types, chooses and presses buttons only on a host the person named, or one its own web search found on a site no
+  mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
+- **Links in a message:** only to a page the run opened on such a site; no site or email address from a mail stands in
+  its text. The "(From …)" line has the sender's address, as code, so no app makes it a link.
+- **For the apps:** `server.info` has `proactive` where it's on, `settings.setProactive` switches it, `messages.tapped`
+  reports an opened notification, and `messages.takeUnaskedCounts` hands out two numbers for the daily usage counts. The
+  apps don't use them yet.
+- **With the morning brief:** neither says what the other said. The owner's brief is told which mails and To-dos looks
+  brought up (meetings stay on the day's calendar), and ends with a `Covered:` line of ids, taken off before the report
+  is told; no look uses those again (`Look.forBrief`). A brief isn't one of the day's 3.
 - **Cheap skip:** nothing new since the last look (messages, To-do, due dates, what the check-in found): no model call.
 - What it had worked out goes to the chat's agent with the person's next message, marked as information.
 

@@ -3,6 +3,8 @@
 // `-Ff=@f`, `-T../f` and `--method=POST --body-file=f` ask like `-d @f`. A speed bump, not a boundary: GET query checks are separate. Code in another language
 // (python3 -c, node -e) is outside this check (permissions.md).
 
+import { getDomain, parse } from "tldts";
+
 /** curl's short options that take a value (the rest of a cluster, or the next word). */
 const CURL_SHORT_VALUE = new Set("AbcCdDeEFHKmoPQrtTuUwxXyYz");
 /** curl options that send a body, a form or a file, set the method, or read options or data from elsewhere. */
@@ -119,6 +121,31 @@ export const carriesAnything = (u: URL) => !!(u.search || u.hash || u.username |
 export function linksIn(text: string): string[] {
   const t = text.replaceAll("&amp;", "&");
   return [...t.matchAll(/https?:\/\/[^\s"'<>()[\]]+/gi), ...t.matchAll(/(?<=["'(\s])\/[^\s"'<>()[\]]*\?[^\s"'<>()[\]]+/g)].map((m) => m[0]);
+}
+
+/** A host's site: "pay.bank.co.uk" is bank.co.uk. */
+export const siteName = (host: string) => getDomain(host, { allowPrivateDomains: true }) ?? host;
+
+/**
+ * The sites a text names, with or without "https://" ("bank.com/login" too). `address`: only as part of an email address;
+ * `bare`: by name alone, with nothing to open.
+ */
+export function sitesIn(text: string): Array<{ site: string; url: URL; bare: boolean; address: boolean }> {
+  const t = text.replaceAll("&amp;", "&");
+  const found = t.matchAll(
+    /(https?:\/\/)?(?:(?<=\/\/)[^\s"'<>()[\]]+|(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]{2,}(?::\d+)?(?:[/?#][^\s"'<>()[\]]*)?)/giu,
+  );
+  return [...found].flatMap((m) => {
+    const [whole, scheme] = m;
+    const address = !scheme && t[m.index - 1] === "@";
+    const at = `${scheme ? "" : "https://"}${whole.replace(/[.,;:!?*_]+$/, "")}`;
+    if (!URL.canParse(at)) return [];
+    const url = new URL(at);
+    // Without a scheme or an "@", "offers.pdf" and "3.5" aren't sites.
+    const bare = !scheme && !/[/?#:]/.test(whole);
+    if (!scheme && !address && (!parse(url.hostname).isIcann || (bare && /\.(?:zip|mov|md|py|sh)$/i.test(url.hostname)))) return [];
+    return [{ site: siteName(url.hostname), url, bare: bare && !/^www\./i.test(whole), address }];
+  });
 }
 
 /** Whether a link is one of `seen` (linksIn): the whole link, or its path and query as a page's own link. */

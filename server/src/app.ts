@@ -2300,6 +2300,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     closeWorkerPages: async (id) => {
       await Promise.all(browsers.list(id).map((b) => browsers.close(b.id)));
     },
+    brief: (scheduleId) =>
+      alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && services.schedules.isBriefOf(scheduleId, "")
+        ? services.look.forBrief()
+        : undefined,
     finishWorkerPages: (id) => {
       const w = chats.worker(id);
       // A scheduled run's too: a page it left waiting on the user goes to the schedule's chat, where the answer lands.
@@ -3036,6 +3040,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       alpha: alphaFeatures(settingsFile.value),
       tailscale: reach.tailscale.state(),
       checkIn: { ...settings.checkIn, ...(services.checkIn?.lastRunAt ? { lastRunAt: services.checkIn.lastRunAt } : {}) },
+      ...(alphaOn(settingsFile.value, "proactive") ? { proactive: settings.proactive } : {}),
       passcode: {
         set: passcode.isSet,
         version: passcode.version,

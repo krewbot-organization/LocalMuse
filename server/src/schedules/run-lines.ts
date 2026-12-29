@@ -59,3 +59,15 @@ export function runLines(text: string): RunLines {
     .trim();
   return { ...(tell ? { tell } : {}), found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes", report };
 }
+
+const COVERED = new RegExp(`${LEAD}covered${SEP}(.*)$`, "im");
+const COVERED_LINE = new RegExp(COVERED.source, "gim");
+
+/** A morning brief's `Covered: gmail:…, todo:…` line: the ids it names, and the text without it. */
+export function coveredLine(text: string): { ids: string[]; text: string } {
+  const ids = (COVERED.exec(text)?.[1] ?? "")
+    .split(/[\s,;`*]+(?=(?:gmail|cal|app|todo):)/)
+    .map((id) => id.replace(/[\s,;.`*]+$/, "").replace(/^[`*]+/, ""))
+    .filter((id) => /^(?:gmail|cal|app|todo):\S/.test(id));
+  return { ids: ids.slice(0, 40), text: text.replace(COVERED_LINE, "") };
+}

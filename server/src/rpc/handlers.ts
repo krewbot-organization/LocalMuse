@@ -204,6 +204,14 @@ export function buildRouter(s: Services): RpcRouter {
     const chatId = s.push.ongoingWork(device.id, await activityAddress(device.id, address));
     return chatId ? { chatId } : {};
   });
+  r.on("messages.tapped", ({ messageId }) => {
+    s.unasked.tapped(messageId);
+    return { ok: true as const };
+  });
+  // A guest's device doesn't count the owner's.
+  r.on("messages.takeUnaskedCounts", ({ since }, { device }) =>
+    s.account.roleOf(device) === "guest" ? { delivered: 0, noticed: 0 } : s.unasked.takeCounts(since),
+  );
   r.on("messages.activity", async ({ messageId, address }, { device }) => ({
     phase: s.push.activity(device.id, messageId, await activityAddress(device.id, address)),
   }));
@@ -1220,6 +1228,11 @@ export function buildRouter(s: Services): RpcRouter {
     } catch (err) {
       throw new RpcError(-32602, (err as Error).message);
     }
+    return { info: s.info() };
+  });
+  r.on("settings.setProactive", (change) => {
+    if (!alphaOn(s.settings.file.value, "proactive")) throw new RpcError(-32602, "Not available on this KrewBot.");
+    s.settings.setProactive(change);
     return { info: s.info() };
   });
   // The memory pages, the cards at the end of Settings → KrewBot (design §7): SOUL, USER, MEMORY, and People & topics.

@@ -1,12 +1,12 @@
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { EARLIER_APPROVED, EARLIER_RUNS, earlierRunsText } from "../schedules/earlier-runs.ts";
-import { runLines } from "../schedules/run-lines.ts";
+import type { BriefLink } from "../proactive/look.ts";
+import { coveredLine, runLines } from "../schedules/run-lines.ts";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
-import { carriesAnything } from "../permissions/uploads.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import { NOBODY_TO_ASK } from "../approvals/nobody.ts";
 import { AFTER_APPROVED, REJECTED, type Approvals } from "../approvals/approvals.ts";
@@ -160,6 +160,8 @@ export interface TurnEnvironment {
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
   finishWorkerPages?(id: string): void;
+  /** The owner's morning brief, where looks send messages too (Look.forBrief). */
+  brief?(scheduleId: string): BriefLink | undefined;
   manualPage?(id: string): string | undefined;
   closeWorkerPages?(id: string): Promise<void>;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the owner's apps' last). */
@@ -993,7 +995,8 @@ export class TurnRunner {
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok) this.approvals.wasShown(chatId, output, { base, given: !web, words: !shows });
+        if (call && t.ok)
+          this.approvals.wasShown(chatId, output, { base, given: !web, words: !shows, found: foundBy(name, call.input, t.output) });
         finished(t);
       };
     }
@@ -1686,18 +1689,25 @@ export class TurnRunner {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
     if (untrusted) this.approvals.readUntrusted(worker.id);
+    const link = this.env.brief?.(scheduleId);
+    if (link?.others) this.approvals.readUntrusted(worker.id);
     const asker = this.chats.askerOf(worker.id);
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
-    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`, {
-      asker,
-    }).finally(() => this.mcp.scheduleRunEnded(worker.id));
+    const reply = await this.systemReply(
+      worker.id,
+      `${brief}\n\n${link ? `${link.ask}\n\n` : ""}${RUN_ENDING}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`,
+      {
+        asker,
+      },
+    ).finally(() => this.mcp.scheduleRunEnded(worker.id));
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
     // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
     this.env.finishWorkerPages?.(worker.id);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
-    const text = reply ? textOf(reply) || reply.error || "" : "";
-    const lines = runLines(text);
+    const said = reply ? textOf(reply) || reply.error || "" : "";
+    const covered = link && coveredLine(said);
+    const lines = runLines(covered?.text ?? said);
     const report = lines.report;
     // Stopped for repeating a failing call (turns/repeats.ts): its row says so.
     const repeated = reply?.status === "error" && reply.error === REPEAT_NOTE;
@@ -1724,6 +1734,10 @@ export class TurnRunner {
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;
+        if (link && covered && ended.state === "done")
+          void link
+            .posted(worker.id, report, covered.ids)
+            .catch((err) => log.warn("couldn't note what the brief covered", { error: String(err) }));
         this.chats.queueReport(worker.id, chatId, asker, title, note, !!this.approvals.afterUntrusted(worker.id));
         return this.tell(chatId, asker);
       },
@@ -2390,7 +2404,10 @@ export class TurnRunner {
     if (verdict.tier !== "allow") return verdict;
     if (call.kind === "search") return privateSearch(call.query) ?? verdict;
     const alone = this.approvals.neverAsks(chatId);
-    const urls = alone && call.kind === "fetch" && URL.canParse(call.url) ? [new URL(call.url)].filter(carriesAnything) : dataLinks(call);
+    const urls =
+      alone && call.kind === "fetch" && URL.canParse(call.url)
+        ? [new URL(call.url)].filter((u) => !this.approvals.mayOpen(chatId, u))
+        : dataLinks(call);
     if (!urls.length) return verdict;
     const requestId = this.approvals.requestId(chatId);
     const request = requestId ? textOf(this.chats.getMessage(requestId)) : "";
@@ -2916,4 +2933,13 @@ export function approvedNote(id: number, action: string, says?: string): string 
     "The approved action is everything below this line, exactly as written:",
     action,
   ].join("\n");
+}
+
+/** The addresses of a web search's results: not what else its answer holds, the query it repeats and the pages' words. */
+export function foundBy(tool: string, input: unknown, output: string): string[] | undefined {
+  const query = String((input as { query?: unknown } | undefined)?.query ?? "").trim();
+  const results = query ? output.split(query).join(" ") : output;
+  if (tool === "web_search") return [...results.matchAll(/^\d+\. .*\n {3}(https?:\/\/\S+)$/gm)].map((m) => m[1]!);
+  if (tool !== "WebSearch") return undefined;
+  return (results.match(/^Links: \[.*$/gm) ?? []).flatMap((l) => [...l.matchAll(/"url":\s*"(https?:[^"\\]+)"/g)].map((m) => m[1]!));
 }

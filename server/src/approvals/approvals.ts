@@ -1,3 +1,4 @@
+import { domainToUnicode } from "node:url";
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
 import { askerOf } from "../chats/chat-store.ts";
 import type { Db } from "../db/database.ts";
@@ -5,7 +6,7 @@ import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
 import { NOBODY_TO_ASK } from "./nobody.ts";
-import { carriesAnything, linksIn, sameLink } from "../permissions/uploads.ts";
+import { carriesAnything, linksIn, sameLink, siteName, sitesIn } from "../permissions/uploads.ts";
 import { ANY_SITE } from "../permissions/any-site.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
 import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
@@ -114,6 +115,9 @@ const flat = (s: string) => {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, "");
 };
+
+/** A host without its "www.". */
+const bareHost = (host: string) => host.replace(/^www\./, "");
 
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
@@ -378,6 +382,10 @@ export class Approvals {
       wrote?: string[];
       own?: string[];
       given?: Set<string>;
+      opened?: Set<string>;
+      /** Sites a mail, an event or an app item named, its sender's too; and hosts the run's own web searches found. */
+      pointedAt?: Set<string>;
+      found?: Set<string>;
       afterNotes?: boolean;
     }
   >();
@@ -442,25 +450,97 @@ export class Approvals {
    * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
    * itself, however the result spells it. `given`: not from a search or a page, so from the person's mail, calendar or
    * chats. `words`: the result may hold the assistant's own words of another run, or a model's answer; its links say where
-   * a sign-in may come from, but aren't ones to open.
+   * a sign-in may come from, but aren't ones to open. `found`: the addresses of a web search's results.
    */
-  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean }): void {
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean; found?: string[] }): void {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
     const seen = (turn.seen ??= new Set());
+    const show = (l: string, href: string) => {
+      const f = flat(l);
+      const own = turn.wrote?.some((w) => w.includes(f)) || turn.own?.some((o) => f.includes(o));
+      if (!from.words && !own && seen.size < MAX_SEEN_LINKS) seen.add(href);
+    };
+    const base = from.base && URL.canParse(from.base) ? new URL(from.base) : undefined;
+    if (base) (turn.opened ??= new Set()).add(base.href);
+    for (const l of from.found ?? []) if (URL.canParse(l)) (turn.found ??= new Set()).add(bareHost(new URL(l).hostname));
+    // What a mail names, and what a page on such a site names in turn.
+    const others = (from.given && !from.words) || (!!base && !!turn.pointedAt?.has(siteName(base.hostname)));
+    for (const { site, url, address } of sitesIn(text)) {
+      if (others) (turn.pointedAt ??= new Set()).add(site);
+      if (address) continue;
+      show(url.href, url.href);
+    }
     for (const l of linksIn(text)) {
-      if (seen.size >= MAX_SEEN_LINKS) break;
       if (!URL.canParse(l, from.base)) continue;
       const { href, hostname } = new URL(l, from.base);
       if (from.given) (turn.given ??= new Set()).add(hostname);
-      const f = flat(l);
-      if (!from.words && !turn.wrote?.some((w) => w.includes(f)) && !turn.own?.some((o) => f.includes(o))) seen.add(href);
+      show(l, href);
     }
     this.turns.set(runId, turn);
+  }
+
+  /** The addresses the person wrote themselves, in any chat, on this address's host. */
+  private personWrote(u: URL): URL[] {
+    const host = bareHost(u.hostname);
+    const rows = this.db
+      .query(
+        `SELECT parts FROM messages WHERE author = 'user' AND hidden = 0 AND COALESCE(sender, '') = '' AND (parts LIKE ? OR parts LIKE ?)
+         ORDER BY id DESC LIMIT 1000`,
+      )
+      .all(`%${host}%`, `%${domainToUnicode(host)}%`) as Array<{ parts: string }>;
+    return rows
+      .flatMap((r) =>
+        (JSON.parse(r.parts) as Array<{ type: string; text?: string }>).flatMap((p) => (p.type === "text" ? sitesIn(p.text ?? "") : [])),
+      )
+      .flatMap((s) => (!s.address && bareHost(s.url.hostname) === host ? [s.url] : []));
+  }
+
+  /**
+   * Whether a run nobody follows may open this address: one a result showed, one the person wrote, or the front page of
+   * a site. Anything else it made up, and what it knows about the person must not end up in an address, however short.
+   */
+  mayOpen(runId: string, u: URL): boolean {
+    if (this.seenLink(runId, u) || this.personWrote(u).some((w) => w.href === u.href)) return true;
+    if (carriesAnything(u) || u.pathname !== "/") return false;
+    const site = siteName(u.hostname);
+    if (!u.port && (u.hostname === site || u.hostname === `www.${site}`)) return true;
+    return [...(this.turns.get(runId)?.seen ?? [])].some((s) => new URL(s).host === u.host);
+  }
+
+  /**
+   * Whether such a run may type, choose or press buttons on this host: one the person named, or one its own web search
+   * found on a site no mail, event or app item named. Anywhere else someone may have sent it there, and it only reads.
+   * The host, not the site: many sites give each customer a host of their own.
+   */
+  trusts(runId: string, host: string): boolean {
+    if (!host) return false;
+    const turn = this.turns.get(runId);
+    if (turn?.found?.has(bareHost(host)) && !turn.pointedAt?.has(siteName(host))) return true;
+    return this.personWrote(new URL(`http://${host}/`)).length > 0;
   }
 
   /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */
   givenLink(runId: string, u: URL): boolean {
     return !!this.turns.get(runId)?.given?.has(u.hostname);
+  }
+
+  /**
+   * Whether a run nobody follows may say this to the person: every address in it is a page it opened itself, on a site it
+   * trusts, and it names no site that a mail, event or app item named. In the assistant's own words, someone else's link
+   * would look checked, and a warning with the address in it is still one tap from it.
+   */
+  mayPassOn(runId: string, text: string): boolean {
+    const turn = this.turns.get(runId);
+    // Spelled so that only what shows the message reads it as a link: entities, escapes, other schemes, bare targets.
+    if (/&#?\w+;|\\[^\s\w]|[\u00ad\u200b-\u200f\u2060\ufeff。．｡]/i.test(text)) return false;
+    if (/\b(?!https?:)[a-z][a-z0-9+.-]*:\/\/|(?<!:)\/\/|\]\((?!https?:\/\/\w)|\]:|<[^\s>]+@/i.test(text)) return false;
+    // By name first: a private ending (".lan") is no site to sitesIn.
+    const names = new Set(text.toLowerCase().match(/[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu));
+    const others = turn?.pointedAt ?? new Set<string>();
+    if ([...others].some((site) => [...names].some((n) => n === site || n.endsWith(`.${site}`)))) return false;
+    return sitesIn(text).every(
+      ({ url, bare, address }) => !address && (bare || (!!turn?.opened?.has(url.href) && this.trusts(runId, url.hostname))),
+    );
   }
 
   /** A link shown in a result this turn (a page's own link): its data came from there, not from the person. */

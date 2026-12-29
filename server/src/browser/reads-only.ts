@@ -170,11 +170,16 @@ const BARE = /^(?:x|close|dismiss|skip|later)$/i;
 
 export type Act = "click" | "type" | "select" | { key: string };
 
-/** What the step may do on a signed-in site: true, the address to open instead of pressing the link, or false. */
-export function onlyReads(c: Control | undefined, info: ElementInfo | undefined, act: Act): boolean | { open: string } {
+/**
+ * What the step may do on a signed-in site: true, the address to open instead of pressing the link, or false.
+ * `unknown`: on a site someone may have sent the run to, where a digit chosen tells them something too.
+ */
+export function onlyReads(c: Control | undefined, info: ElementInfo | undefined, act: Act, unknown = false): boolean | { open: string } {
   const key = typeof act === "object" ? act.key : undefined;
   if (key === "Escape" || key === "Tab" || key === "Shift+Tab" || key === "PageDown" || key === "PageUp") return true;
   if (c?.frame) return false;
+  if (unknown && (act === "type" || act === "select" || key?.startsWith("Arrow"))) return false;
+  if (unknown && c && !c.link && (c.paging || /^[\s\p{N}\p{P}\p{S}]*$|^\s*\S\s*$/u.test(info?.name ?? ""))) return false;
   if (c?.sendsAs !== undefined && !SHOWS.test(c.sendsAs) && !FINDS.test(c.sendsAs)) c = { ...c, search: false, searches: false };
   if (key && /^(?:Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(key)) {
     // On a list, a tick or a slider they change it.
@@ -195,9 +200,11 @@ export function onlyReads(c: Control | undefined, info: ElementInfo | undefined,
 
 /** The page itself, whatever has the focus. */
 export const placeOf = (p: Tab) =>
-  p.evaluate<undefined, Place>(`() => {
+  p.evaluate<undefined, Place>(`async () => {
     const { host, stored } = (${describeControl.toString()})(document.documentElement);
-    return { host, stored };
+    // Or in the page's own database, where Firebase's sign-in is.
+    const databases = stored ? [] : await indexedDB.databases().catch(() => []);
+    return { host, stored: stored || databases.some((d) => /firebaseLocalStorage|auth|token|msal|session/i.test(d.name)) };
   }`);
 
 export const controlAt = (p: Tab, ref: string) => p.callOn<undefined, Control>(ref, describeControl.toString());

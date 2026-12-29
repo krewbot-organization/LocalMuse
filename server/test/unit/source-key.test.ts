@@ -16,5 +16,6 @@ test("one key for a thread and for an event, whichever id is given", async () =>
     return typeof s === "string" ? s : s.key;
   };
   expect(await key("gmail:<reply@b.c>")).toBe("gmail:<root@b.c>");
+  expect(await sources.check("gmail:x", "t")).toMatchObject({ sourceLabel: "Anna", address: "a@b.c" });
   expect(await key("cal:/1.ics")).toBe("cal:https://cal.example/1.ics");
 });

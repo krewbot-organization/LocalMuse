@@ -730,6 +730,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;
   `,
+  // What an app has taken for its daily counts (messages.takeUnaskedCounts): 1 that it was sent, 2 the reaction too.
+  `
+  ALTER TABLE unasked_messages ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

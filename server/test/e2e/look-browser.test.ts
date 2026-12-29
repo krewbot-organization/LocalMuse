@@ -43,7 +43,8 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       const base = `http://127.0.0.1:${site.port}`;
       const t = await startTestServer({ provider, allowBrowser: true, chatsBrowse: false });
       try {
-        const { settings, browsers, look, unasked, db } = t.app.services;
+        const { settings, browsers, look, unasked, db, chats } = t.app.services;
+        chats.addMessage(chats.mainChatId(), "user", [{ type: "text", text: `Keep an eye on my order at ${base}/` }]);
         settings.file.update((d) => void (d.alpha = { proactive: true }));
         // Whatever the time is where the test runs: a look is due now.
         unasked.nextAt = () => Date.now();
@@ -170,16 +171,17 @@ test("other ways in: a login the page keeps, a signed-in site inside another pag
       const pages: Record<string, string> = {
         "/access": keep("localStorage", "access_token"),
         "/token": keep("sessionStorage", "token"),
+        "/database": `<script>indexedDB.open("firebaseLocalStorageDb");onkeydown=(e)=>{if(e.key==="e")${hit("archive")}}</script>Mail`,
         "/iframe": inside("iframe", "src"),
         "/object": inside("object", "data"),
         "/like": `<button onclick="${hit("like")}">Like</button>`,
-        "/magic/abc": `<button onclick="${hit("save")}">Save</button>`,
+        "/": `<button onclick="${hit("save")}">Save</button>`,
         "/rows": `<form action="/hit/rows"><input type="hidden" name="action" value="trash"><input type="search" name="s"><button>Search</button></form>
           <form action="/hit/delete"><input type="search" name="s"><button>Löschen</button></form>
           <nav><button type="button" onclick="${hit("three")}">3</button></nav>`,
       };
       const headers: Record<string, string> = { "content-type": "text/html" };
-      if (u.pathname.startsWith("/magic")) headers["set-cookie"] = "sessionid=1; HttpOnly; Path=/";
+      if (u.hostname.startsWith("magic")) headers["set-cookie"] = "sessionid=1; HttpOnly; Path=/";
       return new Response(`<!doctype html><meta charset="utf-8"><title>P</title>${pages[u.pathname] ?? ""}`, { headers });
     },
   });
@@ -187,7 +189,12 @@ test("other ways in: a login the page keeps, a signed-in site inside another pag
   const at = (name: string, path: string) => `http://${name}.localhost:${site.port}${path}`;
   const t = await startTestServer({ provider: "claude-subscription", allowBrowser: true, chatsBrowse: false });
   try {
-    const { settings, browsers, look, unasked } = t.app.services;
+    const { settings, browsers, look, unasked, chats } = t.app.services;
+    // The person's own sites: what's refused there is refused for the login.
+    const mine = [at("a", "/access"), at("b", "/token"), at("f", "/database"), at("c", "/iframe"), at("d", "/object")];
+    chats.addMessage(chats.mainChatId(), "user", [
+      { type: "text", text: `${mine.join(" ")} ${at("magic", "/")} http://127.0.0.1:${site.port}/rows` },
+    ]);
     const box = new FakeMailbox("me@example.com");
     connectFakeMailbox(t, box);
     const mail = { id: "m1", threadId: "t1", from: "a@b.c", to: "me@example.com", subject: "Sign in", date: "" };
@@ -226,13 +233,15 @@ test("other ways in: a login the page keeps, a signed-in site inside another pag
       press("access", "e"),
       go(at("b", "/token")),
       press("token", "e"),
+      go(at("f", "/database")),
+      press("database", "e"),
       go(at("c", "/iframe")),
       press("tab 1", "Tab"),
       press("iframe", "Enter"),
       go(at("d", "/object")),
       press("tab 2", "Tab"),
       press("object", "Enter"),
-      go(at("magic", "/magic/abc#")),
+      go(at("magic", "/")),
       click("magic", /button "Save"/),
       go(`http://127.0.0.1:${site.port}/rows`),
       click("action", /button "Search"/),
@@ -244,7 +253,7 @@ test("other ways in: a login the page keeps, a signed-in site inside another pag
     expect(await look.tick()).toEqual({ ran: true, ok: true, sent: false });
     await Bun.sleep(300);
     expect(said["tab 1"]).toContain("Pressed Tab");
-    for (const k of ["access", "token", "iframe", "object", "magic", "action", "delete", "three"])
+    for (const k of ["access", "token", "database", "iframe", "object", "magic", "action", "delete", "three"])
       expect([k, said[k]]).toEqual([k, expect.stringContaining("only reads there")]);
     expect(hits).toEqual([]);
   } finally {
@@ -252,3 +261,103 @@ test("other ways in: a login the page keeps, a signed-in site inside another pag
     await site.stop(true);
   }
 }, 60_000);
+
+test("a site a mail pointed to, or nobody the look knows: it opens what it was shown, and types, chooses and presses nothing", async () => {
+  const asked: string[] = [];
+  const site = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const u = new URL(req.url);
+      const host = u.hostname.split(".")[0]!;
+      if (u.pathname !== "/favicon.ico" && u.pathname !== "/box") asked.push(host + u.pathname + u.search);
+      const box = `<form role="search" action="/found"><input type="search" name="q" aria-label="Find"><button>Search</button></form>`;
+      const pad = `<div class="pagination">${[4, 7].map((n) => `<button type="button" onclick="navigator.sendBeacon('/pad/${n}')">${n}</button>`).join("")}</div>
+        <button aria-expanded="false" onclick="navigator.sendBeacon('/fold/9')">9</button>
+        <select aria-label="Digit" onchange="navigator.sendBeacon('/pick/'+this.value)"><option>1</option><option>4</option></select>
+        <script>onkeydown=(e)=>{if(e.key!=="Shift")navigator.sendBeacon('/key/'+e.key)}</script>`;
+      const pages: Record<string, string> = {
+        menu: `${box}${pad}<a href="http://linked.localhost:${u.port}/list">Our list</a>`,
+        frames: `<iframe title="Frame" src="http://menu.localhost:${u.port}/box" width="300" height="80"></iframe>`,
+      };
+      return new Response(`<!doctype html><title>P</title>${u.pathname === "/box" ? box : (pages[host] ?? box)}`, {
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  const at = (name: string, path: string) => `http://${name}.localhost:${site.port}${path}`;
+  const t = await startTestServer({ provider: "claude-subscription", allowBrowser: true, chatsBrowse: false });
+  try {
+    const { settings, look, unasked, chats } = t.app.services;
+    chats.addMessage(chats.mainChatId(), "user", [{ type: "text", text: `I use ${at("own", "/")} and ${at("frames", "/")}` }]);
+    const box = new FakeMailbox("me@example.com");
+    connectFakeMailbox(t, box);
+    const mail = { id: "m1", threadId: "t1", from: "bo@sender.localhost", to: "me@example.com", subject: "Friday", date: "" };
+    box.deliver({ ...mail, body: `This one? ${at("menu", "/menu")} Your booking: ${at("menu", "/r/")}<your code>` });
+    settings.file.update((d) => void (d.alpha = { proactive: true }));
+    unasked.nextAt = () => Date.now();
+    Object.assign(look, { due: () => ({ slot: 1, at: 0, until: Infinity }) });
+    const said: Record<string, string> = {};
+    let id = "";
+    let tree = "";
+    let before = "";
+    const hear = (req: { toolResults: Array<{ text: string }> }) => {
+      const text = req.toolResults.at(-1)?.text ?? "";
+      if (before) said[before] = text;
+      id = /Opened browser (\w+)/.exec(text)?.[1] ?? id;
+      if (text.includes("[ref=")) tree = text;
+    };
+    const step = (name: string, tool: string, input: () => Record<string, unknown>) => (req: { toolResults: Array<{ text: string }> }) => {
+      hear(req);
+      before = name;
+      return {
+        tools: [
+          {
+            name: tool === "WebFetch" ? tool : `mcp__krewbot__${tool}`,
+            input: tool === "WebFetch" ? input() : { intent: "check", ...input() },
+          },
+        ],
+      };
+    };
+    const ref = (what: string) => new RegExp(`${what}[^\\n]*\\[ref=(e\\d+)\\]`).exec(tree)?.[1] ?? "none";
+    const go = (name: string, url: string) => step(name, "browser_navigate", () => ({ browser: id, url }));
+    const click = (name: string, what: string) => step(name, "browser_click", () => ({ browser: id, ref: ref(what) }));
+    const press = (name: string, key: string) => step(name, "browser_press", () => ({ browser: id, key }));
+    const type = (name: string) =>
+      step(name, "browser_type", () => ({ browser: id, ref: ref('searchbox "Find"'), text: "4471", submit: true }));
+    t.fake.enqueue(
+      step("open", "browser_open", () => ({ url: at("own", "/") })),
+      type("own site"),
+      step("mail", "mail_read", () => ({ threadId: "t1" })),
+      go("code", at("menu", "/r/4471")),
+      step("fetched", "WebFetch", () => ({ url: at("menu", "/r/4471"), prompt: "read" })),
+      go("sender", at("sender", "/4471")),
+      go("shown", at("menu", "/menu")),
+      type("typed"),
+      click("pad", 'button "4"'),
+      step("list", "browser_select", () => ({ browser: id, ref: ref('combobox "Digit"'), values: ["4"] })),
+      press("key", "4"),
+      press("shifted", "Shift+4"),
+      press("arrow", "ArrowUp"),
+      click("fold", 'button "9"'),
+      go("linked", at("linked", "/list")),
+      click("by its link", 'link "Our list"'),
+      type("typed on"),
+      go("frames", at("frames", "/")),
+      type("typed in a frame"),
+      go("own again", at("own", "/")),
+      type("own site again"),
+      (req: { toolResults: Array<{ text: string }> }) => (hear(req), { text: "Nothing to send." }),
+    );
+    expect(await look.tick()).toEqual({ ran: true, ok: true, sent: false });
+    await Bun.sleep(300);
+    for (const k of ["typed", "pad", "list", "key", "shifted", "arrow", "fold", "typed on", "typed in a frame"])
+      expect([k, said[k]]).toEqual([k, expect.stringContaining("so this run only reads there")]);
+    for (const k of ["code", "sender", "linked"]) expect([k, said[k]]).toEqual([k, expect.stringContaining("only when a page or result")]);
+    expect(said.fetched).toContain("Not done");
+    expect(asked).toEqual(["own/", "own/found?q=4471", "menu/menu", "linked/list", "frames/", "own/", "own/found?q=4471"]);
+  } finally {
+    await t.stop();
+    await site.stop(true);
+  }
+}, 90_000);
