@@ -991,18 +991,18 @@ export class TurnRunner {
       sink.toolFinished = (t) => {
         const call = calls.get(t.toolCallId);
         const name = call?.name ?? "";
-        const web = /^(?:browser_|web_?search$|web_?fetch$)/i.test(name);
-        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words,
-        // and a search service may too: of a search, only its results' addresses.
-        const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|web_search|WebSearch|webfetch|browser_\w+)$/.test(name);
-        const found = foundBy(name, call?.input, t.output);
+        // A search's results come from the search itself (Approvals.searchFound): its text may be a model's, written from the query.
+        if (/^web_?search$/i.test(name)) return finished(t);
+        const web = /^(?:browser_|web_?fetch$)/i.test(name);
+        // The rest holds the assistant's own words (chats, To-do, memory). Claude Code's WebFetch answers in a model's words.
+        const shows = /^(?:mail_search|mail_read|calendar_list|run_tool|webfetch|browser_\w+)$/.test(name);
         const url = (call?.input as { url?: unknown } | undefined)?.url;
         const base = call?.name.startsWith("browser_")
           ? /^Browser page: (\S+)/m.exec(t.output)?.[1]
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok) this.approvals.wasShown(chatId, found?.join("\n") ?? t.output, { base, given: !web, words: !shows, found });
+        if (call && t.ok) this.approvals.wasShown(chatId, t.output, { base, given: !web, words: !shows, app: name.includes("__") });
         finished(t);
       };
     }
@@ -2939,20 +2939,4 @@ export function approvedNote(id: number, action: string, says?: string): string 
     "The approved action is everything below this line, exactly as written:",
     action,
   ].join("\n");
-}
-
-/**
- * The addresses of a web search's results, read from its header down: not the query it repeats, nor what a result or the
- * search service's summary says (a model wrote that, from the query too). Undefined for any other tool.
- */
-export function foundBy(tool: string, input: unknown, output: string): string[] | undefined {
-  if (tool !== "web_search" && tool !== "WebSearch") return undefined;
-  const query = String((input as { query?: unknown } | undefined)?.query ?? "");
-  const header = tool === "web_search" ? ` for “${query.trim()}”.\n` : `Web search results for query: "${query}"\n\n`;
-  const at = output.indexOf(header);
-  if (at < 0) return [];
-  const rest = output.slice(at + header.length);
-  if (tool === "web_search") return [...rest.split("\n\n")[0]!.matchAll(/^\d+\. .*\n {3}(https?:\/\/\S+)$/gm)].map((m) => m[1]!);
-  const links = /^Links: \[.*/.exec(rest)?.[0] ?? "";
-  return [...links.matchAll(/"url":\s*"(https?:[^"\\]+)"/g)].map((m) => m[1]!);
 }

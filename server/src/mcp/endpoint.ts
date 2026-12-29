@@ -361,6 +361,11 @@ export class McpEndpoint {
     return this.tokens.get(token)?.turnId;
   }
 
+  /** The chat or background run a live token belongs to. */
+  chatOf(token: string): string | undefined {
+    return this.tokens.get(token)?.chatId;
+  }
+
   revokeToken(token: string): void {
     this.tokens.delete(token);
     for (const [id, sess] of this.sessions) {

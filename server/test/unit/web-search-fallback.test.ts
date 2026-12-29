@@ -155,7 +155,7 @@ test("the search page's results: real addresses through its redirect, no duplica
 // The tool: what the agent is told, the card in the owner's chat, and quiet background runs.
 const tool = (s: WebSearch, scheduled = false, asker = "", parent?: string) => {
   const cards: string[] = [];
-  const approvals = { scheduled: () => scheduled } as never;
+  const approvals = { scheduled: () => scheduled, searchFound() {} } as never;
   const log = { begin: () => undefined, record: () => {} } as never;
   const chats = { askerOf: () => asker, parentOf: () => parent, addMessage: (chatId: string) => void cards.push(chatId) } as never;
   const [t] = webSearchTools(s, log, approvals, chats);

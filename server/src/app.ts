@@ -1574,6 +1574,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     searched: (token, query, results) => {
       const turnId = mcp.turnOf(token);
       if (turnId) searchLog.record(turnId, query, results);
+      const chatId = mcp.chatOf(token);
+      if (chatId)
+        approvals.searchFound(
+          chatId,
+          query,
+          results.map((r) => r.url),
+        );
     },
     // A stable-context chat's summary request is known by Claude Code's wording (isClaudeSummary): one that summarized
     // without it being seen got no summary note, so a changed wording is logged rather than missed.

@@ -102,6 +102,12 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
+/** Whether such a run wrote this address in a call of its own, or it's built on one it did. */
+const wroteItself = (turn: { wrote?: string[]; own?: string[] }, link: string) => {
+  const f = flat(link);
+  return !!turn.wrote?.some((w) => w.includes(f)) || !!turn.own?.some((o) => f.includes(o));
+};
+
 /** A text without its punctuation, spaces and encoding: the same link however it's written. */
 const flat = (s: string) => {
   let t = s;
@@ -450,21 +456,18 @@ export class Approvals {
    * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
    * itself, however the result spells it. `given`: not from a search or a page, so from the person's mail, calendar or
    * chats. `words`: the result may hold the assistant's own words of another run, or a model's answer; its links say where
-   * a sign-in may come from, but aren't ones to open. `found`: the addresses of a web search's results.
+   * a sign-in may come from, but aren't ones to open. `app`: an app's item, which names sites as a mail does.
    */
-  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean; found?: string[] }): void {
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean; app?: boolean }): void {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
     const seen = (turn.seen ??= new Set());
     const show = (l: string, href: string) => {
-      const f = flat(l);
-      const own = turn.wrote?.some((w) => w.includes(f)) || turn.own?.some((o) => f.includes(o));
-      if (!from.words && !own && seen.size < MAX_SEEN_LINKS) seen.add(href);
+      if (!from.words && !wroteItself(turn, l) && seen.size < MAX_SEEN_LINKS) seen.add(href);
     };
     const base = from.base && URL.canParse(from.base) ? new URL(from.base) : undefined;
     if (base) (turn.opened ??= new Set()).add(base.href);
-    for (const l of from.found ?? []) if (URL.canParse(l)) (turn.found ??= new Set()).add(bareHost(new URL(l).hostname));
     // What a mail names, and what a page on such a site names in turn.
-    const others = (from.given && !from.words) || (!!base && !!turn.pointedAt?.has(siteName(base.hostname)));
+    const others = (from.given && (!from.words || !!from.app)) || (!!base && !!turn.pointedAt?.has(siteName(base.hostname)));
     for (const { site, url, address } of sitesIn(text)) {
       if (others) (turn.pointedAt ??= new Set()).add(site);
       if (address) continue;
@@ -477,6 +480,24 @@ export class Approvals {
       show(l, href);
     }
     this.turns.set(runId, turn);
+  }
+
+  /**
+   * What such a run's own web search found: its results' addresses as the search gave them, never read out of its text.
+   * One the query already holds isn't one to open.
+   */
+  searchFound(runId: string, query: string, urls: string[]): void {
+    if (!this.neverAsks(runId)) return;
+    this.wrote(runId, query);
+    const turn = this.turns.get(runId)!;
+    const seen = (turn.seen ??= new Set());
+    for (const l of urls) {
+      if (!URL.canParse(l)) continue;
+      const u = new URL(l);
+      if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+      (turn.found ??= new Set()).add(bareHost(u.hostname));
+      if (!wroteItself(turn, l) && seen.size < MAX_SEEN_LINKS) seen.add(u.href);
+    }
   }
 
   /** The addresses the person wrote themselves, in any chat, on this address's host. */

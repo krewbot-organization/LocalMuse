@@ -64,10 +64,14 @@ export function webSearchTools(search: WebSearch, log: SearchLog, approvals: App
           try {
             const out = await search.search(query.trim(), ctx.chatId);
             log.record(ctx.turnId, query.trim(), out.results);
+            if (ctx.chatId)
+              approvals.searchFound(
+                ctx.chatId,
+                query,
+                out.results.map((r) => r.url),
+              );
             const told = out.fallback ? notice(ctx) : undefined;
-            // Each on a line of its own: a page's title or words can't look like another result (turn-runner.ts foundBy).
-            const line = (s: string) => s.replace(/\s+/g, " ").trim();
-            const lines = out.results.map((r, i) => `${i + 1}. ${line(r.title)}\n   ${r.url}${r.snippet ? `\n   ${line(r.snippet)}` : ""}`);
+            const lines = out.results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`);
             return {
               text: [
                 `Searched with ${out.service} for “${query.trim()}”.`,
