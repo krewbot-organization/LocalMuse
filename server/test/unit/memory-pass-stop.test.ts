@@ -16,6 +16,11 @@ afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
 const said = "my locker code changed to 4417";
 
+// Waits for the pass to reach the model, not for a fixed time (10 s at most).
+async function until(done: () => boolean) {
+  for (const end = Date.now() + 10_000; !done(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("timed out");
+}
+
 function setup(stopWhile: "model" | "wiki") {
   const dir = mkdtempSync(join(tmpdir(), "krewbot-pass-stop-"));
   dirs.push(dir);
@@ -56,8 +61,7 @@ function setup(stopWhile: "model" | "wiki") {
 test("stopped while the model answers: the pass writes nothing, settles, and nothing more is scheduled", async () => {
   const { db, s, before, reply } = setup("model");
   const running = s.pass.run();
-  await Bun.sleep(5);
-  expect(s.asked).toBe(1);
+  await until(() => s.asked === 1);
   s.pass.stop();
   s.answer(reply);
   await s.pass.settled();
@@ -75,7 +79,7 @@ test("stopped while the model answers: the pass writes nothing, settles, and not
 test("stopped while waiting for the wiki: nothing is written and the cursor stays", async () => {
   const { db, s, before, reply } = setup("wiki");
   const running = s.pass.run();
-  await Bun.sleep(5);
+  await until(() => s.asked === 1);
   s.answer(reply);
   await running;
   expect(s.wrote).toBe(0);
@@ -114,8 +118,7 @@ for (const stopWhile of ["model", "wiki"] as const)
     });
     const before = kvGet(db, NIGHT_CURSOR);
     const running = night.run();
-    await Bun.sleep(5);
-    expect(asked).toBe(1);
+    await until(() => asked === 1);
     if (stopWhile === "model") night.stop();
     answer({ ok: true, text: JSON.stringify({ now: "- Locker code is 4417" }), toolCalls: [] } as unknown as HiddenTurnResult);
     await night.settled();
