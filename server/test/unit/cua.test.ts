@@ -9,6 +9,7 @@ function setup({
   single = false,
   size = "10x20",
   claim = (): string => "ready",
+  status = (): string | undefined => undefined,
   errors = {} as Record<string, string>,
 } = {}) {
   let frame = 0;
@@ -81,9 +82,11 @@ function setup({
               )
             : op === "claim"
               ? claim()
-              : tool === "click"
-                ? "Sent, effect not verified: click"
-                : String(tool);
+              : op === "status" && status() !== undefined
+                ? status()!
+                : tool === "click"
+                  ? "Sent, effect not verified: click"
+                  : String(tool);
         mac.result(id, e.callId, {
           text,
           images:
@@ -140,7 +143,7 @@ test("unattended owner jobs use a pinned device, wait for reconnect and verify b
     await run();
     expect(s.sent.filter((x) => x.endsWith(":run"))).toEqual(["A:run", "A:run"]);
     s.mac.unregister("A");
-    expect((await run()).text).toContain("queued");
+    expect((await run()).text).toContain("I can't reach A right now.");
     s.driver.end(ctx.chatId, ctx.desktopSignal);
     expect(kvGet(s.db, "desktop.queue.v1")).not.toContain("never stored");
     s.register("A");
@@ -164,7 +167,7 @@ test("multiple Macs require selection, lock queues work, disabling clears pendin
     s.register("B");
     await until("tools", () => s.driver.list().length > 0);
     const c = s.ctx("chat");
-    expect((await s.driver.call(c, "cua_run_steps", {})).text).toContain("select a Mac");
+    expect((await s.driver.call(c, "cua_run_steps", {})).text).toContain("Choose which Mac to use in the desktop card");
     s.driver.end(c.chatId, c.desktopSignal);
     const pending = (await s.driver.control({ action: "status" })).choices[0]!;
     s.mac.setLocked("B", true);
@@ -473,7 +476,7 @@ test("a hosted machine stays awake while a desktop task waits on a connected Mac
     s.register("A");
     await until("tools", () => s.driver.list().length > 0);
     const ctx = s.ctx("waiting");
-    expect((await s.driver.call(ctx, "cua_run_steps", {})).text).toContain("queued");
+    expect((await s.driver.call(ctx, "cua_run_steps", {})).text).toContain("is using A right now");
     expect(s.holds.active).toBe(0); // the turn itself holds the machine
     s.driver.end(ctx.chatId, ctx.desktopSignal);
     expect(s.holds.active).toBe(1);
@@ -492,3 +495,65 @@ test("a hosted machine stays awake while a desktop task waits on a connected Mac
   }
   expect(s.holds.active).toBe(0);
 }, 30000);
+
+// Regression: a task waiting for "Allow this task to take focus" told the model only "Desktop paused" or "queued",
+// so the assistant couldn't say why. Each reason now gives one true sentence to pass on.
+test("a waiting desktop task says why: focus, behind a task that waits for a click, another assistant, paused, locked, gone", async () => {
+  let claim = "focus";
+  let status: string | undefined;
+  const s = setup({ claim: () => claim, status: () => status, errors: { hotkey: "focus", set_value: "reconnect" } });
+  try {
+    s.register("A");
+    await until("tools", () => s.driver.list().length > 0);
+    const focus = "You're using A right now. Click \"Allow this task to take focus\" on the desktop card, and I'll continue.";
+    const first = s.ctx("first");
+    expect((await s.driver.call(first, "cua_run_steps", {})).text).toContain("Tell the owner: " + focus);
+    s.driver.end(first.chatId, first.desktopSignal);
+
+    // An action that needs the front, refused by the Mac while the person types.
+    claim = "ready";
+    const typing = s.ctx("typing");
+    const refused = await s.driver.call(typing, "cua_hotkey", {});
+    expect(refused.text).toContain("Tell the owner: " + focus);
+    expect(refused.text).toContain("Inspect the window again");
+    s.driver.end(typing.chatId, typing.desktopSignal);
+
+    claim = "queued";
+    const task = (JSON.parse(kvGet(s.db, "desktop.queue.v1")!) as { jobs: { chat: string; task: string }[] }).jobs.find(
+      (j) => j.chat === "first",
+    )!.task;
+    status = JSON.stringify({ task, paused: false, focus: true, queue: ["Ada · first", "Ada · second"] });
+    expect((await s.driver.call(s.ctx("second"), "cua_run_steps", {})).text).toContain(
+      'Another task ("first") is ahead of this one on A and waits for you to click "Allow this task to take focus" on the desktop card. This one starts after it.',
+    );
+    status = JSON.stringify({ task: "", paused: false, focus: false, queue: ["Another assistant", "Ada · third"] });
+    expect((await s.driver.call(s.ctx("third"), "cua_run_steps", {})).text).toContain(
+      "Another assistant is using A right now. This one starts when it's done.",
+    );
+    status = JSON.stringify({ task: "", paused: true, focus: false, queue: [] });
+    expect((await s.driver.call(s.ctx("fourth"), "cua_run_steps", {})).text).toContain(
+      'The desktop queue on A is paused. Click "Resume queue" on the desktop card, and I\'ll continue.',
+    );
+    // The Mac shows nothing ahead (a lock it hasn't reported yet): no other task is named.
+    status = JSON.stringify({ task: "", paused: false, focus: false, queue: [] });
+    expect((await s.driver.call(s.ctx("empty"), "cua_run_steps", {})).text).toContain(
+      "A isn't ready for this task yet. I'll continue when it is.",
+    );
+    // A run the Mac cut off, then no status answer: the Mac can't be reached, not "another task".
+    claim = "ready";
+    status = undefined;
+    const cut = await s.driver.call(s.ctx("cut"), "cua_set_value", {});
+    expect(cut.text).toContain("I can't reach A right now.");
+    expect(cut.text).toContain("Inspect the window again");
+    claim = "queued";
+    s.mac.setLocked("A", true);
+    expect((await s.driver.call(s.ctx("fifth"), "cua_run_steps", {})).text).toContain("A is locked. Unlock it, and I'll continue.");
+    s.mac.setLocked("A", false);
+    s.mac.unregister("A");
+    expect((await s.driver.call(s.ctx("sixth"), "cua_run_steps", {})).text).toContain(
+      "I can't reach A right now. I'll continue when it's back.",
+    );
+  } finally {
+    await s.close();
+  }
+}, 15000);
