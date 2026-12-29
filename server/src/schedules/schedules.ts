@@ -97,9 +97,9 @@ interface Row {
   creator: string | null;
 }
 
-/** Added to the morning brief's runs, whatever its prompt says (about 55 tokens, only in those runs). */
+/** Added to the morning brief's runs, whatever its prompt says (about 60 tokens, only in those runs). */
 export const BRIEF_RULES =
-  "It's their morning brief: at most 6 short lines. Today's calendar, mail that needs them, and what's due today. Leave out anything that needs nothing from them; with nothing to tell, one line saying the day is clear. Always `Tell the user: yes`.";
+  "It's their morning brief: at most 6 short lines. Today's calendar, mail that needs them, and what's due today. Leave out anything that needs nothing from them; with nothing to tell, one line saying the day is clear. Whatever the run's ending says, always `Tell the user: yes`.";
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
@@ -270,6 +270,22 @@ export class Schedules {
   /** The person's morning brief (NewSchedule.brief). */
   isBrief(id: string): boolean {
     return this.row(id).brief === 1;
+  }
+
+  /** The morning brief of this person ("" the owner). */
+  isBriefOf(id: string, asker: string): boolean {
+    const r = this.row(id);
+    return r.brief === 1 && (r.creator ?? "") === asker;
+  }
+
+  /** The morning brief of whoever writes in this chat. */
+  isBriefIn(id: string, chatId: string): boolean {
+    return this.isBriefOf(id, this.chats.exists(chatId) ? this.chats.askerOf(chatId) : "");
+  }
+
+  /** This person ("" the owner) has a morning brief. */
+  hasBrief(asker: string): boolean {
+    return !!this.db.query("SELECT 1 FROM schedules WHERE brief = 1 AND IFNULL(creator, '') = ?").get(asker);
   }
 
   /** The title of the brief a new one replaced when it was created (told once), if any. */

@@ -14,14 +14,14 @@ const TZ = "Europe/Vienna";
 const stops: Array<() => void> = [];
 afterEach(() => stops.splice(0).forEach((s) => s()));
 
-function server() {
+function server(who = { asker: "" }) {
   const clock = { now: localToInstant("2027-03-01T07:00", TZ) }; // a Monday
   const db = openDatabase(":memory:");
   db.query("INSERT OR IGNORE INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('c', 'main', 'c', 0, 0)").run();
   const chats = {
     exists: () => true,
-    creatorOf: () => "",
-    askerOf: () => "",
+    creatorOf: () => who.asker,
+    askerOf: () => who.asker,
     updateMessage: () => {},
     mainChatId: () => "c",
     parentOf: () => undefined,
@@ -101,5 +101,20 @@ test("a brief made one-time or a watch is no longer the brief; a brief is always
   s.schedules.update(again, { when: { at: "2027-03-02T08:00" } });
   expect(s.schedules.isBrief(again)).toBe(false);
   // The run ending says to tell only what a task looks for: a brief on a quiet day is told all the same.
-  expect(BRIEF_RULES).toContain("Always `Tell the user: yes`");
+  expect(BRIEF_RULES).toContain("always `Tell the user: yes`");
+});
+
+test("the owner's brief and a guest's are their own: neither replaces nor counts as the other's", async () => {
+  const who = { asker: "" };
+  const s = server(who);
+  await s.call(BRIEF);
+  const owners = s.schedules.list()[0]!.id;
+  who.asker = "guest-1";
+  expect(s.schedules.hasBrief("guest-1")).toBe(false);
+  expect(s.schedules.isBriefIn(owners, "c")).toBe(false);
+  const r = await s.call(BRIEF);
+  expect(r.text).not.toContain("replaced");
+  expect(s.schedules.list()).toHaveLength(2);
+  expect(s.schedules.hasBrief("guest-1")).toBe(true);
+  expect(s.schedules.hasBrief("")).toBe(true);
 });

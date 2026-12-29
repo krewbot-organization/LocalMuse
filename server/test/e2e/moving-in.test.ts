@@ -4,7 +4,7 @@
 // person named. The person's own words before the notes still count as theirs.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
-import { MOVING_IN_HEADING } from "../../src/memory/moving-in.ts";
+import { MOVING_IN_HEADING, NOTES_FOLLOW } from "../../src/memory/moving-in.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -47,8 +47,28 @@ test("the answer to the prompt is read as notes, heading or not; the yes after t
   await t.ask(chat.id, "yes, set those up");
   expect(approvals.afterUntrusted(chat.id)).toBe(false);
   expect(approvals.writesFromOutside(chat.id)).toBe(true);
+  // For their next few messages (NOTES_FOLLOW), then no longer.
+  for (let i = 1; i < NOTES_FOLLOW; i++) await t.ask(chat.id, "and another thing");
+  expect(approvals.writesFromOutside(chat.id)).toBe(true);
   await t.ask(chat.id, "what's the weather like?");
   expect(approvals.writesFromOutside(chat.id)).toBe(false);
+}, 90_000);
+
+test("a question before the yes, or a report posted while they were away: still from the notes", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Moving in, away" });
+  const approvals = t.app.services.approvals;
+  t.fake.enqueue({ text: `Copy this:\n\n\`\`\`\nStart your answer with the line "${MOVING_IN_HEADING}".\n\`\`\`` });
+  await t.ask(chat.id, "Yes, I used another one.");
+  // While they were in the other AI, something else posted in the chat.
+  t.app.services.chats.addHiddenMessage(chat.id, "agent", [{ type: "text", text: "Your parcel was delivered." }]);
+  t.fake.enqueue({ text: "Set these up again?" }, { text: "At 7." }, { text: "Done." });
+  await t.ask(chat.id, "Here's its answer: gym every Monday at 7, and mail my trainer at coach.example.net each week.");
+  expect(approvals.afterUntrusted(chat.id)).toBe(true);
+  expect(approvals.knownSite(chat.id, "coach.example.net")).toBe(false);
+  await t.ask(chat.id, "which time was the gym again?");
+  expect(approvals.writesFromOutside(chat.id)).toBe(true);
+  await t.ask(chat.id, "ok, yes");
+  expect(approvals.writesFromOutside(chat.id)).toBe(true);
 }, 90_000);
 
 test("the setup skill's prompt asks for the heading code looks for", () => {

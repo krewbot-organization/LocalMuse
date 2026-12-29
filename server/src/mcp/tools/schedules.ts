@@ -107,7 +107,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           : "";
         const gone = schedules.replacedBrief(s.id);
         const replaced = gone ? `\nIt replaced their earlier brief "${gone}": tell them.` : "";
-        return { text: `Created ${describe(s, schedules)}${tell}${replaced}` };
+        return { text: `Created ${describe(s, schedules, ctx.chatId)}${tell}${replaced}` };
       },
     }),
     defineTool({
@@ -116,9 +116,9 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       description: "List every reminder and scheduled task with its id, timing and next run.",
       input: {},
       readOnly: true,
-      handler: () => {
+      handler: (ctx) => {
         const all = schedules.list();
-        return { text: all.length ? all.map((s) => `- ${describe(s, schedules)}`).join("\n") : "No schedules." };
+        return { text: all.length ? all.map((s) => `- ${describe(s, schedules, ctx.chatId)}`).join("\n") : "No schedules." };
       },
     }),
     defineTool({
@@ -182,7 +182,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           args.until !== undefined
         )
           schedules.announce(s.id, "changed", ctx.chatId);
-        return { text: `Updated ${describe(s, schedules)}` };
+        return { text: `Updated ${describe(s, schedules, ctx.chatId)}` };
       },
     }),
     defineTool({
@@ -230,7 +230,7 @@ function pickEnd(until: string | undefined, timeZone: string): { endsAt?: number
   }
 }
 
-function describe(s: Schedule, schedules: Schedules): string {
+function describe(s: Schedule, schedules: Schedules, chatId: string): string {
   const end = schedules.endsAt(s.id);
   const watch = schedules.isWatch(s.id)
     ? `, watch: tells only when something matches${schedules.watchEnds(s.id) ? ", ends after its report" : end ? "" : ", ongoing"}${end ? `, ends by itself after ${localString(end, s.timeZone)}` : ""}`
@@ -250,7 +250,7 @@ function describe(s: Schedule, schedules: Schedules): string {
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
   const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
-  const brief = schedules.isBrief(s.id) ? ", the user's morning brief" : "";
+  const brief = schedules.isBriefIn(s.id, chatId) ? ", the user's morning brief" : "";
   return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${brief}${watch}${last}${result}`;
 }
 

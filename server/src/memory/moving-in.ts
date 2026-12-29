@@ -11,3 +11,6 @@ export const MOVING_IN_HEADING = "Notes for my new assistant";
 export function pastedNotesAt(text: string): number {
   return text.toLowerCase().indexOf(MOVING_IN_HEADING.toLowerCase());
 }
+
+/** How many of the person's messages after pasted notes still write schedules from their words (a yes, maybe after a question). */
+export const NOTES_FOLLOW = 3;

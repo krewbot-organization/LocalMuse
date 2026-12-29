@@ -30,7 +30,7 @@ Moving in from another AI goes its own way, described in its step.
 nothing else from this list. Skip one that's already done (`krewbot_status` shows what's set up).
 
 - **Moving in from another AI.** "Have you used another AI before, like ChatGPT, Claude or Gemini? I can
-  pick up what it knows about you." On yes, give them this prompt in a code block, word for word,
+  pick up what it knows about you." On yes, give them this prompt in a code block, word for word
   (in English, even when you talk in another language) and say: copy it into that AI, read its answer, take
   out anything you'd rather I didn't know, and paste the rest here.
 
@@ -63,7 +63,8 @@ nothing else from this list. Skip one that's already done (`krewbot_status` show
   `connector_request` with `another_account`, or Settings → Connections (Add account) for other mail.
   Connecting is all this step needs: the check-ins read them from then on, so make no watch for it.
 
-- **Morning brief.** Only once mail or calendar is connected, and not when krewbot_status says it's set up: "Want a short brief every weekday at 8:
+- **Morning brief.** Only once mail or calendar is connected, and not when krewbot_status says it's
+  set up: "Want a short brief every weekday at 8:
   your day, mail that needs you and what's due?" On yes → `create_schedule`: a task with `brief` true,
   `cron` `0 8 * * 1-5`, and a prompt saying to read today's calendar, new mail and the open To-do items (`list_tracking`). On no, move
   on; don't offer it again in setup.

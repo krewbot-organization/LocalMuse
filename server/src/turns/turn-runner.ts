@@ -68,7 +68,7 @@ import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { watchOutputs } from "../chats/made.ts";
-import { pastedNotesAt } from "../memory/moving-in.ts";
+import { NOTES_FOLLOW, pastedNotesAt } from "../memory/moving-in.ts";
 
 const log = logger("turns");
 
@@ -611,8 +611,11 @@ export class TurnRunner {
 
   /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
   private unsent = new Map<string, Message[]>();
-  /** Chats whose last turn read notes pasted from another AI (in memory: a restart forgets it, as it does the turn's marks). */
-  private afterNotes = new Set<string>();
+  /**
+   * Chats that read notes pasted from another AI, with how many of the person's messages after them still write from
+   * their words (in memory: a restart forgets it, as it does the turn's marks).
+   */
+  private afterNotes = new Map<string, number>();
 
   /** At shutdown: each chat's first waiting message, and the chats whose turn it stopped. */
   private waitedAtStop = new Map<string, string | undefined>();
@@ -1926,15 +1929,20 @@ export class TurnRunner {
       // and the turn reads them as from outside. Found by their heading, or as the answer to the prompt for them
       // (reworded, translated, or with the heading taken out).
       const pasted = pastedNotesAt(text);
-      const answersPrompt = pastedNotesAt(this.chats.lastAgentText(chatId, requests[0]!.message.id)) >= 0;
+      const answersPrompt = pastedNotesAt(this.chats.agentTextSincePerson(chatId, requests[0]!.message.id)) >= 0;
       const notes = pasted >= 0 || answersPrompt;
       const own = answersPrompt ? "" : pasted < 0 ? text : text.slice(0, pasted);
       this.approvals.newTurn(chatId, namedSites(own), requests.at(-1)?.message.id);
       if (notes) this.approvals.readUntrusted(chatId);
-      // The answer after them (a yes to what was offered from them) writes schedules from their words.
-      else if (this.afterNotes.has(chatId)) this.approvals.followsNotes(chatId);
-      if (notes) this.afterNotes.add(chatId);
-      else this.afterNotes.delete(chatId);
+      // The answers after them (a yes to what was offered from them, maybe after a question or a correction) write
+      // schedules from their words: for the person's next few messages.
+      const left = this.afterNotes.get(chatId) ?? 0;
+      if (notes) this.afterNotes.set(chatId, NOTES_FOLLOW);
+      else if (left > 0) {
+        this.approvals.followsNotes(chatId);
+        if (left > 1) this.afterNotes.set(chatId, left - 1);
+        else this.afterNotes.delete(chatId);
+      }
     }
     // Attachments of messages that never reached the engine come with this turn too.
     const unsent = this.unsent.get(chatId) ?? [];

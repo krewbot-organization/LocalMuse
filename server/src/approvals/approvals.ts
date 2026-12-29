@@ -365,7 +365,7 @@ export class Approvals {
   /** Keep the originating user's words separate from worker briefs and tool outputs. */
   inheritTurn(parent: string, worker: string): void {
     const turn = this.turns.get(parent);
-    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId });
+    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId, afterNotes: turn.afterNotes });
   }
 
   requestId(chatId: string): string | undefined {

@@ -543,7 +543,8 @@ export interface Services {
   /** The nightly memory pass (design §7). */
   nightPass?: NightPass;
   /** The guided setup's steps that apply here (krewbot_status lists them). */
-  setupSteps(): string[];
+  /** `asker`: whose setup ("" the owner): a brief they have is said. */
+  setupSteps(asker?: string): string[];
   checkIn: CheckIn;
   /** Names side chats still called "New chat" after their first exchange. */
   chatTitles?: ChatTitler;
@@ -1765,9 +1766,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
     // A brief already set up is said, so setup doesn't offer another.
-    setupSteps: () =>
+    setupSteps: (asker = "") =>
       setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }).map((step) =>
-        step === "morning brief" && services.schedules?.list().some((x) => services.schedules.isBrief(x.id)) ? "morning brief (already set up)" : step,
+        step === "morning brief" && services.schedules?.hasBrief(asker) ? "morning brief (already set up)" : step,
       ),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
