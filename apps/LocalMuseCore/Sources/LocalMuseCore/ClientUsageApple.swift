@@ -109,6 +109,13 @@ extension ClientUsage {
     }
 }
 
+extension ClientUsage {
+    public func countUnasked(_ session: Session?) async {
+        guard let session, session.state == .connected, session.info?.proactive != nil else { return }
+        await countUnasked(ObjectIdentifier(session)) { try await session.connection?.takeUnaskedCounts(since: $0) }
+    }
+}
+
 extension Session {
     func usageSent(_ message: Message) {
         ClientUsage.shared.sent(ObjectIdentifier(self), chat: credentials.serverId + "/" + message.chatId, id: message.id)

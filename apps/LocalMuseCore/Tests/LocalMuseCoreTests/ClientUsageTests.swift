@@ -48,6 +48,37 @@ final class ClientUsageTests: XCTestCase {
         XCTAssertEqual(legacy.nextUpload, 3630)
     }
 
+    @MainActor
+    func testUnaskedMessagesAreTwoNumbersFromWhenSharingBegan() async throws {
+        let suite = "UnaskedTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var time = 86400.0 * 10
+        let usage = ClientUsage(defaults: defaults, clock: { time })
+        let owner = ObjectIdentifier(self)
+        var asked: [Double] = []
+        func take(_ counts: UnaskedCounts?) async { await usage.countUnasked(owner) { asked.append($0); return counts } }
+        await take(UnaskedCounts(delivered: 9, noticed: 9))
+        XCTAssertEqual(asked, [], "nothing is asked for before this device counts")
+        usage.select(owner)
+        usage.focus(true)
+        await take(UnaskedCounts(delivered: 2, noticed: 1))
+        await take(UnaskedCounts(delivered: 9, noticed: 9))
+        XCTAssertEqual(asked, [time * 1000], "since sharing began, and not again for ten minutes")
+        time += 600
+        await take(UnaskedCounts(delivered: 0, noticed: 1))
+        let stored = try XCTUnwrap(defaults.data(forKey: "clientUsageLocalV1"))
+        let day = try XCTUnwrap(JSONDecoder().decode(UsageLedger.self, from: stored).days[10])
+        XCTAssertEqual(day.counters["unasked_delivered"], 2)
+        XCTAssertEqual(day.counters["unasked_noticed"], 2)
+        XCTAssertNil(UsageDay(version: "1").counters["unasked_delivered"], "others send what they always did")
+        time += 600
+        usage.setEnabled(false)
+        await take(UnaskedCounts(delivered: 9, noticed: 9))
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertNil(defaults.data(forKey: "clientUsageLocalV1"))
+    }
+
     func testTimeAndPrivacy() throws {
         var ledger = UsageLedger()
         for minute in 0..<10 {

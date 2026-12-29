@@ -48,9 +48,10 @@ private struct UsageLifecycle: ViewModifier {
                     await usage.follow(session)
                 }
             }
-            .task {
+            .task(id: session.map(ObjectIdentifier.init)) {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    await usage.countUnasked(session)
                     usage.tick()
                 }
             }
