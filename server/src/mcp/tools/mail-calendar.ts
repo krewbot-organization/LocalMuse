@@ -915,7 +915,7 @@ function eventLine(a: Account, e: CalendarEvent, timeZone: string): string {
     me && e.organizer && !e.organizerIsSelf && e.organizer.toLowerCase() !== a.email
       ? ` [invite: ${me.responseStatus ?? "needs-action"}]`
       : "";
-  return `- [${a.email}] event ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : eventTimes(e, timeZone)}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
+  return `- [${a.email}] event id ${e.id}: “${e.summary}” ${e.allDay ? `all day ${e.start}` : eventTimes(e, timeZone)}${e.location ? ` at ${e.location}` : ""}${who}${rsvp}${e.status === "cancelled" ? " (cancelled)" : ""}`;
 }
 
 function oneLine(s: string, max: number): string {
