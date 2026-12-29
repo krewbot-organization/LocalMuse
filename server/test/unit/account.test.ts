@@ -1,10 +1,18 @@
 // The KrewBot account at an assistant (the cloud's protocol): Apple's identity tokens checked
 // against a stand-in Apple key, the approval chain, joins, dated removals, the account log, invites and roles (hosted
 // only); and the
-// cloud's vectors (protocol/fixtures/cloud/apple-join.json, a byte-for-byte copy of the cloud's).
+// cloud's vectors (protocol/fixtures/cloud/apple-join.json and google-join.json, byte-for-byte copies of the cloud's).
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Account } from "../../src/account/account.ts";
-import { AccountRefusal, accountHash, AppleTokens, assistantNonce, joinNonce, PRE_1_2_1_APPS } from "../../src/account/apple.ts";
+import {
+  AccountRefusal,
+  accountHash,
+  assistantNonce,
+  claimedProvider,
+  IdentityTokens,
+  joinNonce,
+  PRE_1_2_1_APPS,
+} from "../../src/account/identity-tokens.ts";
 import { chainApproves } from "../../src/account/chain.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
@@ -12,8 +20,10 @@ import { DeviceRegistry } from "../../src/devices/device-registry.ts";
 import type { Notice } from "../../src/push/notifier.ts";
 import { generateIdentity, sign, verify, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
+import { fakeGoogleId, GOOGLE_ANDROID_CLIENT, GOOGLE_WEB_CLIENT } from "../support/fake-google-id.ts";
 import { RelayGate } from "../../src/relay/gate.ts";
 import V from "../../../protocol/fixtures/cloud/apple-join.json";
+import G from "../../../protocol/fixtures/cloud/google-join.json";
 
 const SUB = "001234.lee";
 const OTHER = "009999.sam";
@@ -30,20 +40,29 @@ async function until(f: () => boolean, ms = 5_000): Promise<void> {
   for (const end = Date.now() + ms; !f(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("timed out");
 }
 
+const APPLE_KEYS = "https://apple.test/keys";
+const GOOGLE_KEYS = "https://google.test/keys";
 let apple: Awaited<ReturnType<typeof fakeAppleId>>;
-let tokens: AppleTokens;
+let google: Awaited<ReturnType<typeof fakeGoogleId>>;
+const clients = {
+  apple: { keysUrl: () => APPLE_KEYS, audiences: () => ["com.krewbot.ios"] },
+  google: { keysUrl: () => GOOGLE_KEYS, audiences: () => [GOOGLE_WEB_CLIENT], androidClients: () => [GOOGLE_ANDROID_CLIENT] },
+};
+/** Each provider's keys at its own address. */
+const providersFetch = ((url: string) => (url === GOOGLE_KEYS ? google : apple).fetch(url)) as unknown as typeof fetch;
+let tokens: IdentityTokens;
 let tokensDb: ReturnType<typeof openDatabase>;
 
 beforeEach(async () => {
   tokensDb = openDatabase(":memory:");
   nowS = Math.floor(Date.now() / 1000);
   apple = await fakeAppleId();
-  tokens = new AppleTokens({
+  google = await fakeGoogleId();
+  tokens = new IdentityTokens({
     db: tokensDb,
-    keysUrl: () => "https://apple.test/keys",
-    audiences: () => ["com.krewbot.ios"],
+    ...clients,
     maxAgeSeconds: () => 600,
-    fetch: apple.fetch,
+    fetch: providersFetch,
     now,
   });
 });
@@ -53,53 +72,68 @@ describe("Apple's identity token", () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
     const jwt = await apple.token({ sub: SUB, nonce, iat: nowS });
-    const t = await tokens.check(jwt, { nonce, oh: await accountHash(SUB), purpose: "join" });
+    const t = await tokens.check(jwt, { provider: "apple", nonce, oh: await accountHash(SUB), purpose: "join" });
     expect(t.oh).toBe(await accountHash(SUB));
     tokens.use(t, "join");
-    expect(await refusal(tokens.check(jwt, { nonce, purpose: "join" }))).toBe("bad_token"); // replay
-    expect((await tokens.check(jwt, { nonce, purpose: "grant" })).sub).toBe(SUB); // another purpose
+    expect(await refusal(tokens.check(jwt, { provider: "apple", nonce, purpose: "join" }))).toBe("bad_token"); // replay
+    expect((await tokens.check(jwt, { provider: "apple", nonce, purpose: "grant" })).sub).toBe(SUB); // another purpose
   });
 
   test("a token taken by one device is used already for any other; the same device may present it again", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
     const jwt = await apple.token({ sub: SUB, nonce, iat: nowS });
-    tokens.use(await tokens.check(jwt, { nonce, purpose: "join", spender: key.id }), "join", undefined, key.id);
-    const again = await tokens.check(jwt, { nonce, purpose: "join", spender: key.id });
+    tokens.use(await tokens.check(jwt, { provider: "apple", nonce, purpose: "join", spender: key.id }), "join", undefined, key.id);
+    const again = await tokens.check(jwt, { provider: "apple", nonce, purpose: "join", spender: key.id });
     tokens.use(again, "join", undefined, key.id); // idempotent for its spender
-    expect(await refusal(tokens.check(jwt, { nonce, purpose: "join", spender: "another-did" }))).toBe("bad_token");
-    expect(await refusal(tokens.check(jwt, { nonce, purpose: "join" }))).toBe("bad_token");
+    expect(await refusal(tokens.check(jwt, { provider: "apple", nonce, purpose: "join", spender: "another-did" }))).toBe("bad_token");
+    expect(await refusal(tokens.check(jwt, { provider: "apple", nonce, purpose: "join" }))).toBe("bad_token");
     expect(() => tokens.use(again, "join", undefined, "another-did")).toThrow("used already");
     expect(() => tokens.use(again, "join")).toThrow("used already");
+  });
+
+  test("a used token spelled another way (its signature decodes the same) is still used", async () => {
+    const other = (t: string) => {
+      const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      return t.slice(0, -1) + abc[abc.indexOf(t.at(-1)!) ^ 1]!;
+    };
+    for (const [provider, jwt] of [
+      ["apple", await apple.token({ sub: SUB, nonce: "n", iat: nowS })],
+      ["google", await google.token({ sub: SUB, nonce: "n", iat: nowS })],
+    ] as const) {
+      const want = { provider, nonce: "n", purpose: "invite" };
+      expect(await refusal(tokens.check(other(jwt), want))).toBe("admitted"); // the same signature
+      tokens.use(await tokens.check(jwt, want), "invite");
+      for (const again of [jwt, other(jwt), `${jwt}==`, `${jwt}\n`]) expect(await refusal(tokens.check(again, want))).toBe("bad_token");
+    }
   });
 
   test("a token taken stays taken across a restart (the same database), until it'd be too old anyway", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
     const jwt = await apple.token({ sub: SUB, nonce, iat: nowS });
-    tokens.use(await tokens.check(jwt, { nonce, purpose: "join" }), "join");
-    const again = new AppleTokens({
+    tokens.use(await tokens.check(jwt, { provider: "apple", nonce, purpose: "join" }), "join");
+    const again = new IdentityTokens({
       db: tokensDb,
-      keysUrl: () => "k",
-      audiences: () => ["com.krewbot.ios"],
+      ...clients,
       maxAgeSeconds: () => 600,
-      fetch: apple.fetch,
+      fetch: providersFetch,
       now,
     });
-    expect(await refusal(again.check(jwt, { nonce, purpose: "join" }))).toBe("bad_token");
-    const t = await again.check(jwt, { nonce, purpose: "grant" });
+    expect(await refusal(again.check(jwt, { provider: "apple", nonce, purpose: "join" }))).toBe("bad_token");
+    const t = await again.check(jwt, { provider: "apple", nonce, purpose: "grant" });
     again.use(t, "grant");
     expect(() => tokens.use(t, "grant")).toThrow("used already"); // two racing uses: only one takes it
     expect(tokensDb.query("SELECT COUNT(*) AS n FROM account_spent").get()).toEqual({ n: 2 });
     nowS += 3600; // past its window: pruned on the next take
-    tokens.use(await again.check(await apple.token({ sub: SUB, nonce, iat: nowS }), { nonce, purpose: "join" }), "join");
+    tokens.use(await again.check(await apple.token({ sub: SUB, nonce, iat: nowS }), { provider: "apple", nonce, purpose: "join" }), "join");
     expect(tokensDb.query("SELECT COUNT(*) AS n FROM account_spent").get()).toEqual({ n: 1 });
   });
 
   test("refused: no nonce, another key's nonce, the wrong aud, stale, expired, another account", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
-    const want = { nonce, oh: await accountHash(SUB), purpose: "join" };
+    const want = { provider: "apple" as const, nonce, oh: await accountHash(SUB), purpose: "join" };
     expect(await refusal(tokens.check(await apple.token({ sub: SUB }), want))).toBe("bad_token");
     expect(
       await refusal(tokens.check(await apple.token({ sub: SUB, nonce: await joinNonce((await generateIdentity()).publicJwk) }), want)),
@@ -114,13 +148,46 @@ describe("Apple's identity token", () => {
   test("an unknown kid fetches Apple's keys again, once", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
-    await tokens.check(await apple.token({ sub: SUB, nonce }), { nonce, purpose: "a" });
+    await tokens.check(await apple.token({ sub: SUB, nonce }), { provider: "apple", nonce, purpose: "a" });
     expect(apple.fetched).toBe(1);
     await apple.rotate("k2");
-    await tokens.check(await apple.token({ sub: SUB, nonce }), { nonce, purpose: "b" });
+    await tokens.check(await apple.token({ sub: SUB, nonce }), { provider: "apple", nonce, purpose: "b" });
     expect(apple.fetched).toBe(2);
-    expect(await refusal(tokens.check(await apple.token({ sub: SUB, nonce, kid: "nope" }), { nonce, purpose: "c" }))).toBe("bad_token");
+    expect(
+      await refusal(tokens.check(await apple.token({ sub: SUB, nonce, kid: "nope" }), { provider: "apple", nonce, purpose: "c" })),
+    ).toBe("bad_token");
     expect(apple.fetched).toBe(3);
+  });
+});
+
+describe("Google's identity token", () => {
+  const check = (t: IdentityTokens, token: unknown) => t.check(token, { provider: "google", nonce: "n", purpose: "join" });
+
+  test("its keys are Google's own: kept apart from Apple's, and neither signs for the other", async () => {
+    expect((await check(tokens, await google.token({ sub: SUB, nonce: "n", iat: nowS }))).provider).toBe("google");
+    expect([google.fetched, apple.fetched]).toEqual([1, 0]);
+    // Apple's key saying it's Google: the kid isn't among Google's.
+    const forged = await apple.token({ sub: SUB, nonce: "n", aud: GOOGLE_WEB_CLIENT, iat: nowS });
+    expect(await refusal(check(tokens, forged))).toBe("bad_token");
+    expect(claimedProvider(forged)).toBe("apple");
+    expect(claimedProvider(await google.token({ sub: SUB, nonce: "n" }))).toBe("google");
+    expect(claimedProvider("a.b.c")).toBeUndefined();
+  });
+
+  test("until KrewBot has Google client IDs, every Google token is refused", async () => {
+    const token = await google.token({ sub: SUB, nonce: "n", iat: nowS });
+    const without = (o: Partial<(typeof clients)["google"]>) =>
+      new IdentityTokens({
+        db: tokensDb,
+        ...clients,
+        google: { ...clients.google, ...o },
+        maxAgeSeconds: () => 600,
+        fetch: providersFetch,
+        now,
+      });
+    expect(await refusal(check(without({}), token))).toBe("admitted");
+    expect(await refusal(check(without({ audiences: () => [] }), token))).toBe("bad_token");
+    expect(await refusal(check(without({ androidClients: () => [] }), token))).toBe("bad_token");
   });
 });
 
@@ -603,7 +670,9 @@ describe("the account at an assistant", () => {
     const claims = (await verify("lm-guest", added!.add, { now: nowS, maxAgeSeconds: 120 })).claims;
     expect(claims).toMatchObject({ aid: aid.id, oh: samOh });
     expect(
-      await refusal(tokens.check(added!.identityToken, { nonce: await assistantNonce(sam.publicJwk, aid.id), purpose: "other" })),
+      await refusal(
+        tokens.check(added!.identityToken, { provider: "apple", nonce: await assistantNonce(sam.publicJwk, aid.id), purpose: "other" }),
+      ),
     ).toBe("admitted");
     // A device paired before accounts (no account) is the owner's, as it was.
     expect(account.roleOf({})).toBe("owner");
@@ -640,17 +709,125 @@ describe("the account at an assistant", () => {
     account.dropUnusedGuests();
     expect(account.status().guests).toEqual([]);
   });
+
+  // ---- Google (the Android app) ----
+
+  /** Hosted on a Google account: `sub`'s. */
+  const hostGoogle = async (sub: string, root?: Identity) => {
+    oh = await accountHash(sub, "google");
+    host(root);
+  };
+  const googleToken = async (key: Identity, sub: string, claims: Record<string, unknown> = {}) =>
+    google.token({ sub, nonce: await assistantNonce(key.publicJwk, aid.id), iat: nowS, claims });
+  const joinWith = (key: Identity, proof: { idToken?: unknown; apple?: unknown; chain?: unknown }) =>
+    account.admitJoin({ did: key.id, key: key.publicJwk, oh, join: proof, name: "Pixel", platform: "iphone" });
+
+  test("Google: the owner's account joins as an Apple one does: approval, the same token once allowed, automatic join", async () => {
+    await hostGoogle(SUB, mac);
+    autoJoinOff();
+    await devices.addRelayDevice(mac.id, "Lee's first phone", "iphone", { oh, joinedVia: "account" });
+    const phone = await generateIdentity();
+    const asked = await googleToken(phone, SUB);
+    expect(await refusal(joinWith(phone, { idToken: asked }))).toBe("approval_needed");
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]!.n.body).toBe("Pixel signed in with your Google Account and wants to join Ada. Allow?");
+    nowS += 900; // allowed a while later: the token it asked with still does
+    const chain = [await approve(mac, phone.id, oh)];
+    expect(await refusal(joinWith(phone, { idToken: asked, chain }))).toBe("admitted");
+    // Taken by this phone: never by another device, whose key its nonce isn't for anyway.
+    expect(await refusal(joinWith(await generateIdentity(), { idToken: asked }))).toBe("not_fresh");
+    // An approved phone reconnects on its key alone.
+    expect(await refusal(joinWith(phone, { chain }))).toBe("admitted");
+    log.push(await entry(mac, { op: "setting", value: { autoJoin: true } }));
+    nowS += 120;
+    const tablet = await generateIdentity();
+    expect(await refusal(joinWith(tablet, { idToken: await googleToken(tablet, SUB) }))).toBe("admitted");
+  });
+
+  test("Google: the account's first phone becomes the root here", async () => {
+    await hostGoogle(SUB);
+    const phone = await generateIdentity();
+    expect(await refusal(joinWith(phone, { idToken: await googleToken(phone, SUB) }))).toBe("admitted");
+    expect(account.owner()?.root).toBe(phone.id);
+  });
+
+  test("Google and Apple accounts are separate, even with the same sub: neither joins the other's assistant", async () => {
+    const phone = await generateIdentity();
+    host(); // Lee's Apple account
+    expect(await refusal(joinWith(phone, { idToken: await googleToken(phone, SUB) }))).toBe("wrong_account");
+    await hostGoogle(SUB);
+    expect(await refusal(joinWith(phone, { apple: await joinToken(phone) }))).toBe("wrong_account");
+    expect(await refusal(joinWith(phone, { idToken: await joinToken(phone) }))).toBe("wrong_account");
+    // `apple` takes Apple's only, whatever the token says it is.
+    expect(await refusal(joinWith(phone, { apple: await googleToken(phone, SUB) }))).toBe("bad_token");
+  });
+
+  test("Google: refused without this assistant's nonce, or with no token, or one that says it's neither's", async () => {
+    await hostGoogle(SUB);
+    const phone = await generateIdentity();
+    const withNonce = (nonce: string) => google.token({ sub: SUB, nonce, iat: nowS });
+    // The account's sign-in token never joins an assistant: no older Android app needs it to (PRE_1_2_1_APPS is Apple's).
+    expect(await refusal(joinWith(phone, { idToken: await withNonce(await joinNonce(phone.publicJwk)) }))).toBe("bad_token");
+    expect(await refusal(joinWith(phone, { idToken: await withNonce(await assistantNonce(phone.publicJwk, mac.id)) }))).toBe("bad_token");
+    for (const idToken of ["", "nonsense", null, 7, {}, await googleToken(phone, SUB, { iss: "https://evil.example" })])
+      expect(await refusal(joinWith(phone, { idToken }))).toBe("bad_token");
+    expect(await refusal(account.checkInvite(phone.publicJwk, { idToken: "nonsense" }))).toBe("bad_token");
+    expect(await refusal(account.checkInvite(phone.publicJwk, { idToken: null }))).toBe("sign_in_needed");
+  });
+
+  test("Google: a guest redeems an invite; the cloud is given its token; only a verified email is shown", async () => {
+    host(mac); // an Apple owner's assistant
+    const samOh = await accountHash(OTHER, "google");
+    const redeemGoogle = async (key: Identity, claims: Record<string, unknown> = {}) => {
+      const idToken = await googleToken(key, OTHER, claims);
+      const who = await account.checkInvite(key.publicJwk, { idToken });
+      const device = await devices.addRelayDevice(key.id, "Sam's Pixel", "iphone");
+      account.admitInvite(device.id, who);
+      expect(await refusal(account.checkInvite(key.publicJwk, { idToken }))).toBe("bad_token"); // once
+      return { idToken, device: devices.get(device.id) };
+    };
+    const sam = await generateIdentity();
+    const { idToken, device } = await redeemGoogle(sam);
+    expect(device).toMatchObject({ account: samOh, joinedVia: "invite", email: "sam@example.com" });
+    expect(device.emailPrivate).toBeUndefined();
+    expect(account.roleOf(device)).toBe("guest");
+    await until(() => guestAdds.length === 1);
+    expect(guestAdds[0]).toMatchObject({ identityToken: idToken, device: sam.publicJwk });
+    expect((await redeemGoogle(await generateIdentity(), { email_verified: false })).device.email).toBeUndefined();
+    // The owner's own Google Account makes an owner device.
+    await hostGoogle(OTHER);
+    const own = await generateIdentity();
+    expect((await account.checkInvite(own.publicJwk, { idToken: await googleToken(own, OTHER) })).role).toBe("owner");
+  });
+
+  test("Google: a guest's phone signing out leaves; a Google-signed log entry removes no one", async () => {
+    host(mac);
+    const samOh = await accountHash(OTHER, "google");
+    const [sam, tablet] = await Promise.all([generateIdentity(), generateIdentity()]);
+    for (const key of [sam, tablet]) {
+      const who = await account.checkInvite(key.publicJwk, { idToken: await googleToken(key, OTHER) });
+      account.admitInvite((await devices.addRelayDevice(key.id, "Sam's", "iphone")).id, who);
+    }
+    await account.syncAll();
+    nowS += 2;
+    log.push(await sign("lm-acctlog", { oh: samOh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "remove", did: sam.id }, sam));
+    const events = JSON.stringify({ type: "account-delete", sub: OTHER, event_time: nowS * 1000 });
+    log.push(await google.token({ sub: OTHER, nonce: "n", iat: nowS, claims: { events } }));
+    await account.syncAll();
+    const left = devices.accountDevices().map((d) => devices.didOf(d.deviceId));
+    expect(left).toEqual([tablet.id]);
+  });
 });
 
 describe("the cloud's vectors", () => {
   const vNow = () => V.now * 1000;
   const vTokens = () =>
-    new AppleTokens({
+    new IdentityTokens({
       db: openDatabase(":memory:"),
-      keysUrl: () => "https://apple.test/keys",
-      audiences: () => V.audiences,
+      apple: { keysUrl: () => APPLE_KEYS, audiences: () => V.audiences },
+      google: { keysUrl: () => GOOGLE_KEYS, audiences: () => G.audiences, androidClients: () => G.authorizedParties },
       maxAgeSeconds: () => V.tokenMaxAgeSeconds,
-      fetch: (async () => Response.json(V.appleJwks)) as unknown as typeof fetch,
+      fetch: (async (url: string) => Response.json(url === GOOGLE_KEYS ? G.googleJwks : V.appleJwks)) as unknown as typeof fetch,
       now: vNow,
     });
 
@@ -663,12 +840,26 @@ describe("the cloud's vectors", () => {
   for (const c of V.tokens)
     test(`Apple's token: ${c.name}`, async () => {
       const got = await vTokens()
-        .check(c.token, { nonce: V.joinNonce, oh: V.oh, purpose: "vector" })
+        .check(c.token, { provider: "apple", nonce: V.joinNonce, oh: V.oh, purpose: "vector" })
         .then(
           () => "ok",
           (e: unknown) => (e instanceof AccountRefusal ? e.code : String(e)),
         );
       expect(got).toBe(c.expect);
+    });
+
+  test("Google: the nonces and the account hash, never an Apple account's", async () => {
+    expect(await joinNonce(G.device.publicJwk)).toBe(G.joinNonce);
+    expect(await assistantNonce(G.device.publicJwk, G.assistant.aid)).toBe(G.assistantNonce);
+    expect(await accountHash(G.sub, "google")).toBe(G.oh);
+    expect(await accountHash(G.sub)).toBe(G.appleOh);
+  });
+
+  for (const c of G.tokens)
+    test(`Google's token: ${c.name}`, async () => {
+      const want = { provider: "google" as const, nonce: G.joinNonce, oh: G.oh, purpose: "vector" };
+      expect(G.now).toBe(V.now); // the clock of vTokens
+      expect((await refusal(vTokens().check(c.token, want))).replace("admitted", "ok")).toBe(c.expect);
     });
 
   test("the join (lm-join) admits its device for the account", async () => {

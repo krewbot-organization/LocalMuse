@@ -1,7 +1,7 @@
 // A stand-in for Sign in with Apple (the cloud's account protocol): a local RSA key in place of
 // Apple's, served as a JWKS, that signs identity tokens and server-to-server notifications as Apple does.
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
-import { APPLE_AUDIENCES, APPLE_ISSUER } from "../../src/account/apple.ts";
+import { APPLE_AUDIENCES, APPLE_ISSUER } from "../../src/account/identity-tokens.ts";
 
 export async function fakeAppleId() {
   const keys: Array<{ kid: string; privateKey: CryptoKey; jwk: JWK }> = [];

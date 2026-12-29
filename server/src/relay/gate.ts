@@ -7,7 +7,7 @@
 // (or anyone who copies the connect) can't pair itself with the ticket, and its tries don't burn the real
 // one: a ticket admits at most TICKET_TRIES sessions, and is spent by the first with the right secret.
 import { timingSafeEqual } from "node:crypto";
-import { spendOnce } from "../account/apple.ts";
+import { spendOnce } from "../account/identity-tokens.ts";
 import type { Db } from "../db/database.ts";
 import type { DeviceRegistry } from "../devices/device-registry.ts";
 import type { Admission, Credential, Gate } from "./link.ts";

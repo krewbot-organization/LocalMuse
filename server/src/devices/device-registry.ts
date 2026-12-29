@@ -43,10 +43,10 @@ export const MAX_PAIRING_VALID_MS = 30 * 24 * 3_600_000;
 /** Pairing refused where devices sign in another way (a gateway's Reachability). */
 export const ORGANIZATION_SIGN_IN = "Devices sign in through your organization here, not with a pairing code";
 /**
- * `krewbot pair` on a hosted assistant's machine (nobody is at its terminal): its devices sign in with Apple, or a
+ * `krewbot pair` on a hosted assistant's machine (nobody is at its terminal): its devices sign in to its account, or a
  * paired Mac adds one with a code.
  */
-export const HOSTED_PAIR_HERE = "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on a paired Mac.";
+export const HOSTED_PAIR_HERE = "On a hosted assistant, sign in to KrewBot on the new device, or use Devices → Add device on a paired Mac.";
 /** A guest's device asking for an invite: only the owner's devices add devices. */
 export const SHARED_ADD_DEVICE = "This assistant is shared with you, so only its owner can add devices. Ask them for a code.";
 /** A guest's device removing another device: it can only leave. */
@@ -54,8 +54,8 @@ export const GUEST_REMOVE_DEVICE = "This assistant is shared with you, so only i
 /** A guest's device renaming or erasing the assistant. */
 export const OTHERS_MAC = "That runs on someone else's Mac, so only they can allow or change it.";
 export const GUEST_OWNER_ONLY = "This assistant is shared with you, so only its owner can do that.";
-/** A hosted assistant's invite redeemed without Sign in with Apple, e.g. by a direct pairing. */
-export const HOSTED_INVITE_APPLE = "Sign in with Apple on this device first, then use the code again.";
+/** A hosted assistant's invite redeemed without signing in, e.g. by a direct pairing. */
+export const HOSTED_INVITE_SIGN_IN = "Sign in to KrewBot on this device first, then use the code again.";
 /** Pairing on a hosted assistant goes through the relay only: said when its relay route isn't up yet. */
 export const HOSTED_NO_RELAY = "Your assistant can't be reached through KrewBot right now. Try again in a minute.";
 
@@ -274,10 +274,10 @@ export class DeviceRegistry {
   }
 
   /**
-   * A guest device's Apple email, as its Apple sign-in gave it (none when it shared none), and whether it's
+   * A guest device's email, as its sign-in gave it (none when it shared none), and whether it's
    * Apple's private relay address: shown to the owner's devices.
    */
-  setAppleEmail(id: string, email: string | undefined, isPrivate: boolean | undefined): Device {
+  setGuestEmail(id: string, email: string | undefined, isPrivate: boolean | undefined): Device {
     this.db.query("UPDATE devices SET apple_email = ?, apple_email_private = ? WHERE id = ?").run(email ?? null, isPrivate ? 1 : null, id);
     const device = this.get(id);
     this.events.publish({ type: "device.upserted", device });

@@ -301,7 +301,7 @@ describe("Add device on a hosted assistant", () => {
         (["mac", "iphone"] as const).map(async (platform) => {
           const { token, device } = await devices.pair((await devices.createPairingCode()).code, `Sam's ${platform}`, platform);
           devices.setAccount(device.id, { oh: guest, joinedVia: "invite", joinIat: 1 });
-          devices.setAppleEmail(device.id, "sam@privaterelay.appleid.com", true);
+          devices.setGuestEmail(device.id, "sam@privaterelay.appleid.com", true);
           return t.connect(t.baseUrl, token);
         }),
       );

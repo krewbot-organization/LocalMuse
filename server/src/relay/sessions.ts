@@ -12,8 +12,8 @@
 //
 // Nothing the relay sends can take the process down: every path ends the session on an error instead.
 import nodeDataChannel from "node-datachannel";
-import type { Account, Invitee } from "../account/account.ts";
-import { AccountRefusal } from "../account/apple.ts";
+import type { Account, Invitee, JoinProof } from "../account/account.ts";
+import { AccountRefusal } from "../account/identity-tokens.ts";
 import { logger } from "../core/log.ts";
 import type { DeviceRegistry } from "../devices/device-registry.ts";
 import type { DevicePeer } from "../http/server.ts";
@@ -467,7 +467,7 @@ export class RelaySessions {
     const isNew = !known || known.removed;
     const cap = (ticket !== undefined || join) && isNew ? this.d.devices.full(platform, s.did) : undefined;
     if (cap) return this.refuse(s, "too_many_devices", { maxDevices: cap });
-    // A hosted assistant's invite is redeemed signed in with Apple: checked before the code is spent, so
+    // A hosted assistant's invite is redeemed signed in to an account: checked before the code is spent, so
     // a device told `sign_in_needed` signs in and uses the same code again.
     const key = typeof s.via === "object" && "ticket" in s.via ? s.via.key : undefined;
     let invitee: Invitee | undefined;
@@ -490,7 +490,7 @@ export class RelaySessions {
     if (join) {
       if (!this.d.account) return this.refuse(s, "account_off");
       try {
-        const proof = (hello.join ?? {}) as { apple?: unknown; chain?: unknown };
+        const proof = (hello.join ?? {}) as JoinProof;
         ({ joinIat, announce } = await this.d.account.admitJoin({ did: s.did, key: join.key, oh: join.join, join: proof, name, platform }));
       } catch (err) {
         if (err instanceof AccountRefusal) return this.refuse(s, err.code, undefined, err);
@@ -514,7 +514,7 @@ export class RelaySessions {
     // connection, before anything else is served.
     const renew = typeof s.via === "object" && "renew" in s.via ? s.via.renew : undefined;
     const pass = renew ?? (await this.d.gate.issuePass(s.did));
-    // The invite's device came in through its Apple account: the owner's, or a guest's. The pairing stands
+    // The invite's device came in through its account: the owner's, or a guest's. The pairing stands
     // either way; `grant` says whether that did ("ok", or its refusal code), as it did for the earlier grants.
     let grant: string | undefined;
     if (invitee && this.d.account) {
