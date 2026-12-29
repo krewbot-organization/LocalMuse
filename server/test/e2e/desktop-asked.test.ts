@@ -33,12 +33,16 @@ test("an owner's message and the workers it starts count as asked; a notice's tu
       w.end("completed", "done");
       expect(turns.ownerAsked(w.chatId)).toBe(false);
     };
-    t.fake.enqueue(async () => (await startWorker(1), { text: "ok" }));
-    turns.send(chatId, "Open Chrome for me");
-    await turns.idle(chatId);
-    t.fake.enqueue(async () => (await startWorker(2), { text: "ok" }));
-    turns.sendSystem(chatId, "The selected Mac is available again.", { hidden: true, asker: "" });
-    await turns.idle(chatId);
+    // Each turn streams slowly, so the worker is asked for and started while it runs.
+    const during = async (n: number, begin: () => void) => {
+      t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+      begin();
+      await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+      await startWorker(n);
+      await turns.idle(chatId);
+    };
+    await during(1, () => turns.send(chatId, "Open Chrome for me"));
+    await during(2, () => turns.sendSystem(chatId, "The selected Mac is available again.", { hidden: true, asker: "" }));
     expect(seen).toEqual([
       { chat: true, worker: true },
       { chat: false, worker: false },
