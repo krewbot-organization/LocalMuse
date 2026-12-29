@@ -64,6 +64,25 @@ const KEYS: Record<string, { code: string; keyCode: number; text?: string }> = {
 };
 const MODIFIERS: Record<string, number> = { alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
 
+/** The key event Tab.press sends for a combo ("Shift+Enter", "a", " "): what the page gets, whatever it's called. */
+export function keyFor(combo: string) {
+  const parts = combo.split("+").map((p) => p.trim());
+  const key = parts.pop() || "+";
+  const modifiers = parts.reduce((m, p) => m | (MODIFIERS[p.toLowerCase()] ?? 0), 0);
+  const def = KEYS[key] ?? KEYS[key[0]!.toUpperCase() + key.slice(1)];
+  const printable = !def && key.length === 1;
+  const k = def ? (key === " " ? " " : key === "Space" ? " " : key) : key;
+  const text = modifiers & 6 ? undefined : (def?.text ?? (printable ? key : undefined));
+  return {
+    key: k,
+    code: def?.code ?? (printable ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /\d/.test(key) ? `Digit${key}` : "") : key),
+    windowsVirtualKeyCode: def?.keyCode ?? (printable ? key.toUpperCase().charCodeAt(0) : 0),
+    modifiers,
+    text,
+    named: !!def,
+  };
+}
+
 /** Roles drawn as lines in a snapshot only when they have a name; otherwise their children move up. */
 const STRUCTURAL = new Set([
   "generic",
@@ -552,12 +571,12 @@ export class Tab {
   }
 
   /** The same function in every frame of the tab (same-site and cross-site iframes too). */
-  async evaluateAll<A, R>(fn: ((arg: A) => R) | string, arg?: A): Promise<Awaited<R>[]> {
+  async evaluateAll<A, R>(fn: ((arg: A) => R) | string, arg?: A, unread?: () => void): Promise<Awaited<R>[]> {
     const out: Awaited<R>[] = [];
     for (const session of [this.session, ...this.children.keys()]) {
-      const frames = await this.frameIds(session).catch(() => [] as string[]);
+      const frames = await this.frameIds(session).catch(() => (unread?.(), [] as string[]));
       for (const frameId of frames) {
-        const r = await this.evaluateIn(session, frameId, fn, arg).catch(() => undefined);
+        const r = await this.evaluateIn(session, frameId, fn, arg).catch(() => (unread?.(), undefined));
         if (r !== undefined) out.push(r as Awaited<R>);
       }
     }
@@ -1264,19 +1283,8 @@ export class Tab {
 
   /** A key with optional modifiers, e.g. "Enter", "Shift+Enter", "Control+a", "ArrowDown". */
   async press(combo: string): Promise<void> {
-    const parts = combo.split("+").map((p) => p.trim());
-    const key = parts.pop() || "+";
-    const modifiers = parts.reduce((m, p) => m | (MODIFIERS[p.toLowerCase()] ?? 0), 0);
-    const def = KEYS[key] ?? KEYS[key[0]!.toUpperCase() + key.slice(1)];
-    const printable = !def && key.length === 1;
-    const k = def ? (key === " " ? " " : key === "Space" ? " " : key) : key;
-    const text = modifiers & 6 ? undefined : (def?.text ?? (printable ? key : undefined));
-    const common = {
-      key: k,
-      code: def?.code ?? (printable ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /\d/.test(key) ? `Digit${key}` : "") : key),
-      windowsVirtualKeyCode: def?.keyCode ?? (printable ? key.toUpperCase().charCodeAt(0) : 0),
-      modifiers,
-    };
+    const { text, named, ...common } = keyFor(combo);
+    const def = named;
     const before = this.navigations;
     await this.send("Input.dispatchKeyEvent", {
       type: text ? "keyDown" : "rawKeyDown",
