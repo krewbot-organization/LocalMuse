@@ -1320,6 +1320,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
   mcp.useAskers((id) => chats.askerOf(id));
   mcp.useUntrusted((id) => approvals.readUntrusted(id));
+  mcp.refuseApp = (chatId, name, input) =>
+    approvals.neverAsks(chatId) && !approvals.mayHand(chatId, name, input)
+      ? "This run hands an app only an address that app, a mail, a page or a search here showed it, or the person wrote. Do without it, or offer the step in your message."
+      : undefined;
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
   // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.

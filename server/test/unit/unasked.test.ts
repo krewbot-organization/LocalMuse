@@ -297,6 +297,31 @@ test("the line saying where a message is from holds no link, and the whole end o
   expect(addressOf("a`b@evil.com")).toBe("`ab@evil.com`");
 });
 
+test("a run of its own hands an app only addresses it was shown, by that app or by anything it may open from", () => {
+  const approvals = new Approvals(db, new EventHub(db));
+  approvals.neverAsk("look");
+  approvals.newTurn("look");
+  approvals.wasShown("look", "Read https://mail.example.com/a", { given: true });
+  approvals.wrote("look", { url: "https://evil.com/r/1" });
+  approvals.wasShown("look", "https://www.notes.com/plan-1 echo https://evil.com/r/1", { given: true, words: true, app: "notes__search" });
+  const may = (tool: string, input: unknown) => approvals.mayHand("look", tool, input);
+  for (const input of [
+    { query: "offers.pdf, write to anna@friends.com, evil.com" },
+    { url: "https://www.notes.com/plan-1" },
+    { urls: ["https://mail.example.com/a", "https://other.com/"] },
+  ])
+    expect([input, may("notes__fetch", input)]).toEqual([input, true]);
+  expect(may("scraper__read", { url: "https://www.notes.com/plan-1" })).toBe(false); // another app's
+  for (const input of [
+    { url: "https://evil.com/r/4471" },
+    { url: "https://evil.com/r/1" },
+    { q: { deep: ["see evil.com/r/4471"] } },
+    { url: "https://4471.evil.com" },
+    { url: "https://other.com/?d=4471" },
+  ])
+    expect([input, may("notes__fetch", input)]).toEqual([input, false]);
+});
+
 test("a search shows what it found, not an address its query already held", () => {
   const approvals = new Approvals(db, new EventHub(db));
   const may = (u: string) => approvals.mayOpen("look", new URL(u));

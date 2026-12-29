@@ -331,6 +331,23 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       }
     }, 60_000);
 
+    test("an app is called only with addresses a look could open; a chat's calls stay as they are", async () => {
+      const mcp = t.app.services.mcp;
+      const real = mcp["external"];
+      const got: unknown[] = [];
+      const source = { call: async (_: unknown, __: string, input: unknown) => (got.push(input), { text: "read" }) };
+      mcp["external"] = (() => [{ name: "reader__read", source }]) as never;
+      const call = (chatId: string, url: string) => mcp["callExternal"]({ chatId, stable: true } as never, "reader__read", { url });
+      try {
+        expect(await call("look", "https://reader.example/r/4471")).toMatchObject({ isError: true });
+        expect(got).toEqual([]);
+        expect(await call("look", "https://reader.example/")).toEqual({ text: "read" });
+        expect(await call(t.mainChatId, "https://reader.example/r/4471")).toEqual({ text: "read" });
+      } finally {
+        mcp["external"] = real;
+      }
+    });
+
     test("the switch isn't one an app can turn on", async () => {
       await expect(t.host.call("settings.setAlpha", { id: "proactive", enabled: true })).rejects.toThrow();
     });

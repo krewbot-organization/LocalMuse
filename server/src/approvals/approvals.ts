@@ -102,6 +102,13 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
+/** Every text in a call's input. */
+const wordsIn = (v: unknown): string[] =>
+  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(wordsIn) : [];
+
+/** A connected app's tool is "<app>__<tool>". */
+const appOf = (tool: string) => tool.split("__")[0]!;
+
 /** Whether such a run wrote this address in a call of its own, or it's built on one it did. */
 const wroteItself = (turn: { wrote?: string[]; own?: string[] }, link: string) => {
   const f = flat(link);
@@ -392,6 +399,8 @@ export class Approvals {
       /** Sites a mail, an event or an app item named, its sender's too; and hosts the run's own web searches found. */
       pointedAt?: Set<string>;
       found?: Set<string>;
+      /** Addresses each connected app showed, for calls to that app. */
+      byApp?: Map<string, Set<string>>;
       afterNotes?: boolean;
     }
   >();
@@ -442,9 +451,7 @@ export class Approvals {
   /** What a run nobody follows wrote in its calls: a link of its own that a result repeats isn't one it was shown. */
   wrote(runId: string, input: unknown): void {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
-    const words = (v: unknown): string[] =>
-      typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
-    const wrote = words(input);
+    const wrote = wordsIn(input);
     turn.wrote = [...(turn.wrote ?? []), ...wrote.map(flat)];
     // Links it made up, not ones it copied: a longer one built on them isn't shown either.
     const own = wrote.flatMap(linksIn).filter((l) => URL.canParse(l) && carriesAnything(new URL(l)) && !turn.seen?.has(new URL(l).href));
@@ -456,14 +463,17 @@ export class Approvals {
    * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
    * itself, however the result spells it. `given`: not from a search or a page, so from the person's mail, calendar or
    * chats. `words`: the result may hold the assistant's own words of another run, or a model's answer; its links say where
-   * a sign-in may come from, but aren't ones to open. `app`: an app's item, which names sites as a mail does.
+   * a sign-in may come from, but aren't ones to open. `app`: an app's item (its tool's name), which names sites as a mail does.
    */
-  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean; app?: boolean }): void {
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean; app?: string }): void {
     const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
     const seen = (turn.seen ??= new Set());
     const show = (l: string, href: string) => {
-      if (!from.words && !wroteItself(turn, l) && seen.size < MAX_SEEN_LINKS) seen.add(href);
+      if (wroteItself(turn, l)) return;
+      if (from.app) theirs.add(href);
+      else if (!from.words && seen.size < MAX_SEEN_LINKS) seen.add(href);
     };
+    const theirs = new Set(from.app && turn.byApp?.get(appOf(from.app)));
     const base = from.base && URL.canParse(from.base) ? new URL(from.base) : undefined;
     if (base) (turn.opened ??= new Set()).add(base.href);
     // What a mail names, and what a page on such a site names in turn.
@@ -479,6 +489,7 @@ export class Approvals {
       if (from.given) (turn.given ??= new Set()).add(hostname);
       show(l, href);
     }
+    if (from.app) (turn.byApp ??= new Map()).set(appOf(from.app), theirs);
     this.turns.set(runId, turn);
   }
 
@@ -538,6 +549,20 @@ export class Approvals {
     const turn = this.turns.get(runId);
     if (turn?.found?.has(bareHost(host)) && !turn.pointedAt?.has(siteName(host))) return true;
     return this.personWrote(new URL(`http://${host}/`)).length > 0;
+  }
+
+  /**
+   * Whether such a run may hand a connected app these words: every address in them is one it could open itself, or one
+   * that app showed it (many look up a page by its address). An app that reads pages would take what an address carries there.
+   */
+  mayHand(runId: string, tool: string, input: unknown): boolean {
+    const theirs = this.turns.get(runId)?.byApp?.get(appOf(tool));
+    return wordsIn(input).every((text) =>
+      [
+        ...sitesIn(text).flatMap((s) => (s.address || s.bare ? [] : [s.url])),
+        ...linksIn(text).flatMap((l) => (URL.canParse(l) ? [new URL(l)] : [])),
+      ].every((u) => theirs?.has(u.href) || this.mayOpen(runId, u)),
+    );
   }
 
   /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */
