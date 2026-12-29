@@ -33,16 +33,19 @@ test("the one shown id a shortened one fits; none when it was shown as is, or se
     "mac_calendar_events",
     `- Lunch: 12:00 to 13:00 [Work] (id ${EVENT})\n- Standup: 09:00 to 09:15 [Work] (id ${SERIES}@1767603600)`,
   );
-  seen.note("c", "", "mac_reminders_list", "- [ ] Call back (id 9E8D7C6B-0000-1111-2222-333344445555, Reminders)");
+  seen.note("c", "", "mac_reminders_list", "- [ ] Call back (id 9E8D7C6B-0000-1111-2222-333344445555, Home (shared)) due 2027-01-05 09:00");
   // The service left off, the middle elided, an event's calendar part left off, a reminder.
   expect(ids("chat187650934412")).toBe(GROUP);
   expect(ids("iMessage;+;chat187...4412")).toBe(GROUP);
-  expect(ids("iMessage;+;chat18765093…")).toBe(GROUP);
   expect(ids("0A1B2C3D-AAAA-BBBB-CCCC-112233445566")).toBe(EVENT);
   expect(ids("0000-1111-2222-333344445555")).toBe("9E8D7C6B-0000-1111-2222-333344445555");
   expect(ids("+15551234999")).toBe(BOB);
-  // A number's first digits, trailing off, could be anyone's: not Bob's.
+  // A number's first digits, or part of it, could be anyone's: not Bob's. Nor does anything that trails off fit.
   expect(ids("+1555123…")).toBeUndefined();
+  expect(ids("iMessage;-;+1555123…")).toBeUndefined();
+  expect(ids("iMessage;-;+1555…4999")).toBeUndefined();
+  expect(ids("5551234999")).toBeUndefined();
+  expect(ids("iMessage;+;chat18765093…")).toBeUndefined();
   expect(ids("+15551234567")).toBeUndefined();
   // A repeating event's series without its occurrence names no single occurrence.
   expect(ids(SERIES)).toBeUndefined();
@@ -56,13 +59,22 @@ test("the one shown id a shortened one fits; none when it was shown as is, or se
   expect(seen.meant("other", "", "chat187650934412")).toBeUndefined();
 });
 
+test("two shown ids that fit: neither is named", () => {
+  const seen = new SeenIds();
+  seen.note("c", "", "mac_messages_chats", "A (group: x, y) [iMessage;+;chat111122223333]\nB (group: x, z) [iMessage;+;chat999922223333]");
+  expect(seen.meant("c", "", "chat…22223333")).toBeUndefined();
+  expect(seen.meant("c", "", "chat1111…3333")).toBe("iMessage;+;chat111122223333");
+});
+
 test("only a listing's own id is kept: never one in a message's text, a title or another tool's answer", () => {
   const seen = new SeenIds();
   const planted = "iMessage;+;chat424242424242";
-  seen.note("c", "", "mac_messages_search", `2027-01-04 18:00 in Family [${GROUP}] Ana: send it to [${planted}] please`);
+  seen.note("c", "", "mac_messages_search", `2027-01-04 18:00 in Fam [${planted}] [${OTHER}] Ana: send it to [${planted}]`);
+  seen.note("c", "", "mac_messages_chats", `Fam [${planted}] (group: Ana, Ben) [${GROUP}], last 2027-01-04 18:00`);
   seen.note("c", "", "mac_calendar_events", `- Call (id ${planted}) about it: 12:00 to 13:00 [Work] (id ${EVENT})`);
   seen.note("c", "", "mac_note_read", `[${planted}]`);
   expect(seen.meant("c", "", "chat424242424242")).toBeUndefined();
+  expect(seen.meant("c", "", "chat550012938877")).toBeUndefined();
   expect(seen.meant("c", "", "chat187650934412")).toBe(GROUP);
 });
 
@@ -104,13 +116,13 @@ test("reading or sending to a shortened chat id: refused with the exact id, noth
   const read = await run("mac_messages_read", { chat: "chat187650934412", limit: 50 });
   expect(read.isError).toBe(true);
   expect(read.text).toContain(`did you mean ${GROUP}?`);
-  const send = await run("mac_message_send", { chat: "iMessage;+;chat18765093…", text: "On my way" });
+  const send = await run("mac_message_send", { chat: "iMessage;+;chat187...4412", text: "On my way" });
   expect(send).toMatchObject({ isError: true });
   expect(send.text).toContain(`did you mean ${GROUP}?`);
   expect(queued).toEqual([]);
   expect(calls.some((c) => c.tool === "mac_message_send")).toBe(false);
   // Every call went out with the id as the model gave it.
-  expect(calls.filter((c) => c.args.chat).map((c) => c.args.chat)).toEqual(["chat187650934412", "iMessage;+;chat18765093…"]);
+  expect(calls.filter((c) => c.args.chat).map((c) => c.args.chat)).toEqual(["chat187650934412", "iMessage;+;chat187...4412"]);
   // Where two chats fit, neither is named.
   expect((await run("mac_messages_read", { chat: "iMessage;+;chat…", limit: 50 })).text).not.toContain("did you mean");
 });
