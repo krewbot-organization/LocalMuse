@@ -1,6 +1,6 @@
 ---
 name: krewbot-setup
-description: Walk the user through KrewBot's optional setup one step at a time (moving in from another AI, mail and calendar, a morning brief, then devices and the rest where they apply), then shows what you can do with a few small offers. Use right after the first run, when the user asks to set things up, or when they want to bring over what another AI (ChatGPT, Claude, Gemini, …) knows about them.
+description: Guided setup, one step at a time: moving in from another AI (ChatGPT, Claude, Gemini, …), mail and calendar, devices and the rest that apply, then a few small offers. Use after the first run, or when the user asks to set things up or import from another AI.
 ---
 
 # Guided setup

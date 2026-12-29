@@ -67,10 +67,7 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
           .describe("Tasks need it: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
         ...timing,
         ...watchInputs,
-        brief: z
-          .boolean()
-          .optional()
-          .describe("The user's morning brief, a repeating task they said yes to: kept short, and it replaces the one they had"),
+        brief: z.boolean().optional().describe("Their morning brief (replaces the one they had)"),
       },
       handler: (ctx, args) => {
         // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
