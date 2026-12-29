@@ -50,10 +50,14 @@ describe("repeated failing calls", () => {
     expect(calls.length).toBeGreaterThanOrEqual(STOP_SAME);
     expect(calls.length).toBeLessThanOrEqual(STOP_SAME + 1);
     const refused = (c: ToolPart) => String(c.output).includes("Not run: you've made this exact call");
-    const notRun = (c: ToolPart) =>
-      refused(c) || (c.status === "error" && (c.output === CUT_OFF || String(c.output).includes(WORDS_ONLY)));
+    const notRun = (c: ToolPart) => refused(c) || (c.status === "error" && (c.output === CUT_OFF || String(c.output).includes(WORDS_ONLY)));
     expect(calls.slice(3, STOP_SAME).every(refused)).toBe(true);
-    expect(calls.slice(STOP_SAME).filter((c) => !notRun(c)).map((c) => ({ status: c.status, output: c.output }))).toEqual([]);
+    expect(
+      calls
+        .slice(STOP_SAME)
+        .filter((c) => !notRun(c))
+        .map((c) => ({ status: c.status, output: c.output })),
+    ).toEqual([]);
     expect(t.fake.mainRequests.filter((r) => r.lastUser.includes(REPEAT_LAST_WORDS)).length).toBe(1);
 
     t.fake.route = undefined;
