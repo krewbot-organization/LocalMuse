@@ -1,0 +1,25 @@
+# A test build of the Mac app from any branch or commit, for trying a change on a Mac before it is merged or released:
+# ad-hoc signed, not notarized, never checks for updates. Uploaded as an artifact of the run (KrewBot-test, kept 3 days). It
+# never enters the release environment, so no signing secret reaches it; nothing is passed to it either.
+# Start it with: gh workflow run test-dmg.yml -f ref=<branch or commit>
+name: Test DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The branch or commit to build
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    uses: ./.github/workflows/mac-dmg.yml
+    with:
+      ref: ${{ inputs.ref }}
+      artifact: KrewBot-test
+      adhoc: true
+      retention-days: 3
