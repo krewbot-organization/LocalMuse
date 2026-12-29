@@ -86,7 +86,7 @@ export class FakeMailbox {
     readThread: async (t) => ({ messages: this.thread(t), unsearched: [] }),
     threadInfo: async (t) => {
       const [first] = this.thread(t);
-      return { from: first!.from, subject: first!.subject };
+      return { from: first!.from, subject: first!.subject, threadId: first!.threadId };
     },
     searchFiles: async () => undefined,
     openFile: async (id) => {

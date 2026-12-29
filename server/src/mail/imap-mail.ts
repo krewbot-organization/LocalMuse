@@ -15,6 +15,7 @@ import {
   type MailSummary,
   type OpenedFile,
   type OutgoingMail,
+  type SavedFileData,
 } from "./types.ts";
 import type { ServerConfig } from "./presets.ts";
 import { fileText, type FileText } from "../files/file-text.ts";
@@ -384,10 +385,10 @@ export class ImapMail {
     });
   }
 
-  async threadInfo(threadId: string): Promise<{ from: string; subject: string }> {
+  async threadInfo(threadId: string): Promise<{ from: string; subject: string; threadId: string }> {
     // An id that isn't a Message-ID ("<…>") is most likely another app's: not worth looking in every folder for.
     const { hits } = await this.walk((w) => this.thread(w, threadId, true, threadId.startsWith("<")));
-    return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject };
+    return { from: hits[0]!.mail.from, subject: hits.at(-1)!.mail.subject, threadId: hits.at(-1)!.mail.threadId };
   }
 
   /** Looks inside the files of the mails that fit the query's sender, dates and so on, newest first, one at a time. */
@@ -527,27 +528,9 @@ export class ImapMail {
 
   /** A mail's file by its number (`files` of readThread). */
   async openFile(messageId: string, number: number): Promise<OpenedFile> {
-    const { box, uid } = parseId(messageId);
     return this.walk(async (w) => {
       const end = Date.now() + this.fileLimits.openMs;
-      w.allow(this.fileLimits.openMs);
-      let m: FetchMessageObject | false = false;
-      const missed = await w.each(
-        [box],
-        async (c) => {
-          m = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
-        },
-        () => 1,
-      );
-      if (missed.length) throw new AccountApiError(504, "The mail server took too long, or failed: try again");
-      const list = m ? files(m) : undefined;
-      if (!m || !list) throw new AccountApiError(404, `No message ${messageId}`);
-      const file = list.find((f) => f.number === number);
-      if (!file)
-        throw new AccountApiError(
-          404,
-          list.length ? `That message has ${list.length} file(s): give a number from 1 to ${list.length}` : "That message has no files",
-        );
+      const { box, m, file } = await this.findFile(w, messageId, number);
       if (!file.kind) return { ...shown(file), problem: "type" };
       if (file.size > this.fileLimits.openFile) return { ...shown(file), problem: "big" };
       return {
@@ -555,6 +538,75 @@ export class ImapMail {
         ...(await this.readFile(w, box, m, file, { end, ms: this.fileLimits.openMs, most: this.fileLimits.openFile })),
       };
     });
+  }
+
+  /** A mail's file by its number, as it is (any type): its bytes, or why there are none. At most `most` bytes. */
+  async downloadFile(messageId: string, number: number, most: number): Promise<SavedFileData> {
+    return this.walk(async (w) => {
+      const end = Date.now() + this.fileLimits.openMs;
+      const { box, m, file } = await this.findFile(w, messageId, number);
+      if (file.size > most) return { file: shown(file), problem: "big" };
+      w.allow(end - Date.now());
+      const got = await this.download(w, box, m, file, most);
+      return "data" in got ? { file: shown(file), data: got.data } : { file: shown(file), problem: got.problem };
+    });
+  }
+
+  private async findFile(
+    w: FolderWalk,
+    messageId: string,
+    number: number,
+  ): Promise<{ box: string; m: FetchMessageObject; file: FilePart }> {
+    const { box, uid } = parseId(messageId);
+    w.allow(this.fileLimits.openMs);
+    let m: FetchMessageObject | false = false;
+    const missed = await w.each(
+      [box],
+      async (c) => {
+        m = await c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+      },
+      () => 1,
+    );
+    if (missed.length) throw new AccountApiError(504, "The mail server took too long, or failed: try again");
+    const list = m ? files(m) : undefined;
+    if (!m || !list) throw new AccountApiError(404, `No message ${messageId}`);
+    const file = list.find((f) => f.number === number);
+    if (!file)
+      throw new AccountApiError(
+        404,
+        list.length ? `That message has ${list.length} file(s): give a number from 1 to ${list.length}` : "That message has no files",
+      );
+    return { box, m, file };
+  }
+
+  /** One file's bytes, downloaded into memory; "big" past `most` (the size the server gave needn't be true). */
+  private async download(
+    w: FolderWalk,
+    box: string,
+    m: FetchMessageObject,
+    file: FilePart,
+    most: number,
+  ): Promise<{ data: Buffer } | { problem: "big" | "failed" }> {
+    let data: Buffer | undefined;
+    let big = false;
+    const get = async (c: ImapFlow) => {
+      const dl = await c.download(String(m.uid), file.part, { uid: true, chunkSize: 4 * 1024 * 1024 });
+      if (!("content" in dl) || !dl.content) throw new Error("No such file");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of dl.content) {
+        chunks.push(chunk as Buffer);
+        if ((size += (chunk as Buffer).length) > most) {
+          big = true;
+          return;
+        }
+      }
+      data = Buffer.concat(chunks);
+    };
+    const missed = await w.each([box], get, () => 1);
+    if (big) return { problem: "big" };
+    if (missed.length || !data) return { problem: "failed" };
+    return { data };
   }
 
   /** One file's text, from the last hour's or read now: downloaded into memory and given to the reader's process. */
@@ -570,26 +622,9 @@ export class ImapMail {
     // Too slow or too much for a search isn't so when it's to be opened.
     if (had && ((had.problem !== "slow" && had.problem !== "hungry") || ms < this.fileLimits.openMs)) return had;
     w.allow(end - Date.now());
-    let data: Buffer | undefined;
-    let big = false;
-    const get = async (c: ImapFlow) => {
-      const dl = await c.download(String(m.uid), file.part, { uid: true, chunkSize: 4 * 1024 * 1024 });
-      if (!("content" in dl) || !dl.content) throw new Error("No such file");
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of dl.content) {
-        chunks.push(chunk as Buffer);
-        // The size the server gave needn't be true.
-        if ((size += (chunk as Buffer).length) > most) {
-          big = true;
-          return;
-        }
-      }
-      data = Buffer.concat(chunks);
-    };
-    const missed = await w.each([box], get, () => 1);
-    if (big) return { problem: "big" };
-    if (missed.length || !data) return { problem: "failed" };
+    const fetched = await this.download(w, box, m, file, most);
+    if (!("data" in fetched)) return { problem: fetched.problem };
+    const { data } = fetched;
     const got = await fileText(data, file.kind!, ms, end);
     // Slow because little time was left says nothing about the file.
     if (got.problem !== "slow" || Date.now() < end - 200) fileTexts.set(key, got);

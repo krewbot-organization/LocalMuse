@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { newId } from "../core/ids.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import type { CheckInSettings, ModelStatus } from "../protocol/models.ts";
+import type { CheckInSettings, ModelStatus, ProactiveSettings } from "../protocol/models.ts";
 import type { ProviderId } from "../runtime/providers.ts";
-import { CHECK_IN_DEFAULTS, type SettingsData, type SettingsFile } from "./settings-file.ts";
+import { CHECK_IN_DEFAULTS, PROACTIVE_DEFAULTS, type SettingsData, type SettingsFile } from "./settings-file.ts";
 import { drawAssistantName, isUnnamed, OLD_DEFAULT_NAME } from "./assistant-names.ts";
 import { logger } from "../core/log.ts";
 
@@ -320,6 +320,10 @@ export class Settings {
 
   get checkIn(): CheckInSettings {
     return { ...CHECK_IN_DEFAULTS, ...this.file.value.checkIn };
+  }
+
+  get proactive(): ProactiveSettings {
+    return { ...PROACTIVE_DEFAULTS, ...this.file.value.proactive };
   }
 
   setCheckIn(change: Partial<CheckInSettings>): CheckInSettings {

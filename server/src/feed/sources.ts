@@ -13,6 +13,8 @@ export interface CheckedSource {
   sourceLabel?: string;
   /** Web posts: the search that found the page. */
   searchQuery?: string;
+  /** The one name of a mail thread or event, whichever of its ids was given. */
+  key?: string;
 }
 
 /** Confirms a Feed post's source is real before it is shown (feed-design.md §5); returns a refusal otherwise. */
@@ -77,10 +79,16 @@ export class CheckedFeedSources implements FeedSources {
         if (kind === "gmail") {
           const t = await this.api.threadInfo(a.id, id);
           // A mail thread in an IMAP account (`gmail:` is the name from before Composio): no web page to link to.
-          return { sourceType: "gmail", sourceRef, sourceLabel: senderName(t.from) };
+          return { sourceType: "gmail", sourceRef, sourceLabel: senderName(t.from), key: `gmail:${t.threadId ?? id}` };
         }
         const e = await this.api.getEvent(a.id, id);
-        return { sourceType: "calendar", sourceRef, ...(e.htmlLink ? { sourceUrl: e.htmlLink } : {}), sourceLabel: a.email };
+        return {
+          sourceType: "calendar",
+          sourceRef,
+          ...(e.htmlLink ? { sourceUrl: e.htmlLink } : {}),
+          sourceLabel: a.email,
+          key: `cal:${e.id}`,
+        };
       } catch (err) {
         if (!(err instanceof AccountApiError && [400, 404, 504].includes(err.status))) throw err;
         // Not found, but not everywhere was looked: it may be another account's or an app's.

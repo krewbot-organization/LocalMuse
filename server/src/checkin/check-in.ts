@@ -93,6 +93,10 @@ export interface CheckInDeps {
   };
   /** A message the person should be told about now (a notification). */
   alert?(chatId: string, messageId: string, body: string): void;
+  /** Something new came in from mail, a calendar or an app (proactive/look.ts goes by it). */
+  cameIn?(): void;
+  /** The owner was told about remembered dates: a message nobody asked for (proactive/unasked.ts counts it). */
+  datesTold?(messageId: string, text: string): void;
 }
 
 /** What one account's mail and calendar did since the last check-in. */
@@ -300,6 +304,9 @@ export class CheckIn {
       return { ran: false, reason: "no_changes" };
     }
 
+    // Something came in (the morning pass runs without asking apps whether it did): a look has something to go on.
+    if (changed.length || appsChanged !== "quiet" || (morning && this.d.apps?.feedApps().some((a) => a.mailOrCalendar))) this.d.cameIn?.();
+
     const mainChatId = this.d.chats.mainChatId();
     // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
     const coming = morning ? (this.d.dates?.comingUp(dayOf(this.now(), tz)) ?? []) : [];
@@ -375,6 +382,7 @@ export class CheckIn {
       const text = lines.length === 1 ? `Coming up, ${lines[0]}` : `Coming up:\n${lines.map((l) => `- ${l}`).join("\n")}`;
       const message = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text }]);
       this.d.alert?.(chatId, message.id, text);
+      if (chatId === mainChatId) this.d.datesTold?.(message.id, text);
     }
   }
 

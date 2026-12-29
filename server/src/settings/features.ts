@@ -10,6 +10,8 @@ export interface AlphaFeature {
   title: string;
   /** One line, shown under the switch. */
   description: string;
+  /** Not listed in the apps yet: turned on in settings.json only. */
+  hidden?: true;
 }
 
 export const ALPHA_FEATURES = [
@@ -30,6 +32,13 @@ export const ALPHA_FEATURES = [
     description:
       "Allow desktop control for chats and unattended tasks. Screen content goes to your model. Actions can run without further approval and batches may miss confirmations.",
   },
+  {
+    // Messages nobody asked for (proactive/look.ts). Hidden until it's for everyone: then it leaves this list and is on.
+    id: "proactive",
+    title: "Messages on its own",
+    description: "Your assistant messages you first when it has found or prepared something useful.",
+    hidden: true,
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];
@@ -48,7 +57,12 @@ export function alphaOn(data: Pick<SettingsData, "alpha">, id: AlphaId | string)
 
 /** Alpha features as the apps list them (server.info `alpha`). */
 export function alphaFeatures(data: Pick<SettingsData, "alpha">): Array<AlphaFeature & { enabled: boolean }> {
-  return ALPHA_FEATURES.map((f) => ({ id: f.id, title: f.title, description: f.description, enabled: alphaOn(data, f.id) }));
+  return ALPHA_FEATURES.filter((f) => !("hidden" in f)).map((f) => ({
+    id: f.id,
+    title: f.title,
+    description: f.description,
+    enabled: alphaOn(data, f.id),
+  }));
 }
 
 /** Alpha features `next` turns on that `prev` had off, described (a loosening: Ask-only when the assistant asks). */

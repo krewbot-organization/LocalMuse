@@ -462,6 +462,8 @@ full JSON Schema with each key's description.
 | `checkIn.enabled` | `true` | Background check-ins |
 | `checkIn.startHour` / `endHour` | `7` / `22` | The window, in the person's local hours; the first run of the day is the morning pass |
 | `checkIn.everyHours` | `2` | How often, 1–12. Hosted, each check-in runs a fixed 0–10 min after its hour (per assistant); user schedules run on time |
+| `proactive.enabled` | `true` | Messages the assistant sends first when it found or prepared something useful, after a check-in. Alpha: only with `alpha.proactive` |
+| `proactive.perDay` | `3` | At most this many a day, 1–3 |
 | `skills.disabled` | `[]` | Skill folder names turned off |
 | `connectors.disabled` | `[]` | Connector names (slugs) turned off |
 | `connectors.permissions` | `{}` | Allow / Ask / Deny per connector slug and tool (`"*"`: all its tools), e.g. `{"linear": {"delete_issue": "deny"}}`. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask |

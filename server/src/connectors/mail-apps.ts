@@ -214,3 +214,139 @@ export function parseOutlook(data: unknown): AppMail[] | undefined {
   }
   return out;
 }
+
+/**
+ * Per toolkit: the action that gives one attachment of a mail (decided 2026-12-29, for saving it as a file). Composio
+ * keeps the file and gives a link to it (`file.s3url`, docs.composio.dev/toolkits/gmail, read 2026-12-29); some answers
+ * carry the bytes themselves (base64). Read tolerantly: `appFileOf`.
+ */
+export const MAIL_ATTACHMENTS: Record<
+  string,
+  { slug: string; args: (messageId: string, attachmentId: string, name: string) => Record<string, unknown> }
+> = {
+  gmail: {
+    slug: "GMAIL_GET_ATTACHMENT",
+    args: (messageId, attachmentId, name) => ({ message_id: messageId, attachment_id: attachmentId, file_name: name, user_id: "me" }),
+  },
+  outlook: {
+    slug: "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT",
+    args: (messageId, attachmentId, name) => ({ message_id: messageId, attachment_id: attachmentId, file_name: name, user_id: "me" }),
+  },
+};
+
+/** Where an attachment action's answer has the file: a link to it (https only), or its bytes; undefined when neither. */
+export function appFileOf(data: unknown): { url: string } | { bytes: Buffer } | undefined {
+  // Composio's own file link first (s3url), then another link; bytes only from a field that holds a file's content.
+  const links: Record<"s3" | "other", string | undefined> = { s3: undefined, other: undefined };
+  let b64: string | undefined;
+  const walk = (v: unknown, depth: number) => {
+    if (links.s3 || depth > 6) return;
+    if (Array.isArray(v)) {
+      for (const x of v.slice(0, 5)) walk(x, depth + 1);
+      return;
+    }
+    const o = rec(v);
+    if (!o) return;
+    for (const [k, x] of Object.entries(o)) {
+      if (links.s3) return;
+      const s = str(x);
+      if (s && /^https:\/\//i.test(s) && /^(s3url|s3_url)$/i.test(k)) links.s3 = s;
+      else if (s && /^https:\/\//i.test(s) && /^(url|download_url|downloadurl)$/i.test(k)) links.other ??= s;
+      else if (
+        s &&
+        !b64 &&
+        /^(contentbytes|content_bytes|file_content|base64)$/i.test(k) &&
+        /^[A-Za-z0-9+/_-]{16,}=*$/.test(s.replace(/\s/g, ""))
+      )
+        b64 = s.replace(/\s/g, "");
+      else walk(x, depth + 1);
+    }
+  };
+  walk(resultData(data) ?? data, 0);
+  const url = links.s3 ?? links.other;
+  if (url) return { url };
+  if (b64) return { bytes: Buffer.from(b64.replace(/-/g, "+").replace(/_/g, "/"), "base64") };
+  return undefined;
+}
+
+/** A file from an https link, at most `most` bytes, within a minute; no redirects. */
+export async function fetchCapped(fetchFn: typeof fetch, url: string, most: number): Promise<{ data: Buffer } | { problem: string }> {
+  try {
+    if (!safeLink(url)) return { problem: "the file's link wasn't safe" };
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(60_000), redirect: "error" });
+    if (!res.ok) return { problem: `the file couldn't be fetched (${res.status})` };
+    if (!res.body) return { data: Buffer.alloc(0) };
+    if (Number(res.headers.get("content-length") ?? 0) > most) {
+      await res.body.cancel();
+      return { problem: "big" };
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > most) return { problem: "big" };
+      chunks.push(Buffer.from(chunk));
+    }
+    return { data: Buffer.concat(chunks) };
+  } catch (err) {
+    return { problem: `the file couldn't be fetched (${err instanceof Error ? err.message : String(err)})` };
+  }
+}
+
+/** An https link to a named host: not this machine, not an address (a file store is reached by its name). */
+function safeLink(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  return (
+    u.protocol === "https:" &&
+    !u.username &&
+    !u.password &&
+    host.includes(".") &&
+    !/^\[|^[\d.]+$/.test(host) &&
+    !/(^|\.)(localhost|local|internal|localdomain)$/.test(host)
+  );
+}
+
+/** The first bytes files of a kind start with (a few common kinds; others aren't checked this way). */
+const MAGIC: Record<string, (head: Buffer) => boolean> = {
+  pdf: (h) => h.subarray(0, 1024).includes("%PDF-"),
+  png: (h) => h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  jpg: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff,
+  jpeg: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff,
+  gif: (h) => h.subarray(0, 4).toString("latin1") === "GIF8",
+  ...Object.fromEntries(
+    ["zip", "docx", "xlsx", "pptx", "odt", "ods", "odp"].map((k) => [
+      k,
+      (h: Buffer) => h.subarray(0, 4).toString("latin1") === "PK\x03\x04",
+    ]),
+  ),
+};
+/** Kinds that are text, which may rightly start like a web page or data. */
+const TEXT_KINDS = new Set(["html", "htm", "xml", "json", "txt", "csv", "tsv", "md", "svg", "ics", "eml", "vcf", "log"]);
+
+/**
+ * Why what an app gave for a file isn't that file (an error page, a message, the wrong kind), or undefined when it may
+ * well be: checked before saving, so a wrong answer ends in a message rather than a broken file.
+ */
+export function notTheFile(name: string, data: Uint8Array): string | undefined {
+  if (!data.length) return undefined;
+  const head = Buffer.from(data.subarray(0, 2048));
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  if (!TEXT_KINDS.has(ext)) {
+    const start = head
+      .toString("latin1")
+      .replace(/^\uFEFF/, "")
+      .trimStart()
+      .slice(0, 64)
+      .toLowerCase();
+    if (/^(<!doctype html|<html|<head|<body|<\?xml|\{\s*"|\[\s*[{"])/.test(start)) return "a web page or a message instead of the file";
+  }
+  const magic = MAGIC[ext];
+  if (magic && !magic(head)) return `not a .${ext} file`;
+  return undefined;
+}

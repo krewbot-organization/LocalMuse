@@ -8,7 +8,8 @@ import { sameServers } from "../mail/presets.ts";
 import { GUEST_OWNER_ONLY, OTHERS_MAC } from "../devices/device-registry.ts";
 import { criticalChanges, ownerOnlyChanges } from "../security/critical.ts";
 import type { Device, Message } from "../protocol/models.ts";
-import { checkSettings, CHECK_IN_DEFAULTS, DEFAULT_TELEMETRY_URL, type SettingsData } from "./settings-file.ts";
+import { alphaOn } from "./features.ts";
+import { checkSettings, CHECK_IN_DEFAULTS, PROACTIVE_DEFAULTS, DEFAULT_TELEMETRY_URL, type SettingsData } from "./settings-file.ts";
 
 type Section = keyof SettingsData;
 export type SettingsChange = Partial<Record<Section, unknown>>;
@@ -35,6 +36,7 @@ export function withDefaults(d: SettingsData): SettingsData {
     model: d.model ?? {},
     fullAccess: d.fullAccess ?? false,
     checkIn: { ...CHECK_IN_DEFAULTS, ...d.checkIn },
+    ...(alphaOn(d, "proactive") ? { proactive: { ...PROACTIVE_DEFAULTS, ...d.proactive } } : {}),
     skills: { disabled: d.skills?.disabled ?? [] },
     connectors: { disabled: d.connectors?.disabled ?? [], permissions: d.connectors?.permissions ?? {} },
     apps: { askEveryChange: d.apps?.askEveryChange ?? false },

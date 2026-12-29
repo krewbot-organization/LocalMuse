@@ -43,7 +43,7 @@ for ownership and consent terms. For changes, follow the [verification process](
   - **Notifier** (alerts for devices that aren't connected): APNs with the owner's key (§16).
   - **ModelAccess** (how the agent reaches a model): the local key proxy (§6).
   - **WakeClock** (when there's work next, and whether some is running): the server's own timers. Each
-    source of timed work (schedules, the check-in, the news pass, approvals' reminders) reports its next
+    source of timed work (schedules, the check-in, the look, the news pass, approvals' reminders) reports its next
     due time, and running turns hold the machine awake, so a host that suspends idle machines knows when
     to wake this one.
 
@@ -597,7 +597,7 @@ PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
   sends the gateway `lm-idle {nextDueAt, nextUserDueAt, lastUseAt}` (`lastUseAt`: the last message sent or
   `devices.opened`); the gateway suspends the machine and starts it
   again when that time comes. `nextDueAt` is the earliest of everything the wake clock knows
-  (schedules, the check-in and its morning pass, the news pass, approvals' reminders); `nextUserDueAt` the
+  (schedules, the check-in and its morning pass, the look, the news pass, approvals' reminders); `nextUserDueAt` the
   earliest of the person's own scheduled tasks and reminders only (the owners registered with `user`: the
   schedules), since a parked assistant is woken only for these (cloud §5.3); `null` when there's none. If the gateway doesn't take it, the link comes back and the window
   restarts. **After a scheduled run (Cost 3, 2026-11-12):** when a scheduled run finishes (a schedule
@@ -1498,6 +1498,21 @@ See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ow
   folder (`mail_move`), flag or unflag mail (`mail_flag`; both the connection's "Archive, move, delete and flag
   emails", Ask by default; the card names each message), and calendar read/create/move/cancel (invites to others
   ask). Each tool takes an optional account and defaults to all accounts.
+- **Saving attachments as files** (`mail_save_files`, 2026-12-29): reading an attachment keeps its text in memory
+  only; to work with the files themselves (one PDF made of the week's reports, say), the agent saves an email's
+  attachments into the workspace folder "from mail", which the Library shows on the Mac, the iPhone and hosted. A
+  Mac folder only when the person names one, copied from there with the agent's file tools under their usual rules.
+  No card: saving is a small change that can be undone (deleted in the Library); sending a saved file on keeps its
+  card. These are other people's files, so each is saved as it came under a safe name of its own (the last part of
+  its name only, no control or invisible format characters, no leading dots, at most 200 bytes, never over another file: "name (2)"), never through a link,
+  never made runnable (0644), with where it came from (account, sender, subject, message) noted in
+  `from mail/.sources.json`. At most 10 files and 60 MB per call, 25 MB each, and only while the disk keeps 500 MB
+  free (small hosted machines). It's its own tool, so background passes with an allow-list (the check-in) can't save
+  files. Gmail and Outlook (apps): the agent gives the app, the message id and each attachment's id and name as
+  the app showed them; the server runs the app's attachment action itself (Gmail `GET_ATTACHMENT`, Outlook
+  `DOWNLOAD_OUTLOOK_ATTACHMENT`) and fetches the file from the https link Composio gives (no redirects, within the
+  size limit), so the bytes never pass through the model. Only while that action's permission is Allow; Ask or Off
+  is said, and the person can change it in Settings → Connections.
 - **Answering invites** (`calendar_respond`: accept, decline or maybe): sets only the account's own PARTSTAT, on
   every occurrence, with the event's ETag, and the CalDAV server sends the organizer the reply (RFC 6638). A server
   that doesn't advertise `calendar-auto-schedule` (iCloud does) is refused rather than left with an unsent answer.
@@ -1639,6 +1654,30 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   schedules, saves drafts, and edits Tracking, the Feed and feed.md. Nothing that sends, schedules,
   installs, browses, searches the web or changes settings, so email content can't leave or run later.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
+
+**Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):
+
+- **What it is:** after up to three check-ins a day the assistant goes over chats, plans, mail, calendar and To-do, does
+  the first part of one thing worth it, and may send one message about it. Sending nothing is the usual result. A
+  hidden run of its own on the chats' model, for the owner's main chat; the check-in keeps its narrower tools.
+- **When a message may go, checked as it's sent** (`unasked.ts`): at most 3 a day (settings.json `proactive.perDay`
+  lowers it), from 9:00 to 21:00 in the person's time zone, 3 hours apart, one per look, with the main chat quiet for 30
+  minutes. A remembered date counts as one. After three in a row without a reaction: one a day until the person
+  writes. Urgent alerts, reminders and results the person asked for aren't counted or held back.
+- **Never twice:** each names its source (a mail thread, an event, a To-do, a chat, a remembered fact, an idea). The
+  server checks it exists, writes the "(From …)" line, and never takes the same source again. A To-do made from a mail
+  is the same source as the mail.
+- **What it may do:** read mail, calendars, chats and To-do, search and read the web, use the browser, save mail drafts.
+  No shell, settings, schedules, installs or memory edits. Whatever would show a card in a chat is refused, whatever is
+  set to Always (`Approvals.neverAsk`), and offered in the message instead.
+- **In the browser** it uses the sessions the browser has and brings no logins over. Where the browser is signed in it only
+  reads (`src/browser/reads-only.ts`): a link is opened by its address; a search, a filter form with one "Filter"
+  button, paging and what opens or closes work; other buttons, switches, typing and shortcut keys are refused, by what
+  the control is and not its label.
+  An address with a query, a fragment or a long
+  path opens only when a result in that run showed it and the run didn't write it itself; WebFetch the same.
+- **Cheap skip:** nothing new since the last look (messages, To-do, due dates, what the check-in found): no model call.
+- What it had worked out goes to the chat's agent with the person's next message, marked as information.
 
 **Tracking** (one screen, curated):
 

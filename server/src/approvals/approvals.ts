@@ -4,7 +4,8 @@ import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
-import { linksIn, sameLink } from "../permissions/uploads.ts";
+import { NOBODY_TO_ASK } from "./nobody.ts";
+import { carriesAnything, linksIn, sameLink } from "../permissions/uploads.ts";
 import { ANY_SITE } from "../permissions/any-site.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
 import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
@@ -100,6 +101,20 @@ const OF_CHAT =
 export const REJECTED =
   "was rejected by the user. Don't retry it, and don't do it another way either; ask the person what they want instead.";
 
+/** A text without its punctuation, spaces and encoding: the same link however it's written. */
+const flat = (s: string) => {
+  let t = s;
+  try {
+    t = decodeURIComponent(s);
+  } catch {
+    // A lone "%": as it is.
+  }
+  return t
+    .replaceAll("&amp;", "&")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+};
+
 export class Approvals {
   /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
   onDecision?: (approval: Approval, waiting: boolean) => void;
@@ -133,6 +148,7 @@ export class Approvals {
 
   /** Queue an action for approval. The same pending action in the same chat isn't queued twice. */
   queue(chatId: string, tool: string, inputKey: string, action: string, what: Asks = {}): Approval {
+    if (this.neverAsks(chatId)) throw new Error(NOBODY_TO_ASK);
     const existing = this.db
       .query("SELECT * FROM approvals WHERE chat_id = ? AND input_key = ? AND status = 'pending'")
       .get(chatId, inputKey) as Row | null;
@@ -352,7 +368,33 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; afterNotes?: boolean }>();
+  private turns = new Map<
+    string,
+    {
+      untrusted: boolean;
+      named: string[];
+      requestId?: string;
+      seen?: Set<string>;
+      wrote?: string[];
+      own?: string[];
+      given?: Set<string>;
+      afterNotes?: boolean;
+    }
+  >();
+
+  /**
+   * Runs with nobody there to ask (a look, proactive/look.ts): what would need an approval is refused, never queued, and
+   * a standing Always, given for what the person asks for, doesn't count.
+   */
+  private unasked = new Set<string>();
+
+  neverAsk(runId: string): void {
+    this.unasked.add(runId);
+  }
+
+  neverAsks(chatId: string): boolean {
+    return this.unasked.has(chatId);
+  }
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
   newTurn(chatId: string, named: string[] = [], requestId?: string): void {
@@ -383,10 +425,48 @@ export class Approvals {
     this.turns.set(chatId, turn);
   }
 
+  /** What a run nobody follows wrote in its calls: a link of its own that a result repeats isn't one it was shown. */
+  wrote(runId: string, input: unknown): void {
+    const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
+    const words = (v: unknown): string[] =>
+      typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
+    const wrote = words(input);
+    turn.wrote = [...(turn.wrote ?? []), ...wrote.map(flat)];
+    // Links it made up, not ones it copied: a longer one built on them isn't shown either.
+    const own = wrote.flatMap(linksIn).filter((l) => URL.canParse(l) && carriesAnything(new URL(l)) && !turn.seen?.has(new URL(l).href));
+    turn.own = [...(turn.own ?? []), ...own.map(flat)];
+    this.turns.set(runId, turn);
+  }
+
+  /**
+   * sawLinks for such a run: whole addresses only (a page's own link belongs to its site, `base`), and none it wrote
+   * itself, however the result spells it. `given`: not from a search or a page, so from the person's mail, calendar or
+   * chats. `words`: the result may hold the assistant's own words of another run, or a model's answer; its links say where
+   * a sign-in may come from, but aren't ones to open.
+   */
+  wasShown(runId: string, text: string, from: { base?: string; given: boolean; words?: boolean }): void {
+    const turn = this.turns.get(runId) ?? { untrusted: false, named: [] };
+    const seen = (turn.seen ??= new Set());
+    for (const l of linksIn(text)) {
+      if (seen.size >= MAX_SEEN_LINKS) break;
+      if (!URL.canParse(l, from.base)) continue;
+      const { href, hostname } = new URL(l, from.base);
+      if (from.given) (turn.given ??= new Set()).add(hostname);
+      const f = flat(l);
+      if (!from.words && !turn.wrote?.some((w) => w.includes(f)) && !turn.own?.some((o) => f.includes(o))) seen.add(href);
+    }
+    this.turns.set(runId, turn);
+  }
+
+  /** Whether the person's own mail, calendar or chats linked to this site: opening it may sign the browser in. */
+  givenLink(runId: string, u: URL): boolean {
+    return !!this.turns.get(runId)?.given?.has(u.hostname);
+  }
+
   /** A link shown in a result this turn (a page's own link): its data came from there, not from the person. */
   seenLink(chatId: string, u: URL): boolean {
     const seen = this.turns.get(chatId)?.seen;
-    return !!seen && sameLink(u, seen);
+    return !!seen && (this.neverAsks(chatId) ? seen.has(u.href) : sameLink(u, seen));
   }
 
   afterUntrusted(chatId: string): boolean {
@@ -411,7 +491,8 @@ export class Approvals {
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */
   knownSite(chatId: string, host: string): boolean {
     return (
-      (this.turns.get(chatId)?.named ?? []).some((n) => scopeCovers("upload", n, host)) || this.isAlways([{ kind: "upload", scope: host }])
+      (this.turns.get(chatId)?.named ?? []).some((n) => scopeCovers("upload", n, host)) ||
+      (!this.neverAsks(chatId) && this.isAlways([{ kind: "upload", scope: host }]))
     );
   }
 
