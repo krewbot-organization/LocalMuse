@@ -404,6 +404,8 @@ struct CopyableBlock<Content: View>: View {
     let kind: String
     @ViewBuilder let content: Content
     @State private var hovering = false
+    /// Characters from which a block likely wraps taller than a small iPhone's screen.
+    static var tallBlock: Int { 400 }
 
     var body: some View {
         content
@@ -417,6 +419,16 @@ struct CopyableBlock<Content: View>: View {
                     #endif
                     .accessibilityIdentifier("markdown.copy")
             }
+            #if os(iOS)
+            // A long block wraps taller than the screen, and a reply shows its end first: Copy there too.
+            .overlay(alignment: .bottomTrailing) {
+                if text.count >= Self.tallBlock {
+                    CopyMessageButton(text: text, label: "Copy \(kind)")
+                        .padding(-11)
+                        .accessibilityIdentifier("markdown.copy.bottom")
+                }
+            }
+            #endif
             #if os(macOS)
             .onHover { hovering = $0 }
             #endif
