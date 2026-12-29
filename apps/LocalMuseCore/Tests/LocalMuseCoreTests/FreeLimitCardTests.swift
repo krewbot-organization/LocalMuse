@@ -30,6 +30,7 @@ final class FreeLimitCardTests: XCTestCase {
     /// Zen's retry-after isn't when they come back: from the first refusal, "maybe not until tomorrow or later", and a
     /// time an older server still sends is never shown.
     func testNeverATimeOnlyMaybeNotUntilTomorrowOrLater() throws {
+        try TestHost.skipImageRendererWithoutGPU()
         XCTAssertEqual(FreeLimitCard.message, "They may not be back until tomorrow or later. Your message is kept: once they're back, send anything and it's answered too.")
         let at = (Date().timeIntervalSince1970 + 3600) * 1000
         for json in [
@@ -47,7 +48,8 @@ final class FreeLimitCardTests: XCTestCase {
 
     /// The free option says its limit where it's chosen: the first run's row (its visible line, not the small note) and
     /// Settings → Model, which show this same sentence.
-    func testTheFreeOptionSaysItsLimitWhereItIsChosen() {
+    func testTheFreeOptionSaysItsLimitWhereItIsChosen() throws {
+        try TestHost.skipImageRendererWithoutGPU()
         XCTAssertEqual(ModelProvider.freeModelsLimit,
                        "No account needed. Has a daily limit; when it's used up, free models can be unavailable for a day or more.")
         var choice = ModelChoice()
@@ -73,7 +75,8 @@ final class FreeLimitCardTests: XCTestCase {
         XCTAssertFalse(FreeLimitCard.offersLocal(nil))
     }
 
-    func testTheCardRendersWithBothSignInButtons() {
+    func testTheCardRendersWithBothSignInButtons() throws {
+        try TestHost.skipImageRendererWithoutGPU()
         let view = FreeLimitCard(session: Session(credentials: creds)).frame(width: 420)
         let renderer = ImageRenderer(content: view)
         XCTAssertNotNil(renderer.nsImage, "the card lays out (off screen; nothing is shown)")
