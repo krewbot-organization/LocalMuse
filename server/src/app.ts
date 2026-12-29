@@ -2675,6 +2675,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       },
       followSent(services.follows, chats),
       ownNotes(services.db),
+      () => events.publish({ type: "library.changed" }),
     ),
     ...bugReportTools(services.bugReports),
     ...feedTools(services.feed, checkedSources),
