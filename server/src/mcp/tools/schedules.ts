@@ -72,11 +72,20 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
       handler: (ctx, args) => {
         // The schema can't say "prompt for tasks" (no provider takes a choice of shapes at the top): the refusal shows
         // a whole call, so the next one has everything.
-        if (args.kind === "task" && !args.prompt?.trim())
+        if (args.kind === "task" && !args.prompt?.trim()) {
+          // With its timing right, its own call as a reminder is whole: a model that keeps leaving the prompt out often
+          // meant one, and the person gets it.
+          const own = !args.at !== !args.cron && {
+            kind: "reminder",
+            title: args.title,
+            ...(args.at ? { at: args.at } : { cron: args.cron }),
+          };
+          const remind = own ? `If nothing is to be done but remind them, this call as a reminder: ${JSON.stringify(own)}. ` : "";
           return {
-            text: `A task needs \`prompt\`, what to do when it runs${!args.at === !args.cron ? ", and exactly one of `at` or `cron`" : ""}. ${WHOLE_CALLS}`,
+            text: `A task needs \`prompt\`, what to do when it runs${own ? "" : ", and exactly one of `at` or `cron`"}. ${remind}${WHOLE_CALLS}`,
             isError: true,
           };
+        }
         const when = pickWhen(args, ctx.timeZone);
         if ("error" in when) return { ...when.error, text: `${when.error.text} ${WHOLE_CALLS}` };
         const often = args.kind === "task" && !args.exact && schedules.tooFrequent(when.when, ctx.timeZone);
@@ -133,6 +142,11 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
         until: watchInputs.until.describe(`${watchInputs.until.description}; "" for no end`),
       },
       handler: (ctx, args) => {
+        if (args.prompt !== undefined && !args.prompt.trim() && schedules.get(args.id).kind === "task")
+          return {
+            text: "A task keeps a prompt: give the new one in full, or leave `prompt` out to keep it as it is.",
+            isError: true,
+          };
         let when: ScheduleWhen | undefined;
         let timeZone: string | undefined;
         if (args.at || args.cron) {
