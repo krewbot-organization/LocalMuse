@@ -255,7 +255,7 @@ test("second review: multi-line values, labels beside a value, fake tails and od
     '- [7] AXStaticText = "Password"\n- [8] AXStaticText = "leak7"',
     '  - [7] AXStaticText "password"\n  - [8] AXStaticText = "leak8"',
     '- [9] AXStaticText = "leak9" (Password)',
-    JSON.stringify({ value: 445566, current_value: "leak12", text: "leak13" }),
+    JSON.stringify({ value: 445566, current_value: "leak12" }),
     'set_value failed on AXTextField (Password): readback "leak17"',
   ];
   for (const row of leaks) {
@@ -287,4 +287,68 @@ test("second review: a filtered read is refused during a sign-in; ordinary form 
   expect(refusal("set_value", { element_token: "t2", value: "SAVE10", name: "Promo code" }, false)).toBeUndefined();
   expect(refusal("verify_state", { name: "Zip code", value_equals: "80331" }, false)).toBeUndefined();
   expect(refusal("run_steps", { steps: [{ tool: "page", args: { action: "get_text" } }] }, true)).toBe(PAGE_CODE_REFUSED);
+});
+
+test("third review: a row that can't be closed doesn't show the field it swallowed; ordinary rows aren't lost", () => {
+  for (const row of [
+    '- [3] AXCheckBox = "1" (Remember me (30 days)) [actions=[press]]\n- [5] AXTextField "Password" = "leak1" [actions=[press]]',
+    '- [3] AXStaticText = "Terms" [help="Read the "terms" first"]\n- [4] AXTextField = "leak2" (Email) [actions=[press]]',
+    '- [2] AXStaticText = "Hello" [id=welcome text]\n- [4] AXTextField = "leak3" (Card number) [actions=[press]]',
+    '- [3] AXStaticText = "x" (a "quoted" (b) desc\n- [4] AXTextField = "leak4" (Email) [actions=[press]]',
+  ])
+    expect([row, maskSecrets(row).text.match(/leak\d/)?.[0]]).toEqual([row, undefined]);
+  // A description with parentheses closes its row: the button after it stays.
+  expect(
+    maskSecrets('- [2] AXTextField = "a@x.com" (Email (work)) [actions=[press]]\n- [3] AXButton "Sign in" [actions=[press]]').text,
+  ).toContain('- [3] AXButton "Sign in"');
+});
+
+test("third review: mentions of a password aren't a sign-in; page text in JSON stays", () => {
+  for (const row of [
+    '- [12] AXStaticText = "Passwords"',
+    '- [5] AXStaticText = "Forgot password?"',
+    '- [5] AXStaticText = "Use a passkey or PIN?"',
+  ])
+    expect([row, maskSecrets(row).signIn]).toEqual([row, false]);
+  expect(maskSecrets('- [5] AXStaticText = "Forgot password?"\n- [6] AXPopUpButton = "English"').text).toContain('"English"');
+  expect(maskSecrets(JSON.stringify({ text: "Inbox (3)" })).text).toContain("Inbox (3)");
+});
+
+test("third review: during a sign-in, text checks, label checks and nested queries are refused; typing isn't", () => {
+  const click = { tool: "click", args: { element_index: 4 } };
+  expect(refusal("run_steps", { steps: [{ ...click, expect: [{ text: "48" }] }] }, true)).toBe(VALUE_CHECK_REFUSED);
+  expect(refusal("run_steps", { steps: [click], observe: { query: "48" } }, true)).toBe(QUERY_REFUSED);
+  expect(refusal("run_steps", { steps: [click, { tool: "get_window_state", args: { query: "48" } }] }, true)).toBe(QUERY_REFUSED);
+  expect(refusal("verify_state", { label_contains: "48" }, true)).toBe(VALUE_CHECK_REFUSED);
+  expect(refusal("run_steps", { steps: [{ tool: "type_text", args: { text: "Rome" } }] }, true)).toBeUndefined();
+  expect(refusal("run_steps", { steps: [{ ...click, expect: [{ text: "Bookings" }] }] }, false)).toBeUndefined();
+});
+
+test("through the driver: only a complete read of the sign-in's own window ends the hold; a batch naming another app is held", async () => {
+  const s = setup({
+    get_window_state: (_t, input) =>
+      input.window_id === 8
+        ? 'window_id=8 pid=42\n- [1] AXHeading "Other tab"'
+        : input.include_accessibility_tree === false
+          ? "window_id=7 pid=42 size=800x600"
+          : LOGIN,
+    get_browser_state: "bound target with 2 tab(s)",
+    page: "page ran",
+    run_steps: "steps ran",
+  });
+  try {
+    await until("tools", () => s.driver.list().length > 0);
+    const turn = s.ctx();
+    const call = (name: string, args: Record<string, unknown>) => s.driver.call(turn, name, args);
+    await call("cua_get_window_state", { pid: 42, window_id: 7 });
+    await call("cua_get_window_state", { pid: 42, window_id: 7, include_accessibility_tree: false });
+    await call("cua_get_window_state", { pid: 42, window_id: 7, max_elements: 1 });
+    await call("cua_get_window_state", { pid: 42, window_id: 8 });
+    expect(await call("cua_page", { pid: 42, window_id: 7 })).toEqual({ text: PAGE_CODE_REFUSED, isError: true });
+    // A batch given another app's pid but naming the browser is still held.
+    const probe = { pid: 9, steps: [{ tool: "click", args: { app: "Google Chrome" }, expect: [{ value_contains: "4" }] }] };
+    expect(await call("cua_run_steps", probe)).toEqual({ text: VALUE_CHECK_REFUSED, isError: true });
+  } finally {
+    await s.close();
+  }
 });

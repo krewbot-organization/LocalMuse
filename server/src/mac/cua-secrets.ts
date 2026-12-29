@@ -20,6 +20,8 @@ const FIELD = /^(?:AX(?:Secure)?TextField|AXComboBox|AXSearchField|textbox|searc
 /** Roles that only name things: a "Password reset" heading or link isn't a sign-in. */
 const NAMES_ONLY = /^(?:AXHeading|heading|AXLink|link|AXButton|button|AXMenuItem|menuitem)$/;
 const STATIC = /^(?:AXStaticText|StaticText)$/;
+/** Texts that mention a password without labelling a field. */
+const NOT_A_LABEL = /forgot|reset|change|passkey|passwords\b|\?/i;
 /** A browser's own address field (Chrome, Safari, Edge, Brave): its address shown, without query or fragment. */
 const ADDRESS_LABEL = /address and search bar|address bar|smart search field|adress- und suchleiste|adressleiste|barra degli indirizzi/i;
 const ADDRESS = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?(?:\/[^\s?#]*)?(?:[?#]\S*)?$/i;
@@ -33,8 +35,11 @@ const ROW = /^(\s*)(-\s(?:\[\d+\]\s)?)(AX\w+|[A-Za-z]+)(.*)$/;
  * A desktop row's ending after its value's closing quote: an optional " (description)", then an optional metadata
  * block exactly as Cua writes it (id=, help="…", enabled=false, actions=[…], custom_actions=[…], joined by spaces).
  */
-const ATTR = String.raw`(?:id=[^\s\]"]+|help="[^"\n]*"|enabled=false|actions=\[[a-z0-9_,]*\]|custom_actions=\[[^\]\n]*\])`;
-const END = new RegExp(String.raw`"( \([^()\n"]*\))?( \[${ATTR}(?: ${ATTR})*\])?$`);
+// Nothing in them is escaped: a description may hold parentheses or quotes, help text quotes, an id spaces.
+const ATTR = String.raw`(?:id=[^\n]*?|help="[^\n]*?"|enabled=false|actions=\[[a-z0-9_,]*\]|custom_actions=\[[^\n]*?\])`;
+const END = new RegExp(String.raw`"( \((?:[^()\n]|\([^()\n]*\))*\))?( \[${ATTR}(?: ${ATTR})*\])?$`);
+/** A line inside a value that looks like a field's row: the value swallowed it, so it's hidden whole. */
+const SWALLOWED = /\n\s*-\s(?:\[\d+\]\s)?(?:AX\w+|[a-z]+)\b[^\n]*(?: = "|:\s)/;
 
 interface Row {
   indent: number;
@@ -110,18 +115,21 @@ export function maskSecrets(text: string): { text: string; signIn: boolean } {
     const field = FIELD.test(r.role);
     const secure = r.role === "AXSecureTextField";
     // A static text that is a label ("Password"), with the value on the row after it.
-    const isLabel = STATIC.test(r.role) && (r.value !== undefined ? r.value.length < 40 && SIGN_IN.test(r.value) : SIGN_IN.test(r.label));
-    if (secure || isLabel || (SIGN_IN.test(r.label) && !NAMES_ONLY.test(r.role))) signIn = true;
+    // Not a link-like text ("Forgot password?") or a settings pane ("Passwords").
+    const labelText = r.value !== undefined ? r.value : r.label;
+    const isLabel = STATIC.test(r.role) && labelText.length < 40 && SIGN_IN.test(labelText) && !NOT_A_LABEL.test(labelText);
+    if (secure || isLabel || (SIGN_IN.test(r.label) && !NAMES_ONLY.test(r.role) && !NOT_A_LABEL.test(r.label))) signIn = true;
     const secret = secure || SECRET.test(r.label) || labelBefore;
     labelBefore = isLabel;
     if (SECRET.test(r.label) && !field && !NAMES_ONLY.test(r.role) && secretIndent < 0) secretIndent = r.indent;
     const under = secretIndent >= 0 && r.indent > secretIndent;
+    if (r.value !== undefined && SWALLOWED.test(r.value)) return show(r, HIDDEN);
     if (r.value === undefined || isLabel || (!secret && !under && !field)) return show(r, r.value);
     if (field && !secret && ADDRESS_LABEL.test(r.label) && ADDRESS.test(r.value)) return show(r, r.value.replace(/[?#].*$/s, ""));
     return show(r, HIDDEN);
   });
   // JSON the driver echoes (a readback after a click, typed text, a script's records), also escaped inside a string.
-  const KEY = String.raw`(?:value|\w+_value|typed|entered|text)`;
+  const KEY = String.raw`(?:value|\w+_value|typed|entered)`;
   const joined = out
     .join("\n")
     .replace(new RegExp(String.raw`("${KEY}"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*)`, "g"), `$1"${HIDDEN}"`)
@@ -154,8 +162,15 @@ export function refusal(tool: string, input: unknown, signIn: boolean): string |
   const page = tool === "page" || (tool === "run_steps" && /"(?:tool|name)"\s*:\s*"(?:page|run_script)"/.test(json));
   if (signIn && page) return PAGE_CODE_REFUSED;
   if (/"value_[a-z_]+"\s*:/.test(json) && (signIn || SIGN_IN.test(json))) return VALUE_CHECK_REFUSED;
-  const query = (input as { query?: unknown } | undefined)?.query;
-  if (signIn && typeof query === "string" && query.trim()) return QUERY_REFUSED;
+  if (!signIn) return undefined;
+  // Anything that answers "does the window contain this?": a query anywhere (a batch's observe or read step too), a
+  // label check (a static text's label is its value), or a check for text in the tree.
+  if (/"query"\s*:\s*"[^"]/.test(json)) return QUERY_REFUSED;
+  if (
+    /"label_[a-z_]+"\s*:|"(?:expect|observe|verify)"\s*:[^\]]*"text"\s*:/.test(json) ||
+    (tool === "verify_state" && /"text"\s*:/.test(json))
+  )
+    return VALUE_CHECK_REFUSED;
   return undefined;
 }
 

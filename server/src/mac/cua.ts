@@ -62,9 +62,9 @@ export class CuaDriver implements ExternalToolSource {
   private invalidCapture = new WeakSet<AbortSignal>();
   private blocked = new WeakSet<AbortSignal>();
   /**
-   * Apps (by process) where a sign-in is on screen, until when: page code, filtered reads and value checks in that app
-   * are refused (every chat and worker, across turns and restarts). A full read of a window with no sign-in left ends
-   * it; 30 minutes is the most it lasts. A sign-in seen without an app (a desktop-wide read) holds for every app.
+   * Windows where a sign-in is on screen ("pid:window", "*" when unknown), until when: page code, filtered reads and
+   * checks on what the window holds are refused in that app, in every chat and worker, across turns and restarts.
+   * A complete read of that same window with no sign-in left ends it; 30 minutes is the most it lasts.
    */
   private signInHolds(change?: (all: Record<string, number>) => void): Record<string, number> {
     const all = JSON.parse(kvGet(this.db, "desktop.signin.v2") || "{}") as Record<string, number>;
@@ -73,6 +73,16 @@ export class CuaDriver implements ExternalToolSource {
     change?.(all);
     kvSet(this.db, "desktop.signin.v2", JSON.stringify(all));
     return all;
+  }
+
+  /** Whether a call touches an app with a sign-in held: any pid it names, or any app at all when it names none. */
+  private held(input: Record<string, unknown>): boolean {
+    const keys = Object.keys(this.signInHolds());
+    if (!keys.length) return false;
+    const json = JSON.stringify(input);
+    const pids = [...json.matchAll(/"pid"\s*:\s*(\d+)/g)].map((m) => m[1]!);
+    if (!pids.length || /"(?:app|bundle_id|app_name)"\s*:/.test(json)) return true;
+    return keys.some((k) => k.startsWith("*") || pids.includes(k.split(":")[0]!));
   }
   private release?: () => void;
   private waitingSince = 0;
@@ -450,23 +460,26 @@ export class CuaDriver implements ExternalToolSource {
     delete input.session;
     // Even cached tool descriptions and run_tool must not direct a capture to disk.
     delete input.screenshot_out_file;
-    const pid = typeof input.pid === "number" ? String(input.pid) : undefined;
-    const holds = this.signInHolds();
-    const refused = refusal(tool, input, "*" in holds || (pid ? pid in holds : Object.keys(holds).length > 0));
+    const refused = refusal(tool, input, this.held(input));
     if (refused) return failure(refused);
     const sent = await this.send(device, "run", { task: j.task, tool, input }, 120000);
     // Field values never reach the model (a browser or password manager may have filled a password), errors included.
     const masked = maskSecrets(sent.text);
-    const fullRead = /^get_(?:window|browser|accessibility)_state$|^get_accessibility_tree$/.test(tool) && !input.query && !sent.isError;
-    if (masked.signIn || fullRead)
+    const at = `${typeof input.pid === "number" ? input.pid : "*"}:${typeof input.window_id === "number" ? input.window_id : "*"}`;
+    // Only a complete read of the window: with its tree, not capped, not filtered.
+    const complete =
+      tool === "get_window_state" &&
+      !sent.isError &&
+      !input.query &&
+      input.include_accessibility_tree !== false &&
+      input.max_elements === undefined &&
+      input.max_depth === undefined &&
+      /\n\s*- /.test(sent.text);
+    if (masked.signIn || complete)
       this.signInHolds((all) => {
-        const key = pid ?? "*";
-        if (masked.signIn) all[key] = (this.env.now?.() ?? Date.now()) + SIGN_IN_HOLD_MS;
-        // The sign-in is over in that app: no sign-in field left in a full read of its window.
-        else {
-          delete all[key];
-          delete all["*"];
-        }
+        if (masked.signIn) all[at] = (this.env.now?.() ?? Date.now()) + SIGN_IN_HOLD_MS;
+        // The sign-in is over in that window.
+        else delete all[at];
       });
     const r = { ...sent, text: masked.text };
     if (this.jobs.get(chat) !== j || signal.aborted) return failure("Desktop task stopped.");
