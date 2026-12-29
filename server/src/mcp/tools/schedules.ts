@@ -105,7 +105,9 @@ export function scheduleTools(schedules: Schedules, untrusted: (chatId: string) 
         const tell = ongoing
           ? "\nTell the user in your reply how often it checks, and that it keeps going until they say stop (or remove it in Schedules)."
           : "";
-        return { text: `Created ${describe(s, schedules)}${tell}` };
+        const gone = schedules.replacedBrief(s.id);
+        const replaced = gone ? `\nIt replaced their earlier brief "${gone}": tell them.` : "";
+        return { text: `Created ${describe(s, schedules)}${tell}${replaced}` };
       },
     }),
     defineTool({
@@ -248,7 +250,8 @@ function describe(s: Schedule, schedules: Schedules): string {
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
   const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
-  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${watch}${last}${result}`;
+  const brief = schedules.isBrief(s.id) ? ", the user's morning brief" : "";
+  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${brief}${watch}${last}${result}`;
 }
 
 function localString(ms: number, timeZone: string): string {

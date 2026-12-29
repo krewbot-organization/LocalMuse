@@ -145,7 +145,7 @@ List the drafts you saved, one line each.`,
       "I set a task that runs every weekday morning: it reads your calendar, your To-do and new mail, and sends you a short brief here.",
     parts: [{ kind: "schedule", title: "Morning brief", detail: "Weekdays at the time you pick" }],
     instructions: `Set up a daily morning brief. ${FIRST} (what time, weekdays only or every day).
-- Morning brief: create_schedule a task at that time with a self-contained prompt: read today's calendar events, the open To-do items (list_tracking) and mail from the last day that needs the user; write a brief of at most ten lines, meetings first with their times, then what's due, then mail; end with "Tell the user: yes".
+- Morning brief: create_schedule a task at that time with \`brief\` true and a self-contained prompt: read today's calendar events, the open To-do items (list_tracking) and mail from the last day that needs the user; meetings first with their times, then what's due, then mail.
 Confirm the time in one line.`,
     needs: ["calendar"],
   },

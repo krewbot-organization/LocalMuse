@@ -62,10 +62,11 @@ test("the brief's runs are kept short whatever its prompt says; another task's a
   expect(s.briefs.find((b) => b.includes("Look at the shop"))).not.toContain(BRIEF_RULES);
 });
 
-test("a person has one brief: a new one replaces theirs", async () => {
+test("a person has one brief: a new one replaces theirs, and the agent is told to say so", async () => {
   const s = server();
   await s.call(BRIEF);
-  await s.call({ ...BRIEF, cron: "30 7 * * 1-5" });
+  const r = await s.call({ ...BRIEF, title: "Early brief", cron: "30 7 * * 1-5" });
+  expect(r.text).toContain('It replaced their earlier brief "Morning brief"');
   const list = s.schedules.list();
   expect(list).toHaveLength(1);
   expect(s.schedules.isBrief(list[0]!.id)).toBe(true);
@@ -78,7 +79,7 @@ test("only a repeating task can be the brief", async () => {
     { kind: "reminder", title: "Brief", cron: "0 8 * * 1-5", brief: true },
     { ...BRIEF, watch: true },
   ]) {
-    let refused = false;
+    let refused: boolean;
     try {
       refused = !!(await s.call(args)).isError;
     } catch {
@@ -87,4 +88,18 @@ test("only a repeating task can be the brief", async () => {
     expect(refused).toBe(true);
   }
   expect(s.schedules.list()).toHaveLength(0);
+});
+
+test("a brief made one-time or a watch is no longer the brief; a brief is always told", async () => {
+  const s = server();
+  await s.call(BRIEF);
+  const id = s.schedules.list()[0]!.id;
+  s.schedules.update(id, { watch: true });
+  expect(s.schedules.isBrief(id)).toBe(false);
+  await s.call(BRIEF);
+  const again = s.schedules.list().find((x) => x.id !== id)!.id;
+  s.schedules.update(again, { when: { at: "2027-03-02T08:00" } });
+  expect(s.schedules.isBrief(again)).toBe(false);
+  // The run ending says to tell only what a task looks for: a brief on a quiet day is told all the same.
+  expect(BRIEF_RULES).toContain("Always `Tell the user: yes`");
 });

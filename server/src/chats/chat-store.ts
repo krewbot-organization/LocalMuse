@@ -792,6 +792,17 @@ export class ChatStore {
   }
 
   /** Messages strictly between two ids (either end open), oldest first. */
+  /** The text of the agent's last message before `beforeId`, or "" with none. */
+  lastAgentText(chatId: string, beforeId: string): string {
+    const row = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND id < ? AND author = 'agent' ORDER BY id DESC LIMIT 1")
+      .get(chatId, beforeId) as MessageRow | null;
+    if (!row) return "";
+    return toMessage(row)
+      .parts.map((p) => (p.type === "text" ? p.text : ""))
+      .join("\n");
+  }
+
   messagesBetween(chatId: string, afterId: string | undefined, beforeId?: string): Message[] {
     const rows = this.db
       .query("SELECT * FROM messages WHERE chat_id = ?1 AND id > ?2 AND (?3 IS NULL OR id < ?3) ORDER BY id")

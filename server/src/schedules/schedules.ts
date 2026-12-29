@@ -97,9 +97,9 @@ interface Row {
   creator: string | null;
 }
 
-/** Added to the morning brief's runs, whatever its prompt says (about 45 tokens, only in those runs). */
+/** Added to the morning brief's runs, whatever its prompt says (about 55 tokens, only in those runs). */
 export const BRIEF_RULES =
-  "It's their morning brief: at most 6 short lines. Today's calendar, mail that needs them, and what's due today. Leave out anything that needs nothing from them; with nothing to tell, one line saying the day is clear.";
+  "It's their morning brief: at most 6 short lines. Today's calendar, mail that needs them, and what's due today. Leave out anything that needs nothing from them; with nothing to tell, one line saying the day is clear. Always `Tell the user: yes`.";
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
@@ -169,6 +169,8 @@ export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
   private running = new Map<string, Run>();
+  /** A new brief → the title of the one it replaced, until the tool tells it. */
+  private replaced = new Map<string, string>();
   private stopped = false;
 
   constructor(
@@ -270,6 +272,13 @@ export class Schedules {
     return this.row(id).brief === 1;
   }
 
+  /** The title of the brief a new one replaced when it was created (told once), if any. */
+  replacedBrief(id: string): string | undefined {
+    const title = this.replaced.get(id);
+    this.replaced.delete(id);
+    return title;
+  }
+
   /** Set up as a watch ("tell me only if …"). */
   isWatch(id: string): boolean {
     return this.row(id).watch === 1;
@@ -340,7 +349,10 @@ export class Schedules {
         .query("SELECT id FROM schedules WHERE brief = 1 AND id != ? AND IFNULL(creator, '') = ?")
         .all(id, creator) as { id: string }[];
       this.db.query("UPDATE schedules SET brief = 1 WHERE id = ?").run(id);
-      for (const o of old) this.delete(o.id);
+      for (const o of old) {
+        this.replaced.set(id, this.row(o.id).title);
+        this.delete(o.id);
+      }
     }
     return this.publish(id);
   }
@@ -383,6 +395,8 @@ export class Schedules {
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
       this.db.query("UPDATE schedules SET watch = ? WHERE id = ?").run(change.watch ? 1 : 0, id);
+    // Made one-time or a watch, it's no longer the morning brief.
+    if (!("cron" in when) || change.watch) this.db.query("UPDATE schedules SET brief = 0 WHERE id = ?").run(id);
     // New words for its brief: marked as they were written; the reports it was shown are gone with a new prompt.
     if (reworded || (change.title !== undefined && change.title !== current.title)) {
       const before = this.row(id).untrusted;

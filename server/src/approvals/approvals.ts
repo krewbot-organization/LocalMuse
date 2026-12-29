@@ -352,7 +352,10 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string> }>();
+  private turns = new Map<
+    string,
+    { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string>; afterNotes?: boolean }
+  >();
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
   newTurn(chatId: string, named: string[] = [], requestId?: string): void {
@@ -391,6 +394,21 @@ export class Approvals {
 
   afterUntrusted(chatId: string): boolean {
     return !!this.turns.get(chatId)?.untrusted;
+  }
+
+  /**
+   * The person's answer right after notes pasted from another AI (their yes to what was offered from them): a
+   * schedule written now carries the notes' words, so its runs start as having read something from outside.
+   */
+  followsNotes(chatId: string): void {
+    const turn = this.turns.get(chatId);
+    if (turn) turn.afterNotes = true;
+  }
+
+  /** Written from outside words: this turn read them, or it's the person's answer right after pasted notes. */
+  writesFromOutside(chatId: string): boolean {
+    const turn = this.turns.get(chatId);
+    return !!turn && (turn.untrusted || !!turn.afterNotes);
   }
 
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */

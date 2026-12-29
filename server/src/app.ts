@@ -1764,7 +1764,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     memoryPage,
     systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
-    setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
+    // A brief already set up is said, so setup doesn't offer another.
+    setupSteps: () =>
+      setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }).map((step) =>
+        step === "morning brief" && services.schedules?.list().some((x) => services.schedules.isBrief(x.id)) ? "morning brief (already set up)" : step,
+      ),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
     mailAccounts: new MailAccounts(db, events, secrets, opts.clock),
@@ -2605,7 +2609,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),
     ...quotaTools(quotas, browsers, chats, () => runsOn() === "hosted"),
-    ...scheduleTools(services.schedules, (id) => approvals.afterUntrusted(id)),
+    ...scheduleTools(services.schedules, (id) => approvals.writesFromOutside(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
     ...trackingTools(

@@ -611,6 +611,8 @@ export class TurnRunner {
 
   /** Chats whose last messages never reached the engine: they count as unseen until a turn's does. */
   private unsent = new Map<string, Message[]>();
+  /** Chats whose last turn read notes pasted from another AI (in memory: a restart forgets it, as it does the turn's marks). */
+  private afterNotes = new Set<string>();
 
   /** At shutdown: each chat's first waiting message, and the chats whose turn it stopped. */
   private waitedAtStop = new Map<string, string | undefined>();
@@ -1921,10 +1923,18 @@ export class TurnRunner {
     if (said.length) {
       const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
       // Notes pasted from another AI are its words, not the person's: the sites they name aren't named by the person,
-      // and the turn reads them as from outside.
+      // and the turn reads them as from outside. Found by their heading, or as the answer to the prompt for them
+      // (reworded, translated, or with the heading taken out).
       const pasted = pastedNotesAt(text);
-      this.approvals.newTurn(chatId, namedSites(pasted < 0 ? text : text.slice(0, pasted)), requests.at(-1)?.message.id);
-      if (pasted >= 0) this.approvals.readUntrusted(chatId);
+      const answersPrompt = pastedNotesAt(this.chats.lastAgentText(chatId, requests[0]!.message.id)) >= 0;
+      const notes = pasted >= 0 || answersPrompt;
+      const own = answersPrompt ? "" : pasted < 0 ? text : text.slice(0, pasted);
+      this.approvals.newTurn(chatId, namedSites(own), requests.at(-1)?.message.id);
+      if (notes) this.approvals.readUntrusted(chatId);
+      // The answer after them (a yes to what was offered from them) writes schedules from their words.
+      else if (this.afterNotes.has(chatId)) this.approvals.followsNotes(chatId);
+      if (notes) this.afterNotes.add(chatId);
+      else this.afterNotes.delete(chatId);
     }
     // Attachments of messages that never reached the engine come with this turn too.
     const unsent = this.unsent.get(chatId) ?? [];
