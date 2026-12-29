@@ -7,6 +7,7 @@
 // older ones. The person sees none of it.
 import { logger } from "../../core/log.ts";
 import { hasImages } from "./images.ts";
+import { COMPACTION_MARGIN, localModelLimits } from "./models.ts";
 import { MEMORY_HEADING, withNote } from "../stable-request.ts";
 import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
 
@@ -182,8 +183,25 @@ function lastOf(text: string, room: number): string {
   return chars.slice(i).join("");
 }
 
-/** Kept free after KrewBot's checkpoint, in tokens: the reply (a small context's) and a margin for the counting. */
-const AFTER_CHECKPOINT = 4096 + 2048;
+/** An image, or another long opaque value (a signature, encrypted reasoning), as a model reads it: about this many tokens. */
+const BLOB_TOKENS = 1500;
+/** A string this long without a space is an image's data or another opaque value, not text the model reads as written. */
+const BLOB_CHARS = 1000;
+
+const isBlob = (v: string) => v.length >= BLOB_CHARS && !/\s/.test(v.slice(0, BLOB_CHARS));
+
+/** A value's size in quarters of a token as a request carries it (escaped), an opaque one at what a model reads of it. */
+function carried(v: unknown): number {
+  let blobs = 0;
+  const json = JSON.stringify(v, (_key, x: unknown) => {
+    if (typeof x === "string" && isBlob(x)) {
+      blobs++;
+      return "";
+    }
+    return x;
+  });
+  return quarterTokens(json) + blobs * BLOB_TOKENS * 4;
+}
 
 /**
  * KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a
@@ -194,11 +212,12 @@ export function trimmed(format: SummaryFormat, body: Body, context: number): str
   const all = format.turns(body);
   // Without the memory message, which every request gets anew.
   const turns = all.slice(0, -1).filter((t) => !t.text.startsWith(MEMORY_HEADING));
-  // What every call sends besides the turns, measured on this request.
-  const rest =
-    quarterTokens(JSON.stringify(body)) - all.reduce((n, t) => n + (t.text.startsWith(MEMORY_HEADING) ? 0 : quarterTokens(t.text)), 0);
+  // What every call sends besides the turns, measured on this request (the turns as the body carries them, escaped).
+  const rest = carried(body) - all.reduce((n, t) => n + (t.text.startsWith(MEMORY_HEADING) ? 0 : carried(t.text)), 0);
+  // Kept free after it: a reply at this window, and a margin for the counting.
+  const after = localModelLimits(context).output + COMPACTION_MARGIN;
   // In quarters of a token (quarterTokens).
-  let room = Math.max(0, Math.min(context, context * 4 - rest - AFTER_CHECKPOINT * 4 - quarterTokens(TEMPLATE + TRIMMED_NOTE)));
+  let room = Math.max(0, Math.min(context, context * 4 - rest - after * 4 - quarterTokens(TEMPLATE + TRIMMED_NOTE)));
   const kept: string[] = [];
   for (const t of turns.toReversed()) {
     const line = `${t.role === "user" ? "User" : t.role === "tool" ? "Tool result" : "Assistant"}: ${t.text}`;

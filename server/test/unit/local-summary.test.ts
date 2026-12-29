@@ -133,11 +133,25 @@ test("twice at the limit: KrewBot's checkpoint, the latest turns within about a 
   expect(quarterTokens("a1 |")).toBe(7);
   // On a small window the rest of the request (instructions, tools) takes most of it: the checkpoint is only what fits
   // beside it with a reply's room, never a quarter of the window on top (it was sent and refused as too long).
-  const tools = [{ type: "function", function: { name: "t", description: "d".repeat(80_000) } }];
+  const tools = [{ type: "function", function: { name: "t", description: "word ".repeat(16_000) } }];
   const small = await content(await summarize(one("x".repeat(40_000), tools), "/v1/chat/completions", twice(), 32_768));
   const checkpoint = small.slice(small.indexOf(TRIMMED_NOTE) + TRIMMED_NOTE.length).trim();
   expect(checkpoint.length).toBeGreaterThan(0);
-  expect(quarterTokens(checkpoint) + 80_000).toBeLessThanOrEqual((32_768 - 4096 - 2048) * 4);
+  expect(quarterTokens(checkpoint) + quarterTokens(JSON.stringify(tools))).toBeLessThanOrEqual((32_768 - 4096 - 2048) * 4);
+  // An image in the chat counts as what a model reads of it, not its data's length: the latest turns are still kept.
+  const image = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({
+      model: "m",
+      messages: [
+        { role: "user", content: [{ type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(640_000)}` } }] },
+        { role: "user", content: "Remember CITRUS-7279." },
+        { role: "user", content: "Please summarize." },
+      ],
+    }),
+  });
+  expect(await content(await summarize(image, "/v1/chat/completions", twice(), 32_768))).toContain("User: Remember CITRUS-7279.");
   expect(quarterTokens("ab预")).toBe(6);
   // The retry failing outright ends the same way.
   const failed = await summarize(
