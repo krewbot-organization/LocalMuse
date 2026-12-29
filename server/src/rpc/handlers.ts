@@ -1,7 +1,7 @@
 import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
 import type { Services } from "../app.ts";
 import { importCookies } from "../browser/cookie-import.ts";
-import { loginFromCard } from "../browser/login-card.ts";
+import { DESKTOP_LOGIN, loginFromCard } from "../browser/login-card.ts";
 import { completeCard, declineCard, findCard } from "../chats/cards.ts";
 import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
@@ -1086,7 +1086,10 @@ export function buildRouter(s: Services): RpcRouter {
   // Notes for the agent only (the card itself shows the user what happened).
   r.on("browser.login", async (p, { device }) => {
     checkRequest(p.messageId, s.account.macAccount(device));
-    return { message: await loginFromCard({ ...s, tellAgent }, p) };
+    // A login on the owner's Mac (Computer use) is the owner's to give: guests have no Mac control.
+    const desktop = findCard(s.chats, p.messageId, "browser_login", { open: true }).card.login?.browserId.startsWith(DESKTOP_LOGIN);
+    if (desktop && s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
+    return { message: await loginFromCard({ ...s, tellAgent, desktopFill: (...a) => s.cua.fillLogin(...a) }, p) };
   });
   r.on("browser.chooseProfile", async (p, { device }) => {
     checkRequest(p.messageId, s.account.macAccount(device));

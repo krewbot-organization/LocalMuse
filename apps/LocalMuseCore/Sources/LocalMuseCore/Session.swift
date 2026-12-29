@@ -1785,7 +1785,7 @@ public final class Session {
             Task {
                 let result: MacToolResult
                 if tool == "mac_cua" {
-                    let needsScreen = ["run", "preview"].contains(args["op"]?.string ?? "")
+                    let needsScreen = ["run", "preview", "login_target", "fill_login"].contains(args["op"]?.string ?? "")
                     if allowed && desktopAllowed && self.connection === conn && !(needsScreen && screenLocked) {
                         result = await macHost.desktop(owner: credentials.serverId, assistant: assistantName, args: args)
                     } else { result = refused }
@@ -1945,7 +1945,8 @@ public final class Session {
     public var desktopAllowed: Bool { desktopGate.shows(.driver) }
     var macTools: [String] {
         let tools = macHost.map { macUse.tools($0.availableTools) } ?? []
-        return desktopAllowed ? tools + ["mac_cua"] : tools
+        // mac_cua_login: this app fills Computer use login cards itself (only a marker; calls go through mac_cua).
+        return desktopAllowed ? tools + ["mac_cua", "mac_cua_login"] : tools
     }
 
     public func setDesktopAllowed(_ allowed: Bool) async throws {

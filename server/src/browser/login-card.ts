@@ -6,6 +6,12 @@ import type { Vault } from "../vault/vault.ts";
 import { fillLogin, fillNewPassword } from "./actions.ts";
 import type { Browsers } from "./browsers.ts";
 
+/** A login card for a window on the person's Mac (Computer use): its browserId starts with this. */
+export const DESKTOP_LOGIN = "desktop:";
+
+/** Fills a login into the Mac window a desktop login card is for: undefined when it worked, else why not. */
+export type DesktopFill = (browserId: string, site: string, username: string | undefined, password: string) => Promise<string | undefined>;
+
 export interface LoginFromCard {
   messageId: string;
   useSaved?: boolean;
@@ -25,11 +31,13 @@ export async function loginFromCard(
     browsers: Browsers;
     vault: Vault;
     tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
+    desktopFill?: DesktopFill;
   },
   p: LoginFromCard,
 ): Promise<Message> {
   const found = findCard(d.chats, p.messageId, "browser_login", { open: true });
   const login = found.card.login!;
+  if (login.browserId.startsWith(DESKTOP_LOGIN)) return desktopLogin(d, found, p);
   if (login.newPassword) return setNewPassword(d, found, p);
   return actOnCard(found, async () => {
     const creds = p.useSaved ? await savedLogin(d.vault, login.saved) : typed(p);
@@ -53,6 +61,43 @@ export async function loginFromCard(
     d.tellAgent(
       message.chatId,
       `The user logged in on ${login.site} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
+      d.chats.personOf(found.message.id),
+      found.message.id,
+    );
+    return message;
+  });
+}
+
+/**
+ * A login card for a browser window on the person's Mac: code on the Mac fills it, only if that window's tab is
+ * still on the card's site (read from the browser, never from the page or the model). Saved and told as above.
+ */
+function desktopLogin(
+  d: {
+    chats: ChatStore;
+    vault: Vault;
+    tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
+    desktopFill?: DesktopFill;
+  },
+  found: FoundCard,
+  p: LoginFromCard,
+): Promise<Message> {
+  const login = found.card.login!;
+  return actOnCard(found, async () => {
+    if (!d.desktopFill) throw RpcError.conflict("Computer use is off, so nothing was filled in.");
+    const creds = p.useSaved ? await savedLogin(d.vault, login.saved) : typed(p);
+    const why = await d.desktopFill(login.browserId, login.site, creds.username, creds.password);
+    if (why) throw RpcError.conflict(why);
+    if (p.saveAs && !p.useSaved) {
+      await d.vault.set(
+        { name: p.saveAs, kind: "login", site: login.site, username: creds.username ?? "", password: creds.password },
+        d.chats.personOf(found.message.id),
+      );
+    }
+    const message = completeCard(d.chats, found);
+    d.tellAgent(
+      message.chatId,
+      `The user logged in on ${login.site} on their Mac. Look at the window again and carry on.`,
       d.chats.personOf(found.message.id),
       found.message.id,
     );

@@ -1,6 +1,7 @@
 import { landmarks } from "./cua-landmarks.ts";
 import { waitText, type Wait } from "./cua-reasons.ts";
 import { SIGN_IN_HOLD_MS, maskSecrets, refusal } from "./cua-secrets.ts";
+import { DESKTOP_LOGIN } from "../browser/login-card.ts";
 import { randomToken } from "../core/ids.ts";
 import { kvGet, kvSet, type Db } from "../db/database.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -12,6 +13,38 @@ import type { MacBridge } from "./mac-bridge.ts";
 type Target = { id: string; name: string };
 type Job = { task: string; chat: string; label: string; device?: string; waiting?: string; verify?: boolean; created: number };
 type State = ResultOf<"cua.control">;
+/** The window a desktop login card is for (by its browserId), kept across restarts until it's used or an hour old. */
+type LoginTarget = {
+  device: string;
+  task: string;
+  chat: string;
+  label: string;
+  pid: number;
+  window: number;
+  site: string;
+  created: number;
+};
+const LOGINS = "desktop.logins.v1";
+const LOGIN_TTL_MS = 60 * 60_000;
+/** Browsers whose login card fills from code on the Mac (the tab's address read over the browser's own connection). */
+const CARD_BROWSERS = new Set(["chrome", "edge", "brave"]);
+/** A provider's own sign-in page: its password is never taken by a card (the person signs in there themselves). */
+const PROVIDER_PASSWORD = /(?:^|\.)accounts\.google\.com$/;
+/** The login tool: the model names only the window; the site comes from the browser. */
+const LOGIN_TOOL: ExternalTool = {
+  name: "cua_login",
+  title: "Cua Driver: login",
+  description:
+    "When a browser window on the Mac (Chrome, Edge or Brave) shows a password field and the owner's task needs a sign-in there: a login card asks the owner, who picks a saved login or types one; code on the Mac fills it into that window and submits it. You never see it. Give the window's pid and window_id. For a username-first page, type the username and continue first. You'll be told in this chat when it's done.",
+  inputSchema: {
+    type: "object",
+    properties: { pid: { type: "integer" }, window_id: { type: "integer" } },
+    required: ["pid", "window_id"],
+  },
+  group: "Cua Driver",
+  searchOnly: true,
+  readOnly: false,
+};
 const failure = (text: string) => ({ text, isError: true });
 const key = "desktop.queue.v1";
 const check =
@@ -105,6 +138,8 @@ export class CuaDriver implements ExternalToolSource {
       /** The wake clock's hold: a hosted machine stays awake until the release. */
       hold?: (reason: string) => () => void;
       now?: () => number;
+      /** Shows a login card for a Mac window in the chat. */
+      loginCard?: (chat: string, browserId: string, site: string) => void;
     },
   ) {
     mac.onRegistered((id) => this.sync(id));
@@ -226,6 +261,9 @@ export class CuaDriver implements ExternalToolSource {
           readOnly: t.annotations?.readOnlyHint === true,
         });
       }
+      // A Mac app that fills login cards itself.
+      if (tools.length && this.mac.deviceHas("mac_cua_login", "", id) && tools.some((t) => t.name === "cua_get_browser_state"))
+        tools.push(LOGIN_TOOL);
       if (tools.length) {
         this.tools = tools;
         this.save();
@@ -462,6 +500,7 @@ export class CuaDriver implements ExternalToolSource {
     delete input.screenshot_out_file;
     const refused = refusal(tool, input, this.held(input));
     if (refused) return failure(refused);
+    if (tool === "login") return this.login(j, input);
     const sent = await this.send(device, "run", { task: j.task, tool, input }, 120000);
     // Field values never reach the model (a browser or password manager may have filled a password), errors included.
     const masked = maskSecrets(sent.text);
@@ -526,6 +565,89 @@ export class CuaDriver implements ExternalToolSource {
     }
     return { ...r, text: fitResult(r.text, name, undefined) };
   }
+  /** Login targets still current (an hour at most); `change` edits and saves them. */
+  private logins(change?: (all: Record<string, LoginTarget>) => void): Record<string, LoginTarget> {
+    const all = JSON.parse(kvGet(this.db, LOGINS) || "{}") as Record<string, LoginTarget>;
+    const now = this.env.now?.() ?? Date.now();
+    for (const [k, t] of Object.entries(all)) if (t.created + LOGIN_TTL_MS <= now) delete all[k];
+    change?.(all);
+    kvSet(this.db, LOGINS, JSON.stringify(all));
+    return all;
+  }
+
+  /** cua_login: the Mac reads the window's browser, its tab's real address and whether a password field shows; a card asks the owner. */
+  private async login(j: Job, input: Record<string, unknown>): Promise<ToolResult> {
+    const { pid, window_id } = input;
+    if (typeof pid !== "number" || typeof window_id !== "number") return failure("Give the browser window's pid and window_id.");
+    const r = await this.send(j.device!, "login_target", { task: j.task, pid, window_id }, 30000);
+    if (r.isError) return failure(maskSecrets(r.text).text);
+    let t: { browser?: unknown; url?: unknown; password?: unknown };
+    try {
+      t = JSON.parse(r.text);
+    } catch {
+      return failure("The Mac couldn't read that window.");
+    }
+    if (t.browser === "safari")
+      return failure(
+        "Safari fills saved passwords only after the owner's fingerprint: stop and tell them it needs them, or use Chrome, Edge or Brave.",
+      );
+    if (typeof t.browser !== "string" || !CARD_BROWSERS.has(t.browser))
+      return failure("Login cards work in Chrome, Edge and Brave windows only: stop and tell the owner what's needed.");
+    let site = "";
+    try {
+      const u = new URL(String(t.url));
+      if (u.protocol === "https:" || u.protocol === "http:") site = u.hostname.replace(/^www\./, "");
+    } catch {
+      /* not an address */
+    }
+    if (!site) return failure("That tab isn't on a web page.");
+    if (PROVIDER_PASSWORD.test(site))
+      return failure("A provider's own password is never filled by KrewBot: stop and tell the owner to sign in there themselves.");
+    if (t.password !== true)
+      return failure(
+        "No password field shows in that window: open the sign-in page first (on a username-first page, type the username and continue).",
+      );
+    const browserId = DESKTOP_LOGIN + randomToken(12);
+    const now = this.env.now?.() ?? Date.now();
+    this.logins((all) => {
+      all[browserId] = { device: j.device!, task: j.task, chat: j.chat, label: j.label, pid, window: window_id, site, created: now };
+    });
+    this.signInHolds((all) => {
+      all[`${pid}:${window_id}`] = now + SIGN_IN_HOLD_MS;
+    });
+    this.env.loginCard?.(j.chat, browserId, site);
+    return { text: `A login card for ${site} is showing in the chat. Stop here; you'll be told when the owner has logged in.` };
+  }
+
+  /**
+   * The owner took a desktop login card: code on the Mac fills it into the card's own window, only while its active
+   * tab is on the card's site and a password field shows (checked there, right before filling). Undefined: done.
+   */
+  async fillLogin(browserId: string, site: string, username: string | undefined, password: string): Promise<string | undefined> {
+    const t = this.logins()[browserId];
+    if (!this.enabled || !t || t.site !== site)
+      return "This login card is no longer current, so nothing was filled in. Ask the assistant again.";
+    if (!this.online(t.device)) return "Your Mac isn't connected, so nothing was filled in.";
+    // The card's own task, for this one step: the tap on the card is the owner's go.
+    const state = await this.claim({ chat: t.chat, task: t.task, device: t.device, label: t.label, created: t.created });
+    if (state !== "ready" && state !== "focus")
+      return state === "queued"
+        ? "Your Mac is busy with another task. Try again in a moment."
+        : "Your Mac isn't ready (locked or paused), so nothing was filled in.";
+    const r = await this.send(
+      t.device,
+      "fill_login",
+      { task: t.task, pid: t.pid, window_id: t.window, site, username: username ?? "", password },
+      60000,
+    );
+    if (this.jobs.get(t.chat)?.task !== t.task) void this.send(t.device, "end", { task: t.task });
+    if (r.isError) return maskSecrets(r.text).text;
+    this.logins((all) => {
+      delete all[browserId];
+    });
+    return undefined;
+  }
+
   async control({ action, deviceId, task }: ParamsOf<"cua.control">): Promise<State> {
     const out: State = { macs: [], choices: [] };
     if (!this.enabled) return out;
