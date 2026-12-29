@@ -214,3 +214,76 @@ export function parseOutlook(data: unknown): AppMail[] | undefined {
   }
   return out;
 }
+
+/**
+ * Per toolkit: the action that gives one attachment of a mail (decided 2026-12-29, for saving it as a file). Composio
+ * keeps the file and gives a link to it (`file.s3url`, docs.composio.dev/toolkits/gmail, read 2026-12-29); some answers
+ * carry the bytes themselves (base64). Read tolerantly: `appFileOf`.
+ */
+export const MAIL_ATTACHMENTS: Record<
+  string,
+  { slug: string; args: (messageId: string, attachmentId: string, name: string) => Record<string, unknown> }
+> = {
+  gmail: {
+    slug: "GMAIL_GET_ATTACHMENT",
+    args: (messageId, attachmentId, name) => ({ message_id: messageId, attachment_id: attachmentId, file_name: name, user_id: "me" }),
+  },
+  outlook: {
+    slug: "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT",
+    args: (messageId, attachmentId, name) => ({ message_id: messageId, attachment_id: attachmentId, file_name: name, user_id: "me" }),
+  },
+};
+
+/** Where an attachment action's answer has the file: a link to it (https only), or its bytes; undefined when neither. */
+export function appFileOf(data: unknown): { url: string } | { bytes: Buffer } | undefined {
+  let url: string | undefined;
+  let b64: string | undefined;
+  const walk = (v: unknown, depth: number) => {
+    if (url || depth > 6) return;
+    const o = rec(v);
+    if (!o) {
+      if (Array.isArray(v)) for (const x of v.slice(0, 5)) walk(x, depth + 1);
+      return;
+    }
+    for (const [k, x] of Object.entries(o)) {
+      const s = str(x);
+      if (s && /^(s3url|s3_url|url|download_url|downloadurl)$/i.test(k) && /^https:\/\//i.test(s)) url = s;
+      else if (
+        s &&
+        !b64 &&
+        /^(contentbytes|content_bytes|data|file_content|base64)$/i.test(k) &&
+        /^[A-Za-z0-9+/_-]+=*$/.test(s.slice(0, 200)) &&
+        s.length >= 4
+      )
+        b64 = s;
+      else walk(x, depth + 1);
+    }
+  };
+  walk(resultData(data) ?? data, 0);
+  if (url) return { url };
+  if (b64) return { bytes: Buffer.from(b64.replace(/-/g, "+").replace(/_/g, "/"), "base64") };
+  return undefined;
+}
+
+/** A file from an https link, at most `most` bytes, within a minute; no redirects. */
+export async function fetchCapped(fetchFn: typeof fetch, url: string, most: number): Promise<{ data: Buffer } | { problem: string }> {
+  try {
+    if (!url.startsWith("https://")) return { problem: "the file's link wasn't safe" };
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(60_000), redirect: "error" });
+    if (!res.ok || !res.body) return { problem: `the file couldn't be fetched (${res.status})` };
+    if (Number(res.headers.get("content-length") ?? 0) > most) {
+      await res.body.cancel();
+      return { problem: "big" };
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > most) return { problem: "big" };
+      chunks.push(Buffer.from(chunk));
+    }
+    return { data: Buffer.concat(chunks) };
+  } catch (err) {
+    return { problem: `the file couldn't be fetched (${err instanceof Error ? err.message : String(err)})` };
+  }
+}

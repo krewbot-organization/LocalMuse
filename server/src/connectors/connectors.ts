@@ -25,7 +25,7 @@ import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { asData, CALENDAR_READS, type AppCalendarRead } from "./calendar-events.ts";
-import { type AppMail, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
+import { appFileOf, fetchCapped, type AppMail, MAIL_ATTACHMENTS, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
 import { COMPOSIO_CALLBACK, ComposioError, needsSignIn, type ComposioClient, type ComposioField } from "../apps/composio.ts";
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
@@ -47,6 +47,15 @@ export interface ComposioApps {
 const log = logger("connectors");
 
 /** A connected mail app's account as search_everywhere searches it (Connectors.mailAppSources). */
+/** A connected mail app's account, for saving its attachments as files: how, or why not. */
+export interface MailAppFiles {
+  label: string;
+  /** Why its files can't be saved here. */
+  why?: string;
+  /** One attachment's bytes (at most `most`), or why there are none. */
+  download?: (messageId: string, attachmentId: string, name: string, most: number) => Promise<{ data: Buffer } | { problem: string }>;
+}
+
 export interface MailAppSource {
   label: string;
   /** Why it can't be searched here; the person isn't asked. */
@@ -196,6 +205,9 @@ export class Connectors {
   resultsDir?: string;
   /** Where the MCP servers on people's Macs run, and whose turn a chat's is (each is only its person's). */
   private macs?: { bridge: MacBridge; askerOf: (chatId: string) => string };
+
+  /** How a mail app's attachment is fetched from the link Composio gives (tests replace it). */
+  fetchFile: typeof fetch = fetch;
 
   constructor(
     private readonly db: Db,
@@ -986,6 +998,56 @@ export class Connectors {
           label,
           search: (query, max) => read(how.search(query, max)),
           ...(allowed(newest(1, 1).slug) === "allow" ? { newest: (days: number, max: number) => read(newest(days, max)) } : {}),
+        };
+      });
+    });
+  }
+
+  /**
+   * Each account of the connected mail apps (Gmail, Outlook), for saving a mail's attachments as files (decided
+   * 2026-12-29): the server runs the app's attachment action and fetches the file Composio gives a link to, so its
+   * bytes never go through the model. Only while the action's permission is Allow (an attachment read).
+   */
+  mailAppFiles(): MailAppFiles[] {
+    const apps = (
+      this.db
+        .query(
+          "SELECT * FROM connectors WHERE enabled = 1 AND parent_id IS NULL AND kind != 'composio_hub' AND COALESCE(mac_account, '') = '' ORDER BY created_at",
+        )
+        .all() as Row[]
+    ).filter((r) => r.toolkit && MAIL_ATTACHMENTS[r.toolkit]);
+    return apps.flatMap((app) => {
+      const how = MAIL_ATTACHMENTS[app.toolkit!]!;
+      const name = toolOf(app.toolkit!, how.slug);
+      const stored = this.db
+        .query("SELECT read_only, destructive FROM connector_tools WHERE connector_id = ? AND name = ?")
+        .get(app.id, name) as Pick<ToolRow, "read_only" | "destructive"> | null;
+      // An attachment read is a read, whatever Composio's tags say.
+      const level = this.permission(app.slug, { name, read_only: 1, destructive: stored?.destructive ?? 0 }, app.toolkit);
+      const all = this.accountsOf(app);
+      return all.map((row): MailAppFiles => {
+        const label = all.length > 1 ? `${app.name} (${this.labelOf(app, row)})` : app.name;
+        if (row.status !== "ok") return { label, why: `needs the person to sign in again (Settings → Connections → ${app.name})` };
+        if (level === "deny") return { label, why: `reading its attachments is off (Settings → Connections → ${app.name})` };
+        if (level !== "allow")
+          return {
+            label,
+            why: `reading its attachments is set to ask (Settings → Connections → ${app.name}): the person can allow it there`,
+          };
+        return {
+          label,
+          download: async (messageId, attachmentId, fileName, most) => {
+            let raw: unknown;
+            try {
+              raw = await this.rawCall(app, row, how.slug, how.args(messageId, attachmentId, fileName));
+            } catch (err) {
+              return { problem: message(err) };
+            }
+            const where = appFileOf(raw);
+            if (!where) return { problem: `${app.name} didn't give the file` };
+            if ("bytes" in where) return where.bytes.length > most ? { problem: "big" } : { data: where.bytes };
+            return fetchCapped(this.fetchFile, where.url, most);
+          },
         };
       });
     });
