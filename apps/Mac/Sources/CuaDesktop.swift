@@ -146,6 +146,30 @@ final class CuaDesktop {
                 if paused || first.owner != owner || first.id != task { return MacToolResult(text: "queued") }
                 return MacToolResult(text: first.focus ? "focus" : "ready")
             }
+            if op == "login_target" || op == "fill_login" {
+                // A login card (server cua_login / the owner's tap): code here reads the window and fills it.
+                guard current, queue[0].id == task, !paused, !locked else { return .error("reconnect") }
+                guard !busy else { return .error("Wait for the current desktop action to finish.") }
+                guard let pid = args["pid"]?.number.flatMap({ Int32(exactly: $0) }),
+                      let window = args["window_id"]?.number.flatMap({ Int(exactly: $0) }) else { return .error("No window given.") }
+                let generation = epoch
+                busy = true
+                defer { if generation == epoch { busy = false } }
+                try await open(owner)
+                let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+                queue[0].pid = pid
+                queue[0].windowID = window
+                queue[0].app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
+                queue[0].step = op == "fill_login" ? "Signing in" : "Checking the sign-in page"
+                let login = CuaLogin(session: "krewbot-login-" + task) { name, arguments in
+                    guard generation == self.epoch, !self.locked, !self.paused else { throw CuaLogin.Failure("Desktop action interrupted.") }
+                    return try await self.driver.request("tools/call", ["name": name, "arguments": arguments])
+                }
+                if op == "login_target" { return try json(try await login.target(pid: pid, window: window, bundleID: bundleID)) }
+                try await login.fill(pid: pid, window: window, bundleID: bundleID, site: args["site"]?.string ?? "",
+                                     username: args["username"]?.string ?? "", password: args["password"]?.string ?? "")
+                return MacToolResult(text: "filled")
+            }
             guard op == "run", current, queue[0].id == task, !paused, !locked else { return .error("reconnect") }
             guard !busy else { return .error("Wait for the current desktop action to finish.") }
             guard let name = args["tool"]?.string, names.contains(name), case .object(let input) = args["input"] else {

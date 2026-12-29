@@ -1706,6 +1706,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
       services.turns.sendSystem(id, text, { hidden: true, asker: "" }, done);
     },
     hold: (reason) => clock.hold(reason),
+    // The same login card as KrewBot's own browser, for a window on the Mac; the saved login is the site's.
+    loginCard: (chatId, browserId, site) => {
+      const saved = vault
+        .list()
+        .find(
+          (e) =>
+            e.kind === "login" && e.site && (site === e.site.replace(/^www\./, "") || site.endsWith(`.${e.site.replace(/^www\./, "")}`)),
+        );
+      chats.addMessage(chatId, "system", [
+        { type: "card", card: "browser_login", login: { browserId, site, ...(saved ? { saved: saved.name } : {}) } },
+      ]);
+    },
   });
   const services: Services = {
     cua,
