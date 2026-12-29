@@ -366,8 +366,8 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(focus).toContain("Created");
     expect((await servers.events(me)).some((e) => e.includes("SUMMARY:Focus time") && e.includes("DTSTART:20261109T190000Z"))).toBe(true);
 
-    const standupId = list.match(/event (\S+): “Standup”/)![1]!;
-    const focusId = focus.match(/event (\S+): “Focus time”/)![1]!;
+    const standupId = list.match(/event id (\S+): “Standup”/)![1]!;
+    const focusId = focus.match(/event id (\S+): “Focus time”/)![1]!;
     t.fake.enqueue(
       {
         tools: [{ name: "mcp__krewbot__calendar_move", input: { eventId: standupId, start: "2026-11-09T10:00", end: "2026-11-09T10:15" } }],
@@ -426,7 +426,7 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     const [list = ""] = results(before);
     expect(list).toContain("“Design review”");
     expect(list).toContain("[invite: needs-action]");
-    const eventId = list.match(/event (\S+): “Design review”/)![1]!;
+    const eventId = list.match(/event id (\S+): “Design review”/)![1]!;
 
     // Radicale doesn't do scheduling (no calendar-auto-schedule): approved, but refused, and nothing changes.
     const respond = { tools: [{ name: "mcp__krewbot__calendar_respond", input: { eventId, answer: "accept" } }] };

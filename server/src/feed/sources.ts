@@ -44,7 +44,12 @@ export class CheckedFeedSources implements FeedSources {
       const app = this.app(id, turnId);
       if (typeof app !== "string") return app;
       // A calendar account's event id is often its address (a URL): posted as app:<it>, it's still that event.
-      const event = await this.check(`cal:${id}`, turnId).catch(() => undefined);
+      // Only where calendar accounts are connected (else cal: isn't looked up); one that couldn't look everywhere is told.
+      if (!this.accounts.list().some((a) => a.status === "ok" && hasCalendar(a))) return app;
+      const event = await this.check(`cal:${id}`, turnId).catch((err) => {
+        if (err instanceof AccountApiError && err.status === 504) throw err;
+        return undefined;
+      });
       if (event && typeof event !== "string") return event;
       return `${app} A calendar event from calendar_list is cal:<its event id, whole>.`;
     }
