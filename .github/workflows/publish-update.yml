@@ -48,8 +48,8 @@ env:
 
 jobs:
   publish:
-    runs-on: macos-15
-    timeout-minutes: 20
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 40
     environment: release
     permissions:
       contents: write

@@ -47,8 +47,9 @@ permissions:
 
 jobs:
   mac-dmg:
-    runs-on: macos-15
-    timeout-minutes: 60
+    # The repo variable MAC_RUNNER picks the runner (e.g. macos-15-intel); the build is universal on either chip.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 90
     # A test build never enters the release environment, which holds every signing secret.
     environment: ${{ !inputs.adhoc && 'release' || '' }}
     env:
