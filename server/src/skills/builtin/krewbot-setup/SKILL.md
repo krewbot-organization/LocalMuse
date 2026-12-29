@@ -29,10 +29,10 @@ Moving in from another AI goes its own way, described in its step.
 `krewbot_status` lists the steps that apply here ("Guided setup"): offer only those, in that order, and
 nothing else from this list. Skip one that's already done (`krewbot_status` shows what's set up).
 
-- **Moving in from another AI.** "Used ChatGPT, Claude or Gemini? I can bring over what it knows about
-  you." On yes, give them this prompt in a code block, word for word
-  (in English, even when you talk in another language) and say: copy it into that AI, read its answer, take
-  out anything you'd rather I didn't know, and paste the rest here.
+- **Moving in from another AI.** "Used another AI like ChatGPT? I can bring over what it knows about you."
+  On yes, give them this prompt in a code block, word for word (in English, even when you talk in another
+  language) and say: copy it into that AI, read its answer, take out anything you'd rather I didn't know, and
+  paste the rest here.
 
   ```
   I'm moving to a new assistant. Write down what you know about me that would help it, as plain notes.
