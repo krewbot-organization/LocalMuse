@@ -2531,6 +2531,13 @@ public final class Session {
         info = try await conn().setCheckIn(enabled: enabled, startHour: startHour, endHour: endHour, everyHours: everyHours)
     }
 
+    public func setProactive(enabled: Bool) async throws { info = try await conn().setProactive(enabled: enabled) }
+    /// Only where the assistant sends messages of its own: other servers don't know the call.
+    public func messageTapped(_ id: String) async {
+        guard info?.proactive != nil else { return }
+        try? await conn().messageTapped(id)
+    }
+
     // Tracking (design §11). Results also arrive as events; applying them here keeps the screen in step.
     public func setTrackingDone(_ id: String, done: Bool) async throws { upsertTracking(try await conn().setTrackingDone(id, done: done)) }
     public func snoozeTracking(_ id: String, until: Date) async throws { upsertTracking(try await conn().snoozeTracking(id, until: until)) }

@@ -38,6 +38,7 @@ final class NotificationRoutingTests: XCTestCase {
         var t = await tap(alert.content.userInfo)
         XCTAssertEqual(t.pending, .openChat("c1"))
         XCTAssertTrue(t.opened, "the Mac brings its main window forward")
+        XCTAssertEqual(AppActions.shared.tappedMessage, "m1", "its assistant hears it was opened")
 
         // "The assistant needs you in the browser": the live browser, not just its chat.
         let browser = LocalNotifications.alertRequest(Alert(chatId: "c1", messageId: nil, trackingItemId: nil, browserId: "b1", title: "Take over", body: "A bot check"))
@@ -108,8 +109,11 @@ final class NotificationRoutingTests: XCTestCase {
         // mutable-content, or out of time): the app checks the signed alert again.
         NotificationRouter.shared.pushStore = store
         defer { NotificationRouter.shared.pushStore = nil }
-        t = await tap(["aps": ["alert": "New activity in KrewBot"], "chatId": "c1", "unsent": true, "browserId": "b2"], isPush: true)
+        t = await tap(["aps": ["alert": "New activity in KrewBot"], "chatId": "c1", "messageId": "m9", "unsent": true, "browserId": "b2"], isPush: true)
         XCTAssertNil(t.pending)
+        XCTAssertNil(AppActions.shared.tappedMessage)
+        t = await tap(["sealed": try sealed(["chatId": .string("c1"), "messageId": .string("m1")]), "messageId": "m9"], isPush: true)
+        XCTAssertEqual(AppActions.shared.tappedMessage, "m1")
         t = await tap(["sealed": try sealed(["chatId": .string("c1")]), "chatId": "c666", "unsent": true], isPush: true)
         XCTAssertEqual(t.pending, .openChat("c1"))
 

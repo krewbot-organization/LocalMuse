@@ -40,7 +40,8 @@ public enum LocalNotifications {
         content.title = a.title
         content.body = a.body
         content.sound = .default
-        content.userInfo = ["chatId": a.chatId].merging(a.browserId.map { ["browserId": $0] } ?? [:]) { $1 }
+        content.userInfo = ["chatId": a.chatId].merging(a.messageId.map { ["messageId": $0] } ?? [:]) { $1 }
+            .merging(a.browserId.map { ["browserId": $0] } ?? [:]) { $1 }
             .merging(a.friendId.map { ["friendId": $0] } ?? [:]) { $1 }
         source?.apply(to: content)
         return UNNotificationRequest(identifier: identifier("alert-\(a.messageId ?? UUID().uuidString)", source), content: content, trigger: nil)
@@ -207,8 +208,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
         let info = isPush ? pushStore.map { SignedAlert.content(info, store: $0).userInfo } ?? info : info
         let action = AppAction(notification: info)
         let assistant = (info[NotificationKeys.assistant] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let message = (info["messageId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                AppActions.shared.tappedMessage = message
                 // From one of several assistants: the app switches to it first (AssistantList), where RootView runs it.
                 if let action { AppActions.shared.pending = action }
                 if let assistant { AppActions.shared.pendingAssistant = assistant }

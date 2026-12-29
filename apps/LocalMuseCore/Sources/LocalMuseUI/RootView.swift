@@ -247,9 +247,14 @@ public struct RootView: View {
     }
 
     private func runPendingAction() async {
-        guard let action = actions.pending else { return }
         // For another of the paired assistants: the app switches to it, and its RootView runs it.
         if let other = actions.pendingAssistant, !session.credentials.isAssistant(other) { return }
+        if session.isConnected, let message = actions.tappedMessage {
+            actions.tappedMessage = nil
+            // Not awaited: what the tap opens doesn't wait for it.
+            Task { await session.messageTapped(message) }
+        }
+        guard let action = actions.pending else { return }
         switch PendingStep.next(action, mainChat: session.mainChat?.id, state: session.state, browsers: session.browsers,
                                 friendsOn: session.friendsGate.on, voiceCallsOn: VoiceCalls.isOn(in: session.info), locked: session.isAppLocked) {
         case .wait:
