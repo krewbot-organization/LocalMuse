@@ -75,7 +75,7 @@ submission. After a timeout, cancellation or lost response, inspect Apple's runs
 before retrying. Never move a published tag to force a build. See the [bounded checks](../verification/models/testflight.py)
 and [API replay tests](../.github/scripts/testflight.test.mjs).
 
-A failed run: **Re-run failed jobs** on it (e.g. the DMG job "was not acquired by Runner" when GitHub has no macOS runner free). A bad release is fixed by the next one (roll forward): Sparkle never
+A failed run: **Re-run failed jobs** on it (e.g. the DMG job "was not acquired by Runner" when GitHub has no macOS runner free; setting the repo variable `MAC_RUNNER` to `macos-15-intel` moves the Mac jobs to Intel runners, and deleting it moves them back). A bad release is fixed by the next one (roll forward): Sparkle never
 installs an older version.
 
 ## Promoting: beta, then prod (by hand)
