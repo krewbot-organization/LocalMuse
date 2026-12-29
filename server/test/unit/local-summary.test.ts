@@ -138,6 +138,23 @@ test("twice at the limit: KrewBot's checkpoint, the latest turns within about a 
   const checkpoint = small.slice(small.indexOf(TRIMMED_NOTE) + TRIMMED_NOTE.length).trim();
   expect(checkpoint.length).toBeGreaterThan(0);
   expect(quarterTokens(checkpoint) + quarterTokens(JSON.stringify(tools))).toBeLessThanOrEqual((32_768 - 4096 - 2048) * 4);
+  // The same with the instructions sent as a system message, as chat completions send them.
+  const sys = "word ".repeat(16_000);
+  const withSystem = new Request("http://x/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": "s1" },
+    body: JSON.stringify({
+      model: "m",
+      messages: [
+        { role: "system", content: sys },
+        { role: "user", content: "x".repeat(40_000) },
+        { role: "user", content: "Please summarize." },
+      ],
+    }),
+  });
+  const bySystem = await content(await summarize(withSystem, "/v1/chat/completions", twice(), 32_768));
+  const kept2 = bySystem.slice(bySystem.indexOf(TRIMMED_NOTE) + TRIMMED_NOTE.length).trim();
+  expect(quarterTokens(kept2) + quarterTokens(sys)).toBeLessThanOrEqual((32_768 - 4096 - 2048) * 4);
   // An image in the chat counts as what a model reads of it, not its data's length: the latest turns are still kept.
   const image = new Request("http://x/v1/chat/completions", {
     method: "POST",
@@ -145,7 +162,11 @@ test("twice at the limit: KrewBot's checkpoint, the latest turns within about a 
     body: JSON.stringify({
       model: "m",
       messages: [
-        { role: "user", content: [{ type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(640_000)}` } }] },
+        // Several screenshots: none is sent again once the checkpoint replaces the conversation.
+        ...Array.from({ length: 10 }, () => ({
+          role: "user",
+          content: [{ type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(640_000)}` } }],
+        })),
         { role: "user", content: "Remember CITRUS-7279." },
         { role: "user", content: "Please summarize." },
       ],

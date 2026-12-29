@@ -212,8 +212,17 @@ export function trimmed(format: SummaryFormat, body: Body, context: number): str
   const all = format.turns(body);
   // Without the memory message, which every request gets anew.
   const turns = all.slice(0, -1).filter((t) => !t.text.startsWith(MEMORY_HEADING));
-  // What every call sends besides the turns, measured on this request (the turns as the body carries them, escaped).
-  const rest = carried(body) - all.reduce((n, t) => n + (t.text.startsWith(MEMORY_HEADING) ? 0 : carried(t.text)), 0);
+  // What every call sends besides the turns, measured on this request: all of it but its conversation (instructions,
+  // tools), and the memory message. The conversation's images and the like aren't sent again: the checkpoint replaces it.
+  const { messages: _m, contents: _c, input: _i, ...outside } = body;
+  // Instructions sent as messages (chat completions' system, the Responses API's developer) are part of what's resent.
+  const instructions = [body.messages, body.input].flatMap((l) =>
+    Array.isArray(l) ? l.filter((m: Body) => m?.role === "system" || m?.role === "developer") : [],
+  );
+  const rest =
+    carried(outside) +
+    carried(instructions) +
+    all.reduce((n, t) => n + (t.text.startsWith(MEMORY_HEADING) ? quarterTokens(JSON.stringify(t.text)) : 0), 0);
   // Kept free after it: a reply at this window, and a margin for the counting.
   const after = localModelLimits(context).output + COMPACTION_MARGIN;
   // In quarters of a token (quarterTokens).
