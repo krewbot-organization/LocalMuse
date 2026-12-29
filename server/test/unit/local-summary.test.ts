@@ -107,24 +107,37 @@ test("twice at the limit: KrewBot's checkpoint, the latest turns within about a 
       `User: ${"x".repeat(400)}`,
     ].join("\n\n"),
   );
-  // A small context: only the latest turns that fit, the newest cut to the room when it alone is too long.
-  const small = await summarize(request(false), "/v1/chat/completions", engine([whole("length", ""), whole("length", "")]).handle, 100);
-  expect(await content(small)).toEndWith(`${TRIMMED_NOTE}\n\n${"x".repeat(100)}`);
+  // Only the latest turns that fit, the newest cut to the room when it alone is too long.
+  const one = (content: string, tools?: unknown) =>
+    new Request("http://x/v1/chat/completions", {
+      method: "POST",
+      headers: { "x-opencode-session": "s1" },
+      body: JSON.stringify({
+        model: "m",
+        ...(tools ? { tools } : {}),
+        messages: [
+          { role: "user", content },
+          { role: "user", content: "Please summarize." },
+        ],
+      }),
+    });
+  const twice = () => engine([whole("length", ""), whole("length", "")]).handle;
+  const cut = await content(await summarize(one("x".repeat(20_000)), "/v1/chat/completions", twice(), 12_000));
+  expect(cut).toEndWith(`${TRIMMED_NOTE}\n\n${"x".repeat(12_000)}`);
+  expect(cut).not.toContain("x".repeat(12_001));
   // Chinese counts a token a character (four quarters), not four characters a token: the room holds a quarter as many.
   const chinese = (n: number) => "预算和时间表".repeat(n).slice(0, n);
-  const cjk = new Request("http://x/v1/chat/completions", {
-    method: "POST",
-    headers: { "x-opencode-session": "s1" },
-    body: JSON.stringify({
-      model: "m",
-      messages: [
-        { role: "user", content: chinese(300) },
-        { role: "user", content: "Please summarize." },
-      ],
-    }),
-  });
-  const kept = await content(await summarize(cjk, "/v1/chat/completions", engine([whole("length", ""), whole("length", "")]).handle, 400));
-  expect(kept).toEndWith(`${TRIMMED_NOTE}\n\n${chinese(300).slice(-100)}`);
+  const kept = await content(await summarize(one(chinese(5000)), "/v1/chat/completions", twice(), 12_000));
+  expect(kept).toEndWith(`${TRIMMED_NOTE}\n\n${chinese(5000).slice(-3000)}`);
+  // Code and tables count more than four characters a token: digits, spaces and punctuation two quarters each.
+  expect(quarterTokens("a1 |")).toBe(7);
+  // On a small window the rest of the request (instructions, tools) takes most of it: the checkpoint is only what fits
+  // beside it with a reply's room, never a quarter of the window on top (it was sent and refused as too long).
+  const tools = [{ type: "function", function: { name: "t", description: "d".repeat(80_000) } }];
+  const small = await content(await summarize(one("x".repeat(40_000), tools), "/v1/chat/completions", twice(), 32_768));
+  const checkpoint = small.slice(small.indexOf(TRIMMED_NOTE) + TRIMMED_NOTE.length).trim();
+  expect(checkpoint.length).toBeGreaterThan(0);
+  expect(quarterTokens(checkpoint) + 80_000).toBeLessThanOrEqual((32_768 - 4096 - 2048) * 4);
   expect(quarterTokens("ab预")).toBe(6);
   // The retry failing outright ends the same way.
   const failed = await summarize(

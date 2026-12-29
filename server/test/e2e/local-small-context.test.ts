@@ -28,6 +28,9 @@ const table = (rows: number) =>
     ...Array.from({ length: rows }, (_, i) => `| ${i} | item-${i} | ${i * 3}.50 | ok |`),
   ].join("\n");
 
+/** The least a new chat's start must leave for the conversation at 32K (the start grows with features: raise with care). */
+const START_ROOM = 8000;
+
 type Entry = { body?: { messages: Array<{ content: unknown }> }; exceeded?: unknown; full?: unknown; promptTokens?: number };
 const isSummary = (e: Entry) =>
   /summarize the conversation|Update the existing checkpoint/.test(JSON.stringify(e.body?.messages.at(-1)?.content ?? ""));
@@ -88,6 +91,14 @@ for (const stable of [true, false]) {
       expect(calls.length).toBeGreaterThan(0);
       expect(calls.some(isSummary)).toBe(false);
       expect(entries().some((e) => e.exceeded)).toBe(false);
+      // What a new chat's start leaves of the window for the conversation, after a reply's room (counted as the fake
+      // counts, near a real tokenizer). Features add to the start; an 8 GB Mac has only this window.
+      const start = entries()
+        .slice(from)
+        .find((e) => e.promptTokens)!.promptTokens!;
+      const left = 32_768 - start - 4096;
+      console.log(`32K, ${stable ? "stable" : "plain"} context: the start is ${start} tokens, ${left} left for the conversation`);
+      expect(left).toBeGreaterThan(START_ROOM);
     }, 60_000);
 
     // Large pastes stand in for large tool results: OpenCode counts both the same, characters / 4 since the last reply.
@@ -120,5 +131,20 @@ for (const stable of [true, false]) {
       const r = await long("Dense", [chinese(6000), code(260), table(320), chinese(7000), code(260), chinese(6000)]);
       expect(r.summaries).toBeGreaterThan(0);
     }, 240_000);
+
+    // The start grows (a feature's words, a longer memory) by a little or a lot: a chat near the window's edge still
+    // gets its answers. Seen: about 50 more tokens at the start left a summary no room to write, and the turn failed.
+    for (const grow of [100, 500]) {
+      test(`the start ${grow} tokens longer: a dense chat still gets its answers`, async () => {
+        const user = join(s.dirs.userDir, "memory", "USER.md");
+        const before = existsSync(user) ? readFileSync(user, "utf8") : "";
+        writeFileSync(user, `${before}\n- Notes: ${english(grow * 4, grow)}\n`);
+        try {
+          await long(`Dense +${grow}`, [chinese(6000), code(260), table(320), chinese(7000), code(260), chinese(6000)]);
+        } finally {
+          writeFileSync(user, before);
+        }
+      }, 240_000);
+    }
   });
 }

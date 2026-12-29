@@ -154,12 +154,20 @@ async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; 
 }
 
 /**
- * Text's size in quarters of a token: a character of English, code or a table counts one (about four a token, a little
- * over for code), any other (Chinese, Japanese, emoji) four, a token or more each.
+ * A character's size in quarters of a token, on the high side: a letter one (about four a token), a digit, space or
+ * punctuation two (code and tables run two or three characters a token), any other (Chinese, Japanese, emoji) four.
+ * Counted low, a checkpoint "of a quarter of the window" came to half of it in code and tables, and didn't fit.
  */
+const quarters = (c: string): number => {
+  const code = c.charCodeAt(0);
+  if (code >= 128) return 4;
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ? 1 : 2;
+};
+
+/** Text's size in quarters of a token (`quarters`). */
 export function quarterTokens(text: string): number {
   let n = 0;
-  for (const c of text) n += c.charCodeAt(0) < 128 ? 1 : 4;
+  for (const c of text) n += quarters(c);
   return n;
 }
 
@@ -168,21 +176,29 @@ function lastOf(text: string, room: number): string {
   const chars = [...text];
   let i = chars.length;
   for (let used = 0; i > 0; i--) {
-    used += chars[i - 1]!.charCodeAt(0) < 128 ? 1 : 4;
+    used += quarters(chars[i - 1]!);
     if (used > room) break;
   }
   return chars.slice(i).join("");
 }
 
-/** KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a quarter of the context. */
+/** Kept free after KrewBot's checkpoint, in tokens: the reply (a small context's) and a margin for the counting. */
+const AFTER_CHECKPOINT = 4096 + 2048;
+
+/**
+ * KrewBot's checkpoint: OpenCode's headings, the note, then the latest turns before the summary instruction, up to ~a
+ * quarter of the context, and never more than what fits beside the rest of the request (its instructions, tools and
+ * memory, which every call sends again) with a reply's room left: on a small window that rest is most of it.
+ */
 export function trimmed(format: SummaryFormat, body: Body, context: number): string {
+  const all = format.turns(body);
   // Without the memory message, which every request gets anew.
-  const turns = format
-    .turns(body)
-    .slice(0, -1)
-    .filter((t) => !t.text.startsWith(MEMORY_HEADING));
-  // About four characters a token (quarterTokens).
-  let room = context;
+  const turns = all.slice(0, -1).filter((t) => !t.text.startsWith(MEMORY_HEADING));
+  // What every call sends besides the turns, measured on this request.
+  const rest =
+    quarterTokens(JSON.stringify(body)) - all.reduce((n, t) => n + (t.text.startsWith(MEMORY_HEADING) ? 0 : quarterTokens(t.text)), 0);
+  // In quarters of a token (quarterTokens).
+  let room = Math.max(0, Math.min(context, context * 4 - rest - AFTER_CHECKPOINT * 4 - quarterTokens(TEMPLATE + TRIMMED_NOTE)));
   const kept: string[] = [];
   for (const t of turns.toReversed()) {
     const line = `${t.role === "user" ? "User" : t.role === "tool" ? "Tool result" : "Assistant"}: ${t.text}`;
