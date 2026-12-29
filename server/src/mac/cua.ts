@@ -1,5 +1,6 @@
 import { landmarks } from "./cua-landmarks.ts";
 import { waitText, type Wait } from "./cua-reasons.ts";
+import { SIGN_IN_HOLD_MS, maskSecrets, refusal } from "./cua-secrets.ts";
 import { randomToken } from "../core/ids.ts";
 import { kvGet, kvSet, type Db } from "../db/database.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -60,6 +61,29 @@ export class CuaDriver implements ExternalToolSource {
   private captures = new WeakMap<AbortSignal, Map<string, { width: number; height: number } | undefined>>();
   private invalidCapture = new WeakSet<AbortSignal>();
   private blocked = new WeakSet<AbortSignal>();
+  /**
+   * Windows where a sign-in is on screen ("pid:window", "*" when unknown), until when: page code, filtered reads and
+   * checks on what the window holds are refused in that app, in every chat and worker, across turns and restarts.
+   * A complete read of that same window with no sign-in left ends it; 30 minutes is the most it lasts.
+   */
+  private signInHolds(change?: (all: Record<string, number>) => void): Record<string, number> {
+    const all = JSON.parse(kvGet(this.db, "desktop.signin.v2") || "{}") as Record<string, number>;
+    const now = this.env.now?.() ?? Date.now();
+    for (const [k, until] of Object.entries(all)) if (until <= now) delete all[k];
+    change?.(all);
+    kvSet(this.db, "desktop.signin.v2", JSON.stringify(all));
+    return all;
+  }
+
+  /** Whether a call touches an app with a sign-in held: any pid it names, or any app at all when it names none. */
+  private held(input: Record<string, unknown>): boolean {
+    const keys = Object.keys(this.signInHolds());
+    if (!keys.length) return false;
+    const json = JSON.stringify(input);
+    const pids = [...json.matchAll(/"pid"\s*:\s*(\d+)/g)].map((m) => m[1]!);
+    if (!pids.length || /"(?:app|bundle_id|app_name)"\s*:/.test(json)) return true;
+    return keys.some((k) => k.startsWith("*") || pids.includes(k.split(":")[0]!));
+  }
   private release?: () => void;
   private waitingSince = 0;
   constructor(
@@ -187,6 +211,8 @@ export class CuaDriver implements ExternalToolSource {
       const tools: ExternalTool[] = [];
       for (const t of JSON.parse(r.text)) {
         if (!/^[a-z][a-z0-9_]{0,59}$/.test(t.name) || t.inputSchema?.type !== "object") continue;
+        // Scripts read every field's value from the driver's records, past the mask (cua-secrets.ts): not offered.
+        if (t.name === "run_script") continue;
         // Each desktop task already owns its driver. A second session label splits
         // snapshots and input into different Cua runtimes, invalidating capture IDs.
         publicSchema(t.inputSchema);
@@ -434,7 +460,28 @@ export class CuaDriver implements ExternalToolSource {
     delete input.session;
     // Even cached tool descriptions and run_tool must not direct a capture to disk.
     delete input.screenshot_out_file;
-    const r = await this.send(device, "run", { task: j.task, tool, input }, 120000);
+    const refused = refusal(tool, input, this.held(input));
+    if (refused) return failure(refused);
+    const sent = await this.send(device, "run", { task: j.task, tool, input }, 120000);
+    // Field values never reach the model (a browser or password manager may have filled a password), errors included.
+    const masked = maskSecrets(sent.text);
+    const at = `${typeof input.pid === "number" ? input.pid : "*"}:${typeof input.window_id === "number" ? input.window_id : "*"}`;
+    // Only a complete read of the window: with its tree, not capped, not filtered.
+    const complete =
+      tool === "get_window_state" &&
+      !sent.isError &&
+      !input.query &&
+      input.include_accessibility_tree !== false &&
+      input.max_elements === undefined &&
+      input.max_depth === undefined &&
+      /\n\s*- /.test(sent.text);
+    if (masked.signIn || complete)
+      this.signInHolds((all) => {
+        if (masked.signIn) all[at] = (this.env.now?.() ?? Date.now()) + SIGN_IN_HOLD_MS;
+        // The sign-in is over in that window.
+        else delete all[at];
+      });
+    const r = { ...sent, text: masked.text };
     if (this.jobs.get(chat) !== j || signal.aborted) return failure("Desktop task stopped.");
     if (r.isError) {
       // Cua says when it sent nothing (an ambiguous menu path, a refused input): nothing to confirm, unless it timed out.
