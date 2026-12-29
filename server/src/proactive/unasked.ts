@@ -110,20 +110,30 @@ export class Unasked {
     return !!this.db.query("SELECT 1 FROM unasked_messages WHERE pass_id = ?").get(passId);
   }
 
+  /** Why this one may not go now, or undefined. */
+  refusal(m: { source: string; passId: string }, perDay: number): string | undefined {
+    if (this.sentBy(m.passId)) return "One message a look, and this one's has gone. Finish now.";
+    if (this.used(m.source)) return "They've already had a message about this. Never twice: pick something else, or send nothing.";
+    const at = this.nextAt(perDay);
+    return at === undefined || at > this.now() ? "No message may go now (the day's number, the hours or the gap). Finish now." : undefined;
+  }
+
   /**
    * Posts one in the main chat, or says why not. Every rule is checked here, at the moment it goes: the person may have
    * written since the look began.
    */
   post(m: { source: string; passId: string; text: string; prepared?: string }, perDay: number): { id: string } | { refused: string } {
-    if (this.sentBy(m.passId)) return { refused: "One message a look, and this one's has gone. Finish now." };
-    if (this.used(m.source))
-      return { refused: "They've already had a message about this. Never twice: pick something else, or send nothing." };
-    const at = this.nextAt(perDay);
-    if (at === undefined || at > this.now())
-      return { refused: "No message may go now (the day's number, the hours or the gap). Finish now." };
+    const refused = this.refusal(m, perDay);
+    return refused ? { refused } : this.put(m);
+  }
+
+  /** Posts one that `refusal` let through a moment ago, when something was done for it since (its draft saved). */
+  put(m: { source: string; passId: string; text: string; prepared?: string }): { id: string } {
     return this.db.transaction(() => {
       const message = this.chats.addMessage(this.chats.mainChatId(), "agent", [{ type: "text", text: m.text }]);
-      this.record({ ...m, id: message.id, kind: "look", at: message.createdAt });
+      // A brief may have told of the same thing in that moment: its row stays, and this one gets a name of its own.
+      const source = this.used(m.source) ? `look:${message.id}` : m.source;
+      this.record({ ...m, source, id: message.id, kind: "look", at: message.createdAt });
       return { id: message.id };
     })();
   }

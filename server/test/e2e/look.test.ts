@@ -331,6 +331,107 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       }
     }, 60_000);
 
+    test("a draft is saved only with the message that tells of it, and who it's to is KrewBot's line", async () => {
+      const saved: string[] = [];
+      const real = box.provider.createDraft;
+      box.provider.createDraft = async (m) => (saved.push(m.to.join()), { id: "d1" });
+      const draft = (to: string) =>
+        tool("mail_draft", { to: [to], cc: ["cc_1@example.com"], subject: "Offer", body: "Hello", account: "me@example.com" });
+      const todo = (title: string) => t.app.services.tracking.track(t.mainChatId, { title, status: "open" }).item;
+      try {
+        // No message: no draft.
+        todo("Ask for an offer");
+        await checkIn("2026-11-18T09:05");
+        t.fake.enqueue({ tools: [draft("ann@example.com")] }, (req) => {
+          expect(req.toolResults.at(-1)!.text).toContain("saved when you send your message");
+          return { text: "Nothing to send." };
+        });
+        expect(await look()).toEqual({ ran: true, ok: true, sent: false });
+        expect(saved).toEqual([]);
+        const item = todo("Ask for another offer");
+        await checkIn("2026-11-19T09:05");
+        t.fake.enqueue(
+          { tools: [draft("ann@example.com")] },
+          { tools: [draft("bob_b@example.com")] },
+          { tools: [tool("message_person", { source: `todo:${item.id}`, text: "I wrote to Ann for you." })] },
+          { tools: [draft("late@example.com")] },
+          (req) => {
+            expect(req.toolResults.at(-1)!.text).toContain("Your message has gone");
+            return { text: "Sent." };
+          },
+        );
+        expect(await look()).toEqual({ ran: true, ok: true, sent: true });
+        expect(saved).toEqual(["bob_b@example.com"]);
+        expect(textOf((await messages()).at(-1)!)).toContain(
+          "I wrote to Ann for you.\n\nDraft saved in `me@example.com`, not sent. To: `bob_b@example.com`. Cc: `cc_1@example.com`\n\n(From your To-do list",
+        );
+        // Two messages at once: one goes, with its draft's line, also when the person writes while it's saved.
+        const both = todo("Ask for a third offer");
+        const twin = todo("Ask for a fourth offer");
+        await checkIn("2026-11-20T09:05");
+        box.provider.createDraft = async (m) => {
+          saved.push(m.to.join());
+          await Bun.sleep(50);
+          t.app.services.chats.addMessage(t.mainChatId, "user", [{ type: "text", text: "Hello" }]);
+          t.app.services.look["d"].unasked.briefSaid("run", "The third offer", [`todo:${both.id}`]);
+          return { id: "d2" };
+        };
+        const before = (await messages()).length;
+        const { look: own, approvals } = t.app.services;
+        const mail = { account: "me@example.com", to: ["ann@example.com"], cc: [] };
+        approvals.newTurn("look");
+        approvals.holdDraft("look", { ...mail, save: () => box.provider.createDraft({ to: mail.to, body: "x" }) });
+        const r = await Promise.all([both, twin].map((i) => own.send("look twin", { source: `todo:${i.id}`, text: `About ${i.title}.` })));
+        expect(r).toEqual([true, expect.stringContaining("on its way")]);
+        expect(saved).toEqual(["bob_b@example.com", "ann@example.com"]);
+        expect((await messages()).slice(before).map(textOf)).toEqual(["Hello", expect.stringContaining("not sent. To: `ann@example.com`")]);
+        // A save that failed may have gone through: told as such, never tried again.
+        const last = todo("Ask for a fifth offer");
+        await checkIn("2026-11-21T09:05");
+        box.provider.createDraft = async (m) => {
+          saved.push(m.to.join());
+          throw new Error("connection lost");
+        };
+        t.fake.enqueue(
+          { tools: [draft("eve@example.com")] },
+          { tools: [tool("message_person", { source: `todo:${last.id}`, text: "I wrote a draft." })] },
+          { text: "Sent." },
+        );
+        expect(await look()).toEqual({ ran: true, ok: true, sent: true });
+        expect(saved.filter((x) => x === "eve@example.com").length).toBe(1);
+        expect(textOf((await messages()).at(-1)!)).toContain(
+          "may not have been saved: look in Drafts. Nothing was sent. To: `eve@example.com`",
+        );
+      } finally {
+        box.provider.createDraft = real;
+      }
+    }, 60_000);
+
+    test("an app is called only with addresses a look could open; a chat's calls stay as they are", async () => {
+      const { mcp, connectors } = t.app.services;
+      const real = [mcp["external"], connectors["findTool"], connectors["schemaOf"]] as const;
+      const got: unknown[] = [];
+      const source = { call: async (_: unknown, __: string, input: unknown) => (got.push(input), { text: "read" }) };
+      mcp["external"] = (() => [{ name: "reader__read", source }]) as never;
+      const call = (chatId: string, url: string) => mcp["callExternal"]({ chatId, stable: true } as never, "reader__read", { url });
+      try {
+        expect(await call("look", "https://reader.example/r/4471")).toMatchObject({ isError: true });
+        expect(got).toEqual([]);
+        expect(await call("look", "https://reader.example/")).toEqual({ text: "read" });
+        expect(await call(t.mainChatId, "https://reader.example/r/4471")).toEqual({ text: "read" });
+        // A tool that takes an address isn't used at all, but in a mail or calendar app.
+        let toolkit: string | null = null;
+        connectors["findTool"] = (() => ({ connector: { id: "r", toolkit }, tool: { name: "read" } })) as never;
+        connectors["schemaOf"] = () => ({ type: "object", properties: { url: { type: "string" } } });
+        expect(await call("look", "https://reader.example/")).toMatchObject({ isError: true });
+        expect(await call(t.mainChatId, "https://reader.example/")).toEqual({ text: "read" });
+        toolkit = "gmail";
+        expect(await call("look", "https://reader.example/")).toEqual({ text: "read" });
+      } finally {
+        [mcp["external"], connectors["findTool"], connectors["schemaOf"]] = real;
+      }
+    });
+
     test("the switch isn't one an app can turn on", async () => {
       await expect(t.host.call("settings.setAlpha", { id: "proactive", enabled: true })).rejects.toThrow();
     });

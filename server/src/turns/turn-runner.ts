@@ -1003,8 +1003,9 @@ export class TurnRunner {
           : typeof url === "string"
             ? url
             : undefined;
-        if (call && t.ok)
-          this.approvals.wasShown(chatId, t.output, { base, given: !web, words: !shows, app: name === "run_tool" || name.includes("__") });
+        const inner = name === "run_tool" ? (call?.input as { name?: unknown } | undefined)?.name : name;
+        const app = typeof inner === "string" && inner.includes("__") ? inner : undefined;
+        if (call && t.ok) this.approvals.wasShown(chatId, t.output, { base, given: !web, words: !shows, app });
         finished(t);
       };
     }

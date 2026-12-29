@@ -864,10 +864,15 @@ export class McpEndpoint {
     return names.length ? ` It could also be in: ${names.join(", ")}.` : "";
   }
 
+  /** Why this run may not make this call to a connected app, whichever way it's called. */
+  refuseApp?: (chatId: string, name: string, input: unknown) => string | undefined;
+
   /** A connector's or app's tool, through its own source (which asks for approval where it must). */
   private async callExternal(ctx: McpCallContext, name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const ext = this.external(ctx.chatId).find((t) => t.name === name);
     if (!ext) return { text: `Unknown tool ${name}`, isError: true };
+    const refused = this.refuseApp?.(ctx.chatId, name, args);
+    if (refused) return { text: refused, isError: true };
     // Using a tool keeps it revealed in this chat; calling one by name reveals it there too.
     // Not on the stable context: its list never changes.
     if (ext.hidden && this.reveals && !ctx.stable) {

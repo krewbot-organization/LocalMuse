@@ -21,6 +21,7 @@ import { CURATED, curatedFor } from "../apps/curated.ts";
 import { CODE_RUNNERS, MOST_POPULAR, POPULAR } from "../apps/directory.ts";
 import type { Connector, ConnectorTool, PermissionValue } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
+import { mayTakeAddress } from "./address-fields.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
@@ -1110,6 +1111,16 @@ export class Connectors {
     if (classify(tool.name, { readOnly: tool.readOnly }) !== "read" || tool.permission !== "allow")
       return `Background check-ins only read apps; ${connector.name}: ${tool.title ?? tool.name} isn't a read that runs without asking. Put it in the To-do list for the user.`;
     return undefined;
+  }
+
+  /**
+   * Whether an app's tool may take an address (a page to fetch, a host to look up), so what a call says could go to any
+   * site, however the address is written. Mail and calendar apps read only the account's own.
+   */
+  takesAddress(name: string): boolean {
+    const found = this.findTool(name);
+    if (!found || MAIL_OR_CALENDAR.has(found.connector.toolkit ?? "")) return false;
+    return mayTakeAddress(this.schemaOf(found.connector.id, found.tool.name));
   }
 
   // ---- Composio by sign-in ----
