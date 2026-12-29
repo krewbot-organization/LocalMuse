@@ -13,6 +13,8 @@ struct DesktopActivity: View {
     @State private var preview: String?
     @State private var previewTask: String?
     @State private var frame: Data?
+    /// The preview's picture, decoded once per new frame (not on every redraw).
+    @State private var picture: Image?
     @State private var error: String?
     @State private var request = 0
     @Environment(\.scenePhase) private var phase
@@ -38,14 +40,39 @@ struct DesktopActivity: View {
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
-        .task(id: phase) {
-            guard phase == .active else { frame = nil; preview = nil; return }
+        // Asked on opening, and again at once when the assistant starts working (a desktop task starts only in a
+        // chat's turn or a worker's run): then every 2 s while it works or a Mac has something, else every 15 s.
+        .task(id: Poll(active: phase == .active, working: working)) {
+            guard phase == .active else { setFrame(nil); preview = nil; return }
             while !Task.isCancelled {
                 let id = preview
                 await refresh(id == nil ? "status" : "preview", id, task: id == nil ? nil : previewTask, polling: true)
-                try? await Task.sleep(for: .milliseconds(id == nil ? 2000 : 900))
+                try? await Task.sleep(for: Self.pollEvery(preview: id != nil, working: working, state: state))
             }
         }
+    }
+
+    private struct Poll: Hashable { let active: Bool; let working: Bool }
+    private var working: Bool { session.chats.contains(where: \.busy) || session.runningWorkers > 0 }
+
+    /// How long until the next status: 0.9 s for an open preview, 2 s while the assistant works or a Mac shows
+    /// something (a task, a queue, a pause, a step, a question), 15 s when all is quiet.
+    static func pollEvery(preview: Bool, working: Bool, state: DesktopState?) -> Duration {
+        if preview { return .milliseconds(900) }
+        let shows = state.map { s in
+            !s.choices.isEmpty || s.macs.contains { $0.task != nil || $0.paused || $0.focus || !$0.step.isEmpty || !$0.queue.isEmpty }
+        } ?? false
+        return working || shows ? .seconds(2) : .seconds(15)
+    }
+
+    private func setFrame(_ data: Data?) {
+        guard data != frame else { return }
+        frame = data
+        #if os(iOS)
+        picture = data.flatMap(UIImage.init(data:)).map { Image(uiImage: $0) }
+        #else
+        picture = data.flatMap(NSImage.init(data:)).map { Image(nsImage: $0) }
+        #endif
     }
 
     private func panel(_ mac: DesktopState.Mac) -> some View {
@@ -76,16 +103,12 @@ struct DesktopActivity: View {
                     #if os(iOS)
                     if preview != mac.id { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                     #endif
-                    frame = nil
+                    setFrame(nil)
                     previewTask = activeTask
                     preview = preview == mac.id ? nil : mac.id
                 }
-                if preview == mac.id, let frame {
-                    #if os(iOS)
-                    if let image = UIImage(data: frame) { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220) }
-                    #else
-                    if let image = NSImage(data: frame) { Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 220) }
-                    #endif
+                if preview == mac.id, let picture {
+                    picture.resizable().scaledToFit().frame(maxHeight: 220)
                 }
             }
         }
@@ -96,7 +119,7 @@ struct DesktopActivity: View {
 
     private func act(_ action: String, _ id: String, task: String? = nil) {
         preview = nil
-        frame = nil
+        setFrame(nil)
         Task { await refresh(action, id, task: task) }
     }
 
@@ -106,15 +129,16 @@ struct DesktopActivity: View {
         do {
             let result = try await session.desktopControl(action, device: id, task: task)
             guard !Task.isCancelled, sent == request else { return }
-            state = result
+            // The same answer again changes nothing, so the panel isn't drawn again for it.
+            if result != state { state = result }
             if action == "preview", preview == id, task == previewTask {
-                frame = result.preview.flatMap { Data(base64Encoded: $0) }
+                setFrame(result.preview.flatMap { Data(base64Encoded: $0) })
                 if frame == nil { preview = nil }
             }
             if !polling || action == "preview" || result.macs.allSatisfy({ $0.task == nil }) { error = nil }
         } catch {
             guard !Task.isCancelled, sent == request else { return }
-            frame = nil
+            setFrame(nil)
             preview = nil
             if !polling || action == "preview" { self.error = error.localizedDescription }
         }
