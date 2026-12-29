@@ -110,6 +110,7 @@ function setup(
     noChromeHere?: () => boolean;
     capped?: boolean;
     prepareHoldMs?: number;
+    stepsWaitMs?: number;
   } = {},
 ) {
   const m = o.machine ?? machine();
@@ -131,6 +132,7 @@ function setup(
     moveCheckMs: 3_600_000,
     capped: () => o.capped ?? true,
     prepareHoldMs: o.prepareHoldMs,
+    stepsWaitMs: o.stepsWaitMs,
   });
   return { b, m, locals, clock };
 }
@@ -794,6 +796,30 @@ test("memory, the browser machine slow to come up: the held step goes on here af
   expect(await moving).toBe(true);
   expect(b.forAgent(id, "run").url()).toBe("https://heavy.test/");
   expect(m.remote.tabs).toHaveLength(1);
+  await b.stop();
+});
+
+test("memory, a step under way longer than the move waits: the machine is kept, and the held step goes on here, never failed", async () => {
+  const m = machine();
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 60, stepsWaitMs: 120 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let finishLong!: () => void;
+  const long = b.step(() => new Promise<void>((r) => (finishLong = r)));
+  const lines = await noMoveLines(async () => {
+    const moving = b.maybeMove("memory");
+    // Another chat's step arrives while the move waits for the long one.
+    const held = b.step(async () => b.forAgent(id, "run").url());
+    expect(await held).toBe("https://heavy.test/");
+    expect(await moving).toBe(false);
+  });
+  expect(lines).toEqual([expect.stringContaining("a step still under way after 30 s: the browser machine is kept")]);
+  expect(b.moveUnderWay()).toBe(true);
+  // Once the long step is over, the kept machine is used at the next look.
+  finishLong();
+  await long;
+  expect(await b.maybeMove("memory")).toBe(true);
+  expect(m.asked).toBe(1);
   await b.stop();
 });
 

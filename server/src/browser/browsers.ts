@@ -176,6 +176,8 @@ export interface BrowsersOptions {
   capped?: () => boolean;
   /** How long a memory move's start holds new steps and page opens (default PREPARE_HOLD_MS). */
   prepareHoldMs?: number;
+  /** How long a move waits for the agent's steps under way (default STEPS_WAIT_MS). */
+  stepsWaitMs?: number;
   /** A bot check the user solved is gone: the agent is told and carries on. */
   /** `card`: the bot check's "I need you in the browser" card (its person's: security #15). */
   onChallengeCleared?: (b: BrowserInfo, card?: string) => void;
@@ -391,11 +393,7 @@ export class Browsers {
       if (memory ? !m.canMove?.() : !m.wantsMove?.()) return this.noMove(why, m.moveBlock?.() ?? "the browser machine can't start now");
       if (!free()) return this.noMove(why, this.busyWhy());
       this.preparing = true;
-      if (memory) {
-        let release!: () => void;
-        const done = new Promise<void>((r) => (release = r));
-        this.startHold = { done, release, until: Date.now() + (this.o.prepareHoldMs ?? PREPARE_HOLD_MS) };
-      }
+      if (memory) this.beginHold();
       try {
         ready = await m.ready();
       } finally {
@@ -406,12 +404,25 @@ export class Browsers {
       if (!ready) return this.noMove(why, "the browser machine didn't start");
       readyAt = Date.now();
     }
+    if (memory) {
+      // The steps under way finish first, new ones held meanwhile (until the hold ends: then they go on here). Still
+      // busy after STEPS_WAIT_MS: the machine is kept for the next look, and the held steps go on: none waits on a move
+      // that can't begin.
+      if (!this.startHold) this.beginHold();
+      const until = Date.now() + (this.o.stepsWaitMs ?? STEPS_WAIT_MS);
+      while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
+      if (this.steps || this.opening) {
+        this.kept = { ready, at: readyAt, why };
+        this.endHold();
+        return this.noMove(why, "a step still under way after 30 s: the browser machine is kept for the next look");
+      }
+    }
     // From here nothing new starts (steps, opens and the user's input wait for it), and those under way finish first.
     let open!: () => void;
     this.moving = new Promise<void>((r) => (open = r));
     this.endHold();
     try {
-      const until = Date.now() + STEPS_WAIT_MS;
+      const until = Date.now() + (this.o.stepsWaitMs ?? STEPS_WAIT_MS);
       while ((this.steps || this.opening) && Date.now() < until) await Bun.sleep(100);
       // For memory, a page the agent is about to open counts: it closed its page while the machine started, and the
       // new one opens over there.
@@ -424,7 +435,7 @@ export class Browsers {
         return this.noMove(
           why,
           !still
-            ? `${this.goneWhy()} once the browser machine was up${this.kept ? "" : ": it was let go"}`
+            ? `${this.goneWhy()} once the browser machine was up: it was let go`
             : this.steps || this.opening
               ? "a step still under way after 30 s: the browser machine is kept for the next look"
               : `${this.busyWhy()}: the browser machine is kept for the next look`,
@@ -439,6 +450,13 @@ export class Browsers {
       this.moving = undefined;
       open();
     }
+  }
+
+  /** New steps and page opens wait while the browser machine starts or the steps under way finish, at most the hold. */
+  private beginHold(): void {
+    let release!: () => void;
+    const done = new Promise<void>((r) => (release = r));
+    this.startHold = { done, release, until: Date.now() + (this.o.prepareHoldMs ?? PREPARE_HOLD_MS) };
   }
 
   private endHold(): void {
@@ -763,7 +781,8 @@ export class Browsers {
   }
 
   async openPage(chatId: string, url: string): Promise<{ id: string; page: Tab }> {
-    if (this.open.size + this.opening >= this.max) {
+    // Opens waiting for a move count too: they all open once it's over.
+    if (this.open.size + this.opening + this.waitingOpens >= this.max) {
       // All taken by other chats: no waiting (an engine cuts a tool call off after a minute), the person decides.
       throw new Error(
         this.list(chatId).length
