@@ -4,10 +4,10 @@ import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import { serial } from "../core/serial.ts";
-import type { Db } from "../db/database.ts";
+import { kvGet, kvSet, type Db } from "../db/database.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
-import type { Schedule, ScheduleWhen } from "../protocol/models.ts";
-import { nextRun, shortestGapMs, upcoming, validateWhen } from "./recurrence.ts";
+import type { Schedule, ScheduleWhen, Worker } from "../protocol/models.ts";
+import { dayStart, nextRun, shortestGapMs, upcoming, validateWhen } from "./recurrence.ts";
 import { shortReport } from "./run-lines.ts";
 
 const log = logger("schedules");
@@ -26,6 +26,17 @@ const LOOK_AHEAD_MS = 8 * 86_400_000;
 const REPORTED = 5;
 /** An ongoing watch quiet this long asks once whether to keep going (and again after as long). */
 export const KEEP_ASK_MS = 30 * 24 * 3600_000;
+/** This many failed runs in a row, and the person is told the task keeps failing. */
+export const FAILS_TOLD = 3;
+/** A run this late is told; a task that runs several times a day, only when none ran for a day. */
+export const LATE_TOLD_MS = 3 * 3600_000;
+const DAY_MS = 86_400_000;
+/** Runs closer than this are several a day (a daily task's are 23 hours apart when the clocks change). */
+const SEVERAL_A_DAY_MS = 20 * 3600_000;
+/** The same trouble with the same task is told again after this long, at the soonest. */
+export const TROUBLE_AGAIN_MS = 7 * DAY_MS;
+/** Missed times are counted up to here. */
+const MISSED_MAX = 999;
 /**
  * The shortest a repeating task the agent sets up may repeat, on every host and engine, unless the user gave that
  * exact cadence (`exact` on its tools). Each run is a worker: a watch every few minutes wakes it hundreds of times.
@@ -42,6 +53,10 @@ function fireTimes(when: ScheduleWhen, tz: string, afterMs: number): number[] {
   }
   return out;
 }
+
+const dateTime = (ms: number, tz: string) =>
+  new Date(ms).toLocaleString("en-US", { timeZone: tz, dateStyle: "medium", timeStyle: "short" });
+const localDate = (ms: number, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 
 /** The closest two times from two sorted lists come to each other. */
 function closestGap(a: number[], b: number[]): number | undefined {
@@ -95,6 +110,24 @@ interface Row {
   brief: number;
   /** Who asked for it (its runs use their Mac). */
   creator: string | null;
+  /** Its last runs that failed in a row, and when the person was told that it keeps failing. */
+  fails: number;
+  fail_told_at: number | null;
+  late_told_at: number | null;
+  /** A run that came late, not told yet: when it was due, when it ran, the times missed after the due one. */
+  late_due_at: number | null;
+  late_ran_at: number | null;
+  late_missed: number | null;
+}
+
+/** What a run's worker and report are told about the runs before it. */
+export interface RunContext {
+  /** Failed runs in a row before this one: another failure isn't told again. */
+  fails?: number;
+  /** For the report of a one-time task that came late: when it was due. */
+  late?: string;
+  dueAt?: number;
+  missed?: number;
 }
 
 /** Added to the morning brief's runs, whatever its prompt says (about 60 tokens, only in those runs). */
@@ -121,9 +154,15 @@ export interface TaskTurns {
     ends?: boolean,
     /** Its brief carries what was read from outside: the run starts as having read it. */
     untrusted?: boolean,
-    /** The previous run's result (a run stopped for repeating a failing call is told once, not every run). */
-    lastResult?: string | null,
-  ): Promise<{ result: string; accept?: () => Promise<void> | void; found?: boolean; reported?: string; untrusted?: boolean }>;
+    context?: RunContext,
+  ): Promise<{
+    result: string;
+    state?: Worker["state"];
+    accept?: () => Promise<void> | void;
+    found?: boolean;
+    reported?: string;
+    untrusted?: boolean;
+  }>;
 }
 
 export interface NewSchedule {
@@ -187,6 +226,14 @@ export class Schedules {
     private readonly minIntervalMs: () => number | undefined = () => undefined,
     /** While the model provider's known limit holds: when it lifts. Task runs due meanwhile wait for it. */
     private readonly limitLiftsAt: () => number | undefined = () => undefined,
+    /** The person's day (the check-in's hours): a task's trouble is told in it. */
+    private readonly day: () => { startHour: number; endHour: number; timeZone: string } = () => ({
+      startHour: 0,
+      endHour: 24,
+      timeZone: "UTC",
+    }),
+    /** On a Mac that may sleep: how to keep it awake is worth saying. */
+    private readonly macMaySleep: () => boolean = () => false,
   ) {}
 
   /**
@@ -409,7 +456,7 @@ export class Schedules {
     this.db
       .query(
         `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?, ends_at = ?
-        ${rerun ? ", first_run = 1" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0, limit_owed_at = NULL" : ""} WHERE id = ?`,
+        ${rerun ? ", first_run = 1, fails = 0, fail_told_at = NULL" : ""} ${rerun || paused ? ", late_due_at = NULL" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0, limit_owed_at = NULL" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
@@ -463,8 +510,7 @@ export class Schedules {
 
   /** A reminder that fired, in the chat it was set in (its devices notify on their own); late, with when it was due. */
   private postReminder(s: Schedule, dueAt: number): void {
-    const due = new Date(dueAt).toLocaleString("en-US", { timeZone: s.timeZone, dateStyle: "medium", timeStyle: "short" });
-    const late = this.now() - dueAt > LATE_MS ? ` (was due ${due})` : "";
+    const late = this.now() - dueAt > LATE_MS ? ` (was due ${dateTime(dueAt, s.timeZone)})` : "";
     this.chats.addMessage(
       this.chats.parentOf(s.chatId) ?? s.chatId,
       "system",
@@ -531,7 +577,7 @@ export class Schedules {
       .query("SELECT MIN(t) AS t FROM (SELECT next_run_at AS t FROM schedules WHERE paused = 0 UNION ALL SELECT owed_at FROM schedules)")
       .get() as { t: number | null };
     const lifts = this.limitOwed() ? (this.limitLiftsAt() ?? this.now()) : undefined;
-    return [r.t ?? undefined, lifts].reduce<number | undefined>(
+    return [r.t ?? undefined, lifts, ...this.troubles().map((x) => x.at)].reduce<number | undefined>(
       (a, b) => (b === undefined ? a : a === undefined ? b : Math.min(a, b)),
       undefined,
     );
@@ -592,11 +638,12 @@ export class Schedules {
           .run(next ?? null, now, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
-      if (task) runs.push(this.runTask(s));
+      if (task) runs.push(this.runTask(s, this.lateness(row, now)));
     }
     if (lifts === undefined) runs.push(...this.catchUp(now, min, lastRun));
     this.reschedule();
     await Promise.all(runs);
+    if (!this.stopped) this.tellTrouble();
     if (due.length && !this.stopped) this.afterRun();
   }
 
@@ -628,7 +675,7 @@ export class Schedules {
         .query("UPDATE schedules SET limit_owed_at = NULL, owed_at = ?, owed_tries = 0, last_slot_at = ? WHERE id = ?")
         .run(row.limit_owed_at, now, row.id);
       this.publish(row.id);
-      runs.push(this.runTask(this.toSchedule(this.row(row.id))));
+      runs.push(this.runTask(this.toSchedule(this.row(row.id)), { dueAt: row.limit_owed_at! }));
     }
     return runs;
   }
@@ -649,7 +696,7 @@ export class Schedules {
   }
 
   /** `now`: "Run now", the person's: it runs whatever the limit. */
-  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean } = {}): Promise<void> {
+  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean; dueAt?: number; missed?: number } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
     const run: Run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
@@ -670,8 +717,6 @@ export class Schedules {
         }
         run.chatId = chat();
         run.started = true;
-        // "Run now" is the person's: its result is told whatever the run before it was.
-        const lastResult = opts.now ? null : this.row(s.id).last_result;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
         const resumed = opts.resumed
@@ -684,7 +729,7 @@ export class Schedules {
           ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
-        const { result, accept, found, reported, untrusted } = await this.turns.runScheduled(
+        const { result, state, accept, found, reported, untrusted } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
@@ -695,14 +740,22 @@ export class Schedules {
           // Only what reaches this brief: its words, and what earlier runs said (a watch's reports, a repeating task's
           // last results).
           (this.row(s.id).untrusted & 1) === 1 || ((before.length > 0 || earlier !== "") && (this.row(s.id).untrusted & 2) === 2),
-          lastResult,
+          {
+            // "Run now" and a one-time task are always told, whatever the run before was.
+            fails: opts.now || !("cron" in s.when) ? 0 : this.row(s.id).fails,
+            dueAt: opts.dueAt,
+            missed: opts.missed,
+            ...(opts.dueAt !== undefined && "at" in s.when && this.now() - opts.dueAt > LATE_TOLD_MS
+              ? { late: `It was due ${dateTime(opts.dueAt, s.timeZone)} and ran late: say so.` }
+              : {}),
+          },
         );
         if (this.stopped) return;
         // A run that read something from outside: what it said reaches the next runs (earlier runs, reports).
         if (untrusted) this.db.query("UPDATE schedules SET untrusted = untrusted | 2 WHERE id = ?").run(s.id);
         // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
-        if (!opts.now && this.limitLiftsAt() !== undefined && result.startsWith("failed") && !run.ownDelete && current())
-          this.oweForLimit(s.id);
+        const limited = this.limitLiftsAt() !== undefined && result.startsWith("failed");
+        if (!opts.now && limited && !run.ownDelete && current()) this.oweForLimit(s.id);
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.
         if (run.ownDelete || run.ownEdit) {
@@ -713,6 +766,9 @@ export class Schedules {
         // A restart must see either the run still owed or its report ready for chat, never both.
         const delivery = this.db.transaction(() => {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
+          if (state === "failed") {
+            if (!limited) this.db.query("UPDATE schedules SET fails = fails + 1 WHERE id = ?").run(s.id);
+          } else if (state !== "stopped") this.db.query("UPDATE schedules SET fails = 0, fail_told_at = NULL WHERE id = ?").run(s.id);
           if (reported && !ends) this.keepReported(s.id, reported, untrusted);
           if (reported) this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), s.id);
           const told = accept?.();
@@ -739,6 +795,104 @@ export class Schedules {
     await delivery?.told;
   }
 
+  /** A due run that comes late: since when, and the times missed after that. Late enough, it's kept to be told. */
+  private lateness(r: Row, now: number): { dueAt?: number; missed?: number } {
+    const dueAt = r.next_run_at!;
+    if (now - dueAt <= LATE_MS || this.running.has(r.id)) return {};
+    const when = JSON.parse(r.spec) as ScheduleWhen;
+    let missed = 0;
+    if ("cron" in when)
+      for (let t = nextRun(when, r.time_zone, dueAt); t !== undefined && t <= now && missed < MISSED_MAX; missed++)
+        t = nextRun(when, r.time_zone, t);
+    const gap = shortestGapMs(when, r.time_zone, now);
+    const tells = gap !== undefined && gap < SEVERAL_A_DAY_MS ? DAY_MS : LATE_TOLD_MS;
+    // Not a one-time task (its own report says it) nor one that waited for the model provider's limit.
+    if ("cron" in when && r.limit_owed_at === null && now - dueAt > tells && now - (r.late_told_at ?? 0) >= TROUBLE_AGAIN_MS)
+      this.db.query("UPDATE schedules SET late_due_at = ?, late_ran_at = ?, late_missed = ? WHERE id = ?").run(dueAt, now, missed, r.id);
+    return { dueAt, missed };
+  }
+
+  /** Repeating tasks that keep failing or didn't run in time and whose person isn't told yet, by chat and person. */
+  private troubles(): { key: string; chat: string; person: string; rows: Row[]; at: number }[] {
+    const now = this.now();
+    // One running now may change it: told once it ended.
+    const rows = (
+      this.db
+        .query(
+          `SELECT * FROM schedules WHERE kind = 'task' AND paused = 0 AND next_run_at IS NOT NULL AND (late_due_at IS NOT NULL
+         OR (fails >= ? AND (fail_told_at IS NULL OR (fail_told_at <= ? AND last_run_at > fail_told_at)))) ORDER BY created_at`,
+        )
+        .all(FAILS_TOLD, now - TROUBLE_AGAIN_MS) as Row[]
+    ).filter((r) => !this.running.has(r.id));
+    if (!rows.length) return [];
+    const { timeZone, ...hours } = this.day();
+    const byPerson = new Map<string, { key: string; chat: string; person: string; rows: Row[]; at: number }>();
+    for (const r of rows) {
+      const chat = this.chats.exists(r.chat_id) ? (this.chats.parentOf(r.chat_id) ?? r.chat_id) : this.chats.mainChatId();
+      const person = r.creator ?? "";
+      const key = `schedules.trouble.${chat}.${person}`;
+      let group = byPerson.get(key);
+      if (!group) {
+        // One a day at most.
+        const told = kvGet(this.db, key) === localDate(now, timeZone);
+        group = { key, chat, person, rows: [], at: dayStart(now, hours, timeZone, told) ?? now };
+        byPerson.set(key, group);
+      }
+      group.rows.push(r);
+    }
+    return [...byPerson.values()];
+  }
+
+  /**
+   * Says that tasks keep failing or didn't run in time: one notice for all of a chat's, at most one a day, in the
+   * person's day. Written here, not by the model, which may be what's broken.
+   */
+  private tellTrouble() {
+    const now = this.now();
+    for (const { key, chat, person, rows, at } of this.troubles()) {
+      if (at > now) continue;
+      const late = rows.filter((r) => r.late_due_at !== null);
+      const failing = rows.filter((r) => r.fails >= FAILS_TOLD);
+      const lines = [
+        ...failing.map((r) => {
+          const why = r.last_result?.match(/^failed: (.+)$/)?.[1];
+          return `“${r.title}” failed ${r.fails} times in a row.${why ? ` Last: ${why}.` : ""}`;
+        }),
+        ...late.map((r) => {
+          const more = r.late_missed ? ` It missed ${r.late_missed} more ${r.late_missed === 1 ? "time" : "times"}.` : "";
+          return `“${r.title}” was due ${dateTime(r.late_due_at!, r.time_zone)} and ran ${dateTime(r.late_ran_at!, r.time_zone)}: I wasn't running then.${more}`;
+        }),
+      ];
+      const awake = late.length > 0 && this.macMaySleep();
+      if (failing.length) lines.push("I'll keep trying. Ask me to look into it, or see Schedules.");
+      // No keepAwake action: an iPhone doesn't show a notice that has it.
+      if (awake)
+        lines.push("Your Mac has to be awake for scheduled tasks. Settings → Privacy & Security can keep it awake while it's plugged in.");
+      const text = lines.join("\n");
+      this.db.transaction(() => {
+        for (const r of failing) this.db.query("UPDATE schedules SET fail_told_at = ? WHERE id = ?").run(now, r.id);
+        for (const r of late) this.db.query("UPDATE schedules SET late_told_at = ?, late_due_at = NULL WHERE id = ?").run(now, r.id);
+        kvSet(this.db, key, localDate(now, this.day().timeZone));
+        this.chats.addMessage(
+          chat,
+          "system",
+          [
+            {
+              type: "card",
+              card: "notice",
+              notice: { text, level: "info" },
+            },
+          ],
+          "complete",
+          undefined,
+          person,
+        );
+      })();
+      const title = failing.length ? "A scheduled task keeps failing" : "A scheduled task ran late";
+      this.events.publish({ type: "alert", chatId: chat, title, body: lines[0]! });
+    }
+  }
+
   /**
    * An ongoing watch (repeating, no end, not one that ends once found) that has told the user nothing for 30 days says
    * so once, in its chat with a notification: it goes on unless they say stop. Asked again only after as long.
@@ -746,6 +900,8 @@ export class Schedules {
   private askKeep(id: string) {
     const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
     if (!r || r.kind !== "task" || r.watch !== 1 || r.watch_ends === 1 || r.ends_at !== null || r.paused === 1) return;
+    // "Nothing to report" isn't true of one that fails: tellTrouble says that.
+    if (r.fails > 0) return;
     if (!("cron" in (JSON.parse(r.spec) as ScheduleWhen))) return;
     if (this.now() - (r.quiet_since ?? r.created_at) < KEEP_ASK_MS) return;
     this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), id);
@@ -816,6 +972,7 @@ export class Schedules {
       ...(r.next_run_at !== null ? { nextRunAt: r.next_run_at } : {}),
       ...(r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
       ...(r.last_result !== null ? { lastResult: r.last_result } : {}),
+      ...(r.fails > 1 ? { failures: r.fails } : {}),
       upcoming:
         r.kind === "reminder" && !paused && r.next_run_at !== null
           ? [r.next_run_at, ...upcoming(when, r.time_zone, r.next_run_at, UPCOMING - 1)]

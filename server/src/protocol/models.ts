@@ -756,6 +756,8 @@ export const Worker = Type.Object({
     Type.String({ description: 'Running: its latest step in words ("Entering Stockholm as the destination"), as its card says' }),
   ),
   result: Type.Optional(Type.String({ description: "A scheduled run's result once it ended (its `Result:` line, stopped, failed)" })),
+  dueAt: Type.Optional(Type.Integer({ description: "A scheduled run that came late: when it was due (Unix ms)" })),
+  missed: Type.Optional(Type.Integer({ description: "How many more of its times had passed by then, without a run" })),
 });
 export type Worker = Static<typeof Worker>;
 
@@ -862,6 +864,7 @@ export const Schedule = Type.Object({
   nextRunAt: Type.Optional(Type.Integer()),
   lastRunAt: Type.Optional(Type.Integer()),
   lastResult: Type.Optional(Type.String({ description: "A task's last run in a few words (“no change”, “couldn't sign in”)" })),
+  failures: Type.Optional(Type.Integer({ description: "A task's last runs that failed in a row, from the second on" })),
   upcoming: Type.Array(Type.Integer(), { description: "Next fire times, for scheduling local notifications" }),
   createdAt: Type.Integer(),
   agentChange: Type.Optional(

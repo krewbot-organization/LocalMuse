@@ -79,6 +79,9 @@ public struct Worker: Codable, Identifiable, Hashable, Sendable {
     public var doing: String? = nil
     /// A scheduled run's result once it ended ("no change", "stopped", "failed: …").
     public var result: String?
+    /// A scheduled run that came late: when it was due, and how many more of its times had passed by then.
+    public var dueAt: Int64? = nil
+    public var missed: Int? = nil
 
     /// Its chat, for showing its transcript in the chat view.
     public var transcriptChat: Chat {
@@ -1489,6 +1492,8 @@ public struct Schedule: Codable, Identifiable, Hashable, Sendable {
     public var lastRunAt: Int64?
     /// A task's last run in a few words ("no change", "couldn't sign in").
     public var lastResult: String?
+    /// Its last runs that failed in a row, from the second on.
+    public var failures: Int? = nil
     public var upcoming: [Int64]
     public var createdAt: Int64
     /// The agent created or changed this task since it was last opened in Schedules: highlighted there (#21).

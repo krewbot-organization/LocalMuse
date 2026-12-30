@@ -2394,6 +2394,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => (settingsFile.value.gateway?.url ? HOSTED_MIN_SCHEDULE_MS : undefined),
     // Task runs due while the model provider's limit holds wait for it (reminders come on time).
     () => modelLimitedUntil(),
+    () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour, timeZone: userTimeZone() }),
+    () => process.platform === "darwin" && !settingsFile.value.gateway?.url && !settingsFile.value.power?.keepAwake,
   );
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);

@@ -115,6 +115,8 @@ public struct OkResult: Decodable, Sendable { public let ok: Bool }
 public struct PairingCode: Decodable, Sendable { public let code: String; public let expiresAt: Int64; public let link: String }
 public struct SyncResult: Decodable, Sendable { public let events: [EventEnvelope]; public let resync: Bool; public let seq: Int }
 public struct SchedulesResult: Decodable, Sendable { public let schedules: [Schedule] }
+public struct RunsResult: Decodable, Sendable { public let runs: [Worker]; public let hasMore: Bool }
+struct RunsParams: Encodable { let id: String; let before: String?; let limit: Int }
 public struct ScheduleResult: Decodable, Sendable { public let schedule: Schedule }
 public struct TrackingItemsResult: Decodable, Sendable { public let items: [TrackingItem] }
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
@@ -401,6 +403,9 @@ public extension Connection {
     }
 
     func schedules() async throws -> [Schedule] { try await call("schedules.list", as: SchedulesResult.self).schedules }
+    func scheduleRuns(_ id: String, before: String? = nil, limit: Int = 30) async throws -> RunsResult {
+        try await call("schedules.runs", RunsParams(id: id, before: before, limit: limit))
+    }
     func setSchedulePaused(_ id: String, paused: Bool) async throws -> Schedule {
         try await call("schedules.setPaused", PausedParams(id: id, paused: paused), as: ScheduleResult.self).schedule
     }

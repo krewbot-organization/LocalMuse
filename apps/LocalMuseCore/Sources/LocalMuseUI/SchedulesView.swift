@@ -26,8 +26,8 @@ struct SchedulesView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(sorted) { s in
-                            ScheduleRow(schedule: s, lastRun: session.lastRun(of: s.id), runLink: { w in
-                                WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat)
+                            ScheduleRow(schedule: s, lastRun: session.lastRun(of: s.id), runs: {
+                                ScheduleRunsView(session: session, scheduleId: s.id, title: s.title, openChat: openChat)
                             }, menu: { menu(s) }, togglePause: {
                                 act { try await session.setSchedulePaused(s.id, paused: !s.paused) }
                             }, opened: { act { try await session.markScheduleSeen(s.id) } })
@@ -108,11 +108,12 @@ struct SchedulesView: View {
     }
 }
 
-struct ScheduleRow<MenuContent: View, RunView: View>: View {
+struct ScheduleRow<MenuContent: View, RunsView: View>: View {
     let schedule: Schedule
-    /// Its newest run while Workers lists it: running, or opened from its result line.
+    /// Its newest run while Workers lists it.
     let lastRun: Worker?
-    @ViewBuilder let runLink: (Worker) -> RunView
+    /// A task's past runs, opened from its row once it ran.
+    @ViewBuilder let runs: () -> RunsView
     @ViewBuilder let menu: () -> MenuContent
     let togglePause: () -> Void
     /// A task the agent made or changed (#21) was opened: tapped anywhere on its row.
@@ -127,32 +128,13 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                     .frame(width: 36, height: 36)
                     .background((schedule.kind == .reminder ? MuseTheme.apricot : MuseTheme.accent).opacity(0.14),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    if let change = schedule.agentChange {
-                        MuseStatusPill(title: change == .created ? "New" : "Changed", symbol: "sparkle")
-                    }
-                    Text(schedule.title).font(MuseTheme.headline).lineLimit(2)
-                    // The date stays on one line; with no room beside it, "Repeats" goes under it.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { status; repeats }
-                        VStack(alignment: .leading, spacing: 4) { status; repeats }
-                    }
-                    if case .cron(_, let skip) = schedule.when, let skips = SchedulesView.skips(skip) {
-                        Text(skips).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    // Each run's result, quiet ones too: "9:00, no change"; "Running" while it runs.
-                    // It opens the run's transcript while Workers keeps it.
-                    if let line = lastRunText {
-                        if let run = lastRun {
-                            PanelLink { runLink(run) } label: {
-                                Label(line, systemImage: "chevron.right").labelStyle(TrailingIconLabelStyle())
-                            }
-                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            .accessibilityHint("Opens this run")
-                        } else {
-                            Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
+                if let line = lastRunText {
+                    PanelLink(destination: runs) { summary(line) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens its past runs")
+                        .accessibilityIdentifier("schedule.runs")
+                } else {
+                    summary(nil)
                 }
                 Spacer(minLength: 0)
                 Button(action: togglePause) {
@@ -182,6 +164,32 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
         .opacity(schedule.paused ? 0.7 : 1)
     }
 
+    /// Its name, next run and last result, or how often it failed in a row.
+    private func summary(_ line: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let change = schedule.agentChange {
+                MuseStatusPill(title: change == .created ? "New" : "Changed", symbol: "sparkle")
+            }
+            Text(schedule.title).font(MuseTheme.headline).lineLimit(2).multilineTextAlignment(.leading)
+            // The date stays on one line; with no room beside it, "Repeats" goes under it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { status; repeats }
+                VStack(alignment: .leading, spacing: 4) { status; repeats }
+            }
+            if case .cron(_, let skip) = schedule.when, let skips = SchedulesView.skips(skip) {
+                Text(skips).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            // The last run's result, quiet ones too: "9:00, no change"; "Running now" while it runs.
+            if let line {
+                Label(line, systemImage: "chevron.right").labelStyle(TrailingIconLabelStyle())
+                    .font(.caption).foregroundStyle(failing ? MuseTheme.danger : .secondary).lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var failing: Bool { lastRun?.state != .running && schedule.failures != nil }
+
     @ViewBuilder private var status: some View {
         Group {
             if schedule.paused {
@@ -203,7 +211,9 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
     }
 
     private var lastRunText: String? {
+        guard schedule.kind == .task else { return nil }
         if lastRun?.state == .running { return "Running now" }
+        if let n = schedule.failures { return "Failed \(n) times in a row" }
         guard let result = schedule.lastResult, let at = schedule.lastRunAt else { return nil }
         return "\(SchedulesView.when(at.date)), \(result)"
     }

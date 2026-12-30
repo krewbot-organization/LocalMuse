@@ -8,6 +8,10 @@ struct WorkerRow: View {
     var runs = 1
     /// Its own words in place of the task's title and its chat's name (a schedule's run: its start time).
     var title: String?
+    /// A line under it (a run that came late).
+    var note: String?
+    /// It ended with an approval still waiting.
+    var needsYou = false
     let stop: () -> Void
 
     var body: some View {
@@ -25,9 +29,14 @@ struct WorkerRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title ?? worker.title).font(MuseTheme.headline).lineLimit(2)
                 HStack(spacing: 6) {
-                    WorkerStatus(session: session, worker: worker)
+                    if needsYou {
+                        MuseStatusPill(title: "Needs you", symbol: "hand.raised.fill", tint: MuseTheme.apricot)
+                    } else {
+                        WorkerStatus(session: session, worker: worker)
+                    }
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
             if worker.unended {
@@ -46,7 +55,14 @@ struct WorkerRow: View {
         let name = title != nil ? "" : chat?.kind == .main ? (session.info?.assistantName ?? "Main") : (chat?.title ?? "")
         if runs > 1 { return [name, "\(runs) runs"].filter { !$0.isEmpty }.joined(separator: " · ") }
         let end = worker.endedAt ?? Int64(Date().timeIntervalSince1970 * 1000)
-        return [name, Self.ran(max(0, end - worker.startedAt)), worker.result ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [name, Self.ran(max(0, end - worker.startedAt)), result].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Its result, less what its status says already ("failed: couldn't sign in" next to Failed).
+    private var result: String {
+        let r = worker.result ?? ""
+        if r == worker.state.rawValue { return "" }
+        return worker.state == .failed && r.hasPrefix("failed: ") ? String(r.dropFirst("failed: ".count)) : r
     }
 
     /// How long it ran: seconds under a minute (not "0 min"), then hours and minutes.
@@ -56,26 +72,40 @@ struct WorkerRow: View {
     }
 }
 
-/// A scheduled task's runs, listed by each its start time, status, duration and result; a
-/// run opens its transcript. Back to Schedules once none is left.
+/// A scheduled task's history: each run's start time, status, duration and result, newest first, older ones as asked. A
+/// run opens its transcript.
 struct ScheduleRunsView: View {
     let session: Session
     let scheduleId: String
     let title: String
     let openChat: (String) -> Void
+    /// The pages loaded; a run Workers lists too shows as it is there (it follows its events).
+    @State private var loaded: [Worker] = []
+    @State private var hasMore = false
+    @State private var loading = true
     @State private var error: String?
 
     var body: some View {
-        let runs = session.runs(of: scheduleId)
+        let runs = Self.merged(loaded, live: session.runs(of: scheduleId))
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if runs.isEmpty { ContentUnavailableView("No runs", systemImage: "person.2.slash") }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if runs.isEmpty {
+                    if loading { ProgressView().frame(maxWidth: .infinity) }
+                    else if error == nil { ContentUnavailableView("No runs yet", systemImage: "clock.arrow.circlepath") }
+                }
                 ForEach(runs) { w in
-                    PanelLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat) } label: {
-                        WorkerRow(session: session, worker: w, title: Self.started(w.startedAt)) { stop(w) }
+                    PanelLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat, run: w) } label: {
+                        WorkerRow(session: session, worker: w, title: Self.started(w.startedAt), note: Self.late(w),
+                                  needsYou: session.pendingApprovals.contains { $0.chatId == w.id }) { stop(w) }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("schedule.run")
                     .accessibilityActions { if w.unended { Button("Stop") { stop(w) } } }
+                }
+                if hasMore, let last = loaded.last {
+                    Button(loading ? "Loading…" : "Show older") { Task { await load(before: last.id) } }
+                        .buttonStyle(MuseQuietButtonStyle()).disabled(loading || !session.isConnected)
+                        .frame(maxWidth: .infinity)
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             }
@@ -86,6 +116,31 @@ struct ScheduleRunsView: View {
         }
         .background(MuseTheme.canvas)
         .navigationTitle(title)
+        .task(id: session.isConnected) { if session.isConnected { await load() } }
+    }
+
+    private func load(before: String? = nil) async {
+        loading = true
+        defer { loading = false }
+        do {
+            // nil: an older server, whose last day's runs are all there is.
+            guard let page = try await session.scheduleRuns(scheduleId, before: before) else { return }
+            loaded = before == nil ? page.runs : loaded + page.runs
+            hasMore = page.hasMore
+            error = nil
+        } catch is CancellationError {
+        } catch { self.error = error.localizedDescription }
+    }
+
+    static func merged(_ loaded: [Worker], live: [Worker]) -> [Worker] {
+        let ids = Set(live.map(\.id))
+        return (live + loaded.filter { !ids.contains($0.id) }).sorted { $0.startedAt > $1.startedAt }
+    }
+
+    /// "Due Mon 8:00 AM, ran late · missed 2 more", for a run that came late.
+    static func late(_ w: Worker) -> String? {
+        guard let due = w.dueAt else { return nil }
+        return "Due \(started(due)), ran late" + (w.missed.map { " · missed \($0) more" } ?? "")
     }
 
     /// "23:45" today, else with its day.
@@ -127,6 +182,8 @@ struct WorkerTranscriptView: View {
     let session: Session
     let workerId: String
     let openChat: (String) -> Void
+    /// A run opened from its task's history, which Workers may not list any more.
+    var run: Worker?
     @State private var error: String?
     /// The worker shown: the one opened, or the rerun it was followed to.
     @State private var shownId: String?
@@ -135,9 +192,11 @@ struct WorkerTranscriptView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var id: String { shownId ?? workerId }
+    /// Over when it was opened: it stays, listed or not.
+    private var past: Bool { run?.unended == false }
 
     var body: some View {
-        if let w = session.workers.first(where: { $0.id == id }) ?? last {
+        if let w = session.workers.first(where: { $0.id == id }) ?? last ?? run {
             ChatView(session: session, chat: w.transcriptChat, readOnly: true)
                 .safeAreaInset(edge: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -168,7 +227,7 @@ struct WorkerTranscriptView: View {
                 .onChange(of: session.workers, initial: true) { follow() }
                 // Its rerun is started by the chat's agent, a moment later: none within a minute, it's gone.
                 .task(id: session.workers.contains { $0.id == id }) {
-                    guard !session.workers.contains(where: { $0.id == id }) else { return }
+                    guard !past, !session.workers.contains(where: { $0.id == id }) else { return }
                     try? await Task.sleep(for: .seconds(60))
                     if !Task.isCancelled { dismiss() }
                 }
@@ -179,6 +238,7 @@ struct WorkerTranscriptView: View {
 
     private func follow() {
         if let w = session.workers.first(where: { $0.id == id }) { last = w; return }
+        if past { return }
         if let last, let rerun = session.rerun(of: last) { shownId = rerun.id }
     }
 }

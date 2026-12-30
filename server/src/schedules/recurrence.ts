@@ -238,6 +238,16 @@ export function nextRun(when: When, tz: string, afterMs: number): number | undef
   return undefined;
 }
 
+/** In the person's day (these local hours): undefined; else, or always with `next`, when their next day starts. */
+export function dayStart(now: number, hours: { startHour: number; endHour: number }, tz: string, next = false): number | undefined {
+  const { hour } = localTime(now, tz);
+  if (!next && hour >= hours.startHour && hour < hours.endHour) return undefined;
+  const date = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
+  const start = `${String(hours.startHour).padStart(2, "0")}:00`;
+  const today = localToInstant(`${date(now)}T${start}`, tz);
+  return today > now ? today : localToInstant(`${date(now + 86_400_000)}T${start}`, tz);
+}
+
 /** The next `count` times a schedule fires (clients schedule reminders from these). */
 export function upcoming(when: When, tz: string, afterMs: number, count: number): number[] {
   const out: number[] = [];

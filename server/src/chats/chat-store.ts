@@ -18,6 +18,9 @@ interface ChatRow {
   schedule_id: string | null;
   ended_at: number | null;
   waiting: number;
+  /** A scheduled run that came late: when it was due, and how many more of its times passed before it. */
+  due_at: number | null;
+  missed: number | null;
 }
 
 /** How long an ended worker stays listed. */
@@ -131,14 +134,14 @@ export class ChatStore {
   createWorker(
     parentChatId: string,
     title: string,
-    opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string } = {},
+    opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string; dueAt?: number; missed?: number } = {},
   ): Worker {
     this.assertOpen(parentChatId);
     const now = this.now();
     const id = newId();
     this.db
       .query(
-        "INSERT INTO chats (id, kind, title, created_at, last_activity_at, parent_chat_id, task_id, schedule_id, waiting, asker) VALUES (?, 'side', ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO chats (id, kind, title, created_at, last_activity_at, parent_chat_id, task_id, schedule_id, waiting, asker, due_at, missed) VALUES (?, 'side', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -152,6 +155,8 @@ export class ChatStore {
         // A scheduled run uses the Mac of whoever made the task; any other worker, the person's whose turn started it,
         // or its chat's asker's (security #15).
         opts.scheduleId ? this.creatorOf(opts.scheduleId) : (opts.asker ?? this.askerOf(parentChatId)),
+        opts.dueAt ?? null,
+        opts.missed || null,
       );
     return this.publishWorker(id);
   }
@@ -897,6 +902,14 @@ export class ChatStore {
     return rows.map((r) => this.toWorker(r));
   }
 
+  /** A schedule's runs, one going now too, newest first: a page of its history, before that run. */
+  history(scheduleId: string, limit: number, before?: string): { runs: Worker[]; hasMore: boolean } {
+    const rows = this.db
+      .query("SELECT * FROM chats WHERE schedule_id = ?1 AND (?2 IS NULL OR id < ?2) ORDER BY id DESC LIMIT ?3")
+      .all(scheduleId, before ?? null, limit + 1) as ChatRow[];
+    return { runs: rows.slice(0, limit).map((r) => this.toWorker(r)), hasMore: rows.length > limit };
+  }
+
   private publishWorker(id: string): Worker {
     const worker = this.worker(id);
     this.events.publish({ type: "worker.upserted", worker });
@@ -929,6 +942,8 @@ export class ChatStore {
       ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
       ...(row.ended_at === null && last ? stepOf(last.parts) : {}),
       ...(row.schedule_id && row.ended_at !== null && state !== "waiting" ? { result: runResult(state, last) } : {}),
+      ...(row.due_at !== null ? { dueAt: row.due_at } : {}),
+      ...(row.missed !== null ? { missed: row.missed } : {}),
     };
   }
 

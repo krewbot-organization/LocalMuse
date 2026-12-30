@@ -497,6 +497,33 @@
       }
     ]
   },
+  "schedules.runs": {
+    "runs": [
+      {
+        "id": "0mh8x2k1y0abcdefghijkl",
+        "title": "Morning summary",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "scheduleId": "0mh8x2k1d0abcdefghijkl",
+        "state": "done",
+        "startedAt": 1762534800000,
+        "endedAt": 1762534860000,
+        "result": "3 mails need you",
+        "dueAt": 1762520400000,
+        "missed": 2
+      },
+      {
+        "id": "0mh8x2k1x0abcdefghijkl",
+        "title": "Morning summary",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "scheduleId": "0mh8x2k1d0abcdefghijkl",
+        "state": "failed",
+        "startedAt": 1762434000000,
+        "endedAt": 1762434060000,
+        "result": "failed: couldn't sign in"
+      }
+    ],
+    "hasMore": true
+  },
   "schedules.setPaused": {
     "schedule": {
       "id": "0mh8x2k1h0abcdefghijkl",

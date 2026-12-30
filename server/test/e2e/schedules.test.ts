@@ -434,6 +434,11 @@ describe("quiet results", () => {
     expect(alerts).toHaveLength(1);
     expect(t.fake.mainRequests).toHaveLength(1);
     expect((await rowOf(t, schedule.id)).lastResult).toBe("no change");
+    // Its history, a page at a time.
+    const page = await t.host.call("schedules.runs", { id: schedule.id, limit: 1 });
+    expect(page).toMatchObject({ runs: [{ scheduleId: schedule.id, state: "done", result: "no change" }], hasMore: true });
+    const older = await t.host.call("schedules.runs", { id: schedule.id, before: page.runs[0]!.id });
+    expect(older).toMatchObject({ runs: [{ result: "no change" }], hasMore: false });
     // Asked, the chat's agent sees how it went in its schedules (not woken isn't blind).
     let listed = "";
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__list_schedules", input: {} }] }, (req) => {

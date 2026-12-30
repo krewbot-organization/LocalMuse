@@ -288,6 +288,7 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   r.on("schedules.list", () => ({ schedules: s.schedules.list() }));
+  r.on("schedules.runs", ({ id, before, limit }) => s.chats.history(id, limit ?? 30, before));
   r.on("schedules.setPaused", ({ id, paused }) => ({ schedule: s.schedules.update(id, { paused }) }));
   r.on("schedules.delete", ({ id }) => {
     s.schedules.delete(id);
