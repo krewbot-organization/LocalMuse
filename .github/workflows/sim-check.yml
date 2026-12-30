@@ -1,0 +1,95 @@
+# Pictures of a few screens in the Simulator, with made-up data. Lives on its own branch only.
+name: Simulator check
+on:
+  push:
+    branches: [check/private-server]
+permissions:
+  contents: read
+concurrency:
+  group: sim-check-private-server
+  cancel-in-progress: true
+jobs:
+  phones:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - run: brew install xcodegen ninja
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/krewbot
+          key: libdatachannel-intel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}
+      - run: apps/scripts/build-libdatachannel.sh
+      - run: bun install --frozen-lockfile
+        working-directory: server
+      - name: Build
+        working-directory: apps
+        run: |
+          xcodegen
+          xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/derived" build-for-testing CODE_SIGNING_ALLOWED=NO ARCHS=$(uname -m) -quiet
+      - name: Screens
+        run: bash apps/scripts/sim-check.sh "$RUNNER_TEMP/derived" "$RUNNER_TEMP/shots"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screens
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
+  apps:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: tailscale-helper/go.mod
+          cache-dependency-path: tailscale-helper/go.sum
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - run: brew install xcodegen ninja
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/krewbot
+          key: libdatachannel-intel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}
+      - run: apps/scripts/build-libdatachannel.sh
+      - run: bun install --frozen-lockfile
+        working-directory: server
+      - name: Swift tests
+        env:
+          QUIET: "1800"
+        run: apps/scripts/swift-test.sh
+      - name: Build the Mac app
+        if: always()
+        working-directory: apps
+        run: xcodegen && xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -destination platform=macOS build CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Build the iPhone app
+        if: always()
+        working-directory: apps
+        run: xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -destination "generic/platform=iOS Simulator" build CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Mac screens
+        if: always()
+        working-directory: apps
+        env:
+          XCODEBUILD_FLAGS: -only-testing:LocalMuseMacUITests/MacUITests/testPrivateServerRoom -only-testing:LocalMuseMacUITests/MacUITests/testPrivateServerCheckoutCreatesTheServer -resultBundlePath ${{ runner.temp }}/mac.xcresult CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+        run: |
+          code=0; perl -e 'alarm 2400; exec @ARGV' scripts/ui-tests.sh mac > "$RUNNER_TEMP/mac.log" 2>&1 || code=$?
+          grep -E "Test Case .*(passed|failed|skipped)|error:" "$RUNNER_TEMP/mac.log" | cut -c1-300
+          [ $code = 0 ] || tail -40 "$RUNNER_TEMP/mac.log" | cut -c1-300
+          mkdir -p "$RUNNER_TEMP/mac"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/mac.xcresult" --output-path "$RUNNER_TEMP/mac-raw" && python3 scripts/sim-check-names.py "$RUNNER_TEMP/mac-raw" "$RUNNER_TEMP/mac" mac
+          exit $code
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mac-pictures
+          path: ${{ runner.temp }}/mac
+          retention-days: 3
