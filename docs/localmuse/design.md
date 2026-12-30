@@ -1642,6 +1642,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
 - **Alerts:** it messages the main chat and sends an alert only when something is urgent.
+- **Nothing twice:** its message is only about what it marked urgent in this run. An item already told comes up again
+  only when it's due that day or something changed, and "urgent" or "today" is kept for what is new or due that day.
+  For that its prompt lists up to 15 messages the assistant sent the owner on its own in the last 7 days (check-ins,
+  watches, tasks; not answers), read from the chats, 200 characters each; the shared copy leaves out those from
+  before sharing was turned on. A closing "Nothing urgent." is never posted.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a

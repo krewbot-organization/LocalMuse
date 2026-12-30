@@ -104,7 +104,12 @@ describe("dates and replaced facts in memory", () => {
     ]);
 
     t.fake.enqueue((r) => {
-      expect(r.lastUser).not.toContain("boat licence");
+      // Not offered again; only listed as something the person was told.
+      expect(r.lastUser).not.toContain("Remembered dates the user is told about");
+      expect(r.lastUser.match(/boat licence/g)).toHaveLength(1);
+      expect(r.lastUser).toMatch(
+        /What you've told the user in the last days[^\n]*\n- [^\n]*Coming up, Sunday 9 November: The boat licence/,
+      );
       return { text: "Nothing urgent." };
     });
     await tick("2031-10-27T07:05");

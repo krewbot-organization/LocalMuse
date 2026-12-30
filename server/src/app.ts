@@ -2861,6 +2861,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
     timeZone: () => userTimeZone(),
   });
+  const sharedSince = () => Number(kvGet(db, "telemetry.sharedSince")) || undefined;
   services.checkIn = new CheckIn({
     db,
     settings: () => settings.checkIn,
@@ -2889,6 +2890,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     cameIn: () => {
       if (alphaOn(settingsFile.value, "proactive")) kvSet(db, "checkIn.changedAt", String((opts.clock ?? Date.now)()));
     },
+    sharedSince,
     datesTold: (messageId, text) => {
       if (alphaOn(settingsFile.value, "proactive")) unasked.dateTold(messageId, text);
     },
@@ -2902,7 +2904,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     limitedUntil: passLimitLifts,
     model: () => settings.model.model || undefined,
     timeZone: () => userTimeZone(),
-    sharedSince: () => Number(kvGet(db, "telemetry.sharedSince")) || undefined,
+    sharedSince,
     busy: () => services.turns.busyCount() > 0,
     unasked,
     tracking: services.tracking,
