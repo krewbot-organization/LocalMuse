@@ -1,6 +1,6 @@
 // Ideas on a real server with the scripted model.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { CATALOG } from "../../src/ideas/catalog.ts";
+import { CATALOG, type IdeaNeed, STARTERS } from "../../src/ideas/catalog.ts";
 import { type IdeaInput, MAX_LIVE_PERSONAL } from "../../src/ideas/ideas.ts";
 import { manualPage } from "../../src/mcp/tools/manual.ts";
 import type { Idea } from "../../src/protocol/models.ts";
@@ -70,6 +70,21 @@ describe("Ideas", () => {
     // Instructions never leave the server.
     expect(JSON.stringify(ideas)).not.toContain("instructions");
     expect(JSON.stringify(ideas)).not.toContain("USER.md");
+  });
+
+  test("the first chat's ideas: always three with nothing set up, in order, and a started one gives way to the next", () => {
+    const starters = (setUp: IdeaNeed[]) =>
+      t.app.services.ideas
+        .list(new Set(setUp))
+        .filter((i) => i.starter !== undefined && i.state === "new")
+        .sort((a, b) => a.starter! - b.starter!)
+        .slice(0, 3)
+        .map((i) => i.id);
+    expect(STARTERS.filter((s) => !CATALOG.some((c) => c.slug === s))).toEqual([]);
+    expect(starters([])).toEqual(["catalog:trip", "catalog:meal-plan", "catalog:habit"]);
+    expect(starters(["search"])).toEqual(["catalog:compare", "catalog:trip", "catalog:meal-plan"]);
+    // The place goes with the event a start sends, too.
+    expect(t.app.services.ideas.get("catalog:trip").starter).toBe(1);
   });
 
   test("the pass runs once a day after the morning check-in, with its tools only, within its caps and step limit", async () => {

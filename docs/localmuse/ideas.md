@@ -36,6 +36,18 @@ for me? Modelled on Meta Muse's Ideas tab (studied on its Mac and iPhone apps, 2
 - **Not interested** removes the row and offers **Give feedback**: Not relevant, Too repetitive, Too specific,
   I don't like it, I just want to hide it, or a few words. The next pass reads them.
 
+## In the first chat (2026-12-30)
+
+- **What:** under the assistant's first greeting, "Or start with one of these:", three catalog ideas (emoji and title) and
+  **More ideas**, which opens the Ideas page. Where the main chat is still empty they take the place of its suggestions.
+- **Until when:** the person's first message in the main chat. The owner's devices only.
+- **One tap starts one**, the same as Let's do it (`ideas.start`), without the preview: only ideas that ask first or only
+  look things up are offered here.
+- **Which:** the first three of `STARTERS` (catalog.ts) that work with what's set up and are still new. The server sends each
+  one's place as `starter`; the last ones need nothing set up, so there are always three.
+- An older server sends no `starter`: the app keeps its general suggestions in an empty chat and shows nothing under the
+  greeting.
+
 ## Lifecycle
 
 - A personal idea is **new** until you start it (**started**, ✓), dismiss it (**dismissed**) or it retires.

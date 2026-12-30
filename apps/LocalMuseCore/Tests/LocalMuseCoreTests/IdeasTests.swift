@@ -70,6 +70,40 @@ final class IdeasTests: XCTestCase {
         XCTAssertEqual(s.idea(for: try message(ideaId: "idea_new"))?.title, "I can idea_new")
     }
 
+    /// The first chat's ideas: the three lowest that are new; a started one gives way, an older server has none.
+    func testStarterIdeas() throws {
+        let s = Session(credentials: creds)
+        s.apply(try frame(["type": "idea.upserted", "seq": 1, "idea": idea("catalog:plain", kind: "catalog")]))
+        XCTAssertTrue(s.starterIdeas.isEmpty)
+        for (n, slug) in ["d", "c", "b", "a"].enumerated() {
+            var x = idea("catalog:\(slug)", kind: "catalog")
+            x["starter"] = 3 - n
+            s.apply(try frame(["type": "idea.upserted", "seq": n + 2, "idea": x]))
+        }
+        XCTAssertEqual(s.starterIdeas.map(\.id), ["catalog:a", "catalog:b", "catalog:c"])
+        var started = idea("catalog:a", kind: "catalog", state: "started")
+        started["starter"] = 0
+        s.apply(try frame(["type": "idea.upserted", "seq": 6, "idea": started]))
+        XCTAssertEqual(s.starterIdeas.map(\.id), ["catalog:b", "catalog:c", "catalog:d"])
+    }
+
+    /// They wait for the whole greeting and go with the person's first message, typed or sent by an idea.
+    func testStartersShowUntilTheFirstMessage() throws {
+        func m(_ author: String, _ status: String = "complete") throws -> Message {
+            try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: [
+                "id": UUID().uuidString, "chatId": "c1", "author": author, "status": status, "createdAt": 0,
+                "parts": [["type": "text", "text": "Hi"]],
+            ] as [String: Any]))
+        }
+        let done = try m("system"), greeting = try m("agent")
+        XCTAssertTrue(ChatView.offersStarters([], busy: false, sending: false))
+        XCTAssertFalse(ChatView.offersStarters([done], busy: false, sending: false))
+        XCTAssertFalse(ChatView.offersStarters([done, try m("agent", "streaming")], busy: true, sending: false))
+        XCTAssertTrue(ChatView.offersStarters([done, greeting], busy: false, sending: false))
+        XCTAssertFalse(ChatView.offersStarters([done, greeting], busy: false, sending: true))
+        XCTAssertFalse(ChatView.offersStarters([done, greeting, try m("user")], busy: false, sending: false))
+    }
+
     /// The shared fixture (protocol/fixtures/ideas.json): a personal idea, an untouched catalog one (no timestamps),
     /// the same started, and the personal one dismissed with a reason.
     func testModelsDecodeTheFixture() throws {
