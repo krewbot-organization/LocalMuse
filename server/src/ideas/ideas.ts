@@ -4,7 +4,7 @@ import { newId } from "../core/ids.ts";
 import type { Db } from "../db/database.ts";
 import type { Idea, IdeaFeedback, IdeaPart } from "../protocol/models.ts";
 import { localTime } from "../schedules/recurrence.ts";
-import { CATALOG, type CatalogIdea, catalogId, catalogIdea, type IdeaNeed, STARTERS } from "./catalog.ts";
+import { CATALOG, type CatalogIdea, catalogId, catalogIdea, type IdeaNeed, STARTERS, works } from "./catalog.ts";
 
 const DAY = 86_400_000;
 /** ideas.md: a personal idea retires 14 days after it was made. */
@@ -78,7 +78,7 @@ export class Ideas {
         .all() as Row[]
     ).map(toIdea);
     const rows = new Map((this.db.query("SELECT * FROM ideas WHERE kind = 'catalog'").all() as Row[]).map((r) => [r.id, r]));
-    const catalog = CATALOG.filter((c) => c.needs.every((n) => setUp.has(n)))
+    const catalog = CATALOG.filter((c) => works(c, setUp))
       .map((c) => catalogToIdea(c, rows.get(catalogId(c.slug))))
       .filter((i) => i.state !== "dismissed");
     return [...personal, ...catalog];

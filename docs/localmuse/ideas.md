@@ -95,7 +95,21 @@ catalog id, `catalog:<slug>`).
 | `feedbackText` | ≤ 500 chars |
 | `chatId`, `startedAt`, `expiresAt`, `createdAt`, `updatedAt` | |
 
-The catalog lives in `server/src/ideas/catalog.ts` with the same fields (plus `needs`: what must be set up).
+The catalog lives in `server/src/ideas/catalog.ts` with the same fields (plus `needs`: what must be set up, and `needsAny`:
+one of these is enough).
+
+Three catalog ideas have rules of their own, in their instructions (2026-12-30):
+
+- **Birthdays:** nothing is set up before the person has picked who matters from what the calendars show.
+- **The next two ask before they set a reminder** or the weekly look at the mail: first the list, then one question. After
+  a no only the list stays. That's what lets them start with one tap in the first chat.
+- **Important documents:** a list of where each one is. Nothing is moved or shared (a copy made to
+  read a file is deleted when the answer is finished), and no number of an ID, a tax or
+  social security number is written on the page, in the chat or in memory.
+- **Subscriptions:** from mail only, never a bank. One counts only with a receipt or welcome mail from the same address
+  more than two weeks old (a trial: a day), since fake renewal mails are common; others are listed apart as "Is this yours?",
+  outside the totals; no link or phone number from such a mail is passed on. Reminders are for
+  yearly plans and trials, not monthly ones. It searches in the languages the mailbox shows and names them. The guided setup offers it once mail is connected.
 
 ## Protocol
 

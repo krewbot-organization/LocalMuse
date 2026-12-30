@@ -6,7 +6,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dropReadCopies } from "../../src/mcp/tools/outside-sandbox.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { until } from "../support/wait.ts";
 
 const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
 const lastResult = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
@@ -143,6 +145,107 @@ describe("use_file in the person's own folders", () => {
     symlinkSync(away, join(home(), "Documents", "away-link.txt"));
     expect(await asks(join(home(), "Documents", "away-link.txt"))).toBe(true);
   }, 120_000);
+
+  test("just_read: the copy goes when the answer is finished or stopped, and other files stay", async () => {
+    const file = place("Documents", "scan_0042.txt", "car insurance until 18 April");
+    const copies = () => (existsSync(join(workspace, "files/.just-read")) ? readdirSync(join(workspace, "files/.just-read")) : []);
+    await useFile({ path: file, reason: "keep it" });
+    let copy = "";
+    const listed: unknown[] = [];
+    const read = (then: { text: string; chunkDelayMs?: number }) =>
+      t.fake.enqueue({ tools: [tool("use_file", { path: file, reason: "see what it is", just_read: true })] }, (req) => {
+        copy = /workspace: (\S+\.txt)\./.exec(lastResult(req))![1]!;
+        expect(readFileSync(copy, "utf8")).toBe("car insurance until 18 April");
+        listed.push(...t.app.services.library.list().filter((i) => i.id.includes("just-read")));
+        return then;
+      });
+    read({ text: "ok" });
+    await t.ask(t.mainChatId, "what is that scan?");
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(copy).toContain("/files/.just-read/");
+    expect(copies()).toEqual([]);
+    expect(listed).toEqual([]);
+
+    copy = "";
+    read({ text: "x".repeat(4000), chunkDelayMs: 100 });
+    await t.host.call("messages.send", { chatId: t.mainChatId, text: "and again?" });
+    while (!copy) await Bun.sleep(20);
+    expect(copies()).toHaveLength(1);
+    await t.host.call("turn.cancel", { chatId: t.mainChatId });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(copies()).toEqual([]);
+    expect(existsSync(join(workspace, "files", "scan_0042.txt"))).toBe(true);
+  }, 60_000);
+
+  test("just_read in a worker: gone when the worker is done", async () => {
+    const file = place("Documents", "scan_0043.txt", "lease until 30 September");
+    let copy = "";
+    let there = false;
+    t.fake.enqueue(
+      {
+        tools: [{ name: "Agent", input: { description: "Read it", prompt: "Read it", subagent_type: "worker", run_in_background: true } }],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker({ tools: [tool("use_file", { path: file, reason: "see what it is", just_read: true })] }, (req) => {
+      copy = /workspace: (\S+\.txt)\./.exec(lastResult(req))![1]!;
+      there = existsSync(copy);
+      return { text: "A lease." };
+    });
+    await t.ask(t.mainChatId, "have a worker read it");
+    await until("the copy to go", () => copy !== "" && !existsSync(copy), 60_000);
+    expect(there).toBe(true);
+    await t.app.services.turns.idle(t.mainChatId);
+  }, 90_000);
+
+  test("approved to be read only: keeping the file needs its own card", async () => {
+    const file = place("Projects", "deed.txt", "the deed");
+    const cards = async () => (await pending()).filter((a) => a.action.includes("deed.txt"));
+    await useFile({ path: file, reason: "read it", just_read: true });
+    const [card] = await cards();
+    expect(card!.action).toContain("the copy is deleted afterwards");
+    // Told of the approval, the agent calls again without the flag.
+    let result = "";
+    t.fake.enqueue({ tools: [tool("use_file", { path: file, reason: "read it" })] }, (req) => {
+      result = lastResult(req);
+      return { text: "ok" };
+    });
+    await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+    await until("the second call", () => result !== "", 30_000);
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(result).not.toContain("Copied");
+    expect((await cards()).map((c) => c.id)).not.toContain(card!.id);
+    expect(await cards()).toHaveLength(1);
+    expect(existsSync(join(workspace, "files", "deed.txt"))).toBe(false);
+  }, 60_000);
+
+  test("a server that starts deletes what the last one left", async () => {
+    const home = mkdtempSync(join(tmpdir(), "krewbot-left-"));
+    const first = await startTestServer({ home });
+    const left = join(first.dirs.userDir, "workspace/files/.just-read/abc");
+    await first.stop();
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "passport.pdf"), "x");
+    const second = await startTestServer({ home });
+    expect(existsSync(left)).toBe(false);
+    await second.stop();
+    rmSync(home, { recursive: true, force: true });
+  }, 60_000);
+
+  test("copies left by a server that was killed go at the next start; a link in their place is left alone", () => {
+    const own = mkdtempSync(join(tmpdir(), "krewbot-copies-"));
+    mkdirSync(join(own, "files/.just-read/abc"), { recursive: true });
+    writeFileSync(join(own, "files/.just-read/abc/passport.pdf"), "x");
+    writeFileSync(join(own, "files/kept.pdf"), "x");
+    dropReadCopies(own);
+    expect(readdirSync(join(own, "files"))).toEqual(["kept.pdf"]);
+    mkdirSync(join(own, "elsewhere/.just-read"), { recursive: true });
+    rmSync(join(own, "files"), { recursive: true });
+    symlinkSync(join(own, "elsewhere"), join(own, "files"));
+    dropReadCopies(own);
+    expect(existsSync(join(own, "elsewhere/.just-read"))).toBe(true);
+    rmSync(own, { recursive: true, force: true });
+  });
 
   test("Back to Ask turns a folder back to a card; a guest's chat always asks", async () => {
     const file = place("Downloads", "invoice.txt", "an invoice");

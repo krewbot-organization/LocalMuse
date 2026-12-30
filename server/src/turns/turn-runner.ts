@@ -90,6 +90,8 @@ export interface TurnEnvironment {
    *  on the real time. */
   now?(): number;
   desktopEnd?(chatId: string, signal: AbortSignal): void;
+  /** A chat's or worker's turn is over, however it ended (not a hidden run beside it). */
+  turnOver?(chatId: string): void;
   runtime(): ModelRuntime | undefined;
   /** The chat's instructions (a chat on the stable context gets its own kind). */
   systemPrompt(chatId?: string): string;
@@ -1304,6 +1306,7 @@ export class TurnRunner {
           if (i.kind === "system") i.onReply?.(reply);
           else i.watch?.finish(ctl.signal.aborted && reply?.status !== "error" ? undefined : reply);
         this.env.desktopEnd?.(chatId, ctl.signal);
+        this.env.turnOver?.(chatId);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -1402,6 +1405,7 @@ export class TurnRunner {
       this.desktopWorkers.delete(worker.id);
       if (cancel) desktop.abort();
       this.env.desktopEnd?.(worker.id, desktop.signal);
+      this.env.turnOver?.(worker.id);
     };
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
