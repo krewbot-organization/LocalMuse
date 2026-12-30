@@ -118,6 +118,31 @@ const read = (e: Engine) =>
   e.cdp.send<{ localStorage: string | null; persist: string | null; sess: string | null; profile: string }>("Test.read");
 
 describe("where a new session runs", () => {
+  test("the log says why a session goes to the browser machine: a cold start or a throttle", async () => {
+    const cloud = fakeCloud(() => ({ error: "never asked" }));
+    const cold = machines(cloud, { coldStart: true });
+    expect(cold.m.remoteReason()).toBe("cold start");
+    const { m, clock } = machines(cloud);
+    m.throttled(clock.t);
+    clock.t += 30 * MIN;
+    expect(m.remoteReason()).toBe("throttled lately");
+  });
+
+  test("a state file that can't be written doesn't throw: the state holds in memory and a session still opens and closes", async () => {
+    const { grant } = await startAgent();
+    const cloud = fakeCloud(() => grant);
+    const dir = tmp();
+    // The file's folder is a plain file: every write fails (ENOTDIR), as a full disk or a permission would.
+    writeFileSync(join(dir, "blocked"), "");
+    const { m, clock } = machines(cloud, { file: join(dir, "blocked", "browser-machine.json") });
+    expect(() => m.throttled(clock.t)).not.toThrow();
+    expect(m.lastThrottledAt).toBe(clock.t);
+    const e = await m.open();
+    expect(e).toBeInstanceOf(RemoteEngine);
+    await e!.close();
+    expect(cloud.kinds()).toEqual(["lm-browser-start:new", "lm-browser-idle:true"]);
+  });
+
   test("on the browser machine only within 60 minutes after a throttle; past that, here, without asking", async () => {
     const { grant } = await startAgent();
     const cloud = fakeCloud(() => grant);

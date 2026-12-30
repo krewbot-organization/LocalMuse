@@ -304,6 +304,14 @@ export class BrowserMachines {
     return undefined;
   }
 
+  /** Why a new session goes to the browser machine (once localReason says it may), for the log. */
+  remoteReason(): "cold start" | "throttled lately" | "other" {
+    if (this.metered && this.awakeMs < COLD_START_AWAKE_MS) return "cold start";
+    const t = this.state.lastThrottledAt;
+    if (t !== undefined && this.now() - t < (this.o.windowMs ?? THROTTLE_WINDOW_MS)) return "throttled lately";
+    return "other";
+  }
+
   /**
    * A session running here should move to the browser machine: throttled for MOVE_AFTER_MS without a break (owner,
    * 2026-12-21: an assistant must not stay stuck with Chrome on its throttled machine), with credit left, and no move
@@ -390,6 +398,7 @@ export class BrowserMachines {
       return undefined;
     }
     const sessionId = crypto.randomUUID();
+    const remoteWhy = this.remoteReason();
     const until = Date.now() + (this.o.retryMs ?? RETRY_MS);
     let grant: BrowserGrant | undefined;
     for (;;) {
@@ -401,7 +410,7 @@ export class BrowserMachines {
         await this.openSession(client, sessionId);
         const engine = new RemoteEngine(this, client, sessionId);
         this.current = engine;
-        log.info("browser session: on the browser machine", { sessionId, chromium });
+        log.info("browser session: on the browser machine", { sessionId, chromium, why: remoteWhy });
         return engine;
       } catch (err) {
         if (err instanceof CreditOutError) {
@@ -605,13 +614,21 @@ export class BrowserMachines {
     }
   }
 
+  /**
+   * The change holds in memory at once; the file follows. A file that can't be written (a full disk, a permission)
+   * is logged and the server goes on: the state is written again with the next change.
+   */
   save(change: Partial<MachineState>): void {
     this.state = { ...this.state, ...change };
-    mkdirSync(dirname(this.o.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.o.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.state), { mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, this.o.file);
+    try {
+      mkdirSync(dirname(this.o.file), { recursive: true, mode: 0o700 });
+      const tmp = `${this.o.file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(this.state), { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, this.o.file);
+    } catch (err) {
+      log.warn("browser machine: couldn't save its state; kept in memory", { error: String(err) });
+    }
   }
 
   /** The file exists (a hosted server that used it). */
