@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.37](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.36...v1.7.37) (2026-12-30)
+
+
+### Features
+
+* the apps' switch for messages KrewBot sends on its own (alpha, not listed) ([#424](https://github.com/krewbot-organization/LocalMuse/issues/424)) ([b77bfba](https://github.com/krewbot-organization/LocalMuse/commit/b77bfba34e341d200f17f0db93b0b47c5f93746a))
+* two counts of messages KrewBot sent on its own, in the usage report ([#435](https://github.com/krewbot-organization/LocalMuse/issues/435)) ([89d0d97](https://github.com/krewbot-organization/LocalMuse/commit/89d0d9704a492143b20b5a8de25ae00caf57f9ad))
+
+
+### Bug Fixes
+
+* check keys on elements in closed shadow roots and a page's shortcut keys ([#436](https://github.com/krewbot-organization/LocalMuse/issues/436)) ([2560ab7](https://github.com/krewbot-organization/LocalMuse/commit/2560ab71b6c1044f429a07e7c9e1fb0dad007bc4))
+* code blocks wrap on the iPhone, and the moving-in question is shorter ([#430](https://github.com/krewbot-organization/LocalMuse/issues/430)) ([c1a3927](https://github.com/krewbot-organization/LocalMuse/commit/c1a3927495d776b6a31fe4c81dd5b0630afa9aae))
+
 ## [1.7.36](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.35...v1.7.36) (2026-12-29)
 
 
