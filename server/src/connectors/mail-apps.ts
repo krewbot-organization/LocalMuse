@@ -3,6 +3,7 @@
 // Composio's (docs.composio.dev/toolkits/gmail and /outlook, read 2026-12-25); their result fields aren't documented
 // there, so the result is read tolerantly, and anything we can't make sense of is "unread" rather than "nothing".
 
+import { stripHtml } from "../files/html-text.ts";
 import { asData } from "./calendar-events.ts";
 
 /** A mail an app found, as search_everywhere shows it. */
@@ -12,6 +13,8 @@ export interface AppMail {
   from: string;
   subject: string;
   date: string;
+  /** When it reached the mailbox, where the result says so. */
+  arrived?: string;
   snippet?: string;
 }
 
@@ -30,6 +33,8 @@ export const MAIL_SEARCHES: Record<
     search: (query: string, max: number) => Read | undefined;
     newest: (days: number, max: number, now: number) => Read;
     parse: (data: unknown) => AppMail[] | undefined;
+    /** One mail in full. */
+    one?: (messageId: string) => Read;
   }
 > = {
   gmail: {
@@ -41,6 +46,7 @@ export const MAIL_SEARCHES: Record<
       args: { query: `in:inbox after:${gmailDay(now - days * 86_400_000)}`, max_results: max, verbose: false, include_payload: false },
     }),
     parse: parseGmail,
+    one: (id) => ({ slug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", args: { message_id: id, format: "full" } }),
   },
   outlook: {
     // KQL (Microsoft Search): the words as given, mail_search's date operators made KQL's, the others left out.
@@ -166,6 +172,7 @@ export function parseGmail(data: unknown): AppMail[] | undefined {
       from: from ?? "",
       subject: subject ?? "",
       date: date ?? "",
+      ...(isoDate(m.internalDate) ? { arrived: isoDate(m.internalDate)! } : {}),
       ...(snippet ? { snippet } : {}),
     });
   }
@@ -350,3 +357,19 @@ export function notTheFile(name: string, data: Uint8Array): string | undefined {
   if (magic && !magic(head)) return `not a .${ext} file`;
   return undefined;
 }
+
+/** A mail's text wherever the result has it: its text fields, and the parts Gmail gives encoded (`body.data`). */
+export function mailText(v: unknown, depth = 0): string {
+  if (depth > 10 || !v || typeof v !== "object") return "";
+  if (Array.isArray(v)) return v.map((x) => mailText(x, depth + 1)).join("\n");
+  return Object.entries(v)
+    .map(([k, x]) => {
+      if (typeof x !== "string") return mailText(x, depth + 1);
+      if (/^(messageText|message_text|snippet|body|text)$/.test(k)) return asText(x);
+      return k === "data" && /^[\w-]{8,}={0,2}$/.test(x) ? asText(Buffer.from(x, "base64url").toString("utf8")) : "";
+    })
+    .join("\n");
+}
+
+/** HTML without its tags and styles; other text as it is. */
+const asText = (s: string) => (/<(?:html|body|head|table|div|p|br|style|span|td)\b/i.test(s) ? stripHtml(s.slice(0, 2_000_000)) : s);

@@ -16,6 +16,8 @@ export interface FakeMail {
   date: string;
   body: string;
   unread?: boolean;
+  /** When it came, if its date says otherwise. */
+  arrived?: string;
 }
 
 export type FakeEvent = Pick<CalendarEvent, "id" | "summary" | "start" | "end"> & Partial<CalendarEvent>;
@@ -65,6 +67,7 @@ export class FakeMailbox {
       to: m.to,
       subject: m.subject,
       date: m.date,
+      ...(m.arrived ? { arrived: m.arrived } : {}),
       snippet: m.body.slice(0, 100),
       unread: !!m.unread,
     };

@@ -10,6 +10,7 @@ import {
   AccountApiError,
   type FileSearch,
   type Found,
+  LATE_TEXT,
   type MailFile,
   type MailMessage,
   type MailSummary,
@@ -376,7 +377,7 @@ export class ImapMail {
         throw new AccountApiError(504, "The mail server took too long to send the text, or failed: try again");
       const messages = [...hits].reverse().map((h) => {
         const { body, files } = texts.get(h.mail.id) ?? {
-          body: "[This message's text didn't come in time: read it with its messageId.]",
+          body: LATE_TEXT,
           files: [],
         };
         return { ...h.mail, snippet: snippet(body), cc: h.cc, messageIdHeader: h.messageId, body, files };
@@ -789,6 +790,7 @@ function summary(box: string, m: FetchMessageObject): Omit<MailSummary, "snippet
     to: addresses(m.envelope?.to),
     subject: m.envelope?.subject ?? "",
     date: isoDate(m.envelope?.date) || isoDate(m.internalDate),
+    arrived: isoDate(m.internalDate),
     unread: !m.flags?.has("\\Seen"),
   };
 }
