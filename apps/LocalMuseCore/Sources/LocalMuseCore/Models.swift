@@ -1583,6 +1583,8 @@ public struct Idea: Codable, Identifiable, Hashable, Sendable {
     public var howItWorks: String
     /// What it makes or does (1–4); the preview lets each be left out (ideas.start `skipParts`).
     public var parts: [IdeaPart]
+    /// Offered in the first chat, lowest first (absent on the others and from older servers).
+    public var starter: Int?
     public var state: State
     public var feedback: Feedback?
     public var feedbackText: String?

@@ -155,6 +155,15 @@ struct ChatView: View {
         return sending || (busy && messages.last?.author != .agent) ? .bottom : .none
     }
     private var lastAgentId: String? { messages.last { $0.author == .agent }?.id }
+    private var offersStarters: Bool {
+        chat.kind == .main && !readOnly && loadedKey == loadKey && session.hasMoreMessages[chat.id] != true && !session.isGuestHere
+            && !session.starterIdeas.isEmpty && Self.offersStarters(messages, busy: chat.busy, sending: !outgoing.isEmpty)
+    }
+    /// A few ideas to start with, until the person's first message: once the assistant's greeting is there in full.
+    static func offersStarters(_ messages: [Message], busy: Bool, sending: Bool) -> Bool {
+        !busy && !sending && !messages.contains { $0.author == .user }
+            && (messages.isEmpty || messages.contains { $0.author == .agent && $0.status == .complete })
+    }
     /// The messages shown: a reply still waiting for its first word, with a notice posted after it, is left out
     /// (seen 2026-11-25: an empty bubble above a scheduled task's notice while the bottom dots showed too). Its
     /// dots are the bottom ones; it shows once it has something.
@@ -445,6 +454,12 @@ struct ChatView: View {
                             HStack(alignment: .bottom, spacing: 10) { MuseAvatar(size: 30, mood: .thinking); MuseTypingIndicator() }
                                 .padding(.top, 10)
                                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
+                        }
+                        if !messages.isEmpty, offersStarters {
+                            StarterIdeas(session: session)
+                                .frame(maxWidth: 520, alignment: .leading)
+                                .padding(.top, 18)
+                                .transition(.opacity)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                             // In the lazy stack only: a plain stack's marker appears once (StaysAtEnd says it there).
@@ -937,8 +952,12 @@ struct ChatGreeting: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if chat.kind == .main {
-                FlowChips(items: suggestions) { session.enqueue($0, in: chat.id) }
-                    .frame(maxWidth: 520)
+                if session.starterIdeas.isEmpty || session.isGuestHere {
+                    FlowChips(items: suggestions) { session.enqueue($0, in: chat.id) }
+                        .frame(maxWidth: 520)
+                } else {
+                    StarterIdeas(session: session).frame(maxWidth: 520)
+                }
             }
         }
         .padding(32)
@@ -962,6 +981,57 @@ struct ChatGreeting: View {
         if session.trackingItems.contains(where: { $0.state == .open }) { out.append("What's waiting on me?") }
         for starter in ["Plan my week", "What can you do?", "Remind me tomorrow at 9"] where out.count < 3 { out.append(starter) }
         return out
+    }
+}
+
+/// Three ideas that work with what's set up, for a new user's first chat (docs/localmuse/ideas.md): one tap starts one, as
+/// Let's do it does on the Ideas page.
+struct StarterIdeas: View {
+    let session: Session
+    @State private var starting = false
+    @State private var error: String?
+    @Environment(\.museNavigate) private var navigate
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Or start with one of these:").font(.callout).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(session.starterIdeas) { idea in
+                    row(idea.title) { Text(idea.emoji).font(.title3) } action: { start(idea) }
+                        .accessibilityIdentifier("starter.\(idea.id)")
+                    Divider().padding(.leading, 52)
+                }
+                row("More ideas") { Image(systemName: "lightbulb").foregroundStyle(MuseTheme.accent) } action: { navigate?(.ideas) }
+                    .accessibilityIdentifier("starter.more")
+            }
+            .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+            .disabled(starting || !session.isConnected)
+            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger) }
+        }
+        .task { await session.refreshIdeas() }
+    }
+
+    private func row(_ title: String, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                icon().frame(width: 26)
+                Text(title).font(.callout.weight(.medium)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func start(_ idea: Idea) {
+        starting = true
+        error = nil
+        Task {
+            do { _ = try await session.startIdea(idea.id) } catch { self.error = error.localizedDescription }
+            starting = false
+        }
     }
 }
 
