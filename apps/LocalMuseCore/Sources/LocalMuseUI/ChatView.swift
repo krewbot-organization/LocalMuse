@@ -487,7 +487,7 @@ struct ChatView: View {
                 .overlay {
                     // Not over a browser the chat has open (its live card is in the transcript, 2026-12-03).
                     if messages.isEmpty && outgoing.isEmpty && !waiting && !session.browsers.contains(where: { $0.chatId == chat.id }) {
-                        ChatGreeting(session: session, chat: chat)
+                        ChatGreeting(session: session, chat: chat, loaded: loadedKey == loadKey)
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -938,6 +938,8 @@ struct NeedsYouTray: View {
 struct ChatGreeting: View {
     let session: Session
     let chat: Chat
+    /// Its messages are here: until then an empty chat may only look empty, and an idea starts with one tap.
+    let loaded: Bool
     @State private var appeared = false
 
     var body: some View {
@@ -955,7 +957,7 @@ struct ChatGreeting: View {
                 if session.starterIdeas.isEmpty || session.isGuestHere {
                     FlowChips(items: suggestions) { session.enqueue($0, in: chat.id) }
                         .frame(maxWidth: 520)
-                } else {
+                } else if loaded {
                     StarterIdeas(session: session).frame(maxWidth: 520)
                 }
             }
