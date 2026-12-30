@@ -149,7 +149,9 @@ test("a restart after the end: neither the missed run nor the one cut off goes, 
     expect(again.runs.filter((r) => r === "Low tide")).toHaveLength(runs);
     expect(again.runs.includes("Cut off")).toBe(runs > 0);
     expect(again.schedules.list()).toHaveLength(runs * 2);
-    expect(cards).toHaveLength(messages);
+    // Before it, one notice: the cut-off run came a day late.
+    const said = cards.slice(messages) as unknown as Array<{ notice: { text: string } }>;
+    expect(said.map((c) => c.notice.text)).toEqual(runs ? [expect.stringContaining("“Cut off” was due Feb 16")] : []);
   }
 });
 
@@ -202,7 +204,7 @@ test("a database from before: its watches stay as they were, with no end", async
     // unasked messages, the brief mark and the runs' history, added after it).
     old.db.run("DROP INDEX chats_schedule");
     for (const c of ["due_at", "missed"]) old.db.run(`ALTER TABLE chats DROP COLUMN ${c}`);
-    for (const c of ["fails", "fail_told_at", "late_told_at", "late_due_at", "late_ran_at", "late_missed"])
+    for (const c of ["fails", "fail_told_at", "late_told_at", "late_due_at", "late_ran_at", "late_missed", "late_off", "delayed_from"])
       old.db.run(`ALTER TABLE schedules DROP COLUMN ${c}`);
     old.db.run("ALTER TABLE schedules DROP COLUMN brief");
     old.db.run("DROP TABLE unasked_messages");

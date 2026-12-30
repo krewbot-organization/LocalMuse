@@ -128,11 +128,19 @@ struct ScheduleRunsView: View {
         do {
             // nil: an older server, whose last day's runs are all there is.
             guard let page = try await session.scheduleRuns(scheduleId, before: before) else { return }
-            loaded = before == nil ? page.runs : loaded + page.runs
-            hasMore = page.hasMore
+            // Loaded again (back on screen, reconnected), the older pages stay.
+            let older = before == nil ? Self.older(loaded, than: page) : []
+            loaded = (before == nil ? page.runs : loaded + page.runs) + older
+            if older.isEmpty { hasMore = page.hasMore }
             error = nil
         } catch is CancellationError {
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// The runs loaded before that go on where a fresh first page ends; none when there's a gap between them.
+    static func older(_ loaded: [Worker], than page: RunsResult) -> [Worker] {
+        guard page.hasMore, let last = page.runs.last, let i = loaded.firstIndex(where: { $0.id == last.id }) else { return [] }
+        return Array(loaded[(i + 1)...])
     }
 
     static func merged(_ loaded: [Worker], live: [Worker]) -> [Worker] {

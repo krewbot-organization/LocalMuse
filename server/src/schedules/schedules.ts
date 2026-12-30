@@ -118,6 +118,10 @@ interface Row {
   late_due_at: number | null;
   late_ran_at: number | null;
   late_missed: number | null;
+  /** 1: the server wasn't running when it was due (else it waited behind another task, or was cut off). */
+  late_off: number | null;
+  /** When it was due, while next_run_at is moved to keep the hosted minimum between runs. */
+  delayed_from: number | null;
 }
 
 /** What a run's worker and report are told about the runs before it. */
@@ -456,7 +460,7 @@ export class Schedules {
     this.db
       .query(
         `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?, ends_at = ?
-        ${rerun ? ", first_run = 1, fails = 0, fail_told_at = NULL" : ""} ${rerun || paused ? ", late_due_at = NULL" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0, limit_owed_at = NULL" : ""} WHERE id = ?`,
+        ${rerun ? ", first_run = 1, fails = 0, fail_told_at = NULL" : ""} ${rerun || paused ? ", late_due_at = NULL, delayed_from = NULL" : ""} ${reworded ? ", reported = NULL" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0, limit_owed_at = NULL" : ""} WHERE id = ?`,
       )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, endsAt, id);
     if (change.watch !== undefined && current.kind === "task")
@@ -605,10 +609,11 @@ export class Schedules {
     let lastRun = (this.db.query("SELECT MAX(last_slot_at) AS t FROM schedules WHERE kind = 'task'").get() as { t: number | null }).t;
     for (const row of due) {
       const s = this.toSchedule(row);
+      const dueAt = row.delayed_from ?? row.next_run_at!;
       const recurring = !("at" in s.when);
       if (s.kind === "task" && recurring && min !== undefined && lastRun !== null && now - lastRun < min) {
         log.info("delaying a scheduled run: too soon after the previous one (hosted)", { id: s.id });
-        this.db.query("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(lastRun + min, s.id);
+        this.db.query("UPDATE schedules SET next_run_at = ?, delayed_from = ? WHERE id = ?").run(lastRun + min, dueAt, s.id);
         this.publish(s.id);
         continue;
       }
@@ -616,8 +621,8 @@ export class Schedules {
       if (task && lifts !== undefined && !this.running.has(s.id)) {
         log.info("putting off a scheduled run: the model provider's limit holds", { id: s.id, until: lifts });
         this.db
-          .query("UPDATE schedules SET next_run_at = ?, limit_owed_at = COALESCE(limit_owed_at, ?) WHERE id = ?")
-          .run(nextRun(s.when, s.timeZone, now) ?? null, row.next_run_at, s.id);
+          .query("UPDATE schedules SET next_run_at = ?, delayed_from = NULL, limit_owed_at = COALESCE(limit_owed_at, ?) WHERE id = ?")
+          .run(nextRun(s.when, s.timeZone, now) ?? null, dueAt, s.id);
         this.publish(s.id);
         continue;
       }
@@ -631,14 +636,14 @@ export class Schedules {
         this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
       } else {
         this.db
-          // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count.
+          // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count and due time.
           .query(
-            "UPDATE schedules SET next_run_at = ?, last_slot_at = ?, last_run_at = CASE WHEN kind = 'reminder' THEN ? ELSE last_run_at END, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END, limit_owed_at = CASE WHEN kind = 'task' THEN NULL ELSE limit_owed_at END WHERE id = ?",
+            "UPDATE schedules SET next_run_at = ?1, delayed_from = NULL, last_slot_at = ?2, last_run_at = CASE WHEN kind = 'reminder' THEN ?2 ELSE last_run_at END, owed_at = CASE WHEN ?4 THEN COALESCE(owed_at, ?3) ELSE ?3 END, owed_tries = CASE WHEN ?4 THEN owed_tries ELSE 0 END, limit_owed_at = CASE WHEN kind = 'task' THEN NULL ELSE limit_owed_at END WHERE id = ?5",
           )
-          .run(next ?? null, now, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
+          .run(next ?? null, now, task ? dueAt : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
-      if (task) runs.push(this.runTask(s, this.lateness(row, now)));
+      if (task) runs.push(this.runTask(s, { off: now - dueAt > LATE_MS, limited: row.limit_owed_at !== null }));
     }
     if (lifts === undefined) runs.push(...this.catchUp(now, min, lastRun));
     this.reschedule();
@@ -650,7 +655,10 @@ export class Schedules {
   /** Its run waits for the model provider's limit to lift (from its first such time). */
   private oweForLimit(id: string) {
     log.info("a scheduled run waits for the model provider's limit", { id });
-    this.db.query("UPDATE schedules SET limit_owed_at = COALESCE(limit_owed_at, owed_at, ?) WHERE id = ?").run(this.now(), id);
+    // Its late run was refused: it runs again, and nothing is said of a run that waited for the limit.
+    this.db
+      .query("UPDATE schedules SET limit_owed_at = COALESCE(limit_owed_at, owed_at, ?), late_due_at = NULL WHERE id = ?")
+      .run(this.now(), id);
   }
 
   /**
@@ -675,7 +683,7 @@ export class Schedules {
         .query("UPDATE schedules SET limit_owed_at = NULL, owed_at = ?, owed_tries = 0, last_slot_at = ? WHERE id = ?")
         .run(row.limit_owed_at, now, row.id);
       this.publish(row.id);
-      runs.push(this.runTask(this.toSchedule(this.row(row.id)), { dueAt: row.limit_owed_at! }));
+      runs.push(this.runTask(this.toSchedule(this.row(row.id)), { limited: true }));
     }
     return runs;
   }
@@ -695,8 +703,11 @@ export class Schedules {
     for (const run of this.running.values()) if (run.started && run.asker === asker) return run.chatId;
   }
 
-  /** `now`: "Run now", the person's: it runs whatever the limit. */
-  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean; dueAt?: number; missed?: number } = {}): Promise<void> {
+  /**
+   * `now`: "Run now", the person's: it runs whatever the limit. `limited`: it waited for the limit to lift. `off`: the
+   * server wasn't running when it was due.
+   */
+  private async runTask(s: Schedule, opts: { resumed?: boolean; now?: boolean; limited?: boolean; off?: boolean } = {}): Promise<void> {
     if (this.running.has(s.id)) return;
     const run: Run = { started: false, chatId: s.chatId, asker: this.chats.creatorOf(s.id) };
     this.running.set(s.id, run);
@@ -719,6 +730,7 @@ export class Schedules {
         run.started = true;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
+        const { dueAt, missed } = opts.now ? {} : this.lateness(this.row(s.id), opts);
         const resumed = opts.resumed
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
@@ -729,7 +741,14 @@ export class Schedules {
           ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
-        const { result, state, accept, found, reported, untrusted } = await this.turns.runScheduled(
+        const {
+          result,
+          state = "stopped",
+          accept,
+          found,
+          reported,
+          untrusted,
+        } = await this.turns.runScheduled(
           chat(),
           s.id,
           s.title,
@@ -743,10 +762,10 @@ export class Schedules {
           {
             // "Run now" and a one-time task are always told, whatever the run before was.
             fails: opts.now || !("cron" in s.when) ? 0 : this.row(s.id).fails,
-            dueAt: opts.dueAt,
-            missed: opts.missed,
-            ...(opts.dueAt !== undefined && "at" in s.when && this.now() - opts.dueAt > LATE_TOLD_MS
-              ? { late: `It was due ${dateTime(opts.dueAt, s.timeZone)} and ran late: say so.` }
+            dueAt,
+            missed,
+            ...(dueAt !== undefined && "at" in s.when && this.now() - dueAt > LATE_TOLD_MS
+              ? { late: `It was due ${dateTime(dueAt, s.timeZone)} and ran late: say so.` }
               : {}),
           },
         );
@@ -785,6 +804,8 @@ export class Schedules {
         return delivery;
       } catch (err) {
         log.error("scheduled task failed", { id: s.id, error: String(err) });
+        if (current() && !this.stopped)
+          this.db.query("UPDATE schedules SET fails = fails + 1, last_result = 'failed' WHERE id = ?").run(s.id);
       } finally {
         if (current()) {
           this.running.delete(s.id);
@@ -795,10 +816,11 @@ export class Schedules {
     await delivery?.told;
   }
 
-  /** A due run that comes late: since when, and the times missed after that. Late enough, it's kept to be told. */
-  private lateness(r: Row, now: number): { dueAt?: number; missed?: number } {
-    const dueAt = r.next_run_at!;
-    if (now - dueAt <= LATE_MS || this.running.has(r.id)) return {};
+  /** A run that starts late: since when, and the times missed after that. Late enough, it's kept to be told. */
+  private lateness(r: Row, opts: { limited?: boolean; off?: boolean }): { dueAt?: number; missed?: number } {
+    const now = this.now();
+    const dueAt = r.owed_at;
+    if (dueAt === null || now - dueAt <= LATE_MS) return {};
     const when = JSON.parse(r.spec) as ScheduleWhen;
     let missed = 0;
     if ("cron" in when)
@@ -807,9 +829,18 @@ export class Schedules {
     const gap = shortestGapMs(when, r.time_zone, now);
     const tells = gap !== undefined && gap < SEVERAL_A_DAY_MS ? DAY_MS : LATE_TOLD_MS;
     // Not a one-time task (its own report says it) nor one that waited for the model provider's limit.
-    if ("cron" in when && r.limit_owed_at === null && now - dueAt > tells && now - (r.late_told_at ?? 0) >= TROUBLE_AGAIN_MS)
-      this.db.query("UPDATE schedules SET late_due_at = ?, late_ran_at = ?, late_missed = ? WHERE id = ?").run(dueAt, now, missed, r.id);
+    if ("cron" in when && !opts.limited && now - dueAt > tells && now - (r.late_told_at ?? 0) >= TROUBLE_AGAIN_MS)
+      this.db
+        .query("UPDATE schedules SET late_due_at = ?, late_ran_at = ?, late_missed = ?, late_off = ? WHERE id = ?")
+        .run(dueAt, now, missed, opts.off ? 1 : 0, r.id);
     return { dueAt, missed };
+  }
+
+  /** It keeps failing, and that wasn't told yet, or a week ago and it failed since. */
+  private failsUntold(r: Row, now: number): boolean {
+    return (
+      r.fails >= FAILS_TOLD && (r.fail_told_at === null || (r.fail_told_at <= now - TROUBLE_AGAIN_MS && r.last_run_at! > r.fail_told_at))
+    );
   }
 
   /** Repeating tasks that keep failing or didn't run in time and whose person isn't told yet, by chat and person. */
@@ -819,11 +850,11 @@ export class Schedules {
     const rows = (
       this.db
         .query(
-          `SELECT * FROM schedules WHERE kind = 'task' AND paused = 0 AND next_run_at IS NOT NULL AND (late_due_at IS NOT NULL
-         OR (fails >= ? AND (fail_told_at IS NULL OR (fail_told_at <= ? AND last_run_at > fail_told_at)))) ORDER BY created_at`,
+          `SELECT * FROM schedules WHERE kind = 'task' AND paused = 0 AND next_run_at IS NOT NULL
+         AND (late_due_at IS NOT NULL OR fails >= ?) ORDER BY created_at`,
         )
-        .all(FAILS_TOLD, now - TROUBLE_AGAIN_MS) as Row[]
-    ).filter((r) => !this.running.has(r.id));
+        .all(FAILS_TOLD) as Row[]
+    ).filter((r) => !this.running.has(r.id) && (r.late_due_at !== null || this.failsUntold(r, now)));
     if (!rows.length) return [];
     const { timeZone, ...hours } = this.day();
     const byPerson = new Map<string, { key: string; chat: string; person: string; rows: Row[]; at: number }>();
@@ -852,7 +883,7 @@ export class Schedules {
     for (const { key, chat, person, rows, at } of this.troubles()) {
       if (at > now) continue;
       const late = rows.filter((r) => r.late_due_at !== null);
-      const failing = rows.filter((r) => r.fails >= FAILS_TOLD);
+      const failing = rows.filter((r) => this.failsUntold(r, now));
       const lines = [
         ...failing.map((r) => {
           const why = r.last_result?.match(/^failed: (.+)$/)?.[1];
@@ -860,10 +891,10 @@ export class Schedules {
         }),
         ...late.map((r) => {
           const more = r.late_missed ? ` It missed ${r.late_missed} more ${r.late_missed === 1 ? "time" : "times"}.` : "";
-          return `“${r.title}” was due ${dateTime(r.late_due_at!, r.time_zone)} and ran ${dateTime(r.late_ran_at!, r.time_zone)}: I wasn't running then.${more}`;
+          return `“${r.title}” was due ${dateTime(r.late_due_at!, r.time_zone)} and ran ${dateTime(r.late_ran_at!, r.time_zone)}${r.late_off ? ": I wasn't running then" : ""}.${more}`;
         }),
       ];
-      const awake = late.length > 0 && this.macMaySleep();
+      const awake = late.some((r) => r.late_off) && this.macMaySleep();
       if (failing.length) lines.push("I'll keep trying. Ask me to look into it, or see Schedules.");
       // No keepAwake action: an iPhone doesn't show a notice that has it.
       if (awake)

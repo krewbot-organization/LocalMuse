@@ -146,19 +146,26 @@ struct AssistantPanel: View {
             .padding(.bottom, 16)
             PanelTabs(tab: $tab, badges: [.approvals: session.pendingApprovals.count])
                 .padding(.horizontal, 16).padding(.bottom, 12)
-            if let top = pushed.last {
+            if pushed.isEmpty {
+                tabContent
+                    .environment(\.openInPanel) { pushed.append($0) }
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
                 VStack(alignment: .leading, spacing: 0) {
                     Button { pushed.removeLast() } label: { Label("Back", systemImage: "chevron.left") }
                         .buttonStyle(.plain).foregroundStyle(MuseTheme.accent)
                         .padding(.horizontal, 16).padding(.bottom, 6)
                         .accessibilityIdentifier("panel.back")
-                    top.environment(\.openInPanel) { pushed.append($0) }
+                    // The ones under it stay as they were, for Back: a long history keeps its pages and its place.
+                    ZStack(alignment: .top) {
+                        ForEach(Array(pushed.enumerated()), id: \.offset) { i, view in
+                            let top = i == pushed.count - 1
+                            view.environment(\.openInPanel) { pushed.append($0) }
+                                .opacity(top ? 1 : 0).allowsHitTesting(top).accessibilityHidden(!top)
+                        }
+                    }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
-            } else {
-                tabContent
-                    .environment(\.openInPanel) { pushed.append($0) }
-                    .frame(maxHeight: .infinity, alignment: .top)
             }
         }
         .onChange(of: tab) { _, _ in pushed = [] }

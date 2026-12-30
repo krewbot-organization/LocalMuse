@@ -746,6 +746,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN late_due_at INTEGER;
   ALTER TABLE schedules ADD COLUMN late_ran_at INTEGER;
   ALTER TABLE schedules ADD COLUMN late_missed INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_off INTEGER;
+  ALTER TABLE schedules ADD COLUMN delayed_from INTEGER;
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */

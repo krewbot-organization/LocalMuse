@@ -17,6 +17,14 @@ final class WorkersUITextTests: XCTestCase {
         XCTAssertTrue(ScheduleRunsView.late(late)!.hasSuffix(", ran late · missed 2 more"))
     }
 
+    func testAHistoryLoadedAgainKeepsItsOlderPages() {
+        func runs(_ ids: String...) -> [Worker] { ids.map { Worker(id: $0, title: "T", chatId: "c", state: .done, startedAt: 1) } }
+        let loaded = runs("e", "d", "c", "b", "a")
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("f", "e", "d"), hasMore: true)).map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("z", "y"), hasMore: true)).map(\.id), [], "a gap: start over")
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("e"), hasMore: false)).map(\.id), [])
+    }
+
     func testARunUnderAMinuteShowsSecondsNotZeroMinutes() {
         XCTAssertFalse(WorkerRow.ran(20_000).contains("0 min"))
         XCTAssertTrue(WorkerRow.ran(20_000).contains("20"))

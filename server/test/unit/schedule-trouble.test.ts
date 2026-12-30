@@ -14,19 +14,24 @@ const DAY = 24 * HOUR;
 const stops: Array<() => void> = [];
 afterEach(() => stops.splice(0).forEach((s) => s()));
 
-function server(o: { awake?: boolean } = {}) {
+function server(o: { awake?: boolean; min?: number } = {}) {
   const clock = { now: localToInstant("2027-03-01T07:30", TZ) };
   const db = openDatabase(":memory:");
   const events = new EventHub(db);
   const chats = new ChatStore(db, events, () => clock.now);
   const main = chats.mainChatId();
-  const run: { state: Worker["state"]; result: string; limit?: number } = { state: "done", result: "done" };
+  const run: { state: Worker["state"]; result: string; limit?: number; hook?: () => void; deleted?: boolean } = {
+    state: "done",
+    result: "done",
+  };
   const contexts: RunContext[] = [];
   const turns = {
     runScheduled: async (chatId: string, scheduleId: string, title: string, ...rest: unknown[]) => {
       const context = rest[5] as RunContext;
       contexts.push(context);
       const w = chats.createWorker(chatId, title, { scheduleId, dueAt: context.dueAt, missed: context.missed });
+      run.hook?.();
+      if (run.deleted) return { result: "deleted" };
       chats.endWorker(w.id);
       return { result: run.result, state: run.state };
     },
@@ -36,19 +41,27 @@ function server(o: { awake?: boolean } = {}) {
     if (e.type === "alert") alerts.push(e.title);
   });
   const day = () => ({ startHour: 7, endHour: 22, timeZone: TZ });
-  const schedules = new Schedules(
-    db,
-    events,
-    chats,
-    turns,
-    () => clock.now,
-    undefined,
-    undefined,
-    undefined,
-    () => run.limit,
-    day,
-    () => !!o.awake,
-  );
+  const make = () =>
+    new Schedules(
+      db,
+      events,
+      chats,
+      turns,
+      () => clock.now,
+      undefined,
+      undefined,
+      () => o.min,
+      () => run.limit,
+      day,
+      () => !!o.awake,
+    );
+  const schedules = make();
+  /** The server started again: the same data, nothing running. */
+  const restarted = () => {
+    const again = make();
+    stops.push(() => again.stop());
+    return again;
+  };
   stops.push(() => schedules.stop());
   const task = (title: string, cron = "0 8 * * *", chatId = main) =>
     schedules.create({ kind: "task", title, prompt: "Do it", chatId, timeZone: TZ, when: { cron } }).id;
@@ -63,7 +76,7 @@ function server(o: { awake?: boolean } = {}) {
   };
   const fail = (result = "failed: couldn't sign in") => Object.assign(run, { state: "failed", result });
   const work = () => Object.assign(run, { state: "done", result: "done" });
-  return { clock, db, chats, schedules, run, contexts, alerts, main, task, notices, at, fail, work };
+  return { clock, db, chats, schedules, restarted, run, contexts, alerts, main, task, notices, at, fail, work };
 }
 const march = (d: number, time = "08:00") => `2027-03-${String(d).padStart(2, "0")}T${time}`;
 
@@ -226,4 +239,86 @@ test("a task's history comes a page at a time, newest first, long after Workers 
   const days = [...first.runs, ...rest.runs].map((r) => new Date(r.startedAt).getUTCDate());
   expect(days).toEqual([22, 15, 8, 1]);
   expect(s.chats.history(other, 30).runs).toHaveLength(4);
+});
+
+test("a late run still says so when it was moved to keep the hosted minimum between runs", async () => {
+  const s = server({ min: 15 * 60_000 });
+  s.task("First");
+  const second = s.task("Second", "30 8 * * *");
+  await s.at(march(1, "14:00"));
+  await s.at(march(1, "14:16"));
+  expect(s.chats.history(second, 9).runs[0]!.dueAt).toBe(localToInstant(march(1, "08:30"), TZ));
+  await s.at(march(2, "08:00")); // one notice a day
+  expect(s.notices().map((n) => n.text)).toEqual([
+    expect.stringMatching(/^“First” was due .* 8:00 AM and ran .* 2:00 PM: I wasn't running then\.$/),
+    expect.stringMatching(/^“Second” was due .* 8:30 AM and ran .* 2:16 PM: I wasn't running then\.$/),
+  ]);
+});
+
+test("a run cut off by a stop and run again hours later is late since it was due", async () => {
+  const s = server();
+  const id = s.task("Daily");
+  s.clock.now = localToInstant(march(1), TZ);
+  s.run.hook = () => s.schedules.stop();
+  await s.schedules.tick();
+  s.run.hook = undefined;
+  s.clock.now = localToInstant(march(1, "20:00"), TZ);
+  const again = s.restarted();
+  await again.resumeOwed();
+  await again.tick();
+  expect(s.contexts[1]!.dueAt).toBe(localToInstant(march(1), TZ));
+  expect(s.chats.history(id, 9).runs[0]!.dueAt).toBe(localToInstant(march(1), TZ));
+  expect(s.notices().map((n) => n.text)).toEqual([expect.stringMatching(/^“Daily” was due .* 8:00 AM and ran .* 8:00 PM\.$/)]);
+});
+
+test("nothing is said of a late task that the provider's limit stops before it runs, or refuses", async () => {
+  const s = server();
+  s.task("One");
+  const two = s.task("Two", "5 8 * * *");
+  s.run.hook = () => {
+    s.run.limit = localToInstant(march(1, "18:00"), TZ);
+    s.fail("failed: limit");
+  };
+  await s.at(march(1, "14:00"));
+  expect(s.chats.history(two, 9).runs).toHaveLength(0);
+  expect(s.notices()).toHaveLength(0);
+});
+
+test("a late run of a task said to keep failing doesn't say that again before the week", async () => {
+  const s = server();
+  s.task("Daily");
+  s.fail();
+  for (const d of [1, 2, 3]) await s.at(march(d));
+  await s.at(march(4, "12:00"));
+  expect(s.notices()).toHaveLength(2);
+  expect(s.notices()[1]!.text).toMatch(/^“Daily” was due [^\n]*$/);
+});
+
+test("a task that waited hours behind another is late, but not because the server was off", async () => {
+  const s = server({ awake: true });
+  s.task("Long");
+  const behind = s.task("Behind");
+  s.run.hook = () => {
+    s.run.hook = undefined;
+    s.clock.now += 5 * HOUR;
+  };
+  await s.at(march(1));
+  expect(s.chats.history(behind, 9).runs[0]!.dueAt).toBe(localToInstant(march(1), TZ));
+  expect(s.notices().map((n) => n.text)).toEqual([expect.stringMatching(/^“Behind” was due .* 8:00 AM and ran .* 1:00 PM\.$/)]);
+});
+
+test("a run whose chat was deleted counts neither way; one that breaks counts as failed", async () => {
+  const s = server();
+  const id = s.task("Daily");
+  s.fail();
+  for (const d of [1, 2]) await s.at(march(d));
+  s.run.deleted = true;
+  await s.at(march(3));
+  expect(s.schedules.get(id).failures).toBe(2);
+  s.run.hook = () => {
+    throw new Error("broken");
+  };
+  await s.at(march(4));
+  expect(s.schedules.get(id)).toMatchObject({ failures: 3, lastResult: "failed" });
+  expect(s.notices()).toHaveLength(1);
 });

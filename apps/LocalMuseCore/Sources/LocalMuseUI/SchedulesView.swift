@@ -214,8 +214,9 @@ struct ScheduleRow<MenuContent: View, RunsView: View>: View {
         guard schedule.kind == .task else { return nil }
         if lastRun?.state == .running { return "Running now" }
         if let n = schedule.failures { return "Failed \(n) times in a row" }
-        guard let result = schedule.lastResult, let at = schedule.lastRunAt else { return nil }
-        return "\(SchedulesView.when(at.date)), \(result)"
+        // No result yet (a run is starting, or broke off): its history opens all the same.
+        guard let at = schedule.lastRunAt else { return nil }
+        return [SchedulesView.when(at.date), schedule.lastResult].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// "Once" or "Repeats" plus the schedule's own time zone when it differs from this device's.
