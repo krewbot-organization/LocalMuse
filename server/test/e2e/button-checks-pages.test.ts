@@ -724,3 +724,175 @@ describe("a held press, through the browser-harness gate", () => {
     expect(await presses()).toBe(0);
   });
 });
+
+describe("a key on something in a closed shadow root, or a page's shortcut key", () => {
+  // Earlier tests leave another tab in front: focus events (which mark what has the focus here) wait for this one.
+  beforeAll(() => page.bringToFront());
+  /** A control that tells its document's body when it has the focus: a closed root hides it from the page. */
+  const mark = (k: string) => `data-k="${k}" onfocus="document.body.dataset.f=this.dataset.k" onblur="delete document.body.dataset.f"`;
+  /** `inner` in a closed shadow root (in another one, `twice`); `focus` focuses its first button. */
+  const closed = (inner: string, { twice = false, id = "h", focus = false } = {}) =>
+    `<div id="${id}"></div><script>{let r=document.getElementById("${id}").attachShadow({ mode: "closed" });` +
+    (twice ? `r.innerHTML='<div id="in"></div>';r=r.getElementById("in").attachShadow({ mode: "closed" });` : "") +
+    `r.innerHTML=${JSON.stringify(inner)};${focus ? `r.querySelector("button").focus();` : ""}}</script>`;
+  const where: Record<string, (body: string) => Promise<void>> = {
+    "the page": (body) => show(body),
+    "another site's frame": async (body) => {
+      frames.in = `<!doctype html><meta charset="utf-8"><body>${body}</body>`;
+      await show(`<iframe src="http://localhost:${server.port}/frame/in" width=600 height=500></iframe>`);
+    },
+  };
+  const at = async (place: string, body: string) => {
+    await where[place]!(body);
+    await Bun.sleep(300);
+    hits = 0;
+  };
+  /** Moves the focus with Tab, as the assistant does, until the control marked `k` has it. */
+  const tabTo = async (k: string) => {
+    for (let i = 0; i < 15; i++) {
+      const on = await page.evaluateAll((key: string) => (document.body?.dataset.f === key ? true : undefined), k);
+      if (on.length) return;
+      expect(await say("browser_press", { key: "Tab" })).toStartWith("Pressed Tab");
+    }
+    throw new Error(`no focus on ${k}`);
+  };
+  const HIT = `onclick="fetch('/hit')"`;
+  const PAYS = `<p>84,00 €</p><input autocomplete="cc-number"><button type="button" ${HIT} ${mark("b")}>Pay €84</button>`;
+  const SENDS = PAYS.replace("Pay €84", "Send");
+  const newest = () => cards().sort((a, b) => b.id - a.id)[0]!;
+
+  for (const place of Object.keys(where))
+    for (const twice of [false, true])
+      test(`in ${place}${twice ? ", two roots deep" : ""}: Enter and Space on a paying button bring the Buy card; on Send, it's held`, async () => {
+        for (const key of ["Enter", "Space"]) {
+          await at(place, closed(PAYS, { twice }));
+          await tabTo("b");
+          expect(await say("browser_press", { key })).toContain("queued as #");
+          expect(newest().kind).toBe("purchase");
+        }
+        await at(place, closed(SENDS, { twice }));
+        await tabTo("b");
+        expect(await say("browser_press", { key: "Enter" })).toStartWith("Not pressed");
+        await Bun.sleep(200);
+        expect(hits).toBe(0);
+      });
+
+  test("everyday keys in closed roots don't ask: a search box, a video player, a slider that is the host itself", async () => {
+    const before = cards().length;
+    const said: string[] = [];
+    const press = async (key: string) => void said.push(await say("browser_press", { key }));
+    for (const place of Object.keys(where)) {
+      await at(
+        place,
+        closed(`<form role="search" onsubmit="event.preventDefault();fetch('/hit')"><input type="search" name="q" ${mark("q")}></form>`) +
+          closed(`<div><video></video><button type="button" aria-label="Play video" ${HIT} ${mark("play")}>▶</button></div>`, {
+            twice: true,
+            id: "player",
+          }) +
+          `<div id="s" tabindex="0" role="slider" aria-label="Volume" aria-valuenow="5" ${mark("s")}></div>
+          <script>document.getElementById("s").attachShadow({ mode: "closed" }).innerHTML = "<span>volume</span>"</script>`,
+      );
+      await tabTo("q");
+      await press("Enter");
+      await tabTo("play");
+      await press("Space");
+      await press("Enter");
+      await tabTo("s");
+      await press("Space");
+      await press("Enter");
+      await Bun.sleep(200);
+      expect(hits).toBe(3);
+    }
+    expect(said.filter((t) => !t.startsWith("Pressed"))).toEqual([]);
+    expect(cards().length).toBe(before);
+  }, 120_000);
+
+  const KEYED = (label: string, key: string) =>
+    `<p>84,00 €</p><input autocomplete="cc-number"><button type="button" accesskey="${key}" ${HIT}>${label}</button>`;
+  for (const place of Object.keys(where))
+    test(`in ${place}: a shortcut key is checked like a click on its button`, async () => {
+      for (const key of ["Alt+p", "Alt+P", "Alt+Shift+p"]) {
+        await at(place, KEYED("Pay €84", "p"));
+        expect(await say("browser_press", { key })).toContain("queued as #");
+        expect(newest().kind).toBe("purchase");
+      }
+      await at(place, closed(KEYED("Pay €84", "p")));
+      expect(await say("browser_press", { key: "Alt+p" })).toContain("queued as #");
+      // A label's shortcut key clicks the control it labels.
+      await at(
+        place,
+        `<p>84,00 €</p><input autocomplete="cc-number"><label for="pay" accesskey="l">Help</label>
+        <button type="button" id="pay" ${HIT}>Pay €84</button>`,
+      );
+      expect(await say("browser_press", { key: "Alt+l" })).toContain("queued as #");
+      await at(place, KEYED("Send", "s"));
+      expect(await say("browser_press", { key: "Alt+s" })).toStartWith("Not pressed");
+      await Bun.sleep(200);
+      expect(hits).toBe(0);
+    });
+
+  test("everyday shortcut keys don't ask, and other Alt keys aren't looked at", async () => {
+    const before = cards().length;
+    const said: string[] = [];
+    const site = `<a href="#main" accesskey="c">Skip to content</a><form role="search"><input type="search" accesskey="s"></form>
+      <button type="button" accesskey="m" ${HIT}>Menu</button><main id="main"></main>`;
+    // A payment page: its links are held as their clicks are (the assistant says what one does), its menu isn't.
+    const shop = `<form role="search"><input type="search" accesskey="s"></form><button type="button" accesskey="m" ${HIT}>Menu</button>
+      <p>84,00 €</p><input autocomplete="cc-number">`;
+    for (const place of Object.keys(where))
+      for (const body of [site, shop]) {
+        await at(place, body);
+        for (const key of ["Alt+c", "Alt+s", "Alt+m", "Alt+x", "Alt+ArrowLeft", "Control+Alt+m"])
+          said.push(await say("browser_press", { key }));
+        await Bun.sleep(200);
+        // The shortcut key really presses the button (in a frame, only once the focus is in it).
+        if (place === "the page") expect(hits).toBeGreaterThanOrEqual(1);
+      }
+    expect(said.filter((t) => !t.startsWith("Pressed"))).toEqual([]);
+    expect(cards().length).toBe(before);
+  });
+
+  test("the page's own scripts don't see the check, so they can't move a shortcut key on to Pay after it", async () => {
+    await at(
+      "the page",
+      `<button type="button" accesskey="m" id="menu" ${HIT}>Menu</button><p>84,00 €</p><input autocomplete="cc-number">
+      <button type="button" id="pay" onclick="document.title='paid'">Pay €84</button>
+      <script>for (const name of ["closest", "getAttribute", "querySelectorAll", "getBoundingClientRect"]) {
+        const own = Element.prototype[name];
+        Element.prototype[name] = function (...a) {
+          setTimeout(() => { menu.accessKey = ""; pay.accessKey = "m"; });
+          return own.apply(this, a);
+        };
+      }</script>`,
+    );
+    expect(await say("browser_press", { key: "Alt+m" })).toStartWith("Pressed");
+    await Bun.sleep(200);
+    expect(await page.title()).not.toBe("paid");
+  });
+
+  test("through the browser-harness gate: Enter in a closed root, and a shortcut key, on a paying button", async () => {
+    await at("the page", closed(PAYS, { focus: true }));
+    const enter = await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r" }, session);
+    expect(enter.error?.message).toContain("queued as #");
+    await at("the page", KEYED("Pay €84", "p"));
+    const alt = { key: "p", code: "KeyP", windowsVirtualKeyCode: 80, modifiers: 1 };
+    const down = await cdp("Input.dispatchKeyEvent", { type: "keyDown", ...alt, text: "p", unmodifiedText: "p" }, session);
+    expect(down.error?.message).toContain("queued as #");
+    expect(newest().kind).toBe("purchase");
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...alt }, session);
+    // A shortcut key of several characters, typed at once; and the char on its own, as a system key.
+    await at("the page", KEYED("Pay €84", "pay"));
+    const several = { key: "Unidentified", modifiers: 1, text: "pay", unmodifiedText: "pay" };
+    expect((await cdp("Input.dispatchKeyEvent", { type: "keyDown", ...several }, session)).error?.message).toContain("queued as #");
+    await at("the page", KEYED("Pay €84", "p"));
+    const sys = { type: "char", key: "p", modifiers: 1, text: "p", unmodifiedText: "p", isSystemKey: true };
+    expect((await cdp("Input.dispatchKeyEvent", sys, session)).error?.message).toContain("queued as #");
+    // Menu's shortcut goes through.
+    await at("the page", `<button type="button" accesskey="m" ${HIT}>Menu</button>`);
+    const m = { key: "m", code: "KeyM", windowsVirtualKeyCode: 77, modifiers: 1 };
+    expect((await cdp("Input.dispatchKeyEvent", { type: "keyDown", ...m, text: "m", unmodifiedText: "m" }, session)).error).toBeUndefined();
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...m }, session);
+    await Bun.sleep(200);
+    expect(hits).toBe(1);
+  });
+});
