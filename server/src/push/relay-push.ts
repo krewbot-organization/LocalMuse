@@ -191,7 +191,12 @@ export class RoutedNotifier implements Notifier {
   async ready(): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (await this.key()) return { ok: true };
     if ((await this.relay.ready()).ok) return { ok: true };
-    return { ok: false, reason: "Push isn't set up: run `krewbot push set-key` first, or use the published app with a relay." };
+    return {
+      ok: false,
+      reason:
+        "Without a relay, the App Store app cannot receive background notifications. " +
+        "Use a paid Apple Developer account, sign the app with that team and run `krewbot push set-key` with its APNs key.",
+    };
   }
 
   async deliver(to: PushAddress[], n: Notice): Promise<Delivery[]> {

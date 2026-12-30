@@ -58,14 +58,14 @@
   once in Settings → General → VPN & Device Management. A free account's install stops opening after 7
   days and must be installed again (nothing is lost; the data is on the server). You can't do this
   yourself: point the user to install.md ("Pair the phone"), which a coding agent can follow on their Mac.
-- **Push notifications.** When the iPhone app isn't connected, the server can push its alerts and waiting
-  approvals through Apple (APNs). It needs a paid Apple developer account: the TestFlight app, or a build
-  signed by a paid team. The user creates an APNs key (developer.apple.com → Keys → Apple Push
-  Notifications service) and runs `krewbot push set-key` on the server's machine; `krewbot push test`
-  checks it. You can't set it up yourself: point them to install.md ("Push notifications"). Without push,
-  the phone shows notifications only while the app is running.
-  The published iPhone app (once it's out) needs none of that: an app version that sends a push grant gets its alerts
-  through the relay (relay.url), encrypted so that only the phone can read them; Apple and the relay see
+- **Push notifications.** A self-hosted server without the Mac app (including Docker) stays off the relay.
+  The App Store iPhone app cannot receive background alerts or approval requests from that server.
+  For background notifications, the user needs a paid Apple Developer account, their own APNs key and
+  an iPhone build signed by the same team. They run `krewbot push set-key` on the server and check it with
+  `krewbot push test`. You can't set it up yourself. Point them to install.md ("Push notifications").
+  Without push, notifications appear only while the app is connected.
+  With the published Mac app's server or a hosted assistant, the App Store app sends a push grant and
+  receives alerts through the relay, encrypted so that only the phone can read them. Apple and the relay see
   only "New activity in KrewBot" for alerts. When the sending iPhone disconnects, a chat reply
   can alert it once on completion or failure. With Live Activities enabled the Lock Screen shows
   elapsed time and generic progress. Apple and the relay can see that stage, never the chat text. It needs no setup and no key on the server. A self-built app with the

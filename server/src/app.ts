@@ -1669,7 +1669,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const relayPush: RelayPushDeps = {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),
-    configured: () => !!relayUrl(),
+    configured: () => !!linkUrl(),
     identity,
   };
   const push = new Push({

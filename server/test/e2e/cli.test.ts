@@ -11,7 +11,7 @@ import { REAL_TOKEN, readSecrets, startTestServer, type TestServer } from "../su
 
 let t: TestServer;
 beforeAll(async () => {
-  t = await startTestServer({ configureModel: false });
+  t = await startTestServer({ configureModel: false, onMac: false, relayUrl: "wss://relay.example.invalid" });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();
@@ -101,6 +101,14 @@ test("the server's refusals come out as one line, not a stack", async () => {
   expect(again.code).toBe(1);
   expect(again.err).toContain("A passcode is set already.");
   expect(again.err).not.toContain("    at ");
+});
+
+test("push test explains the App Store limitation on a server without a relay or APNs key", async () => {
+  const r = await cli(t, ["push", "test"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("App Store");
+  expect(r.err).toContain("paid Apple Developer account");
+  expect(r.err).toContain("krewbot push set-key");
 });
 
 test("push set-key checks its flags before reading stdin", async () => {

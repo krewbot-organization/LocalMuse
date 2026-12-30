@@ -362,10 +362,13 @@ list` shows the id). _Ask_ the person what to share; don't guess.
 - **Other mail providers.** The same command, with the servers instead of `--preset`:
   `… | krewbot connect-mail me@example.com --imap imap.example.com:993 --smtp smtp.example.com:465 --caldav https://dav.example.com/`.
   Leave out `--caldav` for mail only. Ports 993 and 465 use TLS from the start; others use STARTTLS.
-- **Push notifications to a self-built iPhone app.** The published App Store app needs none of this:
-  its notifications come through the relay. Needs a paid Apple developer account, and the TestFlight app (or a
-  build signed by that team: add `CODE_SIGN_ENTITLEMENTS=iOS/LocalMuse.entitlements` to the build command in
-  [Self-built apps](#self-built-apps)). Without it, the phone shows notifications only while the app is running.
+- **Push notifications.** The App Store iPhone app receives background alerts through the KrewBot relay
+  with the published Mac app's server or a hosted assistant. No APNs key is needed on those servers.
+  If you run your own server without the Mac app (Docker, a VPS or `krewbot serve`), it stays off the relay.
+  The App Store app cannot receive background notifications from that server. For background notifications,
+  you need a paid Apple Developer account, your team's APNs key and an iPhone build signed by that same team.
+  For a self-built app, add `CODE_SIGN_ENTITLEMENTS=iOS/LocalMuse.entitlements` to the build command in
+  [Self-built apps](#self-built-apps). Without push, notifications appear only while the app is connected.
   1. _Ask_ the person to create a key at developer.apple.com → Certificates, Identifiers & Profiles →
      Keys → + → **Apple Push Notifications service (APNs)**, download `AuthKey_<KEYID>.p8` (it downloads
      only once), and note the **Key ID** and their **Team ID** (top right of the page).
