@@ -7,6 +7,8 @@ import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
+import { FIRST_HOUR, LAST_HOUR } from "../proactive/unasked.ts";
 import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
 import type { Feed } from "../feed/feed.ts";
 import type { Tracking } from "../tracking/tracking.ts";
@@ -92,12 +94,24 @@ export interface CheckInDeps {
     comingUp(today: string): Coming[];
     told(id: string, day: string): void;
   };
+  /** Birthdays on the person's calendars, of people they've told the assistant about (memory/calendar-birthdays.ts). */
+  birthdays?: Pick<CalendarBirthdays, "comingUp" | "told">;
   /** A message the person should be told about now (a notification). */
   alert?(chatId: string, messageId: string, body: string, item?: TrackingItem): void;
   /** Something new came in from mail, a calendar or an app (proactive/look.ts goes by it). */
   cameIn?(): void;
   /** The owner was told about remembered dates: a message nobody asked for (proactive/unasked.ts counts it). */
   datesTold?(messageId: string, text: string): void;
+}
+
+/** Dates found by the morning pass, waiting for 9:00 (kv). */
+const HELD = "checkIn.held";
+interface Held {
+  day: string;
+  /** The remembered dates' ids. */
+  ids: string[];
+  /** The calendars have birthdays to say too. */
+  birthdays: boolean;
 }
 
 /** What one account's mail and calendar did since the last check-in. */
@@ -189,7 +203,12 @@ export class CheckIn {
     const lifts = this.d.limitedUntil?.();
     // Off, or no model to run it on: nothing to wake for (setting a model up happens while awake). Parked: none.
     if (!cfg.enabled || (!this.d.modelReady() && lifts === undefined) || this.d.parked?.()) return undefined;
-    const from = Math.max(this.now(), lifts ?? 0);
+    const slot = this.nextSlotAt(cfg, Math.max(this.now(), lifts ?? 0));
+    const held = this.held();
+    return held ? Math.min(slot ?? Infinity, Math.max(this.now(), this.tellFrom(held.day))) : slot;
+  }
+
+  private nextSlotAt(cfg: CheckInSettings, from: number): number | undefined {
     if (this.dueSlot(cfg, from) !== undefined) return from;
     // Slots are found on the clock moved back by the offset, then moved forward again.
     const offset = this.offset();
@@ -226,6 +245,7 @@ export class CheckIn {
   async tick(): Promise<CheckInOutcome> {
     const cfg = this.d.settings();
     if (!cfg.enabled) return { ran: false, reason: "disabled" };
+    await this.tellHeld();
     const slot = this.dueSlot(cfg);
     if (slot === undefined) return { ran: false, reason: "not_due" };
     if (this.d.parked?.()) return { ran: false, reason: "parked" };
@@ -321,7 +341,10 @@ export class CheckIn {
 
     const mainChatId = this.d.chats.mainChatId();
     // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
-    const coming = morning ? (this.d.dates?.comingUp(dayOf(this.now(), tz)) ?? []) : [];
+    const birthdays = morning ? await this.birthdays(today) : [];
+    // A birthday the calendar has too is said once, from there.
+    const onCalendar = new Set(birthdays.flatMap((b) => b.facts));
+    const coming = morning ? (this.d.dates?.comingUp(today) ?? []).filter((c) => !onCalendar.has(c.id)) : [];
     // The owner's dates are checked against the owner's calendar; a guest's are only told to that guest.
     const owners = coming.filter((c) => !c.asker);
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
@@ -375,7 +398,7 @@ export class CheckIn {
     this.saveCursors(changes);
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const covered = coveredDates(result.text);
-    this.tellDates(coming, covered, mainChatId);
+    if (morning) await this.hold(today, [...onCalendar, ...coming.map((c) => c.id)], coming, covered, birthdays.length > 0);
     log.info("check-in done", { morning, urgent: posted.length, tools: result.toolCalls.length });
     return { ran: true, morning, ok: true, urgent: posted.length, posted: posted.length > 0 };
   }
@@ -467,20 +490,68 @@ export class CheckIn {
   }
 
   /**
-   * Remembered dates coming up, said once: one message per chat, the owner's in the main chat, a guest's in
-   * the chat they came from (never anywhere else: gone with that chat); one already on the calendar or in a reminder
-   * (`covered`) is marked but not said.
+   * The dates the morning pass found: said now, or from 9:00 when it ran earlier. One already on the calendar or in a
+   * reminder (`covered`) is marked but not said.
    */
-  private tellDates(coming: Coming[], covered: Set<string>, mainChatId: string) {
-    const byChat = new Map<string, string[]>();
-    for (const c of coming) {
-      this.d.dates!.told(c.id, c.day);
-      if (covered.has(c.id)) continue;
-      const chat = !c.asker ? mainChatId : c.chat_id && this.d.chats.exists(c.chat_id) ? c.chat_id : undefined;
-      if (!chat) continue;
-      byChat.set(chat, [...(byChat.get(chat) ?? []), `${dayLabel(c.day)}: ${c.text}`]);
+  private async hold(day: string, found: string[], coming: Coming[], covered: Set<string>, birthdays: boolean) {
+    for (const c of coming) if (covered.has(c.id)) this.d.dates!.told(c.id, c.day);
+    // Only ids are kept: what's said is read again then, so one forgotten or hushed meanwhile isn't. Those a calendar
+    // stands for are kept too, in case it can't be read then.
+    const ids = found.filter((id) => !covered.has(id));
+    kvSet(this.d.db, HELD, ids.length || birthdays ? JSON.stringify({ day, ids, birthdays } satisfies Held) : "");
+    await this.tellHeld(true);
+  }
+
+  /** What waits for 9:00, today's only: an older one is found again by the next morning pass. */
+  private held(): Held | undefined {
+    const held = JSON.parse(kvGet(this.d.db, HELD) || "null") as Held | null;
+    return held && held.day === dayOf(this.now(), this.d.timeZone()) ? held : undefined;
+  }
+
+  private tellFrom(day: string): number {
+    // Spread like the check-in's slots: hosted assistants don't all wake at 9:00.
+    return localToInstant(`${day}T${pad(FIRST_HOUR)}:00`, this.d.timeZone()) + this.offset();
+  }
+
+  private async birthdays(day: string): Promise<CalendarComing[]> {
+    try {
+      return (await this.d.birthdays?.comingUp(day)) ?? [];
+    } catch (err) {
+      log.warn("couldn't read the calendars' birthdays", { error: String(err) });
+      return [];
     }
-    for (const [chatId, lines] of byChat) {
+  }
+
+  /**
+   * Dates coming up, said once: one message per chat, the owner's in the main chat, a guest's in the chat they came
+   * from (never anywhere else: gone with that chat).
+   */
+  private async tellHeld(running = false) {
+    const held = this.held();
+    if (!held || this.now() < this.tellFrom(held.day) || this.d.parked?.() || (this.running && !running)) return;
+    kvSet(this.d.db, HELD, "");
+    // After 21:00 only what can't wait: the next morning pass finds the rest again. A pass that itself runs this late
+    // says it all: on a Mac opened only at night there's no better time.
+    const late = !running && localTime(this.now(), this.d.timeZone()).hour >= LAST_HOUR;
+    const may = (day: string) => !late || day === held.day;
+    const birthdays = (await this.birthdays(held.day)).filter((b) => may(b.day));
+    const folded = new Set(birthdays.flatMap((b) => b.facts));
+    const mainChatId = this.d.chats.mainChatId();
+    const byChat = new Map<string, Array<{ day: string; text: string }>>();
+    const add = (chat: string, line: { day: string; text: string }) => byChat.set(chat, [...(byChat.get(chat) ?? []), line]);
+    for (const c of this.d.dates?.comingUp(held.day) ?? []) {
+      if (!held.ids.includes(c.id) || folded.has(c.id) || !may(c.day)) continue;
+      this.d.dates!.told(c.id, c.day);
+      const chat = !c.asker ? mainChatId : c.chat_id && this.d.chats.exists(c.chat_id) ? c.chat_id : undefined;
+      if (chat) add(chat, c);
+    }
+    for (const b of birthdays) {
+      this.d.birthdays!.told(b);
+      for (const id of b.facts) this.d.dates?.told(id, b.day);
+      add(mainChatId, { day: b.day, text: `${b.text}.` });
+    }
+    for (const [chatId, found] of byChat) {
+      const lines = found.sort((a, b) => a.day.localeCompare(b.day)).map((l) => `${dayLabel(l.day)}: ${l.text}`);
       const text = lines.length === 1 ? `Coming up, ${lines[0]}` : `Coming up:\n${lines.map((l) => `- ${l}`).join("\n")}`;
       const message = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text }]);
       this.d.alert?.(chatId, message.id, text);

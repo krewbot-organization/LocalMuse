@@ -98,6 +98,11 @@ describe("dates and replaced facts in memory", () => {
       return { text: "Nothing urgent." };
     });
     expect(await tick("2031-10-26T07:05")).toMatchObject({ ran: true, morning: true, ok: true });
+    // Never before 9:00: it waits, and the clock is set for it.
+    expect(t.app.services.checkIn.nextDueAt()).toBe(at("2031-10-26T09:00"));
+    await tick("2031-10-26T08:59");
+    expect(agentTexts(t.mainChatId).filter((m) => m.includes("boat licence"))).toEqual([]);
+    await tick("2031-10-26T09:00");
     await alert;
     expect(agentTexts(t.mainChatId).filter((m) => m.includes("boat licence"))).toEqual([
       "Coming up, Sunday 9 November: The boat licence runs out on 9 November 2031",
@@ -285,6 +290,7 @@ describe("the check-in's remembered dates", () => {
       return { text: `Nothing urgent.\n**Covered:** ${onCalendar}` };
     });
     await tick("2032-03-01T07:05");
+    await tick("2032-03-01T09:00");
     const said = agentTexts(t.mainChatId).filter((m) => m.startsWith("Coming up"));
     expect(said.at(-1)).toBe(
       "Coming up:\n- Saturday 13 March: Sam's birthday\n- Sunday 14 March: Dentist on 14 March (moved from the 12th)",
@@ -308,6 +314,7 @@ describe("the check-in's remembered dates", () => {
       return { text: "Nothing urgent." };
     });
     await tick("2032-05-01T07:05");
+    await tick("2032-05-01T09:00");
     expect(agentTexts(chat.id)).toContain("Coming up, Sunday 9 May: Passport photo appointment on 9 May");
     expect(agentTexts(t.mainChatId).some((m) => /Passport photo|Vet appointment/.test(m))).toBe(false);
   }, 60_000);
@@ -339,9 +346,114 @@ describe("the check-in's remembered dates", () => {
     expect(agentTexts(t.mainChatId).some((m) => m.includes("Window cleaner"))).toBe(false);
     t.fake.enqueue({ text: "Nothing urgent." });
     expect(await tick("2032-07-02T07:05")).toMatchObject({ ran: true, morning: true, ok: true });
+    await tick("2032-07-02T09:00");
     expect(agentTexts(t.mainChatId).filter((m) => m.includes("Window cleaner"))).toEqual([
       "Coming up, Friday 9 July: Window cleaner comes on 9 July, 8am",
     ]);
+  }, 60_000);
+
+  test("one hushed between the morning pass and 9:00 isn't said", async () => {
+    now = at("2032-09-01T06:00");
+    const id = add("Piano recital on 9 September", "2032-09-09");
+    t.fake.enqueue({ text: "Nothing urgent." });
+    await tick("2032-09-01T07:05");
+    t.app.services.facts.hush(id);
+    await tick("2032-09-01T09:00");
+    expect(agentTexts(t.mainChatId).some((m) => m.includes("Piano recital"))).toBe(false);
+  }, 60_000);
+
+  test("a calendar's birthdays: only people the user has told about, once, together with the remembered one", async () => {
+    now = at("2034-01-04T06:00");
+    let reads = 0;
+    const day = (d: string, summary: string, kind?: string) => {
+      const midnight = new Date(at(`${d}T00:00`)).toISOString();
+      return { summary, start: midnight, end: midnight, allDay: true, status: "confirmed", ...(kind ? { kind } : {}) };
+    };
+    const off = t.host.onEvent((e) => {
+      if (e.type !== "mac.call") return;
+      reads++;
+      const text = JSON.stringify([
+        day("2034-01-16", "Anna Miller’s 40th Birthday", "birthday"),
+        day("2034-01-14", "Sam's birthday", "birthday"),
+        // Nobody they've told the assistant about; not marked by the calendar; hushed.
+        day("2034-01-15", "Victor Stranger's birthday", "birthday"),
+        day("2034-01-15", "Anna Miller's birthday party"),
+        day("2034-01-12", "Ines Duarte's birthday", "birthday"),
+      ]);
+      void t.host.call("mac.result", { callId: e.callId, text });
+    });
+    await t.host.call("mac.register", { tools: ["mac_calendar_events"] });
+    writeFileSync(join(memory, "pages/anna.md"), "Anna: the user's sister\n- Lives in Leeds\n");
+    const person = { type: "relationship", confidence: "high", quote: "", page: "MEMORY.md" } as const;
+    t.app.services.facts.add({ ...person, text: "Ines Duarte is the user's neighbour" });
+    const sam = add("Sam's birthday is on 14 January", "1990-01-14", { yearly: true });
+
+    // There's no bullet for Ines's birthday: what the user said is kept with the calendars' own.
+    const { chat } = await t.host.call("chats.create", { title: "Ines" });
+    await tell(chat.id, "Don't bring up Ines's birthday, please.", [
+      { type: "preference", confidence: "high", text: "No reminder for Ines", page: "MEMORY.md", hush: "Ines's birthday" },
+    ]);
+
+    const said = () => agentTexts(t.mainChatId).filter((m) => m.startsWith("Coming up") && /Anna|Stranger|Ines/.test(m));
+    t.fake.enqueue({ text: "Nothing urgent." });
+    expect(await tick("2034-01-04T07:05")).toMatchObject({ ran: true, morning: true, ok: true });
+    expect(reads).toBe(1);
+    expect(said()).toEqual([]);
+    await tick("2034-01-04T09:00");
+    const once = ["Coming up:\n- Saturday 14 January: Sam's birthday.\n- Monday 16 January: Anna Miller's birthday."];
+    expect(said()).toEqual(once);
+    expect(t.app.services.facts.get(sam)!.told_for).toBe("2034-01-14");
+
+    t.fake.enqueue({ text: "Nothing urgent." });
+    await tick("2034-01-05T07:05");
+    await tick("2034-01-05T09:00");
+    expect(said()).toEqual(once);
+
+    // Set to ask before a calendar is read: never read on its own.
+    await t.app.services.settings.file.update((d) => {
+      d.connections = { ...d.connections, permissions: { apple_calendar: { read_events: "ask" } } };
+    });
+    const before = reads;
+    t.fake.enqueue({ text: "Nothing urgent." });
+    await tick("2034-01-06T07:05");
+    expect(reads).toBe(before);
+    off();
+  }, 90_000);
+
+  test("a calendar that can't be read at 9:00 doesn't lose the remembered date; nothing is said late at night", async () => {
+    now = at("2035-01-04T06:00");
+    const birthdays = (t.app.services.checkIn as unknown as { d: { birthdays: { comingUp(day: string): Promise<unknown[]> } } }).d
+      .birthdays;
+    const real = birthdays.comingUp;
+    const id = add("Zoe's birthday is on 12 January", "1990-01-12", { yearly: true });
+    const later = add("Boiler check on 15 January", "2035-01-15");
+    const said = () => agentTexts(t.mainChatId).filter((m) => /Zoe|Boiler/.test(m));
+    const calendar = { text: "Zoe Lane's birthday", day: "2035-01-12", facts: [id], also: [] };
+    birthdays.comingUp = async () => [calendar];
+    try {
+      t.fake.enqueue({ text: `Nothing urgent.\nCovered: ${later}` });
+      await tick("2035-01-04T07:05");
+      await tick("2035-01-04T23:40");
+      expect(said()).toEqual([]);
+      t.fake.enqueue({ text: "Nothing urgent." });
+      await tick("2035-01-05T07:05");
+      birthdays.comingUp = async () => {
+        throw new Error("the Mac is away");
+      };
+      await tick("2035-01-05T09:00");
+      expect(said()).toHaveLength(1);
+      expect(said()[0]).toContain("Friday 12 January: Zoe's birthday is on 12 January");
+    } finally {
+      birthdays.comingUp = real;
+    }
+  }, 60_000);
+
+  test("a Mac opened only late in the evening: that morning pass says what's coming at once", async () => {
+    now = at("2036-01-04T06:00");
+    add("Yoga class starts on 12 January", "2036-01-12");
+    t.fake.enqueue({ text: "Nothing urgent." });
+    await tick("2036-01-04T21:35");
+    expect(agentTexts(t.mainChatId).filter((m) => m.includes("Yoga"))).toHaveLength(1);
   }, 60_000);
 
   test("with the check-in off, nothing is mentioned", async () => {
