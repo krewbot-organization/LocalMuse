@@ -4,7 +4,7 @@
 // Page.setDocumentContent through, input in a frame's session skipped the hit test, a key code 13 wasn't Enter,
 // and js() could read a typed password back in a form masking misses.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { fillLogin, focusedForKey, focusTarget, isPurchase } from "../../src/browser/actions.ts";
+import { accessKeysOf, fillLogin, focusedForKey, focusTarget, isPurchase, pressedByAccessKey } from "../../src/browser/actions.ts";
 import type { Browsers } from "../../src/browser/browsers.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import {
@@ -241,7 +241,7 @@ describe("through the gate, with a stand-in page", () => {
   test("a key let through counts for its own char only: after Tab moved the focus to Send, its char is held", async () => {
     const send = { tag: "button", name: "Send", button: true, editable: false, fields: [], context: "" };
     const now: { info?: unknown } = {};
-    (page as any).evaluateAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
+    (page as any).focusAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
     gate.hooks = { approve: async () => "KrewBot: Not pressed: queued as #1" } as never;
     const n = forwarded("Input.dispatchKeyEvent").length;
     expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter" }, "H1")).error).toBeUndefined();
@@ -251,13 +251,13 @@ describe("through the gate, with a stand-in page", () => {
     expect(r.error?.message).toStartWith("KrewBot: Not pressed");
     expect(forwarded("Input.dispatchKeyEvent")).toHaveLength(n + 2);
     gate.hooks = undefined;
-    delete (page as any).evaluateAll;
+    delete (page as any).focusAll;
   });
 
   test("a char goes on only to what its key-down went to: the focus moved by another session, it's checked again", async () => {
     const send = { tag: "button", name: "Send", button: true, editable: false, fields: [], context: "" };
     const now: { info?: unknown } = {};
-    (page as any).evaluateAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
+    (page as any).focusAll = async () => [{ top: true, has: true, frame: false, info: now.info }];
     gate.hooks = { approve: async () => "KrewBot: Not pressed: queued as #1" } as never;
     expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter" }, "H1")).error).toBeUndefined();
     now.info = send;
@@ -266,7 +266,33 @@ describe("through the gate, with a stand-in page", () => {
     for (const text of ["\r\n", "\rx"])
       expect((await call("Input.dispatchKeyEvent", { type: "char", text }, "H1")).error?.message).toStartWith("KrewBot: Not pressed");
     gate.hooks = undefined;
-    delete (page as any).evaluateAll;
+    delete (page as any).focusAll;
+  });
+
+  test("a page's shortcut key is checked like a click on what it presses; its char goes on only to the same", async () => {
+    const menu = { tag: "button", name: "Menu", button: true, editable: false, fields: [], context: "" };
+    const pay = { ...menu, name: "Pay €84", pays: true };
+    const now: { found: unknown[]; unread?: boolean } = { found: [menu] };
+    (page as any).withAttribute = async (_a: string, _m: unknown, _f: string, unread: () => void) => (
+      now.unread && unread(),
+      now.found.map((info) => ({ top: true, host: "shop.example", info }))
+    );
+    gate.hooks = { approve: async () => "KrewBot: Not pressed: queued as #1" } as never;
+    const alt = { key: "p", code: "KeyP", modifiers: process.platform === "darwin" ? 3 : 1 };
+    expect((await call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...alt }, "H1")).error).toBeUndefined();
+    expect((await call("Input.dispatchKeyEvent", { type: "char", ...alt, text: "p" }, "H1")).error).toBeUndefined();
+    now.found = [pay];
+    expect((await call("Input.dispatchKeyEvent", { type: "char", ...alt, text: "p" }, "H1")).error?.message).toContain("queued as #1");
+    expect(
+      (await call("Input.dispatchKeyEvent", { type: "keyDown", ...alt, text: "p", unmodifiedText: "p" }, "H1")).error?.message,
+    ).toContain("queued");
+    now.found = [];
+    now.unread = true;
+    expect((await call("Input.dispatchKeyEvent", { type: "keyDown", ...alt, text: "p" }, "H1")).error?.message).toContain("couldn't check");
+    // Without Alt, the page isn't looked at.
+    expect((await call("Input.dispatchKeyEvent", { type: "keyDown", key: "p", text: "p" }, "H1")).error).toBeUndefined();
+    gate.hooks = undefined;
+    delete (page as any).withAttribute;
   });
 
   test("text or a digit typed into a card's field is refused; a vault placeholder and other fields go through", async () => {
@@ -389,11 +415,58 @@ describe("where a key goes", () => {
 
 test("a key on something inside a payment provider's frame pays, whatever it says", async () => {
   const page = {
-    evaluateAll: async () => [
+    focusAll: async () => [
       { top: true, has: true, frame: true, host: "shop.example" },
       { top: false, has: true, frame: false, host: "js.stripe.com", info: { tag: "button", name: "Continue", context: "" } },
     ],
   } as unknown as Tab;
   const info = await focusedForKey(page);
   expect(info !== "unknown" && info && isPurchase(info)).toBe(true);
+});
+
+test("a key on something whose closed shadow root couldn't be read isn't let through; one that was read is checked", async () => {
+  const button = { tag: "button", name: "Pay", button: true, context: "" };
+  const page = (closed: boolean) =>
+    ({ focusAll: async () => [{ top: true, has: true, frame: false, closed, info: button }] }) as unknown as Tab;
+  expect(await focusedForKey(page(true))).toBe("unknown");
+  expect(await focusedForKey(page(false))).toEqual(button as never);
+});
+
+test("a page's shortcut key: Alt with what the key types (Control+Alt on a Mac), lowercased as the browser does", () => {
+  expect(accessKeysOf({ key: "p", text: "p", modifiers: 1 }, 1)).toEqual(["p"]);
+  expect(accessKeysOf({ key: "P", text: "P", unmodifiedText: "p", modifiers: 9 }, 1)).toEqual(["p"]);
+  // Several characters typed at once are matched whole; non-ASCII keeps its case, as in the browser.
+  expect(accessKeysOf({ key: "Unidentified", text: "pay", unmodifiedText: "Pay", modifiers: 1 }, 1)).toEqual(["pay"]);
+  expect(accessKeysOf({ key: "É", text: "É", modifiers: 1 }, 1)).toEqual(["É"]);
+  expect(accessKeysOf({ key: "m", modifiers: 3 }, 3)).toEqual(["m"]);
+  expect(accessKeysOf({ key: "m", modifiers: 3 }, 1)).toEqual([]);
+  expect(accessKeysOf({ key: "p", text: "p", modifiers: 2 }, 1)).toEqual([]);
+  expect(accessKeysOf({ key: "ArrowLeft", modifiers: 1 }, 1)).toEqual([]);
+  expect(accessKeysOf({ key: "p", text: "p" }, 1)).toEqual([]);
+  // A raw key-down types nothing: its char (or a keyDown with text) is what presses.
+  expect(accessKeysOf({ type: "rawKeyDown", key: "p", modifiers: 1 }, 1)).toEqual([]);
+});
+
+test("what a shortcut key presses: each match, a payment provider's frame paying; a page not read isn't let through", async () => {
+  const pay = { tag: "button", name: "Continue", button: true, context: "" };
+  const els = [
+    { attr: "P", top: false, host: "js.stripe.com", info: pay },
+    { attr: "Y", top: true, host: "shop.example", info: { ...pay, name: "Help" } },
+    { attr: "x y", top: true, host: "shop.example", info: { ...pay, name: "Two keys" } },
+    { attr: "q", top: true, host: "shop.example", info: { ...pay, name: "Quit" } },
+  ];
+  const page = (fail = false) =>
+    ({
+      withAttribute: async (name: string, matches: (v: string) => boolean, _fn: string, unread: () => void) => {
+        if (fail) unread();
+        return name === "accesskey" ? els.filter((e) => matches(e.attr)) : [];
+      },
+    }) as unknown as Tab;
+  const found = await pressedByAccessKey(page(), ["p", "y"]);
+  expect(found !== "unknown" && found.map((f) => [f.name, !!f.paymentFrame])).toEqual([
+    ["Continue", true],
+    ["Help", false],
+  ]);
+  expect(await pressedByAccessKey(page(), [])).toEqual([]);
+  expect(await pressedByAccessKey(page(true), ["p"])).toBe("unknown");
 });

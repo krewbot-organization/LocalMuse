@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
+import { keyFor, NotShown, StaleRef, type Tab } from "../../browser/tab.ts";
 import { z } from "zod";
 import { type Act, controlAt, focusedControl, onlyReads, placeOf, signedInAt, type SiteCookie } from "../../browser/reads-only.ts";
 import type { Approvals } from "../../approvals/approvals.ts";
@@ -14,6 +14,8 @@ import {
   describeAction,
   focused,
   focusedForKey,
+  accessKeysOf,
+  pressedByAccessKey,
   hasLoginForm,
   passwordForm,
   inspect,
@@ -781,9 +783,19 @@ export function browserTools(
           if (found === "unknown")
             return { text: "KrewBot couldn't check where the focus is (the page may be changing): look again, then press the key." };
           const info = found;
-          const wait = info && key && buttons.check(ctx, args.browser, p, info, key);
-          if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
-          const asks = !!keyNeedsApproval(key ? args.key.replace(/[^+]*$/, key) : args.key, info);
+          // A page's shortcut key (accesskey) presses its element as a click would, wherever the focus is.
+          const shortcut = await pressedByAccessKey(p, accessKeysOf(keyFor(args.key)));
+          if (shortcut === "unknown")
+            return {
+              text: "KrewBot couldn't check what the page's shortcut key presses (the page may be changing): look again, then press the key.",
+            };
+          for (const [el, press] of [...(info && key ? [[info, key] as const] : []), ...shortcut.map((el) => [el, "click"] as const)]) {
+            const wait = buttons.check(ctx, args.browser, p, el, press);
+            if (wait) return { text: approvals.neverAsks(ctx.chatId) ? NOBODY_TO_ASK : wait };
+          }
+          const clicked = shortcut.find((el) => clickNeedsApproval(el));
+          const target = clicked ?? info;
+          const asks = !!clicked || !!keyNeedsApproval(key ? args.key.replace(/[^+]*$/, key) : args.key, info);
           const press = async () => {
             await p.press(args.key);
             return after(ctx, args.browser, p, `Pressed ${args.key}.`, asks);
@@ -794,10 +806,10 @@ export function browserTools(
               approvals,
               ctx,
               "browser_press",
-              { key: args.key, ...approvalKey(args.browser, p, info!) },
-              describeAction(p, `Press ${args.key} on`, info!),
+              { key: args.key, ...approvalKey(args.browser, p, target!) },
+              describeAction(p, clicked ? `Press ${args.key}, the page's shortcut key for` : `Press ${args.key} on`, target!),
               press,
-              actionKind(p, info!),
+              actionKind(p, target!),
             ),
           );
         }),

@@ -351,17 +351,20 @@ export interface Focus {
   frame: boolean;
   /** The frame's host. */
   host?: string;
+  /** Its focused element hosts a closed shadow root whose inside couldn't be read: what the key goes to isn't known. */
+  closed?: boolean;
   info?: ElementInfo;
 }
 
-/** Runs in every frame (Tab.evaluateAll). A key goes to the focused element even when the window isn't in front. */
-export const focusInFrame = (): string => `() => {
+/**
+ * Runs in every frame (Tab.focusAll), on its focused element as the browser finds it, closed shadow roots
+ * included. A key goes to the focused element even when the window isn't in front.
+ */
+export const focusInFrame = (): string => `(el, closed) => {
   const top = window === window.top;
-  let el = document.activeElement;
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   const frame = !!el && /^(I?FRAME|OBJECT|EMBED)$/.test(el.tagName);
   const none = !el || el === document.body || el === document.documentElement || frame;
-  return { top, has: document.hasFocus(), frame, host: location.hostname, info: none ? undefined : (${describeElement.toString()})(el) };
+  return { top, has: document.hasFocus(), frame, host: location.hostname, closed: !!closed, info: none ? undefined : (${describeElement.toString()})(el) };
 }`;
 
 /**
@@ -393,14 +396,52 @@ export function focusTarget<F extends Focus>(all: F[], unread = false): F | unde
  * What Enter or Space goes to: the focused element in whichever frame has it (a payment provider's frame pays),
  * or "unknown" when that can't be told.
  */
-export async function focusedForKey(page: Pick<Tab, "evaluateAll">): Promise<ElementInfo | undefined | "unknown"> {
+export async function focusedForKey(page: Pick<Tab, "focusAll">): Promise<ElementInfo | undefined | "unknown"> {
   let unread = false;
-  const all = await page.evaluateAll<undefined, Focus>(focusInFrame(), undefined, () => (unread = true)).catch(() => undefined);
+  const all = await page.focusAll<Focus>(focusInFrame(), () => (unread = true)).catch(() => undefined);
   const f = all ? focusTarget(all, unread) : "unknown";
-  if (f === "unknown") return f;
+  if (f === "unknown" || f?.closed) return "unknown";
   if (!f?.info) return undefined;
   if (!f.top && f.host && PAYMENT_FRAMES.test(f.host)) f.info.paymentFrame = true;
   return f.info;
+}
+
+/** The modifiers of a page's shortcut key, Shift aside: Control+Alt on a Mac, Alt elsewhere (Chrome's own). */
+const ACCESS_MODIFIERS = process.platform === "darwin" ? 3 : 1;
+
+/**
+ * What a key event would press as a page's shortcut key (accesskey): the browser matches the text the key types
+ * unmodified, lowercased as it does (ASCII only), on the event that types it. None for any other key.
+ */
+export function accessKeysOf(
+  k: { type?: string; key?: string; text?: string; unmodifiedText?: string; modifiers?: number },
+  modifiers = ACCESS_MODIFIERS,
+): string[] {
+  if (((k.modifiers ?? 0) & ~8) !== modifiers || k.type === "rawKeyDown") return [];
+  const typed = [k.unmodifiedText, k.text, [...(k.key ?? "")].length === 1 ? k.key : undefined];
+  const lower = (t: string) => t.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return [...new Set(typed.filter((t): t is string => !!t).map(lower))];
+}
+
+/**
+ * What a page's shortcut key for one of `keys` would press: each element with it, in every frame and shadow root,
+ * a label's control rather than the label (a payment provider's frame pays); "unknown" when the page couldn't be read.
+ */
+export async function pressedByAccessKey(page: Pick<Tab, "withAttribute">, keys: string[]): Promise<ElementInfo[] | "unknown"> {
+  if (!keys.length) return [];
+  let unread = false;
+  const matches = (v: string) => keys.includes(v.replace(/[A-Z]/g, (c) => c.toLowerCase()));
+  const found = await page
+    .withAttribute<{ top: boolean; host: string; info: ElementInfo }>(
+      "accesskey",
+      matches,
+      `(el) => ({ top: window === window.top, host: location.hostname,
+        info: (${describeElement.toString()})(el.tagName === "LABEL" && el.control ? el.control : el) })`,
+      () => (unread = true),
+    )
+    .catch(() => undefined);
+  if (!found || unread) return "unknown";
+  return found.map((f) => (!f.top && PAYMENT_FRAMES.test(f.host) ? { ...f.info, paymentFrame: true } : f.info));
 }
 
 /** What Enter or Space would act on: the focused element (or this one). */

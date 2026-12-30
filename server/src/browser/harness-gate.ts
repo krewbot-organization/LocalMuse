@@ -22,6 +22,8 @@ import {
   keyNeedsApproval,
   describeElementSource,
   focusedForKey,
+  accessKeysOf,
+  pressedByAccessKey,
   PAYMENT_FRAMES,
   sendsSensitive,
   type ElementInfo,
@@ -381,7 +383,7 @@ export class HarnessGate {
   private async check(c: Client, id: string, page: Tab, m: Msg): Promise<string | undefined> {
     const p = m.params ?? {};
     if (m.method === "Input.dispatchMouseEvent") {
-      if (p.type === "mousePressed") for (const k of ["Enter", "Space"]) c.pass.delete(`${m.sessionId} key ${k}`);
+      if (p.type === "mousePressed") for (const k of ["Enter", "Space", "access"]) c.pass.delete(`${m.sessionId} key ${k}`);
       // KrewBot's window is hidden: without a fresh frame the press lands nowhere (Tab.paint).
       if (p.type === "mousePressed") await page.paint();
       if (!checkedPress(p)) return undefined;
@@ -419,6 +421,8 @@ export class HarnessGate {
       return this.hooks?.unclear?.(c.chatId, id, page, info, "click") ?? this.decide(c, id, page, "Click", info, false);
     }
     if (m.method !== "Input.dispatchKeyEvent") return undefined;
+    const shortcut = await this.accessKey(c, id, page, m);
+    if (shortcut) return shortcut;
     const key = commitKey(p);
     // A key let through counts for its own char only: any other key may have moved the focus since.
     if (!key && p.type !== "keyUp") for (const k of ["Enter", "Space"]) c.pass.delete(`${m.sessionId} key ${k}`);
@@ -443,6 +447,32 @@ export class HarnessGate {
       (info && keyNeedsApproval(combo, info)
         ? await this.decide(c, id, page, `Press ${combo} in`, info, key === "Enter" && info.composer && !info.search)
         : undefined);
+    if (!held) c.pass.set(press, target);
+    return held;
+  }
+
+  /**
+   * A page's shortcut key (accesskey) presses its element as a click would, wherever the focus is: checked like one.
+   * The browser acts on the key's char, which a keyDown with text carries too.
+   */
+  private async accessKey(c: Client, id: string, page: Tab, m: Msg): Promise<string | undefined> {
+    const p = m.params ?? {};
+    const press = `${m.sessionId} key access`;
+    const chars = p.type === "keyUp" ? [] : accessKeysOf(p);
+    if (!chars.length) {
+      if (p.type !== "keyUp") c.pass.delete(press);
+      return undefined;
+    }
+    const found = await pressedByAccessKey(page, chars);
+    if (found === "unknown")
+      return "KrewBot couldn't check what the page's shortcut key presses (the page may be changing): look again, then press the key.";
+    const target = JSON.stringify(found.map((el) => [el.tag, el.name, el.button, el.submits, el.paymentFrame]));
+    if (p.type === "char" && c.pass.get(press) === target) return undefined;
+    let held: string | undefined;
+    for (const el of found) {
+      held = this.hooks?.unclear?.(c.chatId, id, page, el, "click") ?? (await this.decide(c, id, page, "Click", el, false));
+      if (held) break;
+    }
     if (!held) c.pass.set(press, target);
     return held;
   }

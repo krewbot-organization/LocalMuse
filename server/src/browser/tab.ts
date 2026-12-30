@@ -64,6 +64,9 @@ const KEYS: Record<string, { code: string; keyCode: number; text?: string }> = {
 };
 const MODIFIERS: Record<string, number> = { alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
 
+/** Object groups of the browser reads, one per call: two at once mustn't free each other's objects. */
+let groups = 0;
+
 /** The key event Tab.press sends for a combo ("Shift+Enter", "a", " "): what the page gets, whatever it's called. */
 export function keyFor(combo: string) {
   const parts = combo.split("+").map((p) => p.trim());
@@ -579,6 +582,142 @@ export class Tab {
         const r = await this.evaluateIn(session, frameId, fn, arg).catch(() => (unread?.(), undefined));
         if (r !== undefined) out.push(r as Awaited<R>);
       }
+    }
+    return out;
+  }
+
+  /**
+   * `fn` on each frame's focused element, found as a key finds it: through shadow roots, closed ones too (read
+   * through the browser, which the page's own scripts can't do). `fn` gets null when nothing is focused, and
+   * `closed` true when a closed root's focus couldn't be read.
+   */
+  async focusAll<R>(fn: string, unread?: () => void): Promise<R[]> {
+    const out: R[] = [];
+    for (const session of [this.session, ...this.children.keys()]) {
+      const frames = await this.frameIds(session).catch(() => (unread?.(), [] as string[]));
+      for (const frameId of frames) {
+        const r = await this.focusIn<R>(session, frameId, fn).catch(() => (unread?.(), undefined));
+        if (r !== undefined) out.push(r);
+      }
+    }
+    return out;
+  }
+
+  private async focusIn<R>(session: string, frameId: string, fn: string): Promise<R> {
+    const send = <T>(method: string, params: Record<string, unknown>) => this.cdp.send<T>(method, params, session);
+    const objectGroup = `krewbot-focus-${++groups}`;
+    const deep =
+      "let el = this.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el;";
+    const first = (contextId: number) =>
+      send<{ result: { objectId?: string } }>("Runtime.evaluate", {
+        expression: `(function () { ${deep} }).call(document)`,
+        contextId,
+        objectGroup,
+      });
+    let contextId = await this.world(session, frameId);
+    // The world went away with a navigation: a new one, once.
+    let found = await first(contextId).catch((err: Error) => {
+      if (/context/i.test(err.message)) return undefined;
+      throw err;
+    });
+    if (!found) found = await first((contextId = await this.world(session, frameId, true)));
+    try {
+      let el = found.result.objectId;
+      let closed = false;
+      for (let depth = 0; el; depth++) {
+        type Root = { backendNodeId: number; shadowRootType?: string };
+        const { node } = await send<{ node: { shadowRoots?: Root[] } }>("DOM.describeNode", { objectId: el, depth: 1 });
+        const root = node.shadowRoots?.find((r) => r.shadowRootType === "closed");
+        if (!root) break;
+        const inner =
+          depth < 32
+            ? await send<{ object: { objectId: string } }>("DOM.resolveNode", {
+                backendNodeId: root.backendNodeId,
+                executionContextId: contextId,
+                objectGroup,
+              })
+                .then(({ object }) =>
+                  send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", {
+                    objectId: object.objectId,
+                    functionDeclaration: `function () { ${deep} }`,
+                    objectGroup,
+                  }),
+                )
+                .catch(() => undefined)
+            : undefined;
+        if (!inner) {
+          closed = true;
+          break;
+        }
+        // Nothing focused inside: the host itself has the focus.
+        if (!inner.result.objectId) break;
+        el = inner.result.objectId;
+      }
+      const r = await send<{ result: { value?: unknown }; exceptionDetails?: { exception?: { description?: string }; text: string } }>(
+        "Runtime.callFunctionOn",
+        {
+          executionContextId: contextId,
+          functionDeclaration: `function (el, closed) { return (${fn})(el, closed); }`,
+          arguments: [el ? { objectId: el } : { value: null }, { value: closed }],
+          returnByValue: true,
+          objectGroup,
+        },
+      );
+      if (r.exceptionDetails) throw new TabError(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      return r.result.value as R;
+    } finally {
+      void send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+  }
+
+  /**
+   * `fn` on each element whose `attribute` `matches`, in every frame and shadow root (closed ones too: read through
+   * the browser), in the isolated world as `evaluate` runs: what a page's shortcut key (accesskey) would press.
+   */
+  async withAttribute<R>(attribute: string, matches: (value: string) => boolean, fn: string, unread?: () => void): Promise<R[]> {
+    type Node = {
+      backendNodeId: number;
+      frameId?: string;
+      attributes?: string[];
+      children?: Node[];
+      shadowRoots?: Node[];
+      contentDocument?: Node;
+    };
+    const objectGroup = `krewbot-attribute-${++groups}`;
+    const out: R[] = [];
+    for (const session of [this.session, ...this.children.keys()]) {
+      const send = <T>(method: string, params: Record<string, unknown>) => this.cdp.send<T>(method, params, session);
+      // It turns on the DOM's events for this connection, which KrewBot doesn't otherwise use: off again at once.
+      const doc = await send<{ root: Node }>("DOM.getDocument", { depth: -1, pierce: true }).catch(() => (unread?.(), undefined));
+      void send("DOM.disable", {}).catch(() => {});
+      if (!doc) continue;
+      const found: { backendNodeId: number; frameId: string }[] = [];
+      const walk = (n: Node, frameId: string) => {
+        const a = n.attributes ?? [];
+        for (let i = 0; i < a.length; i += 2)
+          if (a[i]!.toLowerCase() === attribute && matches(a[i + 1]!)) found.push({ backendNodeId: n.backendNodeId, frameId });
+        for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) walk(c, frameId);
+        if (n.contentDocument) walk(n.contentDocument, n.frameId ?? n.contentDocument.frameId ?? frameId);
+      };
+      // The document's own frame: the tab's (its id is the target's), or the child frame the session is for.
+      walk(doc.root, doc.root.frameId ?? (session === this.session ? this.targetId : this.children.get(session)!.frameId));
+      for (const { backendNodeId, frameId } of found) {
+        const r = await this.world(session, frameId)
+          .then((executionContextId) =>
+            send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId, executionContextId, objectGroup }),
+          )
+          .then(({ object }) =>
+            send<{ result: { value?: R } }>("Runtime.callFunctionOn", {
+              objectId: object.objectId,
+              functionDeclaration: `function () { return (${fn})(this); }`,
+              returnByValue: true,
+              objectGroup,
+            }),
+          )
+          .catch(() => (unread?.(), undefined));
+        if (r?.result.value !== undefined) out.push(r.result.value);
+      }
+      void send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
     }
     return out;
   }
