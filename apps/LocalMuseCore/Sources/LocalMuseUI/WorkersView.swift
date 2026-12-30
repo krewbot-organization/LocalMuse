@@ -30,7 +30,7 @@ struct WorkerRow: View {
                 Text(title ?? worker.title).font(MuseTheme.headline).lineLimit(2)
                 HStack(spacing: 6) {
                     if needsYou {
-                        MuseStatusPill(title: "Needs you", symbol: "hand.raised.fill", tint: MuseTheme.apricot)
+                        MuseStatusPill(title: "Needs you", symbol: "hand.raised.fill", tint: MuseTheme.coral)
                     } else {
                         WorkerStatus(session: session, worker: worker)
                     }
@@ -79,6 +79,7 @@ struct ScheduleRunsView: View {
     let scheduleId: String
     let title: String
     let openChat: (String) -> Void
+    @Environment(\.openInPanel) private var openInPanel
     /// The pages loaded; a run Workers lists too shows as it is there (it follows its events).
     @State private var loaded: [Worker] = []
     @State private var hasMore = false
@@ -89,13 +90,15 @@ struct ScheduleRunsView: View {
         let runs = Self.merged(loaded, live: session.runs(of: scheduleId))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                // The panel has no title bar to name the task.
+                if openInPanel != nil { Text(title).font(MuseTheme.headline).accessibilityAddTraits(.isHeader) }
                 if runs.isEmpty {
                     if loading { ProgressView().frame(maxWidth: .infinity) }
                     else if error == nil { ContentUnavailableView("No runs yet", systemImage: "clock.arrow.circlepath") }
                 }
                 ForEach(runs) { w in
                     PanelLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat, run: w) } label: {
-                        WorkerRow(session: session, worker: w, title: Self.started(w.startedAt), note: Self.late(w),
+                        WorkerRow(session: session, worker: w, title: Self.started(w.startedAt.date), note: Self.late(w),
                                   needsYou: session.pendingApprovals.contains { $0.chatId == w.id }) { stop(w) }
                     }
                     .buttonStyle(.plain)
@@ -109,7 +112,7 @@ struct ScheduleRunsView: View {
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             }
-            .padding(24)
+            .padding(.horizontal, openInPanel != nil ? 16 : 24).padding(.vertical, openInPanel != nil ? 8 : 24)
             .frame(maxWidth: MuseTheme.column)
             .frame(maxWidth: .infinity)
             .animation(.snappy, value: runs.map(\.id))
@@ -140,13 +143,12 @@ struct ScheduleRunsView: View {
     /// "Due Mon 8:00 AM, ran late · missed 2 more", for a run that came late.
     static func late(_ w: Worker) -> String? {
         guard let due = w.dueAt else { return nil }
-        return "Due \(started(due)), ran late" + (w.missed.map { " · missed \($0) more" } ?? "")
+        return "Due \(SchedulesView.when(due.date)), ran late" + (w.missed.map { " · missed \($0) more" } ?? "")
     }
 
-    /// "23:45" today, else with its day.
-    static func started(_ ms: Int64) -> String {
-        let d = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(date: .abbreviated, time: .shortened)
+    /// "Today 8:00 AM", "Yesterday 8:00 AM", "Dec 3 8:00 AM".
+    static func started(_ date: Date, now: Date = .now) -> String {
+        (Calendar.current.isDate(date, inSameDayAs: now) ? "Today " : "") + SchedulesView.when(date, now: now)
     }
 
     private func stop(_ w: Worker) {

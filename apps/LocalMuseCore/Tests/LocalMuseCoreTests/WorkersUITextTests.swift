@@ -34,6 +34,8 @@ final class WorkersUITextTests: XCTestCase {
         XCTAssertEqual(SchedulesView.when(today, now: now, calendar: cal), time)
         XCTAssertEqual(SchedulesView.when(yesterday, now: now, calendar: cal), "Yesterday \(time)")
         XCTAssertNotEqual(SchedulesView.when(lastWeek, now: now, calendar: cal), time)
+        XCTAssertEqual(ScheduleRunsView.started(today, now: now), "Today \(time)")
+        XCTAssertEqual(ScheduleRunsView.started(yesterday, now: now), "Yesterday \(time)")
     }
 
     func testUsageCallsTheMainChatByTheAssistantsName() throws {
