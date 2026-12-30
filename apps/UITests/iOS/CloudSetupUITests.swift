@@ -19,6 +19,10 @@ final class CloudSetupUITests: XCTestCase {
         app.launchEnvironment["KREWBOT_UI_TEST_SERVER"] = server
         app.launchEnvironment["KREWBOT_UI_TEST_ONBOARDING"] = "1"
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+        // Room for a new server, as the stand-in answers (UITestServer.roomMode).
+        for mode in ["Full", "Held", "Late"] where name.contains("Room\(mode)") {
+            app.launchEnvironment["KREWBOT_UI_TEST_ROOM"] = mode.lowercased()
+        }
         app.launch()
     }
 
@@ -94,6 +98,50 @@ final class CloudSetupUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, kept)
         attachSettled(app, "cloud-name-kept")
+    }
+
+    /// Full: said after signing in, instead of Apple's sheet; Notify me and Stop notifying me; Back to the first screen.
+    func testRoomFull() {
+        openPlans()
+        choosePlan(nil)
+        app.waitFor("We're full right now")
+        app.waitFor("KrewBot on your own Mac works as usual.")
+        attachSettled(app, "room-full")
+        app.buttons["noRoom.notify"].tap()
+        app.waitFor("You're on the list")
+        app.waitFor("We'll email sam@example.com. People hear in the order they asked.")
+        attachSettled(app, "room-listed")
+        app.buttons["noRoom.stop"].tap()
+        XCTAssertTrue(app.buttons["noRoom.notify"].waitForExistence(timeout: 10))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.buttons["welcome.cloud"].waitForExistence(timeout: 5))
+    }
+
+    /// Told there's room: the plans, with until when the place is held.
+    func testRoomHeld() {
+        openPlans()
+        let held = app.staticTexts["noRoom.held"]
+        XCTAssertTrue(held.waitForExistence(timeout: 10), "no held place")
+        XCTAssertTrue(held.label.hasPrefix("Your place is held until "), held.label)
+        XCTAssertTrue(app.buttons["plan.buy"].exists)
+        attachSettled(app, "room-held")
+    }
+
+    /// Paid, the server late: said, also on the first screen.
+    func testRoomLate() {
+        openPlans()
+        choosePlan(nil)
+        app.waitFor("Your payment went through", timeout: 15)
+        attachSettled(app, "room-late", timeout: 1)
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.buttons["welcome.cloud"].waitForExistence(timeout: 5))
+        attachSettled(app, "room-late-welcome")
+    }
+
+    private func openPlans() {
+        let cloud = app.buttons["welcome.cloud"]
+        XCTAssertTrue(cloud.waitForExistence(timeout: 15))
+        cloud.tap()
     }
 
     func testYourMacPairsWithACode() {

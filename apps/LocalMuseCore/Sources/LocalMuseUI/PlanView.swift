@@ -97,11 +97,13 @@ extension PlanView where Trailing == EmptyView {
 struct PlanPicker: View {
     let store: CloudStore
     @Binding var selection: CloudTier
+    var heldUntil: Date?
     let buy: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                if let heldUntil { HeldPlace(until: heldUntil) }
                 Text("No Mac needed. We run your assistant for you, 24/7. Change plans any time.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 // A plan whose product didn't load, or that the App Store doesn't sell here, can't be chosen.

@@ -29,12 +29,15 @@ public protocol CloudStore: AnyObject {
     func start() async
     func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome
     func restore() async throws -> String?
+    /// Buys in Apple's Sandbox (TestFlight, Xcode): nothing is really paid.
+    func sandbox() async -> Bool
 }
 
 public extension CloudStore {
     func purchase(account: UUID?) async throws -> PurchaseOutcome { try await purchase(.base, account: account) }
     func loaded(_ tier: CloudTier) -> Bool? { nil }
     var entitlementTier: CloudTier? { nil }
+    func sandbox() async -> Bool { false }
 }
 
 @MainActor
@@ -83,6 +86,11 @@ public final class CloudSubscription: CloudStore {
     private var renewals: Task<Void, Never>?
 
     public init() {}
+
+    public func sandbox() async -> Bool {
+        guard case .verified(let app)? = try? await AppTransaction.shared else { return false }
+        return app.environment != .production
+    }
 
     /// Loads the product, whether the free week is still on offer, and the current subscription; then follows
     /// renewals, refunds and purchases made elsewhere (Family Sharing doesn't apply: it's off for this product).
