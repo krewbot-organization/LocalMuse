@@ -203,6 +203,8 @@ final class AccountTests: XCTestCase {
         var approval = ""
         /// The hosted assistant a paid Checkout placed (nil: not yet).
         var placed: String?
+        /// The answer about room; nil: a cloud that doesn't know the question.
+        var room: String?
         /// An approved device says no to every ask.
         var denies = false
         /// The assistants whose subscription ended (paused).
@@ -260,6 +262,9 @@ final class AccountTests: XCTestCase {
                 let url = name == "cloud/portal" ? "https://billing.stripe.com/p/session/test_1" : "https://checkout.stripe.com/c/pay/cs_test_a1"
                 return try ok(.string(AccountTests.seal(#"{"url":"\#(url)"}"#, to: body["key"]!, requestId: id)))
             case "cloud/checkout/done": return try ok(.object(placed.map { ["aid": .string($0)] } ?? [:]))
+            case "cloud/room":
+                guard let room else { return RelayReply(404, Data(#"{"error":"not_found"}"#.utf8)) }
+                return try ok(JSONDecoder().decode(JSONValue.self, from: Data(room.utf8)))
             default: return RelayReply(404, Data())
             }
         }

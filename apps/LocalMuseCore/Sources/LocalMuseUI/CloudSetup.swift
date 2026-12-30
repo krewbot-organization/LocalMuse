@@ -42,11 +42,20 @@ public protocol CloudSetupBackend: AnyObject {
     var approved: Bool { get }
     /// Asks the account's approved devices to approve this one and waits for the answer (KrewBotAccount's).
     func askForApproval() async throws
+    /// Whether there's room for a new server, asked before Apple's sheet.
+    func room(_ ask: ServerRoom.Ask, tier: CloudTier, sandbox: Bool) async throws -> ServerRoom
+    /// Paid, and the cloud is still trying to make the server (the status as last read).
+    var serverLate: Bool { get }
+    /// Where the mail about room goes.
+    var email: String? { get }
 }
 
 public extension CloudSetupBackend {
     var approved: Bool { true }
     func askForApproval() async throws {}
+    func room(_ ask: ServerRoom.Ask, tier: CloudTier, sandbox: Bool) async throws -> ServerRoom { ServerRoom(room: true) }
+    var serverLate: Bool { false }
+    var email: String? { nil }
 }
 
 extension KrewBotAccount: CloudSetupBackend {
@@ -55,6 +64,13 @@ extension KrewBotAccount: CloudSetupBackend {
         guard let s = status else { throw AccountError.unreachable }
         return s.hasRunningHostedAssistant
     }
+
+    public func room(_ ask: ServerRoom.Ask, tier: CloudTier, sandbox: Bool) async throws -> ServerRoom {
+        try await serverRoom(ask, store: .appstore, tier: tier, sandbox: sandbox)
+    }
+
+    public var serverLate: Bool { status?.serverLate != nil }
+    public var email: String? { status?.email }
 
     public func openHosted() async { await AccountJoin.shared.joinAll() }
 
@@ -84,6 +100,10 @@ public final class CloudSetupFlow {
         case idle, signingIn, buying, creating, waitingForApproval
         /// This device waits for an approved one to allow it, before anything is bought.
         case approvingDevice
+        /// No room for a new server now, nothing bought. `listed`: they'll be told by email.
+        case full(listed: Bool)
+        /// Paid, and the server can't be made yet: tried again until it's there.
+        case serverLate
         case failed(String)
     }
 
@@ -108,6 +128,15 @@ public final class CloudSetupFlow {
     public var tier: CloudTier = .base
     /// The plan screen is up, nothing started yet (`choose`).
     public private(set) var choosing = false
+    /// The place held for someone who was told there's room: said above the plans.
+    public private(set) var heldUntil: Date?
+    /// "Notify me" or "Stop notifying me" didn't go through.
+    public private(set) var listError: String?
+    /// How often a late server is asked for again while the app is open.
+    @ObservationIgnored var lateEvery: Duration = .seconds(30)
+    @ObservationIgnored private var late: Task<Void, Never>?
+    /// The cloud holds a place for a purchase not made yet: given up when the setup is closed.
+    @ObservationIgnored private var holding = false
     /// A UI test's assistant, paired straight away (the app's PhoneModel.paired).
     public var onPaired: (ServerCredentials) -> Void = { _ in }
 
@@ -143,6 +172,55 @@ public final class CloudSetupFlow {
         if phase == .idle && !busy {
             tier = .base
             choosing = true
+            heldUntil = nil
+            if backend.signedIn, backend.approved { Task { await lookForRoom() } }
+        }
+    }
+
+    /// The plan screen, signed in: when we're full that's said instead of the plans. Not answered: the plans; it's asked
+    /// again before Apple's sheet.
+    private func lookForRoom() async {
+        let sandbox = await store.sandbox()
+        guard let r = try? await backend.room(.hold, tier: tier, sandbox: sandbox) else { return }
+        // Bought or closed meanwhile: that has asked, or given it up, itself.
+        guard choosing, phase == .idle, !busy else {
+            if !busy, r.until != nil { giveUp() }
+            return
+        }
+        took(r)
+    }
+
+    private func took(_ r: ServerRoom) {
+        holding = r.room && r.until != nil
+        heldUntil = r.room && r.listed ? r.until : nil
+        if !r.room {
+            choosing = false
+            phase = .full(listed: r.listed)
+        }
+    }
+
+    /// Closed without buying: the place goes to someone else (one promised by email stays theirs).
+    private func giveUp() {
+        holding = false
+        Task { _ = try? await backend.room(.giveUp, tier: tier, sandbox: false) }
+    }
+
+    /// "Notify me", and "Stop notifying me".
+    public func tellMe(_ on: Bool) {
+        run {
+            self.listError = nil
+            do {
+                let r = try await self.backend.room(.tellMe(on), tier: self.tier, sandbox: await self.store.sandbox())
+                guard case .full = self.phase else { return }
+                if r.room {
+                    // Room came meanwhile: the plans.
+                    self.phase = .idle
+                    self.choosing = self.presented
+                }
+                self.took(r)
+            } catch {
+                self.listError = error.localizedDescription
+            }
         }
     }
 
@@ -160,7 +238,11 @@ public final class CloudSetupFlow {
     public func close() {
         presented = false
         choosing = false
+        listError = nil
         if !busy, isFailed { phase = .idle }
+        // Asked again when it's opened again.
+        if !busy, case .full = phase { phase = .idle }
+        if !busy, phase == .idle, holding { giveUp() }
     }
 
     /// The offer's button (and Try again): signed in, then this Apple Account's subscription if it has
@@ -230,9 +312,11 @@ public final class CloudSetupFlow {
     /// Signed out: nothing waits for an account that's gone. (A purchase bought here keeps its mark: it's that
     /// account's, `mine`, and is made when it signs in again.)
     public func signedOut() {
+        late?.cancel()
         guard !busy else { return }
         awaitingApproval = false
         sheetOpened = false
+        holding = false
         phase = .idle
         presented = false
     }
@@ -324,10 +408,21 @@ public final class CloudSetupFlow {
         await store.start()
         // Another account's too: the cloud hands it over when this device was given it, else refuses `other_account`.
         if let signed = store.signedEntitlement { return await create(signed) }
+        // Bought on the Mac, its server not there yet: nothing to buy again.
+        if backend.serverLate { return waitForLate(nil) }
+        do {
+            let r = try await backend.room(.hold, tier: tier, sandbox: store.sandbox())
+            took(r)
+            guard r.room else { return }
+        } catch {
+            phase = .failed(error.localizedDescription)
+            return
+        }
         sheetOpened = true
         do {
             switch try await store.purchase(tier, account: backend.purchaseToken) {
             case .purchased(let signed):
+                holding = false
                 boughtNoServer = true
                 await create(signed)
             case .pending:
@@ -340,6 +435,7 @@ public final class CloudSetupFlow {
                 } else {
                     phase = .idle
                     presented = false
+                    if holding { giveUp() }
                 }
             }
         } catch {
@@ -404,11 +500,37 @@ public final class CloudSetupFlow {
     /// other (not reached, the cloud's 5xx or "try later", unanswered in time, this device not approved yet) is.
     static let finalRefusals: Set<String> = ["not_subscribed", "subscription_expired", "other_account", "one_per_account"]
 
+    /// The cloud took the purchase and couldn't make its server yet, or didn't answer in time.
+    private static func isLate(_ error: Error) -> Bool {
+        guard let code = (error as? AccountError)?.code else { return false }
+        return code == "try_later" || code == "http_202" || code.hasPrefix("http_5")
+    }
+
+    /// Paid, no server yet: said, and asked for again while the app is open (the cloud tries by itself too).
+    /// `signed`: the App Store purchase; nil: one made on the Mac.
+    private func waitForLate(_ signed: String?) {
+        phase = .serverLate
+        late?.cancel()
+        late = Task {
+            try? await Task.sleep(for: lateEvery)
+            guard !Task.isCancelled, phase == .serverLate else { return }
+            guard !busy else { return waitForLate(signed) }
+            run {
+                guard let there = try? await self.backend.hasHostedAssistant() else { return self.waitForLate(signed) }
+                if there { _ = await self.noServerYet() } else if let signed { await self.create(signed, again: true) } else if self.backend.serverLate {
+                    self.waitForLate(nil)
+                } else {
+                    self.phase = .idle
+                }
+            }
+        }
+    }
+
     /// `checked`: the account was just found to have no hosted assistant (else it's looked at first: an approval
-    /// that came later, a relaunch).
-    private func create(_ signedTransaction: String, checked: Bool = true) async {
+    /// that came later, a relaunch). `again`: a late server, asked for quietly.
+    private func create(_ signedTransaction: String, checked: Bool = true, again: Bool = false) async {
         if !checked { guard await noServerYet() else { return } }
-        phase = .creating
+        if !again { phase = .creating }
         do {
             let ready = try await backend.create(signedTransaction: signedTransaction)
             awaitingApproval = false
@@ -425,6 +547,7 @@ public final class CloudSetupFlow {
                code != "other_account" || mine(store.entitlementAccount) {
                 boughtNoServer = false
             }
+            if Self.isLate(error) || (again && error as? AccountError == .unreachable) { return waitForLate(signedTransaction) }
             phase = .failed(error.localizedDescription)
         }
     }
@@ -442,7 +565,7 @@ public struct CloudSetupView: View {
             Group {
                 if flow.choosing && flow.phase == .idle {
                     // Base, Plus and Pro side by side, Base preselected; the button buys the one chosen.
-                    PlanPicker(store: flow.store, selection: $flow.tier) { flow.open(tier: flow.tier) }
+                    PlanPicker(store: flow.store, selection: $flow.tier, heldUntil: flow.heldUntil) { flow.open(tier: flow.tier) }
                 } else {
                     Form { progress }
                 }
@@ -461,6 +584,19 @@ public struct CloudSetupView: View {
     }
 
     @ViewBuilder private var progress: some View {
+        if case .full(let listed) = flow.phase {
+            Section {
+                NoRoomView(listed: listed, email: flow.backend.email, busy: flow.busy, error: flow.listError) { flow.tellMe($0) }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                    .listRowBackground(Color.clear)
+            }
+        } else {
+            working
+        }
+    }
+
+    @ViewBuilder private var working: some View {
         Section {
             VStack(spacing: 14) {
                 MuseAvatar(size: 72, mood: stopped ? .happy : .thinking)
@@ -471,6 +607,10 @@ public struct CloudSetupView: View {
                 }
                 if flow.phase == .approvingDevice {
                     Text("Allow this device on one of your devices signed in to KrewBot. The App Store opens once it's allowed.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                if flow.phase == .serverLate {
+                    Text(ServerLateText.detail)
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 if !stopped { ProgressView() }
@@ -515,7 +655,7 @@ public struct CloudSetupView: View {
 
     private var stopped: Bool {
         switch flow.phase {
-        case .failed, .waitingForApproval, .idle: true
+        case .failed, .waitingForApproval, .full, .idle: true
         default: false
         }
     }
@@ -527,8 +667,59 @@ public struct CloudSetupView: View {
         case .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for approval"
         case .approvingDevice: "Waiting for approval on your other devices"
-        case .idle, .failed: "Your private server"
+        case .serverLate: ServerLateText.title
+        case .idle, .full, .failed: "Your private server"
         }
+    }
+}
+
+/// Paid, and the server isn't there yet (the iPhone's setup, the Mac's page).
+enum ServerLateText {
+    static let title = "Your payment went through"
+    static let detail = "Your server is taking longer than usual. We keep trying, and it appears here by itself. You don't need to pay again."
+}
+
+/// No room for a new private server (the iPhone's setup, the Mac's page): instead of the plans.
+struct NoRoomView: View {
+    static let title = "We're full right now"
+    static let listedTitle = "You're on the list"
+
+    let listed: Bool
+    let email: String?
+    let busy: Bool
+    let error: String?
+    let tellMe: (Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            MuseAvatar(size: 72, mood: .happy)
+            Text(listed ? Self.listedTitle : Self.title).font(MuseTheme.title).multilineTextAlignment(.center)
+                .accessibilityIdentifier(listed ? "noRoom.listed" : "noRoom.full")
+            Text(listed ? "We'll email \(email ?? "you"). People hear in the order they asked."
+                 : "All private servers are taken. We're adding more, and can email you when there's one for you.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if listed {
+                Button("Stop notifying me") { tellMe(false) }.buttonStyle(.plain).foregroundStyle(MuseTheme.accent)
+                    .accessibilityIdentifier("noRoom.stop")
+            } else {
+                Button("Notify me") { tellMe(true) }.buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                    .accessibilityIdentifier("noRoom.notify")
+                Text("KrewBot on your own Mac works as usual.").font(.callout).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center) }
+        }
+        .disabled(busy)
+    }
+}
+
+/// Above the plans, for someone who was told there's room.
+struct HeldPlace: View {
+    let until: Date
+
+    var body: some View {
+        Text("Your place is held until \(until.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute())).")
+            .font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+            .accessibilityIdentifier("noRoom.held")
     }
 }
 
@@ -571,6 +762,8 @@ public struct PrivateServerCard: View {
         case .signingIn, .buying, .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for your purchase to be approved."
         case .approvingDevice: "Waiting for approval on your other devices."
+        case .full(let listed): listed ? NoRoomView.listedTitle : NoRoomView.title
+        case .serverLate: ServerLateText.detail
         case .failed: "Setting it up didn't finish. Tap to see why."
         case .idle: "No Mac needed. We run your assistant for you, 24/7."
         }

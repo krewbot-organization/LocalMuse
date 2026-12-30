@@ -124,6 +124,9 @@ final class StripeCheckoutTests: XCTestCase {
         var placedInStatus: String?
         var sheets = 0, nudged = 0, statusReads = 0, asks = 0
         var approved = true
+        var asked: [ServerRoom.Ask] = []
+        var room = ServerRoom(room: true)
+        var late = false
         var askError: AccountError?
         /// The plan each checkout was asked for.
         var tiers: [CloudTier] = []
@@ -142,7 +145,11 @@ final class StripeCheckoutTests: XCTestCase {
                 self.asks += 1
                 if let e = self.askError { throw e }
                 self.approved = true
-            }, approved: { self.approved }))
+            }, approved: { self.approved }, room: { ask, _ in
+                self.asked.append(ask)
+                return self.room
+            }, serverLate: { self.late }))
+            c.lateEvery = .milliseconds(5)
             c.nudgeEvery = .milliseconds(5)
             c.nudgeFor = .milliseconds(60)
             c.statusEvery = .milliseconds(5)
@@ -172,37 +179,117 @@ final class StripeCheckoutTests: XCTestCase {
         XCTAssertEqual(closed.nudged, 0)
     }
 
-    // Past the nudges, the status is read until the server shows; none by the end: an error, and Try again asks for the
-    // paid one again without a second Checkout.
+    // Past the nudges, the status is read until the server shows; none by the end: said to be late,
+    // and looked for until it's there, without a second Checkout.
     @MainActor
-    func testPastTheNudgesTheStatusThenAnErrorAndTryAgainDoesntPayTwice() async {
+    func testPastTheNudgesTheStatusThenLateUntilItsThere() async {
         let s = Stand()
         let c = s.checkout()
         await c.buy()
-        guard case .failed = c.phase else { return XCTFail("\(c.phase)") }
+        XCTAssertEqual(c.phase, .late)
         XCTAssertGreaterThan(s.statusReads, 0)
         XCTAssertEqual(s.sheets, 1)
         s.placedInStatus = "A1"
-        await c.buy()
+        for _ in 0..<400 where c.phase == .late { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(c.phase, .ready(aid: "A1"))
         XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
         c.reset()
         XCTAssertEqual(c.phase, .idle)
     }
 
-    // Paid, the server not ready in time, then the sheet closed: the payment is kept, and Try again after reopening
-    // makes the server without a second Checkout.
+    // Paid, the server not ready in time, then the sheet closed: the payment is kept, and the server
+    // shows once it's there without a second Checkout.
     @MainActor
-    func testClosingAfterAPaidFailureKeepsThePayment() async {
+    func testClosingWhileLateKeepsThePayment() async {
         let s = Stand()
         let c = s.checkout()
         await c.buy()
-        guard case .failed = c.phase else { return XCTFail("\(c.phase)") }
+        XCTAssertEqual(c.phase, .late)
         c.reset() // the sheet closed
         s.placedInStatus = "A1"
-        await c.buy()
+        for _ in 0..<400 where c.phase == .late { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(c.phase, .ready(aid: "A1"))
         XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
+    }
+
+    // Full: said on the page instead of the plans, or by Checkout when the last place went meanwhile; nothing is paid.
+    @MainActor
+    func testFullIsSaidBeforePaying() async {
+        let s = Stand()
+        s.room = ServerRoom(room: false)
+        let c = s.checkout()
+        await c.look()
+        XCTAssertEqual(c.phase, .full(listed: false))
+        s.room = ServerRoom(room: false, listed: true)
+        await c.tellMe(true, .base)
+        XCTAssertEqual(c.phase, .full(listed: true))
+        c.reset()
+        XCTAssertEqual(c.phase, .idle)
+        XCTAssertEqual(s.asked, [.hold, .tellMe(true)])
+
+        s.link = .failure(.refused("full"))
+        await c.buy(.plus)
+        XCTAssertEqual(c.phase, .full(listed: true))
+        XCTAssertEqual(s.sheets, 0)
+    }
+
+    // A promised place says until when; the page left, or Stripe's sheet closed unpaid, gives it up.
+    @MainActor
+    func testAHeldPlaceIsSaidAndGivenUp() async {
+        let s = Stand(), until = Date(timeIntervalSince1970: 1_798_920_900)
+        s.room = ServerRoom(room: true, until: until, listed: true)
+        s.sheet = .cancelled
+        let c = s.checkout()
+        await c.look()
+        XCTAssertEqual(c.heldUntil, until)
+        XCTAssertEqual(c.phase, .idle)
+        await c.buy()
+        for _ in 0..<400 where s.asked.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(s.asked, [.hold, .giveUp])
+        await c.look()
+        c.reset()
+        for _ in 0..<400 where s.asked.count < 4 { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(s.asked, [.hold, .giveUp, .hold, .giveUp])
+    }
+
+    // Opened again after a restart, paid and its server late: that's said, not the plans.
+    @MainActor
+    func testALateServerIsSaidInsteadOfThePlans() async {
+        let s = Stand()
+        s.late = true
+        let c = s.checkout()
+        await c.look()
+        XCTAssertEqual(c.phase, .late)
+        XCTAssertEqual(s.asked, [])
+        s.placedInStatus = "A1"
+        for _ in 0..<400 where c.phase == .late { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+    }
+
+    // The question as the accounts service gets it; one that doesn't know it has room.
+    @MainActor
+    func testAskingForRoom() async throws {
+        let cloud = AccountTests.Cloud()
+        let account = AccountTests.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        let old = try await account.serverRoom(.hold, store: .stripe, tier: .base)
+        XCTAssertEqual(old, ServerRoom(room: true))
+        cloud.room = #"{"room":true,"until":1798920900,"listed":true}"#
+        let held = try await account.serverRoom(.hold, store: .appstore, tier: .plus, sandbox: true)
+        XCTAssertEqual(held, ServerRoom(room: true, until: Date(timeIntervalSince1970: 1_798_920_900), listed: true))
+        let sent = cloud.bodies["cloud/room"]
+        XCTAssertEqual(sent?["store"]?.stringValue, "appstore")
+        XCTAssertEqual(sent?["tier"]?.stringValue, "plus")
+        XCTAssertEqual(sent?["sandbox"]?.bool, true)
+        XCTAssertNil(sent?["cancel"])
+        _ = try await account.serverRoom(.giveUp, store: .stripe, tier: .base)
+        XCTAssertEqual(cloud.bodies["cloud/room"]?["cancel"]?.bool, true)
+        _ = try await account.serverRoom(.tellMe(false), store: .stripe, tier: .base)
+        XCTAssertEqual(cloud.bodies["cloud/room"]?["list"]?.bool, false)
+        XCTAssertNil(try status(nil).serverLate)
+        let late = String(decoding: try JSONEncoder().encode(status(nil)), as: UTF8.self)
+            .replacingOccurrences(of: #""plan":"#, with: #""serverLate":{"store":"stripe","since":5},"plan":"#)
+        XCTAssertEqual(try JSONDecoder().decode(AccountStatus.self, from: Data(late.utf8)).serverLate, .init(store: "stripe", since: 5))
     }
 
     // The plan chosen on the Mac's page is the one Checkout is opened for; Base by default.

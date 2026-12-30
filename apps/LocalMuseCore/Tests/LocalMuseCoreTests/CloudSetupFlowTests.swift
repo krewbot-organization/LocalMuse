@@ -31,6 +31,15 @@ final class CloudSetupFlowTests: XCTestCase {
             approved = true
         }
 
+        /// What was asked about room, and the answers in turn (then: there's room, nothing held).
+        var asked: [ServerRoom.Ask] = []
+        var rooms: [Result<ServerRoom, AccountError>] = []
+        var serverLate = false
+        func room(_ ask: ServerRoom.Ask, tier: CloudTier, sandbox: Bool) async throws -> ServerRoom {
+            asked.append(ask)
+            return rooms.isEmpty ? ServerRoom(room: true) : try rooms.removeFirst().get()
+        }
+
         func hasHostedAssistant() async throws -> Bool { hosted }
         func openHosted() async { opened += 1 }
         /// The subscriptions reported (recorded by the cloud, nothing placed).
@@ -153,7 +162,7 @@ final class CloudSetupFlowTests: XCTestCase {
 
     func testAFailureStaysToBeSeenWithTheScreenClosed() async {
         let backend = Backend(), store = Store()
-        backend.fail = AccountError.refused("try_later")
+        backend.fail = AccountError.unreachable
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
         flow.subscribe()
@@ -287,6 +296,122 @@ final class CloudSetupFlowTests: XCTestCase {
             await settle(relaunched)
             XCTAssertEqual(backend.creates.count, 2, code)
         }
+    }
+
+    // MARK: - room before paying
+
+    private func wait(_ what: () -> Bool) async {
+        for _ in 0..<400 where !what() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    // Full: said before Apple's sheet, nothing bought. Notify me, Stop notifying me; opened again, it's asked again.
+    func testFullIsSaidBeforeApplesSheet() async {
+        let backend = Backend(), store = Store()
+        backend.rooms = [.success(ServerRoom(room: false)), .success(ServerRoom(room: false, listed: true)),
+                         .failure(.unreachable), .success(ServerRoom(room: false))]
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open(tier: .plus)
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .full(listed: false))
+        XCTAssertEqual(store.purchases, [])
+        flow.tellMe(true)
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .full(listed: true))
+        flow.tellMe(false)
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .full(listed: true), "not reached: still on it")
+        XCTAssertNotNil(flow.listError)
+        flow.tellMe(false)
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .full(listed: false))
+        XCTAssertNil(flow.listError)
+        XCTAssertEqual(backend.asked, [.hold, .tellMe(true), .tellMe(false), .tellMe(false)])
+        flow.close()
+        XCTAssertEqual(flow.phase, .idle)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(store.purchases.count, 1)
+    }
+
+    // Signed in, the plan screen asks at once: a promised place says until when; closed unpaid, it's given up.
+    func testThePlanScreenSaysAHeldPlaceAndClosingGivesItUp() async {
+        let backend = Backend(), store = Store()
+        let until = Date(timeIntervalSince1970: 1_798_920_900)
+        backend.rooms = [.success(ServerRoom(room: true, until: until, listed: true))]
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.choose()
+        await wait { flow.heldUntil != nil }
+        XCTAssertEqual(flow.heldUntil, until)
+        XCTAssertTrue(flow.choosing)
+        flow.close()
+        await wait { backend.asked.count == 2 }
+        XCTAssertEqual(backend.asked, [.hold, .giveUp])
+
+        backend.rooms = [.success(ServerRoom(room: false))]
+        flow.choose()
+        await wait { flow.phase != .idle }
+        XCTAssertEqual(flow.phase, .full(listed: false))
+        XCTAssertFalse(flow.choosing)
+    }
+
+    // Apple's sheet closed: the place goes. Bought: it doesn't. Not answered: nothing is sold.
+    func testThePlaceGoesWithApplesSheetClosedAndNotWithAPurchase() async {
+        let backend = Backend(), store = Store()
+        let held = ServerRoom(room: true, until: Date().addingTimeInterval(900))
+        backend.rooms = [.success(held)]
+        store.outcome = .cancelled
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        await wait { backend.asked.count == 2 }
+        XCTAssertEqual(backend.asked, [.hold, .giveUp])
+
+        backend.asked = []
+        backend.rooms = [.failure(.unreachable)]
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .failed(AccountError.unreachable.localizedDescription))
+        XCTAssertEqual(store.purchases.count, 1)
+        flow.close()
+
+        backend.asked = []
+        backend.rooms = [.success(held)]
+        store.outcome = .purchased(signedTransaction: "bought")
+        flow.open()
+        await settle(flow)
+        flow.close()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(backend.asked, [.hold])
+        XCTAssertEqual(backend.creates, ["bought"])
+    }
+
+    // Paid, the server late: said, asked for again by itself, never bought twice.
+    func testALateServerIsWaitedFor() async {
+        let backend = Backend(), store = Store()
+        backend.fail = AccountError.refused("try_later")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.lateEvery = .milliseconds(10)
+        flow.open()
+        await wait { backend.creates.count >= 3 }
+        XCTAssertGreaterThanOrEqual(backend.creates.count, 3)
+        XCTAssertEqual(flow.phase, .serverLate)
+        backend.fail = nil
+        await wait { flow.phase == .idle }
+        XCTAssertEqual(flow.phase, .idle)
+        XCTAssertEqual(store.purchases.count, 1)
+
+        // Bought on the Mac: nothing sold here, and the server opened once the account has it.
+        let other = Backend(), otherStore = Store()
+        other.serverLate = true
+        let second = CloudSetupFlow(backend: other, store: otherStore, defaults: UserDefaults(suiteName: "cloud-flow-\(UUID().uuidString)"))
+        second.lateEvery = .milliseconds(10)
+        second.open()
+        await wait { second.phase == .serverLate }
+        XCTAssertEqual(second.phase, .serverLate)
+        XCTAssertEqual(otherStore.purchases, [])
+        other.hosted = true
+        await wait { other.opened == 1 }
+        XCTAssertEqual(other.opened, 1)
     }
 
     // Check again, waiting for Ask to Buy: the App Store read again, never its purchase sheet again; approved, the server.

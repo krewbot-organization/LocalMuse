@@ -644,6 +644,40 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "private-server-ready")
     }
 
+    /// Room for a new private server, as the stand-in answers (KREWBOT_UI_TEST_ROOM): full instead of the plans, then
+    /// on the list; a held place above the plans; paid and the server late.
+    func testPrivateServerRoom() {
+        for mode in ["full", "held", "late"] {
+            app.terminate()
+            app.launchEnvironment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] = "explain"
+            app.launchEnvironment["KREWBOT_UI_TEST_CHECKOUT"] = "paid"
+            app.launchEnvironment["KREWBOT_UI_TEST_ROOM"] = mode
+            app.launch()
+            let plus = app.buttons["rail.addAssistant"].firstMatch
+            XCTAssertTrue(plus.waitForExistence(timeout: 20), "no + on the rail")
+            plus.click()
+            let buyWay = app.descendants(matching: .any)["addAssistant.buy"].firstMatch
+            XCTAssertTrue(buyWay.waitForExistence(timeout: 10), "no Get a private server")
+            buyWay.click()
+            switch mode {
+            case "full":
+                app.waitFor("We're full right now", timeout: 15)
+                XCTAssertFalse(app.buttons["privateServer.checkout"].exists)
+                attachSettled(app.windows.firstMatch, "room-full")
+                app.buttons["noRoom.notify"].firstMatch.click()
+                app.waitFor("You're on the list")
+                attachSettled(app.windows.firstMatch, "room-listed")
+            case "held":
+                XCTAssertTrue(app.staticTexts["noRoom.held"].firstMatch.waitForExistence(timeout: 15), "no held place")
+                XCTAssertTrue(app.buttons["privateServer.checkout"].exists)
+                attachSettled(app.windows.firstMatch, "room-held")
+            default:
+                app.waitFor("Your payment went through", timeout: 15)
+                attachSettled(app.windows.firstMatch, "room-late", timeout: 2)
+            }
+        }
+    }
+
     /// The traffic lights stay put from page to page (#162): a chat's title bar was shorter than a page's.
     func testTrafficLightsStayPutAcrossTheRail() {
         let window = app.windows.firstMatch
