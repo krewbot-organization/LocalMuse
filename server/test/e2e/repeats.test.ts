@@ -46,11 +46,14 @@ describe("repeated failing calls", () => {
     const calls = tools(reply);
     // The stop lands while the engine may already be asking for its next step: one more call can start, and is never
     // run: refused as a repeat, refused because only words are taken now (the engine hands it on in the last-words
-    // request), or cut off by the stop before it runs (shown as not finished).
+    // request), or cut off by the stop before it runs (shown as not finished; the engine's own "rejected" result for
+    // it may come after, and is shown then).
     expect(calls.length).toBeGreaterThanOrEqual(STOP_SAME);
     expect(calls.length).toBeLessThanOrEqual(STOP_SAME + 1);
     const refused = (c: ToolPart) => String(c.output).includes("Not run: you've made this exact call");
-    const notRun = (c: ToolPart) => refused(c) || (c.status === "error" && (c.output === CUT_OFF || String(c.output).includes(WORDS_ONLY)));
+    const rejected = (c: ToolPart) => String(c.output).startsWith("The user doesn't want to proceed with this tool use.");
+    const notRun = (c: ToolPart) =>
+      refused(c) || (c.status === "error" && (c.output === CUT_OFF || String(c.output).includes(WORDS_ONLY) || rejected(c)));
     expect(calls.slice(3, STOP_SAME).every(refused)).toBe(true);
     expect(
       calls

@@ -24,6 +24,8 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
   let offer = "";
   let track: Track | undefined;
   app.onTrack((t) => (track = t));
+  // Which step a connection that never comes stalled at (seen once on CI, not reproduced).
+  const steps: string[] = [];
   const peers: DevicePeer[] = [];
   const sessions = new RelaySessions({
     identity: assistant,
@@ -35,10 +37,14 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
           const answered = new Promise<string>((r) => app.onLocalDescription((sdp) => r(sdp)));
           app.setRemoteDescription(o.rejectVideo ? offer.replace(/m=video \d+/, "m=video 0") : offer, "offer");
           const sdp = await answered;
+          steps.push("answered");
           const fp = /a=fingerprint:(\S+ \S+)/.exec(sdp)![1]!;
           const dtls = await sign("lm-dtls", { aid: assistant.id, did: phone.id, session: "S", fp }, phone);
           sessions.message({ t: "signal", session: "S", data: { type: "answer", sdp, dtls } });
-        } else if (m.data.candidate) app.addRemoteCandidate(m.data.candidate, m.data.mid);
+        } else if (m.data.candidate) {
+          steps.push(`candidate for ${m.data.mid}`);
+          app.addRemoteCandidate(m.data.candidate, m.data.mid);
+        }
       },
     } as never,
     gate: { issuePass: async () => "PASS", redeemTicket: async () => true },
@@ -55,10 +61,16 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
     video: () => o.offerVideo,
   });
   app.onLocalCandidate((candidate, mid) => sessions.message({ t: "signal", session: "S", data: { candidate, mid } }));
-  app.onDataChannel((ch) => ch.sendMessage(JSON.stringify({ t: "hello", name: "Phone", platform: "iphone" })));
+  app.onDataChannel((ch) => {
+    steps.push(`channel ${ch.isOpen() ? "open" : "not open"}`);
+    ch.sendMessage(JSON.stringify({ t: "hello", name: "Phone", platform: "iphone" }));
+  });
   sessions.accepted("S", phone.id, "pass");
   sessions.message({ t: "ice", session: "S", iceServers: [] });
-  await until("the connection", () => peers.length > 0);
+  await until("the connection", () => peers.length > 0).catch((err) => {
+    const state = `app: ${app.state()}, ice ${app.iceState()}, gathering ${app.gatheringState()}`;
+    throw new Error(`${(err as Error).message} (${state}; ${steps.join(", ") || "no step"})`);
+  });
   expect(peers.length).toBe(1);
   return {
     peer: peers[0]!,
