@@ -1,6 +1,6 @@
 // KrewBot quit while "Run on this Mac" downloads its model, before the first greeting: at the next start the download
 // goes on by itself and the greeting comes, once, as if nothing had happened.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,9 +43,13 @@ const files = Bun.serve({
 
 const homes: string[] = [];
 let t: TestServer | undefined;
-afterAll(async () => {
-  for (const letGo of release) letGo();
+// After every test, a failed one too: a server left running leaves its OpenCode behind when the tests end.
+afterEach(async () => {
+  for (const letGo of release.splice(0)) letGo();
   await t?.stop();
+  t = undefined;
+}, 30_000);
+afterAll(() => {
   files.stop(true);
   for (const home of homes) rmSync(home, { recursive: true, force: true });
   delete process.env.KREWBOT_LOCAL_MODEL_URL;
