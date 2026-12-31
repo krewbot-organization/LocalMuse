@@ -142,6 +142,8 @@ public final class Session {
     private var browserWatchCalls: [String: Task<Void, Never>] = [:]
     /// Connectors (design §15), kept current by events.
     public private(set) var connectors: [Connector] = []
+    /// A mail or calendar account is connected: one of KrewBot's own, or an app (Gmail, Google Calendar, Outlook).
+    public var hasMailOrCalendar: Bool { !accounts.isEmpty || connectors.contains(where: \.isMailOrCalendar) }
     @ObservationIgnored private var logoCache: [String: Data] = [:]
     /// The built-in connections (Settings → Connections); empty on servers from before them.
     public private(set) var connections: [ServiceConnection] = []

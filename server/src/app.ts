@@ -2957,6 +2957,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     fastModel,
     timeZone: () => userTimeZone(),
     searchService: () => services.webSearch.service(),
+    engineSearches: () => !!settings.model.provider && PROVIDERS[settings.model.provider].engine === "claude",
     feed: services.feed,
     memory: () => wiki.read(MEMORY),
     systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),

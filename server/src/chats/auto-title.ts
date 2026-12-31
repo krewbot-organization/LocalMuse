@@ -47,6 +47,10 @@ export class ChatTitler {
         prompt: prompt(exchange.user, exchange.agent),
         model: this.d.fastModel(),
         timeZone: this.d.timeZone(),
+        // No tools, and none of the engine's own: it answers with a title, and every call would be refused. Offered, the
+        // definitions were about 90% of each call's text.
+        onlyTools: [],
+        listedForm: {},
         refuse: () => "Naming the chat: answer with the title only, no tools.",
         // Its own prompt only (decided 2026-11-30): naming a chat needs neither the assistant's instructions nor its memory.
         systemPrompt: "You name the chats in KrewBot's chat list.",

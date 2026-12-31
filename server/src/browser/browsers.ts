@@ -247,6 +247,8 @@ export class Browsers {
   private open = new Map<string, Open>();
   /** Pages where KrewBot already clicked a captcha's checkbox, by address: never twice. */
   private checkboxClicked = new WeakMap<Tab, Set<string>>();
+  /** The load of a page (widgetLoading) whose captcha widget was waited for. */
+  private widgetWaited = new WeakMap<Tab, number>();
   /** Opens in progress (they count against the limit). */
   private opening = 0;
   /** An idle sweep is running: the next one is skipped (a page's close can take a minute). */
@@ -1163,8 +1165,16 @@ export class Browsers {
       }
       return found;
     };
-    // A widget still drawing itself gets up to 4 s to show up before the page counts as having none.
-    for (let i = 0; i < 8 && (await widgetLoading(page)); i++) await Bun.sleep(500);
+    // A widget still drawing itself gets up to 4 s to show up before the page counts as having none: once, not at
+    // every step on a page whose widget never draws.
+    let loading = await widgetLoading(page);
+    if (loading && this.widgetWaited.get(page) !== loading) {
+      for (let i = 0; i < 8 && loading; i++) {
+        this.widgetWaited.set(page, loading);
+        await Bun.sleep(500);
+        loading = await widgetLoading(page);
+      }
+    }
     const first = await challengeOn(page);
     let found = await waitWhile((c) => c.kind === "passes", this.o.challengeSettleMs ?? 15_000);
     if (first?.kind === "passes" && !found) log.info("bot check: passed by itself", { vendor: first.vendor, url: page.url() });
