@@ -176,6 +176,59 @@ final class ClientUsageTests: XCTestCase {
             XCTAssertEqual(after.days.values.first?.turns_sent, 0)
         }
     }
+    /// Someone who writes once and leaves for good is still counted as having written.
+    func testTheFirstMessageBringsOneMoreReport() throws {
+        var ledger = UsageLedger()
+        ledger.schedule(at: 0, failed: false) // the report after 30 seconds has gone: the next is six hours away
+        ledger.noteSent(at: 60, delay: 200)
+        XCTAssertFalse(ledger.due(at: 61), "not at once: its arrival would say when they wrote")
+        XCTAssertFalse(ledger.due(at: 259))
+        ledger = try JSONDecoder().decode(UsageLedger.self, from: JSONEncoder().encode(ledger))
+        XCTAssertTrue(ledger.due(at: 260))
+        ledger.firstMessageDue = nil // sent
+        ledger.noteSent(at: 300, delay: 200)
+        XCTAssertFalse(ledger.due(at: 21599), "once in this device's life")
+        XCTAssertTrue(ledger.due(at: 21600))
+
+        // A queue from before this, whose device has written already: nothing extra.
+        func extra(since: Double?, sent: Int, now: Double) -> Bool {
+            var legacy = UsageLedger(days: [0: UsageDay(version: "1", turns_sent: sent)], since: since)
+            legacy.hasSent = nil
+            legacy.settleSent(at: now)
+            legacy.noteSent(at: now, delay: 200)
+            return legacy.firstMessageDue != nil
+        }
+        XCTAssertFalse(extra(since: 0, sent: 2, now: 60))
+        XCTAssertTrue(extra(since: 0, sent: 0, now: 60))
+        // Older than the days it keeps: it may have written before them.
+        XCTAssertFalse(extra(since: 0, sent: 0, now: 9 * 86400))
+        XCTAssertFalse(extra(since: nil, sent: 0, now: 9 * 86400))
+    }
+
+    @MainActor
+    func testLeavingSoonAfterTheFirstMessageMakesItsReportDue() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let time = 86400.0
+        let usage = ClientUsage(defaults: defaults, clock: { time })
+        usage.configure(endpoint: { nil }, version: "1", hardware: { [:] }, digest: { $0 })
+        let owner = ObjectIdentifier(usage)
+        func due() throws -> Double? {
+            try JSONDecoder().decode(UsageLedger.self, from: XCTUnwrap(defaults.data(forKey: "clientUsageLocalV1"))).firstMessageDue
+        }
+        usage.select(owner)
+        usage.focus(true)
+        XCTAssertNil(try due())
+        usage.sent(owner, chat: "a", id: "1")
+        let first = try XCTUnwrap(try due())
+        XCTAssertTrue((time + 180...time + 420).contains(first))
+        usage.sent(owner, chat: "a", id: "2")
+        XCTAssertEqual(try due(), first)
+        usage.focus(false)
+        XCTAssertEqual(try due(), 0)
+    }
+
     @MainActor
     func testTemporarySigningFailureRetriesOnlyWhileEnabled() async {
         let suite = UUID().uuidString

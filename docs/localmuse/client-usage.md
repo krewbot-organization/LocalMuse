@@ -41,7 +41,7 @@ anonymity cannot be guaranteed. A pass establishes eligibility only. Counts are 
 - Foreground time follows scene activity. Active time pauses after five idle minutes. The app observes
   interaction timing only. Sheet interactions and long suspension gaps can be missed. Time is split
   at UTC midnight. Thirty-second checkpoints limit lost time on abrupt termination.
-- User turns count at acknowledgement, including outbox delivery. The same message ID is deduplicated
+- User turns count at acknowledgement, including outbox delivery and an idea started with "Let's do it". The same message ID is deduplicated
   in memory per day. Sessions with a turn count once per foreground interval. Only the latest pending acknowledgement
   per chat can match a terminal update, using the preceding user message on the same connection.
   Pending matches expire after 30 minutes or on deselection. Unmatched outcomes stay unknown. The protocol lacks a guaranteed reply-to
@@ -67,7 +67,10 @@ For a debug build, the XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplie
 data. Use only a test endpoint for the daily usage protocol.
 The queue retains today and six previous UTC dates. Only days with foreground activity qualify.
 The first upload is due after about 30 seconds or on leaving the foreground, whichever comes first.
-Changed totals follow roughly every six hours. If the assistant is sleeping or reconnecting, due reports wait for a live connection without waking it.
+Changed totals follow roughly every six hours. A device's first message brings one extra report, once: three to
+seven minutes later, or on leaving the foreground before that. Without it, someone who writes once and never
+returns would count as never having written. The delay keeps the report's arrival from saying when they wrote;
+leaving early shortens it, as the first upload does. It has the same fields as any other report. If the assistant is sleeping or reconnecting, due reports wait for a live connection without waking it.
 Before the first acceptance, failures retry after 30 seconds, two minutes, then five minutes.
 Later failures and explicit intake rate limits wait an hour. These are minimum waits, checked while
 the app runs. The counter survives restarts and opt-out erases it. Older queues lacked an acceptance

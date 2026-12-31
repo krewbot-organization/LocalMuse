@@ -2570,6 +2570,7 @@ public final class Session {
     public func startIdea(_ id: String, skipParts: [Int] = []) async throws -> String {
         let r = try await conn().startIdea(id, skipParts: skipParts)
         upsertIdea(r.idea)
+        usageSent(r.message)
         upsert(r.message)
         return r.chatId
     }
