@@ -52,6 +52,31 @@ public struct AppleCredential: Sendable, Equatable {
 /// Asks Apple to sign in with `nonce` (the email scope only).
 public typealias AppleSignIn = @Sendable (_ nonce: String) async throws -> AppleCredential
 
+/// The cloud's answer to "is there room for a private server?".
+public struct ServerRoom: Equatable, Sendable {
+    public enum Store: String, Sendable { case appstore, stripe }
+    public enum Ask: Equatable, Sendable {
+        /// Before paying: holds a place, if there's one.
+        case hold
+        /// Closed without paying: the place goes.
+        case giveUp
+        /// Told by email when there's room, or not any more.
+        case tellMe(Bool)
+    }
+
+    public var room: Bool
+    /// The place is held until then; nil: none needed.
+    public var until: Date?
+    /// Waiting to be told; with `room`, its turn came and the place is held for it.
+    public var listed: Bool
+
+    public init(room: Bool, until: Date? = nil, listed: Bool = false) {
+        self.room = room
+        self.until = until
+        self.listed = listed
+    }
+}
+
 /// What the account says about itself (its status).
 public struct AccountStatus: Codable, Hashable, Sendable {
     public struct Features: Codable, Hashable, Sendable {
@@ -181,6 +206,13 @@ public struct AccountStatus: Codable, Hashable, Sendable {
     public var approvals: [Approval]
     /// The tiers each store sells here; nil from an older cloud.
     public var sellable: Sellable?
+    /// Paid, and its server couldn't be made yet: the cloud keeps trying, nothing to pay again.
+    public var serverLate: ServerLate?
+
+    public struct ServerLate: Codable, Hashable, Sendable {
+        public var store: String
+        public var since: Double
+    }
 
     /// The Apple email, or "Private email (via Apple)" for a private relay address.
     public var emailText: String { emailPrivate || email == nil ? "Private email (via Apple)" : email! }
@@ -973,6 +1005,26 @@ public final class KrewBotAccount {
         var body: [String: JSONValue] = ["token": .string(token), "transaction": .string(signedTransaction)]
         if let id = deviceVerificationID() { body["deviceVerificationId"] = .string(id.uuidString.lowercased()) }
         return body
+    }
+
+    /// Whether there's room for a new private server, asked before anything is paid: a yes holds a place while the
+    /// person pays. A cloud that doesn't know the question has room.
+    public func serverRoom(_ ask: ServerRoom.Ask, store: ServerRoom.Store, tier: CloudTier, sandbox: Bool = false) async throws -> ServerRoom {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        var body: [String: JSONValue] = ["token": .string(token), "store": .string(store.rawValue), "tier": .string(tier.rawValue)]
+        if sandbox { body["sandbox"] = .bool(true) }
+        switch ask {
+        case .hold: break
+        case .giveUp: body["cancel"] = .bool(true)
+        case .tellMe(let on): body["list"] = .bool(on)
+        }
+        do {
+            let r = try await service.call("v1/account/cloud/room", body).result
+            return ServerRoom(room: r["room"]?.bool ?? true, until: r["until"]?.numberValue.map { Date(timeIntervalSince1970: $0) },
+                              listed: r["listed"]?.bool ?? false)
+        } catch AccountError.refused("not_found") {
+            return ServerRoom(room: true)
+        }
     }
 
     // MARK: - KrewBot Cloud bought on the Mac (Stripe)

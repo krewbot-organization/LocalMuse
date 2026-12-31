@@ -17,7 +17,13 @@ final class MacCheckout {
     /// Base's price, from which the plans start (no tax collected for now; the free week is on the button).
     static let price = "From \(CloudTier.base.price)/month"
 
-    enum Phase: Equatable { case idle, opening, approving, creating, ready(aid: String), failed(String), alreadyHave }
+    enum Phase: Equatable { 
+        case idle, opening, approving, creating, ready(aid: String), failed(String), alreadyHave
+        /// No room for a new server now, nothing bought. `listed`: they'll be told by email.
+        case full(listed: Bool)
+        /// Paid, and the server can't be made yet: the cloud keeps trying, and the page looks for it.
+        case late
+    }
 
     /// What it runs on: the account and Stripe's sheet (a stand-in in UI tests).
     struct Backend {
@@ -31,6 +37,10 @@ final class MacCheckout {
         var ask: @MainActor () async throws -> Void = {}
         /// This Mac holds its approval chain (Checkout is refused `not_approved` without it).
         var approved: @MainActor () -> Bool = { true }
+        /// Whether there's room for a new server: asked before the plans are shown (Checkout asks again itself).
+        var room: @MainActor (ServerRoom.Ask, CloudTier) async throws -> ServerRoom = { _, _ in ServerRoom(room: true) }
+        /// Paid, its server not there yet (the status as last read).
+        var serverLate: @MainActor () -> Bool = { false }
 
         static func account(_ account: KrewBotAccount) -> Backend {
             Backend(link: { try await account.checkoutURL(tier: $0) }, sheet: { await StripeSheet.open($0) }, done: { session in
@@ -40,7 +50,8 @@ final class MacCheckout {
             }, readStatus: {
                 try? await account.refresh()
                 return account.status?.hostedAssistants.first { $0.subscription.map { !$0.ended } ?? false }?.aid
-            }, ask: { try await account.askForApproval() }, approved: { account.approved })
+            }, ask: { try await account.askForApproval() }, approved: { account.approved }, room: { try await account.serverRoom($0, store: .stripe, tier: $1) },
+               serverLate: { account.status?.serverLate != nil })
         }
     }
 
@@ -51,6 +62,16 @@ final class MacCheckout {
     @ObservationIgnored var nudgeFor: Duration = .seconds(20)
     @ObservationIgnored var statusEvery: Duration = .seconds(5)
     @ObservationIgnored var giveUpAfter: Duration = .seconds(120)
+    /// How often a late server is looked for while its page is open.
+    @ObservationIgnored var lateEvery: Duration = .seconds(15)
+    /// The place held for someone who was told there's room: said above the plans.
+    private(set) var heldUntil: Date?
+    /// "Notify me" or "Stop notifying me" is on its way, or didn't go through.
+    private(set) var telling = false
+    private(set) var listError: String?
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    /// The cloud holds a place for a purchase not made yet: given up when the page is left.
+    @ObservationIgnored private var holding = false
     /// The paid Checkout, kept so Try again asks for its server instead of paying again.
     @ObservationIgnored private var session: String?
 
@@ -64,6 +85,58 @@ final class MacCheckout {
     /// "Start your free trial now", or "Resubscribe" for an account that had a subscription (one free week).
     nonisolated static func buyTitle(_ status: AccountStatus?) -> String { status?.subscription != nil ? "Resubscribe" : "Start your free trial now" }
 
+    /// The page, signed in: when we're full that's said instead of the plans; a server paid for and not there yet is
+    /// waited for. Not answered: the plans (Checkout asks itself).
+    func look() async {
+        if backend.serverLate(), phase == .idle { return waitForLate() }
+        guard phase == .idle, backend.approved(), let r = try? await backend.room(.hold, .base), phase == .idle else { return }
+        took(r)
+    }
+
+    private func took(_ r: ServerRoom) {
+        holding = r.room && r.until != nil
+        heldUntil = r.room && r.listed ? r.until : nil
+        phase = r.room ? .idle : .full(listed: r.listed)
+    }
+
+    /// "Notify me", and "Stop notifying me".
+    func tellMe(_ on: Bool, _ tier: CloudTier) async {
+        guard case .full = phase, !telling else { return }
+        telling = true
+        listError = nil
+        defer { telling = false }
+        do {
+            let r = try await backend.room(.tellMe(on), tier)
+            if case .full = phase { took(r) }
+        } catch { listError = error.localizedDescription }
+    }
+
+    /// Left without buying: the place goes to someone else (one promised by email stays theirs).
+    private func giveUp() {
+        holding = false
+        Task { _ = try? await backend.room(.giveUp, .base) }
+    }
+
+    /// Looks for the late server until it's there, or the page is left.
+    private func waitForLate() {
+        phase = .late
+        looking?.cancel()
+        looking = Task { [weak self, lateEvery] in
+            while true {
+                try? await Task.sleep(for: lateEvery)
+                guard let self, !Task.isCancelled, self.phase == .late else { return }
+                let aid = await self.backend.readStatus()
+                guard self.phase == .late else { return }
+                if let aid {
+                    self.session = nil
+                    self.phase = .ready(aid: aid)
+                } else if self.session == nil, !self.backend.serverLate() {
+                    self.phase = .idle // given up and refunded meanwhile
+                }
+            }
+        }
+    }
+
     /// Checkout in its sheet; paid, the server. Closed without paying: back where it was. Paid already (Try again): the
     /// server only.
     func buy(_ tier: CloudTier = .base, asked: Bool = false) async {
@@ -76,9 +149,13 @@ final class MacCheckout {
             let url = try await backend.link(tier)
             guard case .paid(let paid) = await backend.sheet(url) else {
                 // Closed before Stripe came back (it may have been paid all the same): the account says.
-                if let aid = await backend.readStatus() { phase = .ready(aid: aid) } else { phase = .idle }
+                if let aid = await backend.readStatus() { phase = .ready(aid: aid) } else {
+                    phase = .idle
+                    giveUp()
+                }
                 return
             }
+            holding = false
             session = paid
             await create(paid)
         } catch let e as AccountError where e.code == "not_approved" && !asked {
@@ -94,6 +171,9 @@ final class MacCheckout {
             guard phase == .approving else { return }
             phase = .idle
             await buy(tier, asked: true)
+        } catch let e as AccountError where e.code == "full" {
+            // The last place went meanwhile, nothing was paid; whether they wait to be told already.
+            phase = .full(listed: (try? await backend.room(.hold, tier))?.listed ?? false)
         } catch let e as AccountError where e.code == "one_per_account" {
             // It has its server already (bought on another device meanwhile): the page says so.
             _ = await backend.readStatus()
@@ -109,8 +189,11 @@ final class MacCheckout {
         guard phase != .opening, phase != .creating else { return }
         // Paid, its server not ready in time: kept, so Try again (here or after reopening) makes it without paying again.
         if case .failed = phase, session != nil { return }
+        if phase == .late, session != nil { return }
         phase = .idle
         session = nil
+        listError = nil
+        if holding { giveUp() }
     }
 
     private func create(_ session: String) async {
@@ -136,7 +219,7 @@ final class MacCheckout {
             } catch {} // not reached, or not answered in time: asked again
             try? await Task.sleep(for: nudging ? nudgeEvery : statusEvery)
         }
-        phase = .failed("Your payment went through, but your server isn't ready yet. Try again in a minute.")
+        waitForLate()
     }
 }
 
@@ -231,6 +314,8 @@ struct PrivateServerPage: View {
                 case .ready(let aid): ready(aid)
                 case .failed(let error): failed(error)
                 case .alreadyHave: alreadyHave
+                case .full(let listed): full(listed)
+                case .late: late
                 case .idle, .opening:
                     switch step {
                     case .signIn: signIn
@@ -258,6 +343,7 @@ struct PrivateServerPage: View {
         .animation(.snappy, value: step)
         .animation(.snappy, value: checkout.phase)
         .onAppear { step = start }
+        .task(id: step) { if step == .explain { await checkout.look() } }
     }
 
     /// The plans and Checkout's page.
@@ -368,6 +454,7 @@ struct PrivateServerPage: View {
                 Text("\(session?.info?.assistantName ?? "Your assistant") gets a server of its own, run by KrewBot.")
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
+            if let until = checkout.heldUntil { HeldPlace(until: until) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 14)], spacing: 14) {
                 Benefit(symbol: "clock.arrow.circlepath", title: "Always on",
                         detail: "It keeps working 24/7, even when this Mac is asleep or closed.")
@@ -415,6 +502,26 @@ struct PrivateServerPage: View {
                 .accessibilityIdentifier("privateServer.creating")
             Text("This takes about a minute.").font(.title3).foregroundStyle(.secondary)
             ProgressView().padding(.top, 4)
+        }
+    }
+
+    private func full(_ listed: Bool) -> some View {
+        VStack(spacing: 16) {
+            NoRoomView(listed: listed, email: account.status?.email, busy: checkout.telling, error: checkout.listError) { on in
+                Task { await checkout.tellMe(on, tier) }
+            }
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+        }
+    }
+
+    private var late: some View {
+        VStack(spacing: 16) {
+            MuseAvatar(size: 96, mood: .thinking)
+            Text(ServerLateText.title).font(MuseTheme.display).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.late")
+            Text(ServerLateText.detail).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            ProgressView().padding(.top, 4)
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
         }
     }
 

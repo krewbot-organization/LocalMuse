@@ -2770,10 +2770,14 @@ krewbot://pair link) or **Get a private server**, a page of its own: Sign in wit
 first, then what a private server is (always on, private, everywhere, cancel any time) and its price
 ("$9.99/month"), then **Start your free trial now** (**Resubscribe** for an account that had a subscription:
 no second free week), which opens Stripe's Checkout in a sheet in the app (the Mac app can't use StoreKit, so it sells
-the same subscription through Stripe). Closed without paying, the page is back where it was;
+the same subscription through Stripe). Before anything is paid, here and on the iPhone, the app asks the cloud whether
+there's room for a new server (`cloud/room`; a cloud that doesn't know the question has room): when there isn't, the page
+says "We're full right now" instead of the plans and offers **Notify me** (an email when there's one; **Stop notifying
+me**), and someone told there's room sees until when the place is held. The iPhone also waits for a late server that's
+paid for, and asks for it again by itself. Closed without paying, the page is back where it was;
 paid, "Creating your private server…" while the app nudges the cloud with the Checkout session (every 2 s for 20 s,
-then the account's status until the server shows; after 2 minutes an error with Try again, which asks for the paid
-server again rather than paying twice), then "ready", whose Set it up brings the new assistant to the front (joining
+then the account's status until the server shows; after 2 minutes "Your payment went through" and that the server is
+taking longer, still looking for it, never paying twice), then "ready", whose Set it up brings the new assistant to the front (joining
 it from the account if needed) so its first run asks its name and the AI it uses. An account whose server runs hears
 "At the moment you can only have one hosted server."; one whose subscription ended resubscribes here, and the
 paused banner's Resubscribe opens the same Checkout. A Stripe subscription's Manage subscription (Settings → Account)

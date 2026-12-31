@@ -97,10 +97,25 @@ public enum UITestServer {
         }, done: { _ in
             asked += 1
             return asked > 1 ? "standin-aid" : nil
-        }, readStatus: { nil })
+        }, readStatus: { nil }, room: { ask, _ in room(ask) }, serverLate: { roomMode == "late" })
         #else
         nil
         #endif
+    }
+    #endif
+
+    #if DEBUG
+    /// Room for a new private server in a UI test (KREWBOT_UI_TEST_ROOM): "full", "held" (told there's room) or "late"
+    /// (paid, its server not there yet); room otherwise.
+    static var roomMode: String? { ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_ROOM"] }
+
+    static func room(_ ask: ServerRoom.Ask) -> ServerRoom {
+        switch roomMode {
+        case "full": ServerRoom(room: false, listed: ask == .tellMe(true))
+        // Saturday, January 2, 2027, 3:15 PM in New York.
+        case "held": ServerRoom(room: true, until: Date(timeIntervalSince1970: 1_798_920_900), listed: true)
+        default: ServerRoom(room: true)
+        }
     }
     #endif
 
@@ -165,7 +180,10 @@ public enum UITestServer {
 /// pairs with the seeded test server as an iPhone (in place of joining it through the account).
 @MainActor
 final class OnboardingCloudStandIn: CloudSetupBackend {
-    private(set) var signedIn = false
+    /// Someone told there's room has an account already.
+    private(set) var signedIn = UITestServer.roomMode == "held"
+    var email: String? { "sam@example.com" }
+    func room(_ ask: ServerRoom.Ask, tier: CloudTier, sandbox: Bool) async throws -> ServerRoom { UITestServer.room(ask) }
     var purchaseToken: UUID? { signedIn ? KrewBotAccount.purchaseToken(accountHash: "ui-test") : nil }
 
     func signIn() async throws {
@@ -178,6 +196,7 @@ final class OnboardingCloudStandIn: CloudSetupBackend {
             throw AccountError.refused("not_subscribed")
         }
         try await Task.sleep(for: .seconds(1))
+        if UITestServer.roomMode == "late" { throw AccountError.refused("try_later") }
         setenv("KREWBOT_UI_TEST_AS_PHONE", "1", 1)
         guard let creds = UITestServer.testCredentialsForOnboarding() else { throw AccountError.unreachable }
         return .paired(creds)
