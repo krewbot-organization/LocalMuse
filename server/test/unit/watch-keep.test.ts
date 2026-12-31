@@ -15,7 +15,7 @@ const stops: Array<() => void> = [];
 afterEach(() => stops.splice(0).forEach((s) => s()));
 
 function server() {
-  const clock = { now: localToInstant("2027-03-01T08:00", TZ) };
+  const clock = { now: localToInstant("2027-03-01T09:00", TZ) };
   const db = openDatabase(":memory:");
   db.query("INSERT OR IGNORE INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('c', 'main', 'c', 0, 0)").run();
   const notes: string[] = [];

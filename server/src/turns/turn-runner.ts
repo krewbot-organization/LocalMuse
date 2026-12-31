@@ -1,5 +1,6 @@
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { EARLIER_APPROVED, EARLIER_RUNS, earlierRunsText } from "../schedules/earlier-runs.ts";
+import type { RunContext } from "../schedules/schedules.ts";
 import type { BriefLink } from "../proactive/look.ts";
 import { coveredLine, runLines } from "../schedules/run-lines.ts";
 import { realpathSync } from "node:fs";
@@ -1727,9 +1728,9 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
-    lastResult?: string | null,
+    { fails = 0, late, dueAt, missed }: RunContext = {},
   ) {
-    const worker = this.chats.createWorker(chatId, title, { scheduleId });
+    const worker = this.chats.createWorker(chatId, title, { scheduleId, dueAt, missed });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
     if (untrusted) this.approvals.readUntrusted(worker.id);
     const link = this.env.brief?.(scheduleId);
@@ -1758,18 +1759,20 @@ export class TurnRunner {
     const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
-    // tell stays quiet too. A failure always reports, but a stop for repeating only when the run before it wasn't one.
+    // tell stays quiet too. A failure reports unless the run before it failed too: Schedules says when it keeps failing.
     const quiet =
       ((!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
-      (repeated && !first && lastResult === REPEAT_RESULT);
+      (ended.state === "failed" && !first && fails > 0);
     // It ends only once its finding is told, never on a quiet run or a failure.
     const found = ends && !quiet && ended.state === "done" && lines.found;
-    const note =
+    const told =
       ended.state === "done"
         ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
         : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
+    const note = late ? `${told}\n${late}` : told;
     return {
       result,
+      state: ended.state,
       found,
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),

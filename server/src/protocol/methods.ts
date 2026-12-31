@@ -333,6 +333,11 @@ export const Methods = {
   "always.backToAsk": { params: Type.Object({ kind: Type.String(), scope: Type.String() }), result: list("always", AlwaysChoice) },
 
   "schedules.list": { params: Empty, result: list("schedules", Schedule) },
+  /** A task's runs, one going now too, newest first; `before`: the last run of the page before. */
+  "schedules.runs": {
+    params: Type.Object({ id: Id, before: Type.Optional(Id), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }),
+    result: Type.Object({ runs: Type.Array(Worker), hasMore: Type.Boolean() }),
+  },
   "schedules.setPaused": { params: Type.Object({ id: Id, paused: Type.Boolean() }), result: one("schedule", Schedule) },
   "schedules.delete": { params: Type.Object({ id: Id }), result: Ok },
   "schedules.runNow": { params: Type.Object({ id: Id }), result: Ok },

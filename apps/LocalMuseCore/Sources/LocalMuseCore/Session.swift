@@ -2633,6 +2633,11 @@ public final class Session {
         let s = try await conn().setSchedulePaused(id, paused: paused)
         if let i = schedules.firstIndex(where: { $0.id == s.id }) { schedules[i] = s }
     }
+    /// A page of a task's history, newest first, before that run; nil: a server from before it, which lists only the
+    /// last day's runs (`runs(of:)`).
+    public func scheduleRuns(_ id: String, before: String? = nil) async throws -> RunsResult? {
+        do { return try await conn().scheduleRuns(id, before: before) } catch ConnectionError.rpc(-32601, _) { return nil }
+    }
     // Workers.
     public var runningWorkers: Int { workers.filter { $0.state == .running }.count }
     /// The Workers list's rows: a scheduled task's runs as one (the first of them in the list's order: an unended one,

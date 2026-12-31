@@ -1801,6 +1801,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   every published app shows, and brings no alert of its own. One missed while the server was off or asleep is posted
   once, at the next start, with when it was due (`postReminder` in `server/src/schedules/schedules.ts`; checked in
   `server/test/e2e/schedules.test.ts`).
+- **A task's history** is its runs, each a worker's chat kept as long as the chat it belongs to (`schedules.runs`, a page
+  at a time). A run that came late has when it was due and how many more times had passed.
+- **A task that keeps failing or didn't run is said, by the server** (`tellTrouble` in `schedules.ts`), as the model may
+  be what's broken. A repeating task's failure is told once; at the third in a row a notice says so, then weekly while
+  it goes on. A run more than 3 hours late is told too, at most weekly (a task that runs several times a day: none
+  for 24 hours). One notice a day for all of a chat's tasks, in the check-in's hours. Not for paused tasks, skipped
+  dates or runs that waited for the model provider's limit. Checked in `server/test/unit/schedule-trouble.test.ts`.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
   An accepted report waits in the existing database until its batch enters the chat queue. Group by
   chat and person, and keep each report separate from the task that produced it. A restart during that
