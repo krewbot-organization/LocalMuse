@@ -61,7 +61,11 @@ describe("a card asked in a worker's chat after the worker ended", () => {
     // It was refused before ("This question is no longer available") and stayed pending for good.
     await t.host.call("approvals.decide", { id: a.id, decision: "approve" });
     await until("the approved step", () => approvals.get(a.id).status === "used");
-    await until("the step's end", () => t.fake.workerRequests.some((r) => r.toolResults.at(-1)?.text.includes("Everything up-to-date") || r.lastUser.includes(`#${a.id} approved`)));
+    await until("the step's end", () =>
+      t.fake.workerRequests.some(
+        (r) => r.toolResults.at(-1)?.text.includes("Everything up-to-date") || r.lastUser.includes(`#${a.id} approved`),
+      ),
+    );
     await turns.idle(id);
     expect(t.fake.workerRequests.some((r) => r.lastUser.includes(`#${a.id} approved`))).toBe(true);
     // What it then said reaches the chat the person sees, as a running worker's report does.
@@ -89,7 +93,9 @@ describe("a card asked in a worker's chat after the worker ended", () => {
     await turns.idle(id);
     const a = approvals.list(true).find((a) => a.chatId === id)!;
     const asked = t.fake.workerRequests.length;
-    await expect(t.host.call("approvals.decide", { id: a.id, decision: "approve" })).rejects.toThrow("This question is no longer available");
+    await expect(t.host.call("approvals.decide", { id: a.id, decision: "approve" })).rejects.toThrow(
+      "This question is no longer available",
+    );
     await until("the card to close", () => approvals.get(a.id).status === "expired");
     expect(approvals.get(a.id).expiredReason).toBe("The worker stopped");
     await Bun.sleep(500);

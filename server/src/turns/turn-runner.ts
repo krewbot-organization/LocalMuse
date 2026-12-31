@@ -1115,7 +1115,12 @@ export class TurnRunner {
       // Only a step that went through: a stopped or failed turn says nothing, and one that asked again has its card.
       const said = reply?.status === "complete" && !reply.error ? textOf(reply) : "";
       if (!said || this.approvals.pendingForWorker(chatId) || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
-      const message = this.chats.addHiddenMessage(w.chatId, "system", [{ type: "text", text: `The worker "${w.title}" finished. Its report:\n${said}` }], asker);
+      const message = this.chats.addHiddenMessage(
+        w.chatId,
+        "system",
+        [{ type: "text", text: `The worker "${w.title}" finished. Its report:\n${said}` }],
+        asker,
+      );
       this.enqueue(w.chatId, { kind: "system", message, ...(asker !== undefined ? { asker } : {}) });
     });
   }
