@@ -26,10 +26,11 @@ final class RoutingTests: XCTestCase {
         }, relay: { _ in
             await log.add("relay")
             return "relay"
-        })
+        }, close: { _ in })
         XCTAssertEqual(route, "direct")
         let calls = await log.calls
-        XCTAssertEqual(calls, ["direct 192.168.1.20 \(Routing.directTimeoutBeforeRelay)"])
+        XCTAssertFalse(calls.contains("relay"), "a home that answers is never asked through the relay")
+        XCTAssertTrue(calls.allSatisfy { $0.hasSuffix(" \(Routing.directTimeoutBeforeRelay)") })
     }
 
     func testWhenNoDirectAddressAnswersTheRelayIsUsed() async throws {
@@ -40,10 +41,104 @@ final class RoutingTests: XCTestCase {
         }, relay: { r in
             await log.add("relay \(r.pass)")
             return "relay"
-        })
+        }, close: { _ in })
         XCTAssertEqual(route, "relay")
         let calls = await log.calls
-        XCTAssertEqual(calls, ["direct 192.168.1.20", "direct krewbot1.tail.ts.net", "relay PASS"])
+        XCTAssertEqual(Set(calls.prefix(2)), ["direct 192.168.1.20", "direct krewbot1.tail.ts.net"])
+        XCTAssertEqual(calls.dropFirst(2), ["relay PASS"], "once, as soon as both have failed")
+    }
+
+    /// A route that connects after `seconds`, or stops waiting when it's cancelled.
+    func after(_ seconds: Double, _ name: String, _ log: Log) async throws -> String {
+        do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch {
+            await log.add("cancelled \(name)")
+            throw error
+        }
+        return name
+    }
+
+    /// A slow home address doesn't hold up the next one, nor, past its head start, the relay. What loses is cancelled.
+    func testTheFirstRouteToConnectWins() async throws {
+        let log = Log()
+        let quickTailnet = try await Routing.connect(endpoints: [lan, tailnet], relay: relayCreds(), headStart: 5, direct: { [self] e, _ in
+            try await after(e == lan ? 30 : 0.05, e.url.host!, log)
+        }, relay: { _ in "relay" }, close: { _ in })
+        XCTAssertEqual(quickTailnet, "krewbot1.tail.ts.net")
+
+        let away = try await Routing.connect(endpoints: [lan, tailnet], relay: relayCreds(), headStart: 0.1, direct: { [self] e, _ in
+            try await after(30, e.url.host!, log)
+        }, relay: { _ in "relay" }, close: { _ in })
+        XCTAssertEqual(away, "relay")
+
+        // The relay is under way, and home answers first.
+        let slowHome = try await Routing.connect(endpoints: [lan], relay: relayCreds(), headStart: 0.05, direct: { [self] _, _ in
+            try await after(0.4, "direct", log)
+        }, relay: { [self] _ in try await after(30, "relay", log) }, close: { _ in })
+        XCTAssertEqual(slowHome, "direct")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let calls = await log.calls
+        XCTAssertEqual(calls.sorted(), ["cancelled 192.168.1.20", "cancelled 192.168.1.20", "cancelled krewbot1.tail.ts.net", "cancelled relay"])
+    }
+
+    /// A loser that connects anyway (it was past cancelling) is closed, once; the winner never is.
+    func testAConnectionThatComesTooLateIsClosed() async throws {
+        let closed = expectation(description: "closed")
+        let log = Log()
+        let route = try await Routing.connect(endpoints: [lan], relay: relayCreds(), headStart: 0, direct: { _, _ in
+            await withCheckedContinuation { c in DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { c.resume() } }
+            return "direct"
+        }, relay: { _ in "relay" }, close: { late in
+            Task { await log.add(late); closed.fulfill() }
+        })
+        XCTAssertEqual(route, "relay")
+        await fulfillment(of: [closed], timeout: 5)
+        let calls = await log.calls
+        XCTAssertEqual(calls, ["direct"])
+    }
+
+    /// The relay saying no doesn't end it while home may still answer, and "removed" from home wins over the relay's no.
+    func testTheRelaysNoWaitsForHome() async throws {
+        let log = Log()
+        let route = try await Routing.connect(endpoints: [lan], relay: relayCreds(), headStart: 0, direct: { [self] _, _ in
+            try await after(0.2, "direct", log)
+        }, relay: { _ -> String in throw RelayError.refused("bad_pass") }, close: { _ in })
+        XCTAssertEqual(route, "direct")
+        do {
+            _ = try await Routing.connect(endpoints: [lan], relay: relayCreds(), headStart: 0, direct: { [self] _, _ -> String in
+                _ = try await after(0.2, "direct", log)
+                throw ConnectionError.deviceRemoved
+            }, relay: { _ -> String in throw RelayError.timedOut }, close: { _ in })
+            XCTFail("connected")
+        } catch let e as ConnectionError { XCTAssertEqual(e, .deviceRemoved) }
+    }
+
+    /// Cancelled as a whole (a newer start, a stop): over at once.
+    func testCancellingEndsEveryRoute() async throws {
+        let log = Log()
+        let creds = try relayCreds()
+        let task = Task { [self] in
+            try await Routing.connect(endpoints: [lan, tailnet], relay: creds, headStart: 0, direct: { [self] _, _ in
+                try await after(30, "direct", log)
+            }, relay: { [self] _ in try await after(30, "relay", log) }, close: { _ in })
+        }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let began = Date()
+        task.cancel()
+        do { _ = try await task.value; XCTFail("connected") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+    }
+
+    /// The Mac running the server goes through its own address, never the network's.
+    func testThisDevicesOwnAddressGoesFirst() async throws {
+        let log = Log()
+        let own = Endpoint(url: URL(string: "ws://127.0.0.1:47110")!, token: "tok", pinnedFingerprint: nil)
+        let route = try await Routing.connect(endpoints: [own, lan], relay: nil, direct: { e, _ in
+            await log.add(e.url.host!)
+            return e.url.host!
+        }, relay: { _ in "relay" }, close: { _ in })
+        XCTAssertEqual(route, "127.0.0.1")
+        let calls = await log.calls
+        XCTAssertEqual(calls, ["127.0.0.1"])
     }
 
     func testARelayOnlyRecordNeverTriesDirect() async throws {
@@ -56,7 +151,7 @@ final class RoutingTests: XCTestCase {
         let route = try await Routing.connect(endpoints: creds.endpoints, relay: creds.relay, direct: { _, _ in
             await log.add("direct")
             return "direct"
-        }, relay: { _ in "relay" })
+        }, relay: { _ in "relay" }, close: { _ in })
         XCTAssertEqual(route, "relay")
         let calls = await log.calls
         XCTAssertEqual(calls, [])
@@ -68,7 +163,7 @@ final class RoutingTests: XCTestCase {
             _ = try await Routing.connect(endpoints: [lan], relay: nil, direct: { _, timeout -> String in
                 await log.add("\(timeout)")
                 throw ConnectionError.certificateMismatch
-            }, relay: { _ in "relay" })
+            }, relay: { _ in "relay" }, close: { _ in })
             XCTFail("connected")
         } catch let e as ConnectionError { XCTAssertEqual(e, .certificateMismatch) }
         let calls = await log.calls
@@ -83,7 +178,7 @@ final class RoutingTests: XCTestCase {
             }, relay: { _ in
                 await log.add("relay")
                 return "relay"
-            })
+            }, close: { _ in })
             XCTFail("connected")
         } catch let e as ConnectionError { XCTAssertEqual(e, .deviceRemoved) }
         let calls = await log.calls
@@ -93,7 +188,7 @@ final class RoutingTests: XCTestCase {
     func testTheRelaysNoBecomesTheAppsError() async throws {
         func outcome(_ e: RelayError) async throws -> ConnectionError? {
             do {
-                _ = try await Routing.connect(endpoints: [], relay: relayCreds(), direct: { _, _ in "direct" }, relay: { _ -> String in throw e })
+                _ = try await Routing.connect(endpoints: [], relay: relayCreds(), direct: { _, _ in "direct" }, relay: { _ -> String in throw e }, close: { _ in })
                 return nil
             } catch let c as ConnectionError { return c }
         }
@@ -128,7 +223,7 @@ final class RoutingTests: XCTestCase {
 
         do {
             _ = try await Routing.connect(endpoints: [], relay: relayCreds(), direct: { _, _ in "direct" },
-                                          relay: { _ -> String in throw RelayError.noTurn })
+                                          relay: { _ -> String in throw RelayError.noTurn }, close: { _ in })
             XCTFail("connected")
         } catch let e as ConnectionError {
             XCTAssertEqual(e, .noTurn)
