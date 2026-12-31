@@ -154,15 +154,17 @@ test("overdue and moved to today: silent when nothing came in, said when a newer
   expect((await closing("2026-11-10T07:05", "Done.", moved("2026-11-10"))).said).toEqual([]);
   mail("m1");
   expect((await closing("2026-11-11T07:05", "Done.", moved("2026-11-11"))).said).toHaveLength(1);
+  mail("m2");
+  expect((await closing("2026-11-11T09:05", "Done.")).said).toEqual([]);
 }, 90_000);
 
-test("without a sentence, a status that has the title in it stands alone", async () => {
-  const boiler = {
-    title: "Confirm the boiler repair slot",
-    status: "Torres offers a boiler repair slot today: confirm by 10:00",
-    urgent: true,
-  };
-  expect((await checkIn("2026-11-09T07:05", boiler)).said).toEqual([boiler.status]);
+test("a line doesn't bring back an item the model took off urgent, and 'Nothing urgent' isn't a line", async () => {
+  await checkIn("2026-11-09T07:05", { ...LEASE, dueDate: "2026-11-10" });
+  const id = only();
+  expect((await closing("2026-11-10T07:05", `${id}: Already handled.`, { id, urgent: false })).said).toEqual([]);
+  t.app.services.tracking.track(t.mainChatId, { title: "Water the plants", status: "Today", dueDate: "2026-11-11" });
+  const plants = t.app.services.tracking.openItems().find((i) => i.id !== id)!.id;
+  expect((await closing("2026-11-11T07:05", `${plants}: Nothing urgent.`)).said).toEqual([]);
 }, 90_000);
 
 test("a watch told of it in its own words, after the item was added: not said", async () => {

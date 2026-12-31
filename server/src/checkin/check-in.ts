@@ -391,9 +391,10 @@ export class CheckIn {
   private say(p: Pass, result: HiddenTurnResult): TrackingItem[] {
     const own = sentences(result.text);
     // A line about an item that's due says it's urgent, also when the model didn't mark it on the list. (Of one due
-    // later it may say "fine until the 27th".)
+    // later it may say "fine until the 27th"; one it took off urgent itself stays off.)
     for (const i of this.d.tracking.openItems())
-      if (own.has(i.id) && !i.urgent && i.dueDate && i.dueDate <= p.today) this.d.tracking.update(i.id, { urgent: true }, { turnId: p.id });
+      if (own.has(i.id) && !i.urgent && !p.start.get(i.id)?.urgent && i.dueDate && i.dueDate <= p.today)
+        this.d.tracking.update(i.id, { urgent: true }, { turnId: p.id });
     const open = this.d.tracking.openItems();
     // One that didn't finish only says what's new on the list; the next one says the rest.
     const failed = !result.ok || this.interrupted;
@@ -790,18 +791,14 @@ function wording(i: TrackingItem, p: Pass, own: string | undefined): { line: str
   const moved = !!before && !!i.dueDate && before.dueDate !== i.dueDate;
   const rest = !before || i.status !== before.status || !(today || moved) ? i.status : moved ? `Now due ${dayLabel(i.dueDate!)}` : "";
   const due = today ? "Due today" : "";
-  // A status that has most of the title in it stands on its own: no list entry that says things twice.
-  const words = (t: string): string[] => t.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
-  const title = words(i.title);
-  const both = title.filter((w) => words(rest).includes(w)).length;
-  const alone = both >= 3 && both * 2 >= title.length;
-  return { line: `${due && `${due}: `}${alone ? rest : `${i.title}${rest && `. ${rest}`}`}`, body: [due, rest].filter(Boolean).join(": ") };
+  return { line: `${due && `${due}: `}${i.title}${rest && `. ${rest}`}`, body: [due, rest].filter(Boolean).join(": ") };
 }
 
 /** What the model would tell the person, by To-do id: the closing message's `<id>: <sentence>` lines. */
 export function sentences(text: string): Map<string, string> {
   const lines = [...text.matchAll(/^[ \t*_`>[-]*([0-9a-z]{20,26})[\]*_`]*:[ \t*_`]*(\S.*?)[ \t]*$/gm)];
-  return new Map(lines.map((m) => [m[1]!, m[2]!]));
+  // "Nothing urgent" is what it's asked to write when nothing is, also when it puts that behind an id.
+  return new Map(lines.filter((m) => !/^nothing urgent/i.test(m[2]!)).map((m) => [m[1]!, m[2]!]));
 }
 
 /** The ids on a closing message's `Covered: <ids>` lines. */
