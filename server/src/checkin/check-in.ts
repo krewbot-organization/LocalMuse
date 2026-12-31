@@ -129,8 +129,6 @@ export class CheckIn {
 
   constructor(private readonly d: CheckInDeps) {
     this.now = d.now ?? Date.now;
-    // Alerted the moment it became urgent, by whoever: not said again that day.
-    d.tracking.onUrgent((item) => this.saidToday([item.id]));
   }
 
   start(): void {
@@ -346,7 +344,6 @@ export class CheckIn {
       result = { ok: false, text: "", error: String(err), toolCalls: [] };
     } finally {
       off();
-      this.saidToday(this.urgentDue(today).flatMap((i) => (before.has(i.id) ? [] : [i.id])));
       endPass();
       release();
     }
@@ -368,8 +365,8 @@ export class CheckIn {
     // closed, moved or snoozed in it, they aren't said.
     const was = new Set(due.map((i) => i.id));
     const now = this.unsaid(today).filter((i) => was.has(i.id));
-    const main = now.filter((i) => this.d.tracking.chatOf(i.id) === mainChatId);
-    const message = closingMessage(text, urgent.length > 0, main, this.d.tracking.openItems());
+    const main = now.filter((i) => this.chatFor(i) === mainChatId);
+    const message = closingMessage(text, urgent.length > 0, main);
     const posted = !!message.text;
     if (posted) {
       const m = this.d.chats.addMessage(mainChatId, "agent", [{ type: "text", text: message.text }]);
@@ -377,12 +374,12 @@ export class CheckIn {
     }
     // One from another chat (a guest's, say) is said there, where its alert went.
     for (const i of now) {
-      const chatId = this.d.tracking.chatOf(i.id);
+      const chatId = this.chatFor(i);
       if (chatId === mainChatId) continue;
       const m = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text: dueLine(i) }]);
       this.d.alert?.(chatId, m.id, dueLine(i));
     }
-    this.saidToday(now.map((i) => i.id));
+    this.saidToday([...now, ...this.urgentDue(today).filter((i) => !before.has(i.id))].map((i) => i.id));
     this.tellDates(coming, covered, mainChatId);
     log.info("check-in done", { morning, urgent: urgent.length, tools: result.toolCalls.length });
     return { ran: true, morning, ok: true, urgent: urgent.length, posted };
@@ -397,6 +394,18 @@ export class CheckIn {
   private unsaid(today: string): TrackingItem[] {
     const said = this.said(today);
     return this.urgentDue(today).filter((i) => !said.has(i.id) && !(i.snoozedUntil && i.snoozedUntil > this.now()));
+  }
+
+  /** Where an item is said: its chat, a worker's parent, or the main chat when that one is archived or gone. */
+  private chatFor(i: TrackingItem): string {
+    const own = this.d.tracking.chatOf(i.id);
+    const chatId = this.d.chats.parentOf(own) ?? own;
+    return this.d.chats.get(chatId).archived ? this.d.chats.mainChatId() : chatId;
+  }
+
+  /** An item became urgent, whoever marked it, and its alert went out: not said again that day. */
+  alerted(item: TrackingItem): void {
+    this.saidToday([item.id]);
   }
 
   private said(today: string): Set<string> {
@@ -669,24 +678,23 @@ const dueLine = (i: Titled) => `Due today: ${i.title}`;
 const NOTHING_URGENT = /^\W*(?:nothing|no)\b|\bnothing\b[^.!?]{0,20}\burgent\b/i;
 
 /**
- * What a check-in posts: the model's text if something became urgent or it speaks of an item due today, and a line of
- * our own for each due item it left out. `alert`: what to notify about, for the due items. `open`: every open item.
+ * What a check-in posts: a line of our own for each item due today, so none depends on the model's words, and the
+ * model's text if something became urgent or it seems to be about one of them. `alert`: what to notify about.
  */
-export function closingMessage(text: string, becameUrgent: boolean, due: Titled[], open: Titled[] = due): { text: string; alert?: string } {
+export function closingMessage(text: string, becameUrgent: boolean, due: Titled[]): { text: string; alert?: string } {
   if (!due.length) return { text: becameUrgent ? text : "" };
-  const nothing = !becameUrgent && NOTHING_URGENT.test(text);
-  const left = nothing ? due : due.filter((i) => !speaksOf(text, i, open));
-  const own = becameUrgent || left.length < due.length ? text : "";
-  const full = [own, left.map(dueLine).join("\n")].filter(Boolean).join("\n\n");
-  return { text: full, alert: becameUrgent ? due.map(dueLine).join("\n") : full };
+  const lines = due.map(dueLine).join("\n");
+  if (becameUrgent) return { text: [text, lines].filter(Boolean).join("\n\n"), alert: lines };
+  const about = !NOTHING_URGENT.test(text) && due.some((i) => speaksOf(text, i.title));
+  const full = about ? `${lines}\n\n${text}` : lines;
+  return { text: full, alert: full };
 }
 
-/** Whether a text has two longer words of an item's title that no other open item has (all of them, if it has fewer). */
-function speaksOf(text: string, item: Titled, open: Titled[]): boolean {
+/** Whether a text has two longer words of a title (all of them, if it has fewer). */
+function speaksOf(text: string, title: string): boolean {
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu));
   const said = words(text);
-  const others = words(open.flatMap((i) => (i === item || i.title === item.title ? [] : [i.title])).join(" "));
-  const own = [...words(item.title)].filter((w) => !others.has(w));
+  const own = [...words(title)];
   return own.length > 0 && own.filter((w) => said.has(w)).length >= Math.min(2, own.length);
 }
 

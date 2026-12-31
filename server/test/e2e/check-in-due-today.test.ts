@@ -43,8 +43,8 @@ describe("urgent since an earlier day, due today", () => {
     listen();
     t.fake.enqueue({ text: "The lower price for the spring camp ends today: book it now." });
     expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, urgent: 0, posted: true });
-    expect(await said()).toEqual(["The lower price for the spring camp ends today: book it now."]);
-    expect(alerts).toEqual(["The lower price for the spring camp ends today: book it now."]);
+    expect(await said()).toEqual(["Due today: Book the spring camp\n\nThe lower price for the spring camp ends today: book it now."]);
+    expect(alerts).toEqual(["Due today: Book the spring camp\n\nThe lower price for the spring camp ends today: book it now."]);
     expect(await tick("2026-11-10T09:05")).toEqual({ ran: false, reason: "no_changes" });
     expect(await said()).toHaveLength(1);
   }, 60_000);
@@ -116,6 +116,31 @@ describe("urgent since an earlier day, due today", () => {
     expect((await t.host.call("messages.list", { chatId: other })).messages.map(textOf)).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
 
+  test("an item a worker added is said in the chat the worker is from; one from an archived chat in the main chat", async () => {
+    const worker = t.app.services.chats.createWorker(t.mainChatId, "Mail scan");
+    const old = (await t.host.call("chats.create", {})).chat.id;
+    const due = { status: "Open", urgent: true, dueDate: "2026-11-10" };
+    t.app.services.tracking.track(worker.id, { ...due, title: "Book the spring camp" });
+    t.app.services.tracking.track(old, { ...due, title: "Sign the lease" });
+    await t.host.call("chats.archive", { chatId: old, archived: true });
+    t.fake.enqueue({ text: "Nothing urgent." });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
+    expect(await said()).toEqual(["Due today: Book the spring camp\nDue today: Sign the lease"]);
+  }, 60_000);
+
+  test("a failed check-in that moved an overdue item to today doesn't silence it", async () => {
+    const item = add({ dueDate: "2026-11-09" });
+    const run = t.app.services.turns.runHidden;
+    t.app.services.turns.runHidden = async () => {
+      t.app.services.tracking.update(item.id, { dueDate: "2026-11-10" });
+      return { ok: false, text: "", error: "down", toolCalls: [] };
+    };
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: false });
+    t.app.services.turns.runHidden = run;
+    t.fake.enqueue({ text: "Nothing urgent." });
+    expect(await tick("2026-11-10T09:05")).toMatchObject({ ok: true, posted: true });
+  }, 60_000);
+
   test("the morning check-in failed: the next one says it, even with nothing new", async () => {
     add();
     const run = t.app.services.turns.runHidden;
@@ -128,30 +153,25 @@ describe("urgent since an earlier day, due today", () => {
   }, 60_000);
 });
 
-test("the message: the model's words where they speak of the item, a line of its own where they don't", () => {
+test("the message: always a line for each due item, and the model's words where they're about one", () => {
   const camp = { title: "Book the spring camp" };
-  const lease = { title: "Sign the lease" };
+  const line = "Due today: Book the spring camp";
   expect(closingMessage("Nothing urgent.", false, [])).toEqual({ text: "" });
   expect(closingMessage("The bill is due.", true, [])).toEqual({ text: "The bill is due." });
-  expect(closingMessage("Nothing urgent. The spring camp is still open.", false, [camp]).text).toBe("Due today: Book the spring camp");
-  expect(closingMessage("", false, [camp]).text).toBe("Due today: Book the spring camp");
-  expect(closingMessage("Your calendar is routine.", false, [camp]).text).toBe("Due today: Book the spring camp");
-  expect(closingMessage("The spring camp's price ends today.", false, [camp, lease]).text).toBe(
-    "The spring camp's price ends today.\n\nDue today: Sign the lease",
+  for (const text of [
+    "",
+    "Nothing urgent. The spring camp is still open.",
+    "There's nothing urgent; the spring camp is open.",
+    "All routine.",
+  ])
+    expect(closingMessage(text, false, [camp]).text).toBe(line);
+  const about = "The spring camp's price ends today.";
+  expect(closingMessage(about, false, [camp, { title: "Sign the lease" }]).text).toBe(`${line}\nDue today: Sign the lease\n\n${about}`);
+  // A text about a similar item doesn't stand in for this one.
+  const other = "Reply to Mark about the lease today.";
+  expect(closingMessage(other, false, [{ title: "Reply to Anna about the lease" }]).text).toContain(
+    "Due today: Reply to Anna about the lease",
   );
-  const long = { title: "Decide on the spring break camp for Robin" };
-  const text = "One thing needs you: the early price for Robin's April camp ends today.";
-  expect(closingMessage(text, false, [long]).text).toBe(text);
-  expect(closingMessage("There's nothing urgent; the spring camp is open.", false, [camp]).text).toBe("Due today: Book the spring camp");
-  // Alike: a text about one of them doesn't cover the other.
-  const [phone, water] = [{ title: "Pay the phone bill" }, { title: "Pay the water bill" }];
-  expect(closingMessage("Pay the water bill today.", false, [phone, water]).text).toBe(
-    "Pay the water bill today.\n\nDue today: Pay the phone bill",
-  );
-  expect(closingMessage("Reply to Mark today.", false, [{ title: "Reply to Anna" }]).text).toBe("Due today: Reply to Anna");
   // Something new is urgent too: that had its alert from the To-do list, the due one gets its own.
-  expect(closingMessage("Pay the bill now.", true, [camp])).toEqual({
-    text: "Pay the bill now.\n\nDue today: Book the spring camp",
-    alert: "Due today: Book the spring camp",
-  });
+  expect(closingMessage("Pay the bill now.", true, [camp])).toEqual({ text: `Pay the bill now.\n\n${line}`, alert: line });
 });
