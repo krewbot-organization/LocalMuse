@@ -1,30 +1,43 @@
-// What counts as already told: a message of the assistant's own that speaks of the item. In doubt it doesn't.
+// What the person was told of an item: kept by its source, and what counts as a new amount.
 import { expect, test } from "bun:test";
-import { newAmount, tellings } from "../../src/checkin/told.ts";
+import { amounts, newAmount, Told } from "../../src/checkin/told.ts";
+import { openDatabase } from "../../src/db/database.ts";
 
-const told = (title: string, status: string, message: string) => tellings({ title, status }, [message]).length > 0;
-
-test("a message that has most of the title", () => {
-  const m = "Heads-up: Robin's training sign-up for the new booking system is due Tuesday.";
-  expect(told("Sign up for the booking-system training (Robin)", "Due 15 Dec", m)).toBe(true);
-  expect(told("Pay the water bill for the summer house", "Due 15 Dec", m)).toBe(false);
+test("the same source is the same item, also closed and added again; another source is another one", () => {
+  const told = new Told(openDatabase(":memory:"), () => 1000);
+  const rent = { title: "Pay the October rent for Harbour Street", status: "€900 due", dueDate: "2026-10-09" };
+  told.said({ ...rent, id: "a", sourceRef: "gmail:t1" }, "2026-10-08");
+  expect(told.get({ id: "b", sourceRef: "gmail:t1" })).toMatchObject({ title: rent.title, due: "2026-10-09", day: "2026-10-08" });
+  expect(told.get({ id: "a", sourceRef: "gmail:t2" })).toBeUndefined();
+  told.said({ ...rent, id: "c" }, "2026-10-08");
+  expect(told.get({ id: "c" })?.title).toBe(rent.title);
 });
 
-test("one word of the title and most of the status: told in other words", () => {
-  const m = "All three answered. Sunny Trails is $340 early-bird until Monday, then $380, with 3 spots left; Riverside costs $395 a week.";
-  const status = "Sunny Trails $340 early-bird until Monday (then $380), 3 spots left; Riverside $395";
-  expect(told("Decide on a spring break week at Sunny Trails", status, m)).toBe(true);
-  expect(told("Decide on a holiday for Robin", status, m)).toBe(false);
+test("news is kept until the item is said again; old ones are dropped", () => {
+  let now = 1000;
+  const told = new Told(openDatabase(":memory:"), () => now);
+  const item = { id: "a", sourceRef: "cal:e1", title: "Dentist", status: "Tuesday" };
+  told.news("cal:e1");
+  expect(told.get(item)).toBeUndefined();
+  told.said(item, "2026-10-08");
+  told.news("cal:e1");
+  told.notToday(item, "2026-10-09");
+  expect(told.get(item)).toMatchObject({ news: true, day: "2026-10-09" });
+  told.said(item, "2026-10-10");
+  expect(told.get(item)!.news).toBeUndefined();
+  now += 181 * 86_400_000;
+  told.prune();
+  expect(told.get(item)).toBeUndefined();
 });
 
-test("alike isn't the same", () => {
-  expect(told("Reply to Anna", "She asked on Monday", "Mark is waiting for a reply about the lease.")).toBe(false);
-  expect(told("Pay the phone bill", "Due today", "The water bill is due today: pay it online.")).toBe(false);
-});
-
-test("an amount nobody mentioned", () => {
-  const item = { title: "Pay the garage", status: "€181.50 due Friday, was 165 EUR" };
-  expect(newAmount(item, ["The garage wants €181.50 by Friday, up from €165."])).toBe(false);
-  expect(newAmount(item, ["The garage wants €165 by Friday."])).toBe(true);
-  expect(newAmount({ title: "Call at 9", status: "Room 12" }, [""])).toBe(false);
+test("amounts are compared as numbers, in the usual currencies", () => {
+  expect([...amounts("€1.200,50, 1,200.50 EUR, $340/wk, 1500 kr, 120 euros, USD 95, 65.00 €, €1,200")]).toEqual([
+    1200.5, 340, 1500, 120, 95, 65, 1200,
+  ]);
+  expect([...amounts("Room 12 at 9:30, 3 spots, 2 kroketten")]).toEqual([]);
+  expect(newAmount({ title: "Rent", status: "1500 kr" }, { title: "Rent", status: "1200 kr" })).toBe(true);
+  expect(newAmount({ title: "Bill", status: "€65 by Friday" }, { title: "Pay €65.00", status: "" })).toBe(false);
+  const t = performance.now();
+  amounts("9".repeat(100_000));
+  expect(performance.now() - t).toBeLessThan(1000);
 });

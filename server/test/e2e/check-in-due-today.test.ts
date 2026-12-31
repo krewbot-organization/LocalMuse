@@ -55,7 +55,7 @@ describe("urgent since an earlier day, due today", () => {
       { text: "Done." },
     );
     await tick("2026-11-10T07:05");
-    expect(await said()).toEqual(["Due today: Book the spring camp — The lower price ends today: book it now."]);
+    expect(await said()).toEqual(["Due today: Book the spring camp. The lower price ends today: book it now."]);
   }, 60_000);
 
   test("a date the model itself moves to today isn't said again", async () => {
@@ -96,15 +96,15 @@ describe("urgent since an earlier day, due today", () => {
     expect(await said()).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
 
-  test("moved to a later day in this check-in: nothing", async () => {
+  test('moved to a later day in this check-in: the new day is said, not "due today"', async () => {
     const item = add();
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, dueDate: "2026-11-17" } }] },
       { text: "The spring camp's lower price was extended by a week." },
     );
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: false });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
     expect(t.app.services.tracking.get(item.id).dueDate).toBe("2026-11-17");
-    expect(await said()).toEqual([]);
+    expect(await said()).toEqual(["Book the spring camp. Now due Tuesday 17 November"]);
   }, 60_000);
 
   test("it became urgent this morning, before the check-in: that alert was enough", async () => {
@@ -120,7 +120,7 @@ describe("urgent since an earlier day, due today", () => {
     const other = (await t.host.call("chats.create", {})).chat.id;
     t.app.services.tracking.track(other, { title: "Book the spring camp", status: "Open", urgent: true, dueDate: "2026-11-10" });
     t.fake.enqueue({ text: "The spring camp's lower price ends today." });
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: false });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
     expect(await said()).toEqual([]);
     expect((await t.host.call("messages.list", { chatId: other })).messages.map(textOf)).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
