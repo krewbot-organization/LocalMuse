@@ -1134,6 +1134,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     anniversaries) keeps its day (`on_day`, `yearly`), whose it is (`asker`), the day it was last mentioned for
     (`told_for`) and whether the person asked not to hear about it again (`quiet`); a reworded line keeps them. The
     morning check-in (§11) mentions each once, 14 days ahead.
+  - **Said from 9:00, and birthdays from calendars (2026-12-30):** what the morning check-in finds is said from 9:00
+    local time, never earlier; only the facts' ids wait, so one hushed meanwhile isn't said. The server also reads
+    the birthdays the person's calendars mark as such (Google Calendar's birthday and anniversary events, the Mac's
+    Birthdays calendar; Outlook marks none) and says those of people the person has told the assistant about, once,
+    in the same message. A calendar set to ask before reading, or an app not on for check-ins, isn't read; the model
+    never sees the events. A remembered date for the same birthday is folded in, and one that already has a reminder is
+    left out. What was said or hushed is kept as a hash, without names.
 - **Identity:**
   - **The assistant's name:** one name per assistant, its own: settings.json `assistantName`,
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it

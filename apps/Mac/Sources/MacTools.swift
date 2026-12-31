@@ -334,6 +334,8 @@ final class MacToolsHost: MacHost {
                     "status": e.status == .canceled ? "cancelled" : "confirmed",
                 ]
                 if let l = e.location, !l.isEmpty { row["location"] = l }
+                // The Birthdays calendar (from Contacts), whatever it's called in the Mac's language.
+                if e.calendar.type == .birthday { row["kind"] = "birthday" }
                 return row
             }
             let data = try JSONSerialization.data(withJSONObject: rows)

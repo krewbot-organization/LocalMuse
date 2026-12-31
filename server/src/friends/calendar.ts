@@ -8,7 +8,7 @@ import { hasCalendar, type AccountsApi } from "../mail/accounts-api.ts";
 import type { MacBridge } from "../mac/mac-bridge.ts";
 import type { CalendarEvent } from "../mail/types.ts";
 import { logger } from "../core/log.ts";
-import type { AppCalendarRead } from "../connectors/calendar-events.ts";
+import type { AppCalendarEvent, AppCalendarRead } from "../connectors/calendar-events.ts";
 
 const log = logger("friends");
 
@@ -73,7 +73,8 @@ export function ownerCalendar(d: OwnerCalendarDeps) {
   };
 }
 
-function parseRows(text: string): OwnerCalendar["events"] | undefined {
+/** Apple Calendar's events as the Mac app answers with `json`. */
+export function parseRows(text: string): AppCalendarEvent[] | undefined {
   try {
     const rows = JSON.parse(text) as unknown;
     if (!Array.isArray(rows)) return undefined;
@@ -86,6 +87,7 @@ function parseRows(text: string): OwnerCalendar["events"] | undefined {
         allDay: r.allDay === true,
         status: String(r.status ?? "confirmed"),
         ...(typeof r.location === "string" ? { location: r.location } : {}),
+        ...(r.kind === "birthday" ? { kind: "birthday" as const } : {}),
       }));
   } catch {
     return undefined; // an older Mac app answers in lines

@@ -915,15 +915,23 @@ export class Connectors {
    * The owner's calendar apps (Google Calendar, Outlook through Composio) over a range, read by the server for
    * a friend's question (friends.md: the owner chose the level, so Ask counts as yes). "off" when the user
    * turned the app or its list-events tool off (never read); "unread" when it couldn't be read or its answer
-   * made no sense. Never through the model, never traced.
+   * made no sense. Never through the model, never traced. `background`: nobody asked for it, so only the apps that are
+   * on for check-ins, and not one whose reads are set to ask; `only` one toolkit.
    */
   async readCalendarApps(
     from: string,
     to: string,
+    opts: { background?: boolean; only?: string } = {},
   ): Promise<Array<{ name: string } & ({ state: "off" } | { state: "unread" } | { state: "read"; read: AppCalendarRead })>> {
     const apps = (
       this.db.query("SELECT * FROM connectors WHERE enabled = 1 AND parent_id IS NULL ORDER BY created_at").all() as Row[]
-    ).filter((r) => r.toolkit && CALENDAR_READS[r.toolkit]);
+    ).filter(
+      (r) =>
+        r.toolkit &&
+        CALENDAR_READS[r.toolkit] &&
+        (!opts.only || r.toolkit === opts.only) &&
+        (!opts.background || this.feedApps().some((a) => a.slug === r.slug)),
+    );
     // Every account of each app, named by its account when there are several.
     const rows = apps.flatMap((app) => {
       const all = this.accountsOf(app);
@@ -934,7 +942,8 @@ export class Connectors {
         const how = CALENDAR_READS[row.toolkit!]!;
         const tool = how.slug.slice(row.toolkit!.length + 1).toLowerCase();
         const chosen = this.settings.value.connectors?.permissions?.[app.slug];
-        if ((chosen?.[tool] ?? chosen?.["*"]) === "deny") return { name, state: "off" as const };
+        const level = chosen?.[tool] ?? chosen?.["*"];
+        if (level === "deny" || (opts.background && level === "ask")) return { name, state: "off" as const };
         if (row.status !== "ok") return { name, state: "unread" as const };
         try {
           const data = await Promise.race([

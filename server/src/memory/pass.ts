@@ -51,6 +51,8 @@ export interface MemoryPassDeps {
   /** After a pass that read everything: the nightly pass catches up here when a night was missed. */
   afterPass?(): Promise<unknown>;
   quietMs?: number;
+  /** A birthday said from the calendars that the person doesn't want to hear about again (calendar-birthdays.ts). */
+  hushBirthday?(text: string): void;
   now?: () => number;
 }
 
@@ -223,7 +225,8 @@ export class MemoryPass {
       ' "until": "YYYY-MM-DD, the last day it\'s true (only for a fact that won\'t last: a trip, a deadline, this week)",',
       ' "on": "YYYY-MM-DD, the day it happens or is due (only for an expiry, deadline, appointment, birthday or event that',
       '  matters to the user)", "yearly": true (a birthday, an anniversary, a yearly fee),',
-      ' "hush": "the text of a dated bullet, exactly as on the page, when the user asks not to hear about it again"}',
+      ' "hush": "the text of a dated bullet, exactly as on the page, or of a birthday in a "Coming up" message (only',
+      '  "Anna\'s birthday", without its day), when the user asks not to hear about it again"}',
       "USER.md: who the user is (name, how to address them, time zone, work) and their preferences. pages/<slug>.md:",
       "one page per person, group or topic (slug: lowercase letters, digits and dashes; use the index's slug when the",
       "page exists). MEMORY.md: any other lasting fact. Nothing new: reply [].",
@@ -254,6 +257,8 @@ export class MemoryPass {
     for (const f of facts) {
       const hushed = f.hush ? seen(f.hush) : undefined;
       if (hushed) this.d.facts.hush(hushed.id);
+      // Only the owner is told the calendars' birthdays, so only the owner's word counts.
+      else if (f.hush && !this.d.chats.askerOf(chatId)) this.d.hushBirthday?.(f.hush);
       const page = f.line1 && PAGE_PATH.test(f.page) ? freePage(f.page, f.line1, text) : f.page;
       const same = this.d.facts.active(f.text, page);
       if (same) {

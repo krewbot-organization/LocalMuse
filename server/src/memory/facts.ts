@@ -94,6 +94,19 @@ export class Facts {
       .all(limit) as Fact[];
   }
 
+  /** All of the owner's active facts. */
+  owners(): Fact[] {
+    return this.db.query("SELECT * FROM facts WHERE status = 'active' AND COALESCE(asker, '') = ''").all() as Fact[];
+  }
+
+  /** Whether a page holds only what guests said. */
+  guestsOnly(page: string): boolean {
+    const r = this.db
+      .query("SELECT COUNT(*) n, SUM(COALESCE(asker, '') = '') own FROM facts WHERE page = ? AND status = 'active'")
+      .get(page) as { n: number; own: number | null };
+    return r.n > 0 && !r.own;
+  }
+
   /**
    * Active dated facts whose next day is from `today` to MENTION_DAYS after it, not yet mentioned for that day, and
    * not hushed: the check-in's "coming up". Days are the person's (YYYY-MM-DD).

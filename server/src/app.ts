@@ -157,11 +157,13 @@ import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { stopProcesses, treeOf } from "./turns/process-tree.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
+import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
 import { Unasked } from "./proactive/unasked.ts";
 import { unaskedTools } from "./mcp/tools/unasked.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
+import { CalendarBirthdays } from "./memory/calendar-birthdays.ts";
 import { Facts } from "./memory/facts.ts";
 import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
@@ -2845,6 +2847,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     now: opts.clock,
   });
+  const birthdays = new CalendarBirthdays({
+    db,
+    read: calendarBirthdays({
+      connections: services.connections,
+      mac,
+      timeZone: () => userTimeZone(),
+      googleCalendars: (from, to) => connectors.readCalendarApps(from, to, { background: true, only: "googlecalendar" }),
+    }),
+    facts: () => facts.owners(),
+    hushFact: (id) => facts.hush(id),
+    pages: () =>
+      wiki
+        .pages()
+        .filter((p) => !facts.guestsOnly(p.page))
+        .map((p) => p.title),
+    ownName: userName,
+    scheduled: () =>
+      services.schedules
+        .list()
+        .filter((s) => !s.paused && !chats.askerOf(s.chatId))
+        .map((s) => s.title),
+  });
   services.memoryPass = new MemoryPass({
     db,
     chats,
@@ -2859,6 +2883,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parked: () => parking.parked(),
     afterPass: () => services.nightPass!.afterChatPass(),
     quietMs: opts.memoryQuietMs,
+    hushBirthday: (text) => birthdays.hush(text),
     now: opts.clock,
   });
   services.chatTitles = new ChatTitler({
@@ -2892,6 +2917,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parked: () => parking.parked(),
     now: opts.clock,
     dates: facts,
+    birthdays,
     alert: (chatId, messageId, body, item) =>
       events.publish({
         type: "alert",

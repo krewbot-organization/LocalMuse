@@ -11,6 +11,8 @@ export interface AppCalendarEvent {
   allDay: boolean;
   location?: string;
   status: string;
+  /** The calendar itself marks it as someone's birthday or anniversary. */
+  kind?: "birthday" | "anniversary";
 }
 
 export interface AppCalendarRead {
@@ -100,9 +102,15 @@ export function parseGoogleEvents(data: unknown): AppCalendarRead | undefined {
       allDay: !s?.dateTime,
       ...(str(e.location) ? { location: str(e.location) } : {}),
       status: cancelled ? "cancelled" : e.transparency === "transparent" ? "free" : "confirmed",
+      ...(e.eventType === "birthday" ? birthdayKind(rec(e.birthdayProperties)?.type) : {}),
     });
   }
   return { events, partial: found.more };
+}
+
+/** The person's own birthday, and Google's "custom" and "other" special days, are neither. */
+function birthdayKind(type: unknown): Pick<AppCalendarEvent, "kind"> {
+  return type === undefined || type === "birthday" ? { kind: "birthday" } : type === "anniversary" ? { kind: "anniversary" } : {};
 }
 
 /**
