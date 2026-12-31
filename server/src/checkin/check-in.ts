@@ -129,6 +129,8 @@ export class CheckIn {
 
   constructor(private readonly d: CheckInDeps) {
     this.now = d.now ?? Date.now;
+    // Alerted the moment it became urgent, by whoever: not said again that day.
+    d.tracking.onUrgent((item) => this.saidToday([item.id]));
   }
 
   start(): void {
@@ -300,7 +302,8 @@ export class CheckIn {
       !morning && !changed.length && this.d.apps?.mailOrCalendarChanged ? await this.d.apps.mailOrCalendarChanged(win.start) : "quiet";
     // Asked before the model runs: a date it moves to today itself doesn't count.
     const today = dayOf(this.now(), tz);
-    const due = kvGet(this.d.db, "checkIn.dueDay") === today ? [] : this.urgentDue(today);
+    const before = new Set(this.urgentDue(today).map((i) => i.id));
+    const due = this.unsaid(today);
     if (!morning && !changed.length && appsChanged === "quiet" && !due.length) {
       this.saveCursors(changes);
       log.info("nothing new; skipped");
@@ -343,6 +346,7 @@ export class CheckIn {
       result = { ok: false, text: "", error: String(err), toolCalls: [] };
     } finally {
       off();
+      this.saidToday(this.urgentDue(today).flatMap((i) => (before.has(i.id) ? [] : [i.id])));
       endPass();
       release();
     }
@@ -359,30 +363,50 @@ export class CheckIn {
     this.saveCursors(changes);
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const { text, covered } = coveredDates(result.text);
-    kvSet(this.d.db, "checkIn.dueDay", today);
-    // The chat hears from the check-in only when something became urgent (the alert comes from Tracking), or was
-    // already and is due today (its alert was on an earlier day, so it gets one here).
-    const became = new Set(urgent.map((i) => i.id));
-    const still = new Set(this.d.tracking.openItems().flatMap((i) => (i.urgent && !became.has(i.id) ? [i.id] : [])));
-    const message = closingMessage(
-      text,
-      urgent.length > 0,
-      due.filter((i) => still.has(i.id)),
-    );
+    // The chat hears from the check-in when something became urgent (the alert comes from Tracking), or was urgent
+    // already and is due today (its alert was on an earlier day, so it gets one here). As the items are after the run:
+    // closed, moved or snoozed in it, they aren't said.
+    const was = new Set(due.map((i) => i.id));
+    const now = this.unsaid(today).filter((i) => was.has(i.id));
+    const main = now.filter((i) => this.d.tracking.chatOf(i.id) === mainChatId);
+    const message = closingMessage(text, urgent.length > 0, main, this.d.tracking.openItems());
     const posted = !!message.text;
     if (posted) {
       const m = this.d.chats.addMessage(mainChatId, "agent", [{ type: "text", text: message.text }]);
       if (message.alert) this.d.alert?.(mainChatId, m.id, message.alert);
     }
+    // One from another chat (a guest's, say) is said there, where its alert went.
+    for (const i of now) {
+      const chatId = this.d.tracking.chatOf(i.id);
+      if (chatId === mainChatId) continue;
+      const m = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text: dueLine(i) }]);
+      this.d.alert?.(chatId, m.id, dueLine(i));
+    }
+    this.saidToday(now.map((i) => i.id));
     this.tellDates(coming, covered, mainChatId);
     log.info("check-in done", { morning, urgent: urgent.length, tools: result.toolCalls.length });
     return { ran: true, morning, ok: true, urgent: urgent.length, posted };
   }
 
-  /** Open items already urgent and due today, not snoozed: said once that day, by its first check-in that finishes. */
+  /** Open urgent items due today, snoozed ones too. */
   private urgentDue(today: string): TrackingItem[] {
-    const now = this.now();
-    return this.d.tracking.openItems().filter((i) => i.urgent && i.dueDate === today && !(i.snoozedUntil && i.snoozedUntil > now));
+    return this.d.tracking.openItems().filter((i) => i.urgent && i.dueDate === today);
+  }
+
+  /** Those not snoozed now and not said today, by an alert or a check-in. */
+  private unsaid(today: string): TrackingItem[] {
+    const said = this.said(today);
+    return this.urgentDue(today).filter((i) => !said.has(i.id) && !(i.snoozedUntil && i.snoozedUntil > this.now()));
+  }
+
+  private said(today: string): Set<string> {
+    const [day, ...ids] = (kvGet(this.d.db, "checkIn.said") ?? "").split(" ");
+    return new Set(day === today ? ids : []);
+  }
+
+  private saidToday(ids: string[]): void {
+    const today = dayOf(this.now(), this.d.timeZone());
+    if (ids.length) kvSet(this.d.db, "checkIn.said", [today, ...new Set([...this.said(today), ...ids])].join(" "));
   }
 
   /**
@@ -640,26 +664,30 @@ type Window = { start: number; catchUp: boolean; capped: boolean };
 /** A remembered date the morning check-in brings up (Facts.comingUp). */
 type Coming = { id: string; text: string; day: string; chat_id: string | null; asker: string | null };
 
+type Titled = { title: string };
+const dueLine = (i: Titled) => `Due today: ${i.title}`;
+const NOTHING_URGENT = /^\W*(?:nothing|no)\b|\bnothing\b[^.!?]{0,20}\burgent\b/i;
+
 /**
  * What a check-in posts: the model's text if something became urgent or it speaks of an item due today, and a line of
- * our own for each due item it left out. `alert`: what to notify about, for the due items.
+ * our own for each due item it left out. `alert`: what to notify about, for the due items. `open`: every open item.
  */
-export function closingMessage(text: string, becameUrgent: boolean, due: Array<{ title: string }>): { text: string; alert?: string } {
+export function closingMessage(text: string, becameUrgent: boolean, due: Titled[], open: Titled[] = due): { text: string; alert?: string } {
   if (!due.length) return { text: becameUrgent ? text : "" };
-  const nothing = !becameUrgent && /^\W*(?:nothing|no)\b/i.test(text);
-  const left = nothing ? due : due.filter((i) => !speaksOf(text, i.title));
-  const lines = (items: Array<{ title: string }>) => items.map((i) => `Due today: ${i.title}`).join("\n");
+  const nothing = !becameUrgent && NOTHING_URGENT.test(text);
+  const left = nothing ? due : due.filter((i) => !speaksOf(text, i, open));
   const own = becameUrgent || left.length < due.length ? text : "";
-  const full = [own, lines(left)].filter(Boolean).join("\n\n");
-  return { text: full, alert: becameUrgent ? lines(due) : full };
+  const full = [own, left.map(dueLine).join("\n")].filter(Boolean).join("\n\n");
+  return { text: full, alert: becameUrgent ? due.map(dueLine).join("\n") : full };
 }
 
-/** Whether a text has at least a third of a title's longer words. */
-function speaksOf(text: string, title: string): boolean {
+/** Whether a text has two longer words of an item's title that no other open item has (all of them, if it has fewer). */
+function speaksOf(text: string, item: Titled, open: Titled[]): boolean {
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu));
   const said = words(text);
-  const wanted = [...words(title)];
-  return wanted.length > 0 && wanted.filter((w) => said.has(w)).length * 3 >= wanted.length;
+  const others = words(open.flatMap((i) => (i === item || i.title === item.title ? [] : [i.title])).join(" "));
+  const own = [...words(item.title)].filter((w) => !others.has(w));
+  return own.length > 0 && own.filter((w) => said.has(w)).length >= Math.min(2, own.length);
 }
 
 /** The model's closing message without its `Covered: <ids>` line, and those ids. */

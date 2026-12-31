@@ -1642,8 +1642,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
 - **Alerts:** it messages the main chat and sends an alert only when something becomes urgent, or was already urgent
-  and is due today. The second is said once, by the day's first check-in that finishes, and only if that date was set
-  before the check-in began. If the model's message leaves the item out, KrewBot adds a line with its title.
+  and is due today. The second is said once that day, in the chat the item is from, and only if that date was set before
+  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day. If the model's
+  message leaves the item out, KrewBot adds a line with its title.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a
