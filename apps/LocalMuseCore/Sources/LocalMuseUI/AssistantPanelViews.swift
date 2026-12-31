@@ -156,6 +156,7 @@ struct AssistantPanel: View {
                         .buttonStyle(.plain).foregroundStyle(MuseTheme.accent)
                         .padding(.horizontal, 16).padding(.bottom, 6)
                         .accessibilityIdentifier("panel.back")
+                        .zIndex(1)  // over the open view: a transcript reaches up under it, and VoiceOver found that instead
                     // The ones under it stay as they were, for Back: a long history keeps its pages and its place.
                     ZStack(alignment: .top) {
                         ForEach(Array(pushed.enumerated()), id: \.offset) { i, view in
