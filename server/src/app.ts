@@ -138,6 +138,7 @@ import {
   engineWrapperDir,
   guardPluginDir,
   opencodeConfigDir,
+  opencodeNotesDir,
   plainRunDir,
   shareMade,
   shareWithEngine,
@@ -1508,6 +1509,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     guardPluginDir(paths),
     plainRunDir(paths),
     opencodeConfigDir(paths),
+    opencodeNotesDir(paths),
   ];
   const policy: CompiledPolicy = buildPolicy({
     home,
@@ -1621,6 +1623,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     runDir: paths.run,
     pluginDir: guardPluginDir(paths),
     configDir: opencodeConfigDir(paths),
+    notesDir: opencodeNotesDir(paths),
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
     enabledSkills: () =>
@@ -3297,6 +3300,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("memory passes", () =>
         Promise.race([Promise.all([services.memoryPass?.settled(), services.nightPass?.settled()]), Bun.sleep(5_000)]),
       );
+      // No turn is left to use it, and it would outlive a server the Mac app kills for taking too long.
+      await step("opencode", () => opencode.stop());
       await step("Cua Driver", () => cua.stop());
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
@@ -3309,7 +3314,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("attestation", () => attestation.stop());
       await step("gateway mirror", () => gatewayMirror.stop());
       if (clock instanceof GatewayClock) await step("gateway clock", () => clock.stop());
-      await step("opencode", () => opencode.stop());
       await step("http", () => servers.stop());
       await step("settings file", () => settingsFile.stop());
       await step("scripted model", () => scriptedModel?.stop());

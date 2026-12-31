@@ -44,6 +44,14 @@ export function opencodeConfigDir(paths: Paths): string {
   return join(paths.dataDir, "opencode-config");
 }
 
+/**
+ * The OpenCodes running now (opencode/leftover.ts): the server's alone. The engine user and the agent's sandbox don't
+ * reach it: a link or a pipe planted there would have the server write over a file, or wait on it, at its next start.
+ */
+export function opencodeNotesDir(paths: Paths): string {
+  return join(paths.dataDir, "opencode-running");
+}
+
 /** A script that runs `binary` as `user`, keeping the environment the server gives it. */
 export function engineWrapper(paths: Paths, binary: string, user: string): string {
   const name = binary.split("/").pop()!;
