@@ -121,6 +121,51 @@ test("the model's own sentence about an item is sent, only its own", async () =>
   expect((await posts()).slice(1)).toEqual(["Mark wants to know if Friday works: tell him by noon."]);
 }, 90_000);
 
+/** A check-in that writes this closing message, after these To-do calls. */
+async function closing(local: string, text: string, ...calls: Input[]) {
+  now = localToInstant(local, tz);
+  const [before, rang] = [(await posts()).length, alerts.length];
+  t.fake.reset();
+  if (calls.length) t.fake.enqueue({ tools: calls.map((input) => ({ name: "mcp__krewbot__update_tracking", input })) }, { text });
+  else t.fake.enqueue({ text });
+  expect(await t.app.services.checkIn.tick()).toMatchObject({ ran: true, ok: true });
+  return { said: (await posts()).slice(before), alerts: alerts.slice(rang) };
+}
+
+test("a line about an item that's due counts, also when it isn't marked urgent; one about a later item doesn't", async () => {
+  await checkIn("2026-11-09T07:05", { title: "Send the consent form", status: "The school needs it", dueDate: "2026-11-10" });
+  const form = only();
+  t.app.services.tracking.track(t.mainChatId, { title: "Pay the gas bill", status: "€65", dueDate: "2026-11-27" });
+  const gas = t.app.services.tracking.openItems().find((i) => i.id !== form)!.id;
+  const text = `Nothing urgent in the mail.\n${form}: The school needs the consent form today.\n${gas}: The gas bill is fine until the 27th.`;
+  expect(await closing("2026-11-10T07:05", text)).toEqual({
+    said: ["The school needs the consent form today."],
+    alerts: ["Send the consent form"],
+  });
+  expect(t.app.services.tracking.get(form).urgent).toBe(true);
+  expect(t.app.services.tracking.get(gas).urgent).toBe(false);
+  mail("m1");
+  expect((await closing("2026-11-10T09:05", text)).said).toEqual([]);
+}, 90_000);
+
+test("overdue and moved to today after a mail that changed nothing: not said; one that names a new time: said", async () => {
+  await checkIn("2026-11-09T07:05", { ...LEASE, dueDate: "2026-11-09" });
+  mail("m1");
+  expect((await closing("2026-11-10T07:05", "Done.", { id: only(), dueDate: "2026-11-10", status: "Lee sent a photo" })).said).toEqual([]);
+  mail("m2");
+  const until = { id: only(), dueDate: "2026-11-11", status: "Lee takes it until 18:00 today" };
+  expect((await closing("2026-11-11T07:05", "Done.", until)).said).toHaveLength(1);
+}, 90_000);
+
+test("without a sentence, a status that has the title in it stands alone", async () => {
+  const boiler = {
+    title: "Confirm the boiler repair slot",
+    status: "Torres offers a boiler repair slot today: confirm by 10:00",
+    urgent: true,
+  };
+  expect((await checkIn("2026-11-09T07:05", boiler)).said).toEqual([boiler.status]);
+}, 90_000);
+
 test("a watch told of it in its own words, after the item was added: not said", async () => {
   const camp = {
     title: "Decide on the spring camp",

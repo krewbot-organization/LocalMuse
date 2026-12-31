@@ -354,7 +354,6 @@ export class CheckIn {
       // Any failure is a failed run: the window stays, and the slot isn't asked again every minute.
       result = { ok: false, text: "", error: String(err), toolCalls: [] };
     } finally {
-      this.pass = undefined;
       endPass();
       release();
     }
@@ -362,6 +361,7 @@ export class CheckIn {
     for (const l of this.runListeners) l();
     // Also when it didn't finish: what it marked is on the list.
     const posted = this.say(pass, result);
+    this.pass = undefined;
     // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
     // offers the same changes (apps' too) again.
     if (!result.ok || this.interrupted) {
@@ -389,6 +389,11 @@ export class CheckIn {
    * snoozed in it isn't said.
    */
   private say(p: Pass, result: HiddenTurnResult): TrackingItem[] {
+    const own = sentences(result.text);
+    // A line about an item that's due says it's urgent, also when the model didn't mark it on the list. (Of one due
+    // later it may say "fine until the 27th".)
+    for (const i of this.d.tracking.openItems())
+      if (own.has(i.id) && !i.urgent && i.dueDate && i.dueDate <= p.today) this.d.tracking.update(i.id, { urgent: true }, { turnId: p.id });
     const open = this.d.tracking.openItems();
     // One that didn't finish only says what's new on the list; the next one says the rest.
     const failed = !result.ok || this.interrupted;
@@ -403,7 +408,6 @@ export class CheckIn {
       this.told.said(i, dayOf(at, this.d.timeZone()));
       return !this.knows(this.told.get(i), p.start.get(i.id) ?? {}, p.today);
     });
-    const own = sentences(result.text);
     const main = this.d.chats.mainChatId();
     for (const i of items) {
       const chatId = this.chatFor(i);
@@ -758,6 +762,8 @@ function isNews(before: TrackingItem, now: TrackingItem, t: Telling, news: boole
   const known = new Set([...facts(`${before.title} ${before.status}`), ...t.facts]);
   if ([...facts(`${now.title} ${now.status}`)].some((f) => !known.has(f) && (news || !f.includes(":")))) return true;
   if (!now.dueDate || now.dueDate === before.dueDate) return false;
+  // Overdue and moved to today: the model does that by itself, whatever the mail says.
+  if (before.dueDate && before.dueDate < today && now.dueDate === today) return false;
   if (news) return true;
   if (before.dueDate && now.dueDate < before.dueDate) return true;
   return !!now.sourceRef && (!before.dueDate || before.dueDate > today);
@@ -786,7 +792,12 @@ function wording(i: TrackingItem, p: Pass, own: string | undefined): { line: str
   const moved = !!before && !!i.dueDate && before.dueDate !== i.dueDate;
   const rest = !before || i.status !== before.status || !(today || moved) ? i.status : moved ? `Now due ${dayLabel(i.dueDate!)}` : "";
   const due = today ? "Due today" : "";
-  return { line: `${due && `${due}: `}${i.title}${rest && `. ${rest}`}`, body: [due, rest].filter(Boolean).join(": ") };
+  // A status that has most of the title in it stands on its own: no list entry that says things twice.
+  const words = (t: string): string[] => t.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+  const title = words(i.title);
+  const both = title.filter((w) => words(rest).includes(w)).length;
+  const alone = both >= 3 && both * 2 >= title.length;
+  return { line: `${due && `${due}: `}${alone ? rest : `${i.title}${rest && `. ${rest}`}`}`, body: [due, rest].filter(Boolean).join(": ") };
 }
 
 /** What the model would tell the person, by To-do id: the closing message's `<id>: <sentence>` lines. */

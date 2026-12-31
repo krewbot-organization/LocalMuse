@@ -1652,8 +1652,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   Snoozed items are said once the snooze ends, if they weren't yet. A check-in that fails only says
   urgent items the person never heard of; the next one says the rest.
 - **What it posts:** one line per item, in the model's own words: it ends with `<To-do id>: <one or two sentences>` for
-  each urgent item, and the server posts the ones the person doesn't know yet. An item without such a line, or from
-  another chat than the main one (the model has the owner's mail and memory at hand), gets its title and status.
+  each urgent item, and the server posts the ones the person doesn't know yet. A line about an item that's due today or
+  overdue makes it urgent if the model didn't mark it. An item without a line, or from another chat than the main one
+  (the model has the owner's mail and memory at hand), gets its title and status, or the status alone if it has most of the title in it.
 - **Nothing twice** (`src/checkin/told.ts`): the model decides what's urgent, the server whether it was already said. It
   keeps what it said of each item (in `kv`, 180 days) under the item's mail thread or event, or its id if it has none;
   another thread or event is another item, however alike. An item already told is said again only if:
@@ -1663,6 +1664,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     server can't see that (an app's item, one without a source), a new amount counts, and a date that comes closer
     (an app's item: any new date, unless it was due already);
   - it was closed, and a newer mail in the thread brought it back.
+
+  An overdue item moved to today isn't news by that alone, also after a newer mail: the model does it by itself. (So a real
+  new deadline of today is said only if an amount or time changed with it.)
 
   What the person changes in a chat isn't told back to them, except on its due day. An item also counts as told if a message the assistant
   sent on its own (a watch, a task) names all its amounts and times, two at least, and fits this item better than any other
