@@ -227,7 +227,7 @@ struct FeedView: View {
         VStack(spacing: 12) {
             MuseEmptyState(title: "Nothing new yet", symbol: "sun.horizon.fill",
                            detail: "I check your mail and calendar every \(session.info?.checkIn.everyHours ?? 2) hours and post what's worth knowing here.")
-            if session.accounts.isEmpty {
+            if !session.hasMailOrCalendar {
                 Label("Connect your mail and calendar in Settings → Connections so I have something to look at.", systemImage: "envelope.badge")
                     .font(.callout).foregroundStyle(MuseTheme.coral).multilineTextAlignment(.center)
             }

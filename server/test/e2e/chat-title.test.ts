@@ -29,7 +29,7 @@ describe("automatic chat titles", () => {
   test("a new chat is named from its first exchange, in the background, with no tools", async () => {
     const { chat } = await t.host.call("chats.create", {});
     expect(chat.title).toBe("New chat");
-    // The titling run tries a tool first: it's refused, then it answers with the title (quoted, with a period).
+    // Its request carries no tools. The titling run tries one anyway: it's refused, then it answers with the title (quoted, with a period).
     t.fake.titling = (req) =>
       req.toolResults.length ? { text: '"Voli per Lisbona a dicembre."' } : { tools: [{ name: "Bash", input: { command: "echo hi" } }] };
     t.fake.enqueue({ text: "Ecco i voli diretti per Lisbona il 1 dicembre." });
@@ -38,6 +38,9 @@ describe("automatic chat titles", () => {
     expect(await titleOf(chat.id)).toBe("Voli per Lisbona a dicembre");
     const titling = t.fake.titlingRequests;
     expect(titling.length).toBeGreaterThan(0);
+    // (Claude Code's own placeholder, "never call this tool", comes with any run that has no built-in tools.)
+    const tools = (titling[0]!.body.tools ?? []).map((x: { name: string }) => x.name);
+    expect(tools.filter((n: string) => n !== "DeferredToolPlaceholder")).toEqual([]);
     expect(titling[0]!.lastUser).toContain("Trovami un volo per Lisbona a dicembre");
     expect(titling[0]!.lastUser).toContain("Ecco i voli diretti per Lisbona");
     // The refused tool came back as an error, and nothing about the titling shows in the chat.

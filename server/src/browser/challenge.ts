@@ -130,17 +130,18 @@ export async function challengeOn(page: Tab): Promise<Challenge | undefined> {
 /**
  * A captcha widget that hasn't drawn itself yet, on a page that shows little else: its placeholder is there,
  * but not its frame or its answer field. Widgets load their script after the page (seen live: the page went
- * to the agent a second before Turnstile appeared).
+ * to the agent a second before Turnstile appeared). Says which load of the page (when it
+ * began), so one that never draws itself is waited for once.
  */
-export async function widgetLoading(page: Tab): Promise<boolean> {
+export async function widgetLoading(page: Tab): Promise<number | undefined> {
   return page
     .evaluate(() => {
       const holder = document.querySelector(".cf-turnstile, .g-recaptcha, .h-captcha, [data-sitekey]");
-      if (!holder || (document.body?.innerText ?? "").length > 1500) return false;
+      if (!holder || (document.body?.innerText ?? "").length > 1500) return undefined;
       const drawn = holder.querySelector("iframe, input[name='cf-turnstile-response'], textarea") || holder.shadowRoot;
-      return !drawn;
+      return drawn ? undefined : performance.timeOrigin;
     })
-    .catch(() => false);
+    .catch(() => undefined);
 }
 
 /**

@@ -145,6 +145,21 @@ test("a check that passes by itself is waited out; one that stays is returned", 
   await browsers.close(id);
 }, 60_000);
 
+test("a captcha widget that never draws itself is waited for once per page, not at every look", async () => {
+  const { id, page } = await browsers.openPage("chat", html(`<div class="cf-turnstile"></div><p>Welcome</p>`));
+  const look = async () => {
+    const t0 = Date.now();
+    expect(await browsers.challengeLeft(page)).toBeUndefined();
+    return Date.now() - t0;
+  };
+  expect(await look()).toBeGreaterThan(3_500);
+  expect(await look()).toBeLessThan(2_000);
+  // Loaded again: it may draw itself this time.
+  await page.goto(html(`<div class="cf-turnstile"></div><p>Welcome back</p>`));
+  expect(await look()).toBeGreaterThan(3_500);
+  await browsers.close(id);
+}, 60_000);
+
 test("a captcha's \"I'm human\" checkbox is clicked once by KrewBot; puzzles and hidden widgets are left alone", async () => {
   const at = (q = "") => `http://127.0.0.1:${widget.port}/${q ? `?${q}` : ""}`;
   const { id, page } = await browsers.openPage("chat", at());

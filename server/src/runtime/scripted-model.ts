@@ -129,12 +129,12 @@ export class ScriptedModel {
     const isMain = ours && Array.isArray(body.tools) && body.tools.length > 0;
 
     let reply: Reply = { text: "OK" };
-    if (isMain && JSON.stringify(body.messages ?? []).includes("Name this conversation for the chat list")) {
+    if (ours && JSON.stringify(body.messages ?? []).includes("Name this conversation for the chat list")) {
       const main = toMainRequest(body);
       this.titlingRequests.push(main);
       reply = this.titling(main);
     } else if (ours && JSON.stringify(body.messages ?? []).includes("Pull the lasting facts about the user")) {
-      // The memory passes run with no tools at all.
+      // The memory passes run with no tools at all, as titles do.
       const main = toMainRequest(body);
       this.rememberingRequests.push(main);
       reply = this.remembering(main);

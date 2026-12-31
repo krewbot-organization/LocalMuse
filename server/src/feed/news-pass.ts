@@ -12,7 +12,8 @@ const log = logger("news");
 /** feed-design.md §2: at most 5 searches per pass; the step limit bounds the whole loop. */
 export const MAX_SEARCHES = 5;
 export const MAX_STEPS = 14;
-const NEWS_TOOLS = new Set(["web_search", "feed_post", "feed_list", "feed_remove"]);
+const NEWS_TOOL_NAMES = ["web_search", "feed_post", "feed_list", "feed_remove"] as const;
+const NEWS_TOOLS: ReadonlySet<string> = new Set(NEWS_TOOL_NAMES);
 
 export interface NewsPassDeps {
   db: Db;
@@ -25,6 +26,8 @@ export interface NewsPassDeps {
   timeZone(): string;
   /** The service web searches go to, or undefined when there's none. */
   searchService(): string | undefined;
+  /** The engine searches with a tool of its own (Claude Code's WebSearch), which a run with only our tools lacks. */
+  engineSearches(): boolean;
   feed: Feed;
   /** MEMORY.md, where the Feed's interests are (decided 2026-11-30). */
   memory(): string;
@@ -104,6 +107,8 @@ export class NewsPass {
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
+        // Only its own tools, and none of the engine's (files, shell, skills): offered, they'd be refused.
+        ...(this.d.engineSearches() ? {} : { onlyTools: NEWS_TOOL_NAMES, listedForm: {} }),
         refuse: (call) => {
           if (++steps > MAX_STEPS) return "That's the step limit for the news pass: finish now.";
           // The engine's own search (Claude Code's WebSearch) is let through, within the same budget as web_search.

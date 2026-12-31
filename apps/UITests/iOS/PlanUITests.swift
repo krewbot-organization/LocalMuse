@@ -35,7 +35,12 @@ final class PlanUITests: XCTestCase {
     func testOnlyTheUpgradeButtonBuysAndOnlyItsPlan() {
         app.phoneSettings()
         let plan = app.descendants(matching: .any)["settings.plan"]
-        XCTAssertTrue(plan.waitForExistence(timeout: 10), "no Plan in Settings")
+        // The list loads its rows as they come up: on a small iPhone, Plan is further down.
+        for _ in 0..<8 {
+            if plan.waitForExistence(timeout: 2), plan.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(plan.exists, "no Plan in Settings")
         plan.tap()
         let plus = app.buttons["plan.upgrade.plus"]
         XCTAssertTrue(plus.waitForExistence(timeout: 10), "no Upgrade for Plus")
@@ -54,5 +59,9 @@ final class PlanUITests: XCTestCase {
         XCTAssertTrue(purchases.waitForExistence(timeout: 10), "Upgrade started no purchase")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(purchases.label, "UI test purchases: plus")
+
+        // Under the plans: what an hour is.
+        app.scrollTo("Hours count only while it's awake.")
+        attachSettled(app, "plan-hours")
     }
 }

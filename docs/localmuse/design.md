@@ -1743,6 +1743,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Daily news pass** after the morning check-in:
   - **Tools:** web search, the Feed tools, and read-only access to the Feed instructions and "about me". No
     email, no wiki writes, no shell, no fetching full articles.
+  - Its request lists only those tools, none of the engine's own, except with Claude Code, whose WebSearch it uses,
+    and on the free models (`passesListTools`).
   - **Topics:** only those in the Feed instructions.
   - **Limits:** at most 5 searches and 5 news posts a day, with a step limit, on the fast model.
   - There is no "run now" button.
