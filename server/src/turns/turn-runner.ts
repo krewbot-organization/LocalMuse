@@ -59,7 +59,7 @@ import {
   retryLine,
   type CpuReader,
 } from "./stuck.ts";
-import { canonicalToolName, CUT_OFF, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
+import { canonicalToolName, CUT_OFF, ENGINE_REJECTED, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats, WORDS_ONLY } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
@@ -2855,13 +2855,17 @@ export class ReplyStream {
     // then waits for the approval like one the guard queued, so the chat shows its approve button. Also when
     // the call failed: the browser-harness gate holds a click as an error, and the command exits with it.
     // A row the reply's end cut off takes its result when it comes after all (not one denied since).
-    const open = part.status === "running" || (this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF);
+    const cutOff = this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF;
+    // The engine's word that KrewBot's stop interrupted the call: "stopped", not as if the person refused it.
+    const stopped = output.trim() === ENGINE_REJECTED;
+    if (cutOff && stopped) return;
+    const open = part.status === "running" || cutOff;
     const queued = open ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
     if (queued) {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
     } else if (open) part.status = ok ? "done" : "error";
-    part.output = truncate(output, 4000);
+    part.output = open && stopped ? CUT_OFF : truncate(output, 4000);
     part.endedAt = Date.now();
     this.persist(true);
   }

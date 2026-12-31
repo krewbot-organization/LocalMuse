@@ -211,3 +211,11 @@ export function toolPhrases(name: string, rawName: string, input: unknown): { do
 
 /** A call's output when its reply ended before its result came (turn-runner.ts ReplyStream). */
 export const CUT_OFF = "Stopped before it finished: it may not have run.";
+/**
+ * The engine's (Claude Code's) result for a call it didn't finish because the turn was interrupted, word for word. It
+ * reads as if the person refused the call, but only KrewBot interrupts the engine (a stop, a limit not lifting soon:
+ * claude-engine.ts; it runs without permission prompts, and a person's refusal comes from KrewBot's hooks with its own
+ * reason), so the row says CUT_OFF instead. A refusal with the person's own words (", the user said: …") isn't this text.
+ */
+export const ENGINE_REJECTED =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
