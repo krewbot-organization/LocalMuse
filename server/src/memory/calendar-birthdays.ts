@@ -156,12 +156,15 @@ export class CalendarBirthdays {
       ...facts.filter((f) => f.type === "relationship" || (f.on_day && isKind(f.text, "birthday"))).map((f) => f.text),
     ];
     const own = this.d.ownName()?.toLowerCase();
+    // Known by the first name only: "Sam Lee" on Sam's own calendar is most likely Sam.
+    const isOwn = (name: string) =>
+      !!own && (name.toLowerCase() === own || (!own.includes(" ") && name.toLowerCase().split(" ")[0] === own));
     const kept = this.kept();
     const scheduled = this.d.scheduled().filter((s) => [...WORDS].some((w) => w !== "happy" && s.toLowerCase().includes(w)));
     const out: Array<CalendarComing & { name: string; kind: CalendarDate["kind"] }> = [];
     for (const e of found) {
       const name = nameIn(e.title);
-      if (!name || e.day < today || e.day > last || name.toLowerCase() === own || !knows(people, name)) continue;
+      if (!name || e.day < today || e.day > last || isOwn(name) || !knows(people, name)) continue;
       const text = `${name}'s ${e.kind}`;
       // By this name; by the first name alone, as people say it; or, for a first name, by the full one.
       const rows = [kept[hash(text)], kept[hash(`${name.split(" ")[0]}'s ${e.kind}`)]];

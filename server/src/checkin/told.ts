@@ -75,6 +75,8 @@ export class Told {
       .all(chatId, Math.max(since, this.now() - LOOK_BACK_MS), MAX_READ) as Array<{ parts: string; at: number }>;
     return rows.find((m) => {
       const text = (JSON.parse(m.parts) as Array<{ type: string; text?: string }>).map((p) => (p.type === "text" ? p.text : "")).join(" ");
+      // Dates told ahead ("Coming up") aren't about something to act on now.
+      if (/^Coming up[,:]/.test(text)) return false;
       const [theirs, said] = [facts(text), words(text)];
       if (shared(item, said, 4) < 3 || ![...mine].every((f) => theirs.has(f))) return false;
       const n = shared(item, said, 3);

@@ -214,6 +214,16 @@ test("a watch told of it in its own words, after the item was added: not said", 
   expect(await checkIn("2026-11-10T07:05", { id: only(), urgent: true })).toEqual({ said: [], alerts: [] });
 }, 90_000);
 
+test("a coming date told with the same amount and time isn't word of an item to act on", async () => {
+  await checkIn("2026-11-09T07:05", { title: "Pay the theatre tickets for Friday", status: "€120, by 18:00", dueDate: "2026-11-20" });
+  now += 60_000;
+  t.app.services.chats.addMessage(t.mainChatId, "agent", [
+    { type: "text", text: "Coming up, Friday 20 November: theatre at 18:00, the tickets for Friday cost €120 to pay." },
+  ]);
+  const { alerts: got } = await checkIn("2026-11-10T07:05", { id: only(), urgent: true });
+  expect(got).toEqual(["Pay the theatre tickets for Friday"]);
+}, 90_000);
+
 test("alike isn't the same: a new mail thread is a new item", async () => {
   await checkIn("2026-11-09T07:05", {
     title: "Pay the October rent for Harbour Street",

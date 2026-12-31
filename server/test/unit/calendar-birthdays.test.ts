@@ -61,14 +61,14 @@ describe("with what the person remembers", () => {
   const setup = () => {
     const db = openDatabase(":memory:");
     const facts = new Facts(db);
-    const state = { found: [] as CalendarDate[] };
+    const state = { found: [] as CalendarDate[], own: undefined as string | undefined };
     const b = new CalendarBirthdays({
       db,
       read: async () => state.found,
       facts: () => facts.owners(),
       hushFact: (id) => facts.hush(id),
       pages: () => ["Anna: the user's sister"],
-      ownName: () => undefined,
+      ownName: () => state.own,
       scheduled: () => [],
     });
     const add = (text: string, asker?: string, yearly = true) =>
@@ -76,6 +76,18 @@ describe("with what the person remembers", () => {
     return { facts, state, b, add };
   };
   const anna: CalendarDate = { kind: "birthday", title: "Anna Miller's birthday", day: "2034-01-16" };
+
+  test("the person's own birthday isn't told, also when they gave only their first name", async () => {
+    const { b, state } = setup();
+    state.found = [anna];
+    expect(await b.comingUp("2034-01-09")).toHaveLength(1);
+    for (const own of ["Anna", "Anna Miller"]) {
+      state.own = own;
+      expect(await b.comingUp("2034-01-09"), own).toEqual([]);
+    }
+    state.own = "Anna Smith";
+    expect(await b.comingUp("2034-01-09")).toHaveLength(1);
+  });
 
   test("only a remembered birthday is folded in, never something else that day, nor a guest's", async () => {
     const { b, state, add } = setup();
