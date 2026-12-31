@@ -64,6 +64,7 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   "approvals.list",
   "devices.list",
   "schedules.list",
+  "schedules.runs", // a job's open history reloads on reconnect
   "tracking.list",
   "accounts.list",
   "connectors.list",

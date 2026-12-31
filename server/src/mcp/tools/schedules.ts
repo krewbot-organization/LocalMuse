@@ -260,7 +260,7 @@ function describe(s: Schedule, schedules: Schedules, chatId: string): string {
   // A quiet run tells the chat's agent nothing: this is where it sees how the task went. The result is
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
-  const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
+  const result = s.lastResult ? `, last result: ${s.lastResult}${s.failures ? ` (${s.failures} failed in a row)` : ""}` : "";
   const brief = schedules.isBriefIn(s.id, chatId) ? ", the user's morning brief" : "";
   return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${brief}${watch}${last}${result}`;
 }

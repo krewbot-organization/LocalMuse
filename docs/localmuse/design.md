@@ -1765,6 +1765,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Daily news pass** after the morning check-in:
   - **Tools:** web search, the Feed tools, and read-only access to the Feed instructions and "about me". No
     email, no wiki writes, no shell, no fetching full articles.
+  - Its request lists only those tools, none of the engine's own, except with Claude Code, whose WebSearch it uses,
+    and on the free models (`passesListTools`).
   - **Topics:** only those in the Feed instructions.
   - **Limits:** at most 5 searches and 5 news posts a day, with a step limit, on the fast model.
   - There is no "run now" button.
@@ -1821,6 +1823,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   every published app shows, and brings no alert of its own. One missed while the server was off or asleep is posted
   once, at the next start, with when it was due (`postReminder` in `server/src/schedules/schedules.ts`; checked in
   `server/test/e2e/schedules.test.ts`).
+- **A task's history** is its runs, each a worker's chat kept as long as the chat it belongs to (`schedules.runs`, a page
+  at a time). A run that came late has when it was due and how many more times had passed.
+- **A task that keeps failing or didn't run is said, by the server** (`tellTrouble` in `schedules.ts`), as the model may
+  be what's broken. A repeating task's failure is told once; at the third in a row a notice says so, then weekly while
+  it goes on. A run more than 3 hours late is told too, at most weekly (a task that runs several times a day: none
+  for 24 hours). One notice a day for all of a chat's tasks, in the check-in's hours. Not for paused tasks, skipped
+  dates or runs that waited for the model provider's limit. Checked in `server/test/unit/schedule-trouble.test.ts`.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
   An accepted report waits in the existing database until its batch enters the chat queue. Group by
   chat and person, and keep each report separate from the task that produced it. A restart during that
@@ -2057,8 +2066,8 @@ Messages and container behaviour:
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
-- Not tied to a task, asked at the moment of need, never at first launch: Notifications when the first
-  notification would go out; Paste from other apps when Quick Ask or the clipboard first needs it (macOS
+- Not tied to a task, asked at the moment of need, never at first launch: Notifications on the Mac when the first
+  notification would go out (the iPhone asks once an assistant has joined, below); Paste from other apps when Quick Ask or the clipboard first needs it (macOS
   asks); Local Network by macOS when first needed; Start at login above. Quick Ask's Finder selection is
   something the user asked for there and then, so macOS asks itself.
 
@@ -2520,7 +2529,7 @@ from the default Mac browser.
       a test.
     - **`connector_request(name, reason)`, name only.** A tested app connects directly; any other goes
       through Composio: if the person isn't signed in, the card's first step is that sign-in, then the server
-      finds the app, or marks the card "not available". Adding by address is in Settings only.
+      finds the app and the app's own sign-in opens at once, as in Settings; or it marks the card "not available". Adding by address is in Settings only.
     - **Google and Outlook through Composio only** (§10). Their own code is removed.
     - SVG logos are turned into PNG on the server; a Feed post's app source is the item's own
       link from a read the run made, on that app's own domains; check-ins read apps on for the Feed
@@ -2621,7 +2630,11 @@ from the default Mac browser.
   editable, with Another name and Skip, on every device that runs the first run, hosted ones included). Finishing (`setup.finish`) posts "KrewBot is set
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
-  set up.
+  set up. With Run on this Mac, setup is done at once and the greeting waits for the model's download. A quit
+  meanwhile loses neither (2026-12-30): at the next start the download goes on from what it has, the greeting is
+  written into the reply the quit left empty, before anything sent meanwhile is answered, and once it's there one
+  notification says "I'm ready.", unless someone is reading the chat. A download that fails (offline) leaves the
+  greeting owed: the download is tried again every five minutes until the person writes, and at the next start.
   The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Connect my AI provider and Run on
   this Mac (where it can run), with the share box. "Choose a provider": Claude and ChatGPT (plans) and Gemini (a key,
   with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
@@ -3164,6 +3177,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - The key goes in with `krewbot push set-key --key-id … --team-id … < AuthKey_….p8`. The .p8 is kept
     encrypted as the secret `apns-key`; only `push.keyId` and `push.teamId` are in settings.json.
     `krewbot push test` sends a test; `krewbot push off` deletes the key.
+  - The iPhone asks to allow notifications as soon as an assistant is on it, paired by code or joined through the
+    account (2026-12-30; before, only pairing by code asked). One that joined earlier and was never asked is asked
+    when the app next opens; iOS asks once. Settings says "Notifications are off" for never allowed as well as for
+    turned off, with the button that turns them on.
   - The iPhone app registers at launch and sends its token on every connect (`devices.setPushToken`:
     hex token, `sandbox` for Debug builds or `production`, and its bundle ID as the topic). It's kept on
     the device's row and dropped when the device is removed or APNs says the token is gone (410,

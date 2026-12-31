@@ -734,6 +734,21 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE unasked_messages ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
   `,
+  // A scheduled task's history: when a late run was due and how many times passed before it, and how many runs failed in
+  // a row. The rest is for saying so (Schedules.tellTrouble): when that was last told, and a late run not told yet.
+  `
+  ALTER TABLE chats ADD COLUMN due_at INTEGER;
+  ALTER TABLE chats ADD COLUMN missed INTEGER;
+  CREATE INDEX chats_schedule ON chats(schedule_id) WHERE schedule_id IS NOT NULL;
+  ALTER TABLE schedules ADD COLUMN fails INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE schedules ADD COLUMN fail_told_at INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_told_at INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_due_at INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_ran_at INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_missed INTEGER;
+  ALTER TABLE schedules ADD COLUMN late_off INTEGER;
+  ALTER TABLE schedules ADD COLUMN delayed_from INTEGER;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

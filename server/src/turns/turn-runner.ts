@@ -1,5 +1,6 @@
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { EARLIER_APPROVED, EARLIER_RUNS, earlierRunsText } from "../schedules/earlier-runs.ts";
+import type { RunContext } from "../schedules/schedules.ts";
 import type { BriefLink } from "../proactive/look.ts";
 import { coveredLine, runLines } from "../schedules/run-lines.ts";
 import { realpathSync } from "node:fs";
@@ -59,7 +60,7 @@ import {
   retryLine,
   type CpuReader,
 } from "./stuck.ts";
-import { canonicalToolName, CUT_OFF, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
+import { canonicalToolName, CUT_OFF, ENGINE_REJECTED, friendlyToolName, toolPhrases, toolSummary, truncate } from "./tool-display.ts";
 import { REPEAT_LAST_WORDS, REPEAT_NOTE, REPEAT_RESULT, Repeats, WORDS_ONLY } from "./repeats.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { freeLimitMessage, limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
@@ -311,6 +312,8 @@ type MessageItem = (
       /** Replies in followed conversations only: the answer is held back unless it has something to tell. */
       held?: true;
       onReply?: (reply?: Message) => void;
+      /** An earlier reply that ended before it said anything: this item's answer goes there, in a turn of its own. */
+      into?: Message;
     }
 ) & {
   /** Resumed after a restart (resumeQueued): one from before RESUME_WITHIN_MS reads as old. */
@@ -470,6 +473,19 @@ export class TurnRunner {
       : this.chats.addMessage(chatId, "system", parts, "complete", undefined, opts.asker);
     this.enqueue(chatId, { kind: "system", message, note: opts.note, asker: opts.asker, onReply });
     return message;
+  }
+
+  /**
+   * A system message whose reply was cut off or failed (the first greeting, while the local model downloads): asked
+   * again, answered in that reply's place. Not once something after it was answered, or the chat started fresh.
+   */
+  systemAgain(message: Message, note: string, onReply: (reply?: Message) => void): boolean {
+    if (this.chats.movedOn(message)) return false;
+    // Its own is the first one after it.
+    const own = this.chats.repliesAfter(message)[0];
+    const into = own && own.status !== "streaming" && own.error !== RESTARTED_NOTE ? own : undefined;
+    this.enqueue(message.chatId, { kind: "system", message, note, onReply, resumed: true, ...(into ? { into } : {}) });
+    return true;
   }
 
   /** Stop: the running turn ends; what's queued behind it (follow-ups, approvals' "do it now", worker reports) runs next. */
@@ -733,7 +749,7 @@ export class TurnRunner {
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
       this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
-      this.resumeWaiting.add(chatId);
+      if (!this.running.has(chatId)) this.resumeWaiting.add(chatId);
       this.chats.setBusy(chatId, true);
       waiting.push(chatId);
     }
@@ -746,17 +762,27 @@ export class TurnRunner {
     await Promise.all(Array.from({ length: RESUME_AT_ONCE }, next));
   }
 
+  /** The server is stopping: a turn that ends now was cut off, not answered. */
+  get stopping(): boolean {
+    return this.shuttingDown;
+  }
+
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
   idle(chatId: string): Promise<void> {
     if (!this.running.has(chatId) && !this.queues.get(chatId)?.length) return Promise.resolve();
     return new Promise((r) => this.idleWaiters.set(chatId, [...(this.idleWaiters.get(chatId) ?? []), r]));
   }
 
-  async shutdown(): Promise<void> {
+  /** The server is stopping: no turn starts any more, and those running now end cut off (shutdown stops them). */
+  closing(): void {
     this.shuttingDown = true;
     // What waited, and the turns this stops (not those the person stopped just before): they run after a restart.
     for (const id of this.queues.keys()) this.waitedAtStop.set(id, this.firstWaiting(id));
     for (const [id, ctl] of this.running) if (!ctl.signal.aborted) this.cutOff.add(id);
+  }
+
+  async shutdown(): Promise<void> {
+    this.closing();
     for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const id of this.queues.keys()) this.discardQueue(id);
     for (const ctl of this.running.values()) ctl.abort();
@@ -1174,16 +1200,23 @@ export class TurnRunner {
 
   private async drainHeld(chatId: string) {
     // A freeze lets the running turn finish but starts nothing new (the waiters are told it's idle).
-    while (!this.frozen && this.queues.get(chatId)?.length) {
+    while (!this.frozen && !this.shuttingDown && this.queues.get(chatId)?.length) {
       // A turn with messages takes a waiting wake reply itself (the engine shows it first).
       // One person's messages per turn: its Mac tools run on that person's Mac (security #15).
       // KrewBot's notes and wakes go as their person's (an approval's, a worker's); those with none, with any turn.
       const q = this.queues.get(chatId)!;
       // A wake with several people's results: stopped on its own (their notes, queued after it, answer each).
       const split = q[0]!.kind === "wake" && !!q[0]!.split;
-      const asker = split ? undefined : q.map(personOf).find((a) => a !== undefined);
-      const other = split ? 1 : q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
-      let batch = q.splice(0, other < 0 ? q.length : other);
+      // One answered in an earlier reply's place: a turn of its own.
+      const again = q.findIndex((i) => i.kind === "system" && !!i.into);
+      if (again === 0 && this.chats.movedOn((q[0] as MessageItem).message)) {
+        (q.shift() as Extract<MessageItem, { kind: "system" }>).onReply?.();
+        continue;
+      }
+      const asker = split || again === 0 ? undefined : q.map(personOf).find((a) => a !== undefined);
+      const other = split || again === 0 ? 1 : q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
+      const end = Math.min(...[other, again].filter((n) => n > 0), q.length);
+      let batch = q.splice(0, end);
       // A removed guest's: nothing runs as them (as resumeQueued drops theirs); a reply the engine started with their
       // worker's result is stopped. What's no one's goes back first, to run on its own.
       const gone = split || this.gone(asker);
@@ -1695,9 +1728,9 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
-    lastResult?: string | null,
+    { fails = 0, late, dueAt, missed }: RunContext = {},
   ) {
-    const worker = this.chats.createWorker(chatId, title, { scheduleId });
+    const worker = this.chats.createWorker(chatId, title, { scheduleId, dueAt, missed });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
     if (untrusted) this.approvals.readUntrusted(worker.id);
     const link = this.env.brief?.(scheduleId);
@@ -1726,18 +1759,20 @@ export class TurnRunner {
     const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
-    // tell stays quiet too. A failure always reports, but a stop for repeating only when the run before it wasn't one.
+    // tell stays quiet too. A failure reports unless the run before it failed too: Schedules says when it keeps failing.
     const quiet =
       ((!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
-      (repeated && !first && lastResult === REPEAT_RESULT);
+      (ended.state === "failed" && !first && fails > 0);
     // It ends only once its finding is told, never on a quiet run or a failure.
     const found = ends && !quiet && ended.state === "done" && lines.found;
-    const note =
+    const told =
       ended.state === "done"
         ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
         : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
+    const note = late ? `${told}\n${late}` : told;
     return {
       result,
+      state: ended.state,
       found,
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),
@@ -1956,7 +1991,12 @@ export class TurnRunner {
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
     // A followed conversation's wake alone: its answer shows only if it isn't "Nothing to tell."
     const held = items.every((i) => i.kind === "system" && i.held);
-    const reply = held ? this.chats.addHeldReply(chatId) : this.chats.addMessage(chatId, "agent", [], "streaming");
+    const first = items[0]!;
+    const reply = held
+      ? this.chats.addHeldReply(chatId)
+      : first.kind === "system" && first.into
+        ? this.chats.streamAgain(first.into)
+        : this.chats.addMessage(chatId, "agent", [], "streaming");
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
     // saved again after it.
     for (const i of this.queues.get(chatId) ?? []) {
@@ -2818,13 +2858,17 @@ export class ReplyStream {
     // then waits for the approval like one the guard queued, so the chat shows its approve button. Also when
     // the call failed: the browser-harness gate holds a click as an error, and the command exits with it.
     // A row the reply's end cut off takes its result when it comes after all (not one denied since).
-    const open = part.status === "running" || (this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF);
+    const cutOff = this.cutOff.delete(id) && part.status === "error" && part.output === CUT_OFF;
+    // The engine's word that KrewBot's stop interrupted the call: "stopped", not as if the person refused it.
+    const stopped = output.trim() === ENGINE_REJECTED;
+    if (cutOff && stopped) return;
+    const open = part.status === "running" || cutOff;
     const queued = open ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
     if (queued) {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
     } else if (open) part.status = ok ? "done" : "error";
-    part.output = truncate(output, 4000);
+    part.output = open && stopped ? CUT_OFF : truncate(output, 4000);
     part.endedAt = Date.now();
     this.persist(true);
   }

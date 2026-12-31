@@ -37,6 +37,8 @@ export function ownAddresses(email: string, extra: Iterable<string> = []): Set<s
  */
 const ADDRESS_SETS = new Map<string, Promise<string[]>>();
 
+/** Calendars read at the same time. */
+const AT_ONCE = 4;
 const WINDOW_BACK_MS = 86_400_000;
 const WINDOW_AHEAD_MS = 90 * 86_400_000;
 
@@ -85,11 +87,14 @@ export class CalDavCalendar {
   }
 
   private async objects(c: DAVClient, from: string, to: string): Promise<DAVCalendarObject[]> {
-    const out: DAVCalendarObject[] = [];
-    for (const calendar of await this.calendars(c)) {
-      out.push(...(await c.fetchCalendarObjects({ calendar, timeRange: { start: from, end: to } })));
+    const calendars = await this.calendars(c);
+    const out: DAVCalendarObject[][] = [];
+    // A few at a time, in the calendars' order. One that fails fails the read: a missing calendar would look empty.
+    for (let i = 0; i < calendars.length; i += AT_ONCE) {
+      const some = calendars.slice(i, i + AT_ONCE);
+      out.push(...(await Promise.all(some.map((calendar) => c.fetchCalendarObjects({ calendar, timeRange: { start: from, end: to } })))));
     }
-    return out;
+    return out.flat();
   }
 
   async listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]> {

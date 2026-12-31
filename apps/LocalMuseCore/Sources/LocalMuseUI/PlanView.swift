@@ -32,6 +32,7 @@ struct PlanView<Trailing: View>: View {
                     row(tier, selected: tier == current)
                 }
             }
+            Text(PlanFacts.hoursNote).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("plan.hoursNote")
         }
     }
 
@@ -189,7 +190,7 @@ struct PlanSection: View {
         } header: {
             Text("Plans")
         } footer: {
-            Text(footer(f))
+            Text("\(PlanFacts.hoursNote)\n\n\(footer(f))")
         }
         .task { try? await account.refresh() }
         .task(id: apply) {

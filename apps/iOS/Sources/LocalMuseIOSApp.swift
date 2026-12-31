@@ -258,6 +258,8 @@ final class PhoneModel {
         }
     }
 
+    func syncAllReminders() { assistants.sessions.forEach(syncReminders) }
+
     private func syncReminders(_ s: Session) {
         guard s.isConnected else { return }
         // iOS keeps 64 pending: shared out between the assistants.
@@ -321,6 +323,13 @@ struct LocalMuseIOSApp: App {
     @State private var model = PhoneModel()
     @Environment(\.scenePhase) private var phase
 
+    /// Never in a UI test, whose taps iOS's question would cover, unless it's the one about it.
+    private var asksForNotifications: Bool {
+        phase == .active && model.session != nil && !CloudSetupFlow.shared.presented
+            && (UITestServer.credentials() == nil && !UITestServer.isOnboarding
+                || ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_NOTIFICATIONS"] != nil)
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -363,6 +372,11 @@ struct LocalMuseIOSApp: App {
             .onChange(of: KrewBotAccount.shared.signedIn) { _, signedIn in
                 if signedIn { CloudSetupFlow.shared.resume() } else { CloudSetupFlow.shared.signedOut() }
             }
+            // An assistant is here and nothing of the purchase covers it: iOS's notification question, if never asked.
+            .task(id: asksForNotifications) {
+                if asksForNotifications { await LocalNotifications.askIfNever() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: LocalNotifications.allowed)) { _ in model.syncAllReminders() }
             // The launch animation, once each time the app starts.
             .launchSplash()
             .onOpenURL { url in

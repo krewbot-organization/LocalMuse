@@ -68,6 +68,7 @@ import { alphaFeatures, alphaOn } from "./settings/features.ts";
 import { configureTools, removeAccount } from "./mcp/tools/configure.ts";
 import { manualTools } from "./mcp/tools/manual.ts";
 import { setupDone } from "./mcp/tools/setup.ts";
+import { greetIfOwed } from "./settings/first-run.ts";
 import {
   cloudUrlOf,
   hostedAccountOf,
@@ -137,6 +138,7 @@ import {
   engineWrapperDir,
   guardPluginDir,
   opencodeConfigDir,
+  opencodeNotesDir,
   plainRunDir,
   shareMade,
   shareWithEngine,
@@ -1507,6 +1509,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     guardPluginDir(paths),
     plainRunDir(paths),
     opencodeConfigDir(paths),
+    opencodeNotesDir(paths),
   ];
   const policy: CompiledPolicy = buildPolicy({
     home,
@@ -1620,6 +1623,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     runDir: paths.run,
     pluginDir: guardPluginDir(paths),
     configDir: opencodeConfigDir(paths),
+    notesDir: opencodeNotesDir(paths),
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
     enabledSkills: () =>
@@ -2394,10 +2398,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => (settingsFile.value.gateway?.url ? HOSTED_MIN_SCHEDULE_MS : undefined),
     // Task runs due while the model provider's limit holds wait for it (reminders come on time).
     () => modelLimitedUntil(),
+    () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour, timeZone: userTimeZone() }),
+    () => process.platform === "darwin" && !settingsFile.value.gateway?.url && !settingsFile.value.power?.keepAwake,
   );
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby && !hasMoved(db)) {
+    greetIfOwed(services); // before the messages sent while it waited
     void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
   }
   services.accountsApi = new AccountsApi(services.mailAccounts);
@@ -2965,6 +2972,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     fastModel,
     timeZone: () => userTimeZone(),
     searchService: () => services.webSearch.service(),
+    engineSearches: () => !!settings.model.provider && PROVIDERS[settings.model.provider].engine === "claude",
     feed: services.feed,
     memory: () => wiki.read(MEMORY),
     systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),
@@ -3277,6 +3285,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         }
       };
       clearInterval(ticker);
+      // Before anything a turn uses goes: one ending now was cut off, and nothing queued behind it starts.
+      services.turns.closing();
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
       await step("local model", () => localModel.stop());
       stopPush();
@@ -3301,6 +3311,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("memory passes", () =>
         Promise.race([Promise.all([services.memoryPass?.settled(), services.nightPass?.settled()]), Bun.sleep(5_000)]),
       );
+      // No turn is left to use it, and it would outlive a server the Mac app kills for taking too long.
+      await step("opencode", () => opencode.stop());
       await step("Cua Driver", () => cua.stop());
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
@@ -3313,7 +3325,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("attestation", () => attestation.stop());
       await step("gateway mirror", () => gatewayMirror.stop());
       if (clock instanceof GatewayClock) await step("gateway clock", () => clock.stop());
-      await step("opencode", () => opencode.stop());
       await step("http", () => servers.stop());
       await step("settings file", () => settingsFile.stop());
       await step("scripted model", () => scriptedModel?.stop());
@@ -3366,6 +3377,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   localModel.start();
   localModel.preload();
+  if (!opts.standby && !localCopy) localModel.resumeDownload();
   return { services, ports, hostTokenPath, stop };
 }
 

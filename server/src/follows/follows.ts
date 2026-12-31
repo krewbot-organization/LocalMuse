@@ -7,7 +7,7 @@ import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import { kvGet, kvSet, type Db } from "../db/database.ts";
 import type { MailSummary } from "../mail/types.ts";
-import { localToInstant, withOffset } from "../schedules/recurrence.ts";
+import { dayStart, withOffset } from "../schedules/recurrence.ts";
 import type { ToolResult } from "../mcp/endpoint.ts";
 
 const log = logger("follows");
@@ -392,7 +392,7 @@ export class Follows {
       .query("SELECT * FROM follows WHERE closed_at IS NULL AND pending_since IS NOT NULL AND pending_since + ? <= ?")
       .all(BUNDLE_MS, now) as Row[];
     if (!ready.length) return;
-    const morning = this.dayStart(now);
+    const morning = dayStart(now, this.d.dayHours(), this.d.timeZone());
     const today = this.day(now);
     const byChat = new Map<string, Row[]>();
     for (const r of ready) {
@@ -444,18 +444,6 @@ export class Follows {
         now - r.opened_at > MAX_FOLLOW_MS;
       if (over) this.db.query("UPDATE follows SET closed_at = ? WHERE id = ?").run(now, r.id);
     }
-  }
-
-  /** Undefined in the person's day; else when it next starts. */
-  private dayStart(now: number): number | undefined {
-    const tz = this.d.timeZone();
-    const { startHour, endHour } = this.d.dayHours();
-    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(now));
-    if (hour >= startHour && hour < endHour) return undefined;
-    const date = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const todayStart = localToInstant(`${date(now)}T${pad(startHour)}:00`, tz);
-    return todayStart > now ? todayStart : localToInstant(`${date(now + DAY)}T${pad(startHour)}:00`, tz);
   }
 
   private day(now: number) {

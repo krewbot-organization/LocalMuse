@@ -5,6 +5,26 @@ import XCTest
 @testable import LocalMuseUI
 
 final class WorkersUITextTests: XCTestCase {
+    func testAHistoryShowsLiveRunsAsTheyAreAndOlderOnesAfterThem() {
+        func run(_ id: String, _ state: Worker.State, _ at: Int64) -> Worker { Worker(id: id, title: "T", chatId: "c", state: state, startedAt: at) }
+        let shown = ScheduleRunsView.merged([run("b", .running, 2), run("a", .done, 1)], live: [run("c", .running, 3), run("b", .failed, 2)])
+        XCTAssertEqual(shown.map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(shown[1].state, .failed)
+        XCTAssertNil(ScheduleRunsView.late(shown[2]))
+        var late = run("d", .done, 4)
+        late.dueAt = 1
+        late.missed = 2
+        XCTAssertTrue(ScheduleRunsView.late(late)!.hasSuffix(", ran late · missed 2 more"))
+    }
+
+    func testAHistoryLoadedAgainKeepsItsOlderPages() {
+        func runs(_ ids: String...) -> [Worker] { ids.map { Worker(id: $0, title: "T", chatId: "c", state: .done, startedAt: 1) } }
+        let loaded = runs("e", "d", "c", "b", "a")
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("f", "e", "d"), hasMore: true)).map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("z", "y"), hasMore: true)).map(\.id), [], "a gap: start over")
+        XCTAssertEqual(ScheduleRunsView.older(loaded, than: RunsResult(runs: runs("e"), hasMore: false)).map(\.id), [])
+    }
+
     func testARunUnderAMinuteShowsSecondsNotZeroMinutes() {
         XCTAssertFalse(WorkerRow.ran(20_000).contains("0 min"))
         XCTAssertTrue(WorkerRow.ran(20_000).contains("20"))
@@ -22,6 +42,8 @@ final class WorkersUITextTests: XCTestCase {
         XCTAssertEqual(SchedulesView.when(today, now: now, calendar: cal), time)
         XCTAssertEqual(SchedulesView.when(yesterday, now: now, calendar: cal), "Yesterday \(time)")
         XCTAssertNotEqual(SchedulesView.when(lastWeek, now: now, calendar: cal), time)
+        XCTAssertEqual(ScheduleRunsView.started(today, now: now), "Today \(time)")
+        XCTAssertEqual(ScheduleRunsView.started(yesterday, now: now), "Yesterday \(time)")
     }
 
     func testUsageCallsTheMainChatByTheAssistantsName() throws {
