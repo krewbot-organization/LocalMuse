@@ -118,7 +118,8 @@ struct SettingsView: View {
     #endif
     @State private var query = ""
     #if os(iOS)
-    @State private var notificationsOff = false
+    @State private var notificationsOff: NotificationsOffRow.Off?
+    private func checkNotifications() { Task { notificationsOff = await NotificationsOffRow.current() } }
     #endif
 
     private var pages: [SettingsPage] {
@@ -192,7 +193,7 @@ struct SettingsView: View {
         }
         #else
         List {
-            if notificationsOff { NotificationsOffRow() }
+            if let notificationsOff { NotificationsOffRow(off: notificationsOff, onAnswer: checkNotifications) }
             if let assistants { PendingRemovals(list: assistants) }
             ForEach(Self.groups, id: \.self) { group in
                 let rows = pages.filter(group.contains)
@@ -247,9 +248,9 @@ struct SettingsView: View {
         .background(MuseTheme.canvas)
         .searchable(text: $query, prompt: "Search settings")
         .navigationTitle("Settings")
-        .task { notificationsOff = await NotificationsOffRow.areOff() }
+        .task { notificationsOff = await NotificationsOffRow.current() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            Task { notificationsOff = await NotificationsOffRow.areOff() }
+            checkNotifications()
         }
         // Every push in this stack is by value, with its destinations here (see AllConnectionsRoute).
         .navigationDestination(for: SettingsPage.self) { pageView($0) }
@@ -1052,16 +1053,27 @@ extension View {
 }
 
 #if os(iOS)
-/// Notifications turned off for KrewBot in the iPhone's Settings: approvals, reminders and alerts can't
-/// reach you, so Settings says so, with the way to turn them back on.
+/// Notifications off for KrewBot, turned off in the iPhone's Settings or never allowed: approvals, reminders and
+/// alerts can't reach you, so Settings says so, with the way to turn them on.
 struct NotificationsOffRow: View {
+    enum Off { case turnedOff, neverAsked }
+    let off: Off
+    /// Asked and answered: look again.
+    var onAnswer: () -> Void = {}
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Button {
-            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            switch off {
+            case .turnedOff: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            case .neverAsked:
+                Task {
+                    await LocalNotifications.askIfNever()
+                    onAnswer()
+                }
+            }
         } label: {
-            Label("Notifications are off — Open Settings", systemImage: "bell.slash")
+            Label(Self.title(off), systemImage: "bell.slash")
                 .foregroundStyle(MuseTheme.danger)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -1069,9 +1081,21 @@ struct NotificationsOffRow: View {
         .accessibilityIdentifier("settings.notificationsOff")
     }
 
+    static func title(_ off: Off) -> String {
+        off == .turnedOff ? "Notifications are off — Open Settings" : "Notifications are off — Turn on"
+    }
+
+    static func off(_ status: UNAuthorizationStatus) -> Off? {
+        switch status {
+        case .denied: .turnedOff
+        case .notDetermined: .neverAsked
+        default: nil
+        }
+    }
+
     /// Whether they're off (checked when Settings opens, and again when the app comes back).
-    static func areOff() async -> Bool {
-        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    static func current() async -> Off? {
+        off(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
     }
 }
 #endif

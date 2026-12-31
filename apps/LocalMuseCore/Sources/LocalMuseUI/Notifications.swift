@@ -81,7 +81,21 @@ public enum LocalNotifications {
         return UNNotificationRequest(identifier: identifier("unsent", source), content: content, trigger: nil)
     }
 
-    /// Asks macOS or iOS for permission the first time a notification goes out (never at launch, design
+    #if os(iOS)
+    /// Posted once the person allowed notifications: each assistant's reminders are set again (iOS refuses them before).
+    public static let allowed = Notification.Name("LocalMuse.notificationsAllowed")
+
+    /// iOS's question, if it was never asked on this iPhone (iOS shows it once): when an assistant has joined, however
+    /// it did, and for one that joined before it was asked then.
+    public static func askIfNever() async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined,
+              (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
+        await MainActor.run { NotificationCenter.default.post(name: allowed, object: nil) }
+    }
+    #endif
+
+    /// Asks macOS or iOS for permission the first time a notification goes out (on the Mac never at launch, design
     /// §13), then delivers it.
     public static func deliver(_ request: UNNotificationRequest) {
         Task {

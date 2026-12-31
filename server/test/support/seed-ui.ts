@@ -146,6 +146,12 @@ document.getElementById("b").onclick = () => { state.done += 1; show(); try { wi
     { type: "card", card: "cookie_import", cookies: { browser: "chrome", site: "linkedin.com", reason: "To read your inbox" } },
   ]);
 
+  // A side chat with an app that needs the Composio sign-in first.
+  const connect = s.chats.create("Connect my mail");
+  s.chats.addMessage(connect.id, "system", [
+    { type: "card", card: "connector_request", connector: { name: "Gmail", url: "", action: "composio", reason: "To read your mail" } },
+  ]);
+
   // A side chat with the password cards: a new password the site refused (it asks for the current one too, with
   // no saved login), one set, and a sign-up handed back.
   const passwords = s.chats.create("Password cards");
