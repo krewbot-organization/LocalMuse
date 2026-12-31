@@ -2999,15 +2999,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
-  services.tracking.onUrgent((item) =>
+  services.tracking.onUrgent((item) => {
+    services.checkIn.alerted(item);
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),
       trackingItemId: item.id,
       title: item.title,
       body: item.status,
-    }),
-  );
+    });
+  });
 
   // ---- server info ----
   // A function declaration, so it's there for anything that reads the server info during startup (the

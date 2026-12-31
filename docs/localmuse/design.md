@@ -1646,7 +1646,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   reminders are never shifted; they fire on time.
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
-- **Alerts:** it messages the main chat and sends an alert only when something is urgent.
+- **Alerts:** it messages the main chat and sends an alert only when something becomes urgent, or was already urgent
+  and is due today. The second is said once that day, in the chat the item is from, and only if that date was set before
+  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day. KrewBot
+  writes that line itself ("Due today: …"), with the model's message under it when it's about the item.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a
