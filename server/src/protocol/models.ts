@@ -1066,6 +1066,9 @@ export const Idea = Type.Object({
   summary: Type.String({ maxLength: 240, description: "The line under the title" }),
   howItWorks: Type.String({ maxLength: 400 }),
   parts: Type.Array(IdeaPart, { minItems: 1, maxItems: 4 }),
+  starter: Type.Optional(
+    Type.Integer({ minimum: 0, description: "Catalog ideas for the first chat: the apps show the three lowest that are new" }),
+  ),
   state: Type.Union([Type.Literal("new"), Type.Literal("started"), Type.Literal("dismissed"), Type.Literal("retired")], {
     description: "started shows a ✓; dismissed and retired ones aren't listed",
   }),

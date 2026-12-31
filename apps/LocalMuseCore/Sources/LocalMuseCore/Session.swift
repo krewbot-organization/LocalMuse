@@ -157,6 +157,10 @@ public final class Session {
     private(set) var seenIdeas: [String: Idea] = [:]
     /// The Ideas page: new and started ideas.
     public var ideas: [Idea] { allIdeas.filter(\.isListed) }
+    /// The first chat's three (ideas.md). None from an older server.
+    public var starterIdeas: [Idea] {
+        Array(allIdeas.filter { $0.starter != nil && $0.state == .new }.sorted { $0.starter! < $1.starter! }.prefix(3))
+    }
     /// Where the Feed's "New" divider goes.
     public private(set) var feedLastSeenAt: Int64?
     /// Text to put in a chat's composer when it opens (Open in chat from the Feed or Library quotes the item).
@@ -2554,6 +2558,11 @@ public final class Session {
     /// Refresh after replaying events on each connection. Older servers may lack ideas.list.
     private func loadIdeas(_ conn: Connection) async {
         if let list = try? await conn.ideas() { setIdeas(list) }
+    }
+
+    /// The list again: what's set up has changed since this device connected (the first run's model, its web search).
+    public func refreshIdeas() async {
+        if let connection { await loadIdeas(connection) }
     }
 
     /// Let's do it: the server sends "Let's do it: <title>" to the main chat (quoting the idea) and starts the turn with

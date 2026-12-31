@@ -296,6 +296,12 @@ Don't send any message. List what you added in a few lines.`,
   },
 ];
 
+/**
+ * What a new user can start with one tap in their first chat (ideas.md): the apps show the first three that work with
+ * what's set up. Each asks first or only looks things up; the last ones need nothing, so there are always three.
+ */
+export const STARTERS: readonly string[] = ["compare", "trip", "meal-plan", "habit"];
+
 /** The catalog id of a slug. */
 export const catalogId = (slug: string) => `catalog:${slug}`;
 

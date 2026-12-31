@@ -4,7 +4,7 @@ import { newId } from "../core/ids.ts";
 import type { Db } from "../db/database.ts";
 import type { Idea, IdeaFeedback, IdeaPart } from "../protocol/models.ts";
 import { localTime } from "../schedules/recurrence.ts";
-import { CATALOG, type CatalogIdea, catalogId, catalogIdea, type IdeaNeed } from "./catalog.ts";
+import { CATALOG, type CatalogIdea, catalogId, catalogIdea, type IdeaNeed, STARTERS } from "./catalog.ts";
 
 const DAY = 86_400_000;
 /** ideas.md: a personal idea retires 14 days after it was made. */
@@ -339,6 +339,7 @@ function toPassIdea(r: Row): IdeaForPass {
 
 /** A catalog idea as listed: its text from the catalog (it updates with the server), its state from its row. */
 function catalogToIdea(c: CatalogIdea, r: Row | undefined): Idea {
+  const starter = STARTERS.indexOf(c.slug);
   const base: Idea = {
     id: catalogId(c.slug),
     kind: "catalog",
@@ -348,6 +349,7 @@ function catalogToIdea(c: CatalogIdea, r: Row | undefined): Idea {
     summary: c.summary,
     howItWorks: c.howItWorks,
     parts: c.parts,
+    ...(starter >= 0 ? { starter } : {}),
     state: "new",
   };
   if (!r) return base;

@@ -2917,7 +2917,8 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - Messages are grouped iMessage-style. A time label appears when 30 minutes pass between messages.
   - Replies fade in word by word as they stream. The view follows only when you're at the bottom;
     otherwise a "↓ New" pill appears.
-  - An empty chat shows a greeting and three suggestions that send right away.
+  - An empty chat shows a greeting and three suggestions that send right away; a new user's main chat shows three ideas
+    instead, also under the assistant's first greeting, until their first message ([ideas.md](ideas.md)).
   - Open “How I did this” from a reply’s menu to see its steps. Approvals and actions that changed
     something stay visible in chat.
   - A sticky "needs you" tray above the composer lists the cards waiting on you (and, in the main chat,
