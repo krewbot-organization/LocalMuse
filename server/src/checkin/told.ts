@@ -12,6 +12,8 @@ export interface Telling {
   /** The last day it was said (theirs, YYYY-MM-DD); "" when only that it was, not when. */
   day: string;
   at: number;
+  /** The check-in's message that said it. */
+  messageId?: string;
   /** The amounts and times of day it named. */
   facts: string[];
   /** Something new came in since: to be said when it's urgent. */
@@ -38,8 +40,8 @@ export class Told {
   }
 
   /** The person was told, in these words when they aren't the item's own. */
-  said(item: Item, day: string, text = ""): void {
-    this.put(item, { id: item.id, day, at: this.now(), facts: [...facts(`${item.title} ${item.status} ${text}`)] });
+  said(item: Item, day: string, text = "", messageId?: string): void {
+    this.put(item, { id: item.id, day, at: this.now(), messageId, facts: [...facts(`${item.title} ${item.status} ${text}`)] });
   }
 
   put(item: Pick<Item, "id" | "sourceRef">, t: Telling): void {
@@ -53,31 +55,36 @@ export class Told {
   /**
    * When a message in a chat last spoke of an item after `since`: a watch or a task told of it, in its own words. Never an
    * answer, and only one that names every amount and time of day the item does, two at least, shares three words with it,
-   * and isn't closer to another open item. Anything less is no proof, and once too often is better than lost.
+   * and is closer to it than to any other item. Not the check-in's
+   * own: those are kept by item. Anything less is no proof, and once too often is better than lost.
    */
-  spokenOf(item: Item, open: Item[], chatId: string, since: number): number | undefined {
+  spokenOf(item: Item, all: Item[], chatId: string, since: number): number | undefined {
     const mine = facts(`${item.title} ${item.status}`);
     if (mine.size < 2) return undefined;
-    const close = (i: Item, said: Set<string>) => [...words(`${i.title} ${i.status}`)].filter((w) => said.has(w)).length;
+    const shared = (i: Item, said: Set<string>, letters: number) =>
+      [...words(`${i.title} ${i.status}`)].filter((w) => w.length >= letters && said.has(w)).length;
     const rows = this.db
       .query(
         `SELECT parts, created_at at FROM (
            SELECT id, author, parts, created_at, LAG(author) OVER (ORDER BY id) before
            FROM messages WHERE chat_id = ?1 AND hidden = 0 AND author IN ('user', 'agent')
-         ) WHERE author = 'agent' AND before IS NOT 'user' AND created_at > ?2 ORDER BY id DESC LIMIT ?3`,
+         ) WHERE author = 'agent' AND before IS NOT 'user' AND created_at > ?2
+           AND id NOT IN (SELECT json_extract(value, '$.messageId') FROM kv WHERE key LIKE 'told:%' AND json_extract(value, '$.messageId') IS NOT NULL)
+         ORDER BY id DESC LIMIT ?3`,
       )
       .all(chatId, Math.max(since, this.now() - LOOK_BACK_MS), MAX_READ) as Array<{ parts: string; at: number }>;
     return rows.find((m) => {
       const text = (JSON.parse(m.parts) as Array<{ type: string; text?: string }>).map((p) => (p.type === "text" ? p.text : "")).join(" ");
       const [theirs, said] = [facts(text), words(text)];
-      const n = close(item, said);
-      return n >= 3 && [...mine].every((f) => theirs.has(f)) && !open.some((o) => o.id !== item.id && close(o, said) > n);
+      if (shared(item, said, 4) < 3 || ![...mine].every((f) => theirs.has(f))) return false;
+      const n = shared(item, said, 3);
+      return !all.some((o) => o.id !== item.id && shared(o, said, 3) >= n);
     })?.at;
   }
 }
 
 const key = (item: Pick<Item, "id" | "sourceRef">) => `told:${item.sourceRef ?? item.id}`;
-const words = (s: string) => new Set(s.toLowerCase().match(/\p{L}{4,}/gu));
+const words = (s: string) => new Set(s.toLowerCase().match(/\p{L}{3,}/gu));
 
 const NUMBER = String.raw`(?:\d{1,3}(?:[.,'’ \u00a0\u202f]\d{3})+(?!\d)|\d{1,12})(?:[.,]\d{1,2}(?!\d))?`;
 const MONEY = String.raw`[$€£¥₹₩₪]|(?<!\p{L})(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|INR|JPY|CAD|AUD|Rs\.?|kr|zł|euros?|dollars?|pounds?)(?!\p{L})`;

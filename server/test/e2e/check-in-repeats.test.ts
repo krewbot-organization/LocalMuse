@@ -251,6 +251,31 @@ test("two alike, a watch told of one: the other is said", async () => {
   expect(alerts).toEqual([trip("Marlon", "").title]);
 }, 90_000);
 
+test("two alike, told by a check-in of one, since done: the other is said", async () => {
+  const trip = (who: string, source: string) => ({
+    title: `Pay the ski trip deposit for ${who}`,
+    status: "€40 before 17:00 Friday",
+    sourceRef: source,
+  });
+  await checkIn("2026-11-09T07:05", { ...trip("Leo", "gmail:t1"), urgent: true }, trip("Mia", "gmail:t2"));
+  const [leo, mia] = ["Leo", "Mia"].map((w) => t.app.services.tracking.openItems().find((i) => i.title.includes(w))!.id);
+  await t.host.call("tracking.setDone", { id: leo!, done: true });
+  expect((await checkIn("2026-11-11T07:05", { id: mia, urgent: true })).alerts).toEqual([trip("Mia", "").title]);
+}, 90_000);
+
+test("due today, and another mail gives until later that week: said on the new day too", async () => {
+  await checkIn("2026-11-09T07:05", { ...LEASE, dueDate: "2026-11-10" });
+  await checkIn("2026-11-10T07:05", { id: only(), dueDate: "2026-11-13" });
+  expect((await checkIn("2026-11-13T07:05", { id: only(), urgent: true })).said).toHaveLength(1);
+}, 90_000);
+
+test("never told, a newer mail in its thread gives until tomorrow: said now and tomorrow", async () => {
+  await checkIn("2026-11-09T07:05", { ...LEASE, urgent: false, dueDate: "2026-11-10" });
+  mail("m1");
+  expect((await checkIn("2026-11-10T07:05", { id: only(), urgent: true, dueDate: "2026-11-11" })).said).toHaveLength(1);
+  expect((await checkIn("2026-11-11T07:05", { id: only(), urgent: true })).said).toHaveLength(1);
+}, 90_000);
+
 test("a newer mail in an old thread asks for something else: said", async () => {
   await checkIn("2026-11-09T07:05", LEASE);
   await t.host.call("tracking.setDone", { id: only(), done: true });

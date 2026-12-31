@@ -330,7 +330,7 @@ export class CheckIn {
     const news = newsIn(changes, changes.length < accounts.length, !!this.d.apps?.feedApps().some((a) => a.mailOrCalendar));
     if (morning) this.told.prune();
     // The items as they are before the model runs: a date it moves to today itself doesn't make one due today.
-    const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news };
+    const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, startedAt: started };
     this.pass = pass;
     // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
     // counts as failed. It keeps the first failure's time.
@@ -392,13 +392,13 @@ export class CheckIn {
     const open = this.d.tracking.openItems();
     // One that didn't finish only says what's new on the list; the next one says the rest.
     const failed = !result.ok || this.interrupted;
-    const putOff = open.filter((i) => !this.noteChange(i, p) && !failed && isPutOff(p.start.get(i.id), i, p.today));
+    const putOff = open.filter((i) => !this.noteChange(i, p) && !failed && isPutOff(p.start.get(i.id), i, p));
     const items = this.urgentNow().filter((i) => {
       const t = this.told.get(i);
       // By its date from before the model ran: one it moves to today itself isn't due today.
       if ((t && failed) || this.knows(t, p.start.get(i.id) ?? {}, p.today)) return false;
       if (t && !t.changed) return true;
-      const at = this.told.spokenOf(i, open, this.chatFor(i), t?.at ?? i.createdAt);
+      const at = this.told.spokenOf(i, this.d.tracking.list(), this.chatFor(i), t?.at ?? i.createdAt);
       if (!at) return true;
       this.told.said(i, dayOf(at, this.d.timeZone()));
       return !this.knows(this.told.get(i), p.start.get(i.id) ?? {}, p.today);
@@ -414,7 +414,7 @@ export class CheckIn {
       const text = lines.length === 1 ? lines[0]!.line : lines.map((l) => `- ${l.line}`).join("\n");
       const m = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text }]);
       here.forEach((o, k) => {
-        this.told.said(o, p.today, lines[k]!.line);
+        this.told.said(o, p.today, lines[k]!.line, m.id);
         this.d.alert?.(chatId, m.id, lines[k]!.body, o);
       });
     }
@@ -453,8 +453,8 @@ export class CheckIn {
     if (!t) return false;
     const before = p.start.get(i.id);
     const news = p.news(i.sourceRef);
-    // Closed and added again: what a newer mail in the thread asks for now.
-    const changed = before ? isNews(before, i, t, news, p.today) : t.id !== i.id && news !== false;
+    // Closed, and added again or reopened: what a newer mail in the thread asks for now. (Marked in a chat meanwhile: just said.)
+    const changed = before ? isNews(before, i, t, news, p.today) : t.at < p.startedAt && (news ?? t.id !== i.id);
     if (changed) this.told.put(i, { ...t, changed });
     return changed;
   }
@@ -720,6 +720,7 @@ type Pass = {
   today: string;
   /** The open items before the model ran. */
   start: Map<string, TrackingItem>;
+  startedAt: number;
   news: News;
 };
 
@@ -762,11 +763,17 @@ function isNews(before: TrackingItem, now: TrackingItem, t: Telling, news: boole
   return !!now.sourceRef && (!before.dueDate || before.dueDate > today);
 }
 
-/** A date the check-in moved by itself, to today or once it was due: the item isn't due on it. */
-function isPutOff(before: TrackingItem | undefined, now: TrackingItem, today: string): boolean {
+/**
+ * A date the check-in moved by itself, day by day: to today or, once it was due, to tomorrow, with nothing new in the
+ * item's thread or event. The item isn't due on it. Any other date is a real one (an extension may come in another mail).
+ */
+function isPutOff(before: TrackingItem | undefined, now: TrackingItem, p: Pass): boolean {
   if (!before || !now.dueDate || now.dueDate === before.dueDate) return false;
-  return now.dueDate === today || (!!before.dueDate && before.dueDate <= today);
+  if (now.sourceRef && p.news(now.sourceRef) !== false) return false;
+  return now.dueDate === p.today || (!!before.dueDate && before.dueDate <= p.today && now.dueDate === nextDay(p.today));
 }
+
+const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /**
  * How an item is said, in the message and in its alert (which has the title above it): the model's own sentence, or its
