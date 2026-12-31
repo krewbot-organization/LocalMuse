@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.38](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.37...v1.7.38) (2026-12-31)
+
+
+### Features
+
+* a new user's first chat offers three ideas to start with ([#444](https://github.com/krewbot-organization/LocalMuse/issues/444)) ([e089f6c](https://github.com/krewbot-organization/LocalMuse/commit/e089f6c7d1d8cc547b15660e1aed4b59ab7a9d6f))
+* a scheduled task's history, and a warning when it keeps failing or didn't run ([#454](https://github.com/krewbot-organization/LocalMuse/issues/454)) ([67a3c3f](https://github.com/krewbot-organization/LocalMuse/commit/67a3c3f36ce7b8b2251df6100c3aa6ca9a370629))
+* smoother first days: notifications, the first model download, the Mac app and Gmail ([#449](https://github.com/krewbot-organization/LocalMuse/issues/449)) ([6a2cb65](https://github.com/krewbot-organization/LocalMuse/commit/6a2cb65c9e55c844162e2fbe7991750f2a83c288))
+* the phone connects sooner away from home, and sends a waiting message sooner ([#446](https://github.com/krewbot-organization/LocalMuse/issues/446)) ([7404c93](https://github.com/krewbot-organization/LocalMuse/commit/7404c93deefdd85d3b4325221273d5e959bb5679))
+
+
+### Bug Fixes
+
+* a call stopped before it ran keeps saying so when the engine's late result comes ([#455](https://github.com/krewbot-organization/LocalMuse/issues/455)) ([399cf05](https://github.com/krewbot-organization/LocalMuse/commit/399cf05b6bd211cba373aa1aad3e4f483a64809b))
+* a device's first message is counted within minutes ([#447](https://github.com/krewbot-organization/LocalMuse/issues/447)) ([81e8c35](https://github.com/krewbot-organization/LocalMuse/commit/81e8c358d525091a7f928c607aa15a1e9bdfa60c))
+* a state file that can't be saved no longer stops the server; log why a browser starts on the browser machine ([#442](https://github.com/krewbot-organization/LocalMuse/issues/442)) ([272421a](https://github.com/krewbot-organization/LocalMuse/commit/272421a6e97485bb265f67fd180bc5f826c26ba2))
+* an OpenCode left running by a crashed or killed server is ended at the next start ([#452](https://github.com/krewbot-organization/LocalMuse/issues/452)) ([365276c](https://github.com/krewbot-organization/LocalMuse/commit/365276c40b1020fe83d12852a9053684f32d060b))
+* an urgent item due today is mentioned in the morning check-in ([#450](https://github.com/krewbot-organization/LocalMuse/issues/450)) ([2e46aaf](https://github.com/krewbot-organization/LocalMuse/commit/2e46aaf77302847246129dc46c712dc19df1b305))
+* lighter background runs, quicker calendars and captcha pages, and a Feed that knows Gmail is connected ([#448](https://github.com/krewbot-organization/LocalMuse/issues/448)) ([f00d80d](https://github.com/krewbot-organization/LocalMuse/commit/f00d80ddc1de7b5ce2b883320221d8523f28ed8c))
+* send a gateway message once more on a new connection when the kept one fails ([#440](https://github.com/krewbot-organization/LocalMuse/issues/440)) ([8e9d889](https://github.com/krewbot-organization/LocalMuse/commit/8e9d8891b5d42070278703dc297f886376119d0c))
+
 ## [1.7.37](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.36...v1.7.37) (2026-12-30)
 
 
