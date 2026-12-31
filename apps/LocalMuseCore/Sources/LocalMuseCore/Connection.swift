@@ -193,6 +193,9 @@ public struct Endpoint: Sendable, Hashable {
         return c.url!
     }
 
+    /// The server on this device itself (loopback).
+    var isThisDevice: Bool { ["localhost", "127.0.0.1", "::1", "[::1]"].contains(url.host ?? "") }
+
     var socketURL: URL { httpBase.appendingPathComponent("ws").replacingScheme() }
 }
 
@@ -323,7 +326,8 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
     public var isClosed: Bool { lock.withLock { finished } }
 
     /// Connects the WebSocket (the relay's channel is open already). Throws a specific ConnectionError when the
-    /// server refuses this device; gives up after `timeout` (short when the relay is there to fall back on).
+    /// server refuses this device; gives up after `timeout` (short when the relay is there to fall back on), and
+    /// at once when its task is cancelled (another route was faster).
     public func open(timeout: TimeInterval = 10) async throws {
         guard let endpoint, let session else { return }
         var request = URLRequest(url: endpoint.socketURL)
@@ -333,16 +337,26 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
         task.maximumMessageSize = 32 * 1024 * 1024
         self.task = task
         do {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                lock.withLock { openContinuation = c }
-                task.resume()
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
-                    guard let self, self.lock.withLock({ self.openContinuation != nil }) else { return }
-                    task.cancel(with: .goingAway, reason: nil)
-                    self.finish(.unreachable(Self.timedOut))
+            try Task.checkCancellation()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                    let ended = lock.withLock {
+                        if !finished { openContinuation = c }
+                        return finished
+                    }
+                    if ended { return c.resume(throwing: ConnectionError.closed) }
+                    task.resume()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                        guard let self, self.lock.withLock({ self.openContinuation != nil }) else { return }
+                        task.cancel(with: .goingAway, reason: nil)
+                        self.finish(.unreachable(Self.timedOut))
+                    }
                 }
+            } onCancel: {
+                close()
             }
         } catch {
+            if Task.isCancelled { close(); throw CancellationError() }
             throw await diagnose(error)
         }
         receive()
@@ -453,6 +467,8 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
         opener?.resume(throwing: reason)
         if first {
             relay?.close()
+            // A URLSession keeps its delegate (this connection) until it's told it's done with.
+            session?.finishTasksAndInvalidate()
             eventSink.finish()
             onClose?(reason)
         }
