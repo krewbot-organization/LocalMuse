@@ -51,7 +51,9 @@ export function trackingTools(
         }
         const { item, created } = tracking.track(ctx.chatId, args, { turnId: ctx.turnId });
         onTracked?.(item);
-        return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item, ctx.timeZone)}` };
+        return {
+          text: `${created ? "Added to To-do:" : "Updated"} ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}`,
+        };
       },
     }),
     defineTool({
@@ -63,7 +65,11 @@ export function trackingTools(
       readOnly: true,
       handler: (ctx) => {
         const items = tracking.openItems();
-        return { text: items.length ? items.map((i) => `- ${describe(i, ctx.timeZone)}`).join("\n") : "The To-do list is empty." };
+        return {
+          text: items.length
+            ? items.map((i) => `- ${describe(i, tracking.shownId(i.id, ctx.turnId), ctx.timeZone)}`).join("\n")
+            : "The To-do list is empty.",
+        };
       },
     }),
     defineTool({
@@ -80,14 +86,15 @@ export function trackingTools(
         dueDate: z.string().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
         state: z.enum(["open", "done", "dismissed"]).optional(),
       },
-      handler: (ctx, { id, ...change }) => ({
-        text: `Updated ${describe(tracking.update(id, change, { turnId: ctx.turnId }), ctx.timeZone)}`,
-      }),
+      handler: (ctx, { id, ...change }) => {
+        const item = tracking.update(tracking.meantId(id, ctx.turnId), change, { turnId: ctx.turnId });
+        return { text: `Updated ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}` };
+      },
     }),
   ];
 }
 
-function describe(i: TrackingItem, tz: string): string {
+function describe(i: TrackingItem, id: string, tz: string): string {
   const bits = [
     i.state !== "open" ? i.state : "",
     i.urgent ? "urgent" : "",
@@ -95,5 +102,5 @@ function describe(i: TrackingItem, tz: string): string {
     i.snoozedUntil ? `snoozed until ${withOffset(i.snoozedUntil, tz).slice(0, 10)}` : "",
   ];
   const meta = bits.filter(Boolean).join(", ");
-  return `"${i.title}" [${i.id}]: ${i.status}${meta ? ` (${meta})` : ""}${i.sourceRef ? ` source ${i.sourceRef}` : ""}`;
+  return `"${i.title}" [${id}]: ${i.status}${meta ? ` (${meta})` : ""}${i.sourceRef ? ` source ${i.sourceRef}` : ""}`;
 }

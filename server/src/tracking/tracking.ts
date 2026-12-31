@@ -53,6 +53,8 @@ export class Tracking {
   private urgentListeners = new Set<UrgentListener>();
   /** A check-in going over a failed one's window: its own calls don't add back what the person closed (holdRepeats). */
   private held: { turnId: string; since: number } | undefined;
+  /** The items a turn was shown, in the order of their numbers. */
+  private numbered: { turnId: string; ids: string[] } | undefined;
 
   constructor(
     private readonly db: Db,
@@ -96,6 +98,30 @@ export class Tracking {
   holdRepeats(turnId: string, since: number): () => void {
     this.held = { turnId, since };
     return () => void (this.held = undefined);
+  }
+
+  /**
+   * Until the returned function is called, turn `turnId` sees and names items as T1, T2, …: a model that writes an id by
+   * hand gets a long one wrong. Only a number it was shown stands for an item; nothing is guessed.
+   */
+  numberFor(turnId: string): () => void {
+    this.numbered = { turnId, ids: [] };
+    return () => void (this.numbered = undefined);
+  }
+
+  /** An item's id as this turn sees it. */
+  shownId(id: string, turnId?: string): string {
+    const n = this.numbered;
+    if (!n || n.turnId !== turnId) return id;
+    if (!n.ids.includes(id)) n.ids.push(id);
+    return `T${n.ids.indexOf(id) + 1}`;
+  }
+
+  /** The item's id behind what this turn wrote (its own id stays as it is). */
+  meantId(shown: string, turnId?: string): string {
+    const n = this.numbered;
+    const m = n && n.turnId === turnId ? /^T([1-9]\d{0,3})$/i.exec(shown) : null;
+    return (m && n!.ids[Number(m[1]) - 1]) ?? shown;
   }
 
   /** Adds an item, or updates the open item with the same source. */

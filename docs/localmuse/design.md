@@ -1652,7 +1652,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   Snoozed items are said once the snooze ends, if they weren't yet. A check-in that fails only says
   urgent items the person never heard of; the next one says the rest.
 - **What it posts:** one line per item, in the model's own words: it ends with `<To-do id>: <one or two sentences>` for
-  each urgent item, and the server posts the ones the person doesn't know yet. A line about an item that's due today or
+  each urgent item, and the server posts the ones the person doesn't know yet. For the run the items are numbered T1, T2, … (in the
+  list, the To-do tools and those lines): models get the long ids wrong. A line about an item that's due today or
   overdue makes it urgent if the model didn't mark it (unless it took it off urgent in that check-in). An item without a line, or from another chat than the main one
   (the model has the owner's mail and memory at hand), gets its title and status.
 - **Nothing twice** (`src/checkin/told.ts`): the model decides what's urgent, the server whether it was already said. It

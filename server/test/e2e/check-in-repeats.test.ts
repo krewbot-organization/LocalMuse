@@ -114,7 +114,7 @@ test("the model's own sentence about an item is sent, only its own", async () =>
   t.fake.reset();
   const added = { title: "Reply to Mark", status: "He asks about Friday", urgent: true, sourceRef: "gmail:t2" };
   t.fake.enqueue({ tools: [{ name: "mcp__krewbot__track", input: added }] }, (req) => {
-    const id = /\[([0-9a-z]{22})\]/.exec(req.toolResults[0]!.text)![1];
+    const id = /\[(T\d+)\]/.exec(req.toolResults[0]!.text)![1];
     return { text: `${old}: The lease is still open.\n- ${id}: Mark wants to know if Friday works: tell him by noon.` };
   });
   await t.app.services.checkIn.tick();
@@ -166,6 +166,39 @@ test("a line doesn't bring back an item the model took off urgent, and 'Nothing 
   const plants = t.app.services.tracking.openItems().find((i) => i.id !== id)!.id;
   expect((await closing("2026-11-11T07:05", `${plants}: Nothing urgent.`)).said).toEqual([]);
 }, 90_000);
+
+test("three urgent at once, by the short numbers the model sees: one message with its three sentences", async () => {
+  t.app.services.tracking.track(t.mainChatId, { title: "Return the books", status: "Due next week", dueDate: "2026-11-17" });
+  now = localToInstant("2026-11-09T07:05", tz);
+  t.fake.reset();
+  const titles = ["Confirm Luna's vet visit", "Upload the visa photo", "Power cut at home"];
+  const tools = titles.map((title, i) => ({
+    name: "mcp__krewbot__track",
+    input: { title, status: "Today", urgent: true, sourceRef: `gmail:n${i}` },
+  }));
+  t.fake.enqueue({ tools }, (req) => {
+    const id = (i: number) => /\[(T\d+)\]/.exec(req.toolResults[i]!.text)![1];
+    return {
+      text: `Three today.\n\n${id(0)}: Luna can come at 12:30.\n\n**${id(1)}**: The visa needs a photo.\n- ${id(2)}: No power from 10:00.\nT9: Nobody.`,
+    };
+  });
+  await t.app.services.checkIn.tick();
+  expect(await posts()).toEqual(["- Luna can come at 12:30.\n- The visa needs a photo.\n- No power from 10:00."]);
+  expect(alerts.toSorted()).toEqual(titles.toSorted());
+}, 90_000);
+
+test("the numbers hold for the check-in's own turn only", () => {
+  const { tracking } = t.app.services;
+  const { item } = tracking.track(t.mainChatId, { title: "Call Mom", status: "Today" });
+  const end = tracking.numberFor("pass");
+  expect(tracking.shownId(item.id, "pass")).toBe("T1");
+  expect(tracking.shownId(item.id, "chat")).toBe(item.id);
+  expect(tracking.meantId("t1", "pass")).toBe(item.id);
+  expect(tracking.meantId("T1", "chat")).toBe("T1");
+  expect(tracking.meantId("T2", "pass")).toBe("T2");
+  end();
+  expect(tracking.meantId("T1", "pass")).toBe("T1");
+});
 
 test("a watch told of it in its own words, after the item was added: not said", async () => {
   const camp = {
