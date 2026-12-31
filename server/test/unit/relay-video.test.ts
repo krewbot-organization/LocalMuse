@@ -27,6 +27,8 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
   // Which step a connection that never comes stalled at (seen once on CI, not reproduced).
   const steps: string[] = [];
   const peers: DevicePeer[] = [];
+  // Held: node-datachannel closes a channel whose object is garbage-collected (the old-app test forces one).
+  const channels: unknown[] = [];
   const sessions = new RelaySessions({
     identity: assistant,
     link: {
@@ -62,6 +64,7 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
   });
   app.onLocalCandidate((candidate, mid) => sessions.message({ t: "signal", session: "S", data: { candidate, mid } }));
   app.onDataChannel((ch) => {
+    channels.push(ch);
     steps.push(`channel ${ch.isOpen() ? "open" : "not open"}`);
     ch.sendMessage(JSON.stringify({ t: "hello", name: "Phone", platform: "iphone" }));
   });
@@ -76,6 +79,7 @@ async function connect(o: { offerVideo: boolean; rejectVideo?: boolean }) {
     peer: peers[0]!,
     offer,
     track: () => track,
+    channels,
     close: () => {
       sessions.closeAll();
       app.close();
@@ -95,6 +99,7 @@ describe("the video track's negotiation", () => {
 
   test("cloud server, old app (no media): it rejects the track, still connects, and gets JPEG frames", async () => {
     const c = await connect({ offerVideo: true, rejectVideo: true });
+    Bun.gc(true); // a collection meanwhile must not close the app's channel (it did once on CI)
     await Bun.sleep(300);
     expect(c.peer.video).toBeDefined();
     expect(c.peer.video!.open).toBe(false);
