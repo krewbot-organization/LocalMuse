@@ -41,8 +41,8 @@ export interface TrackInput {
 
 export type TrackChange = Partial<Omit<TrackInput, "sourceRef" | "sourceUrl" | "sourceLabel">> & { state?: TrackingItem["state"] };
 
-/** Hears about urgent items (the server alerts on them). */
-export type UrgentListener = (item: TrackingItem) => void;
+/** Hears about urgent items (the server alerts on them), with the turn that marked it, when known. */
+export type UrgentListener = (item: TrackingItem, turnId?: string) => void;
 
 /**
  * Tracking (design §11): the short, curated list of open loops. The agent manages it through MCP tools;
@@ -102,7 +102,7 @@ export class Tracking {
   track(chatId: string, input: TrackInput, from?: { turnId?: string }): { item: TrackingItem; created: boolean } {
     validateDue(input.dueDate);
     const existing = input.sourceRef ? this.openBySource(input.sourceRef) : undefined;
-    if (existing) return { item: this.update(existing.id, input), created: false };
+    if (existing) return { item: this.update(existing.id, input, from), created: false };
     const held = this.held;
     if (input.sourceRef && held && from?.turnId === held.turnId) {
       const handled = this.db
@@ -134,12 +134,12 @@ export class Tracking {
         now,
       );
     const item = this.publish(id);
-    if (item.urgent) for (const l of this.urgentListeners) l(item);
+    if (item.urgent) for (const l of this.urgentListeners) l(item, from?.turnId);
     return { item, created: true };
   }
 
   /** The agent's changes. Closing an item here doesn't create a note back to the agent. */
-  update(id: string, change: TrackChange): TrackingItem {
+  update(id: string, change: TrackChange, from?: { turnId?: string }): TrackingItem {
     const cur = this.row(id);
     validateDue(change.dueDate);
     const state = change.state ?? cur.state;
@@ -160,7 +160,7 @@ export class Tracking {
         id,
       );
     const item = this.publish(id);
-    if (item.urgent && !wasUrgent && item.state === "open") for (const l of this.urgentListeners) l(item);
+    if (item.urgent && !wasUrgent && item.state === "open") for (const l of this.urgentListeners) l(item, from?.turnId);
     return item;
   }
 

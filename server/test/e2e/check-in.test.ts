@@ -107,7 +107,7 @@ describe("background check-in", () => {
     expect(a.chatId).toBe(t.mainChatId);
     const last = (await mainMessages()).at(-1)!;
     expect(last.author).toBe("agent");
-    expect(textOf(last)).toBe("Anna needs the gripper PO signed by 5pm today; I added it to Tracking.");
+    expect(textOf(last)).toBe("Sign the Acme PO — Anna needs it signed by 5pm today");
     expect(last.parts.some((p) => p.type === "tool")).toBe(false);
     const { items } = await t.host.call("tracking.list", {});
     expect(items).toMatchObject([{ title: "Sign the Acme PO", urgent: true, sourceRef: "gmail:t1", chatId: t.mainChatId }]);

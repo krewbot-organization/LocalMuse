@@ -1648,8 +1648,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   context. It updates Tracking and the Feed.
 - **Alerts:** it messages the main chat and sends an alert only when something becomes urgent, or was already urgent
   and is due today. The second is said once that day, in the chat the item is from, and only if that date was set before
-  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day. KrewBot
-  writes that line itself ("Due today: …"), with the model's message under it when it's about the item.
+  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day.
+- **What it posts:** one line per item, its To-do title and status, written by the server ("Due today: …" for the
+  second kind). The model's closing words aren't posted.
+- **Nothing twice** (`src/checkin/told.ts`): the model decides what's urgent, the server whether it was already said. An
+  item was said if it was urgent before the check-in, or if one of the assistant's own messages of the last 30 days
+  speaks of it (a check-in, a watch or a task, not an answer). It's said again, posted and alerted, only if it's due
+  today, or a newer mail or event changed its date or amount. When the server can't tell, it's said.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a

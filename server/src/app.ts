@@ -2999,8 +2999,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
-  services.tracking.onUrgent((item) => {
-    services.checkIn.alerted(item);
+  services.tracking.onUrgent((item, turnId) => {
+    if (!services.checkIn.tells(item, turnId)) return;
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),

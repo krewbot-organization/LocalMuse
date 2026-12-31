@@ -80,7 +80,9 @@ export function trackingTools(
         dueDate: z.string().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
         state: z.enum(["open", "done", "dismissed"]).optional(),
       },
-      handler: (ctx, { id, ...change }) => ({ text: `Updated ${describe(tracking.update(id, change), ctx.timeZone)}` }),
+      handler: (ctx, { id, ...change }) => ({
+        text: `Updated ${describe(tracking.update(id, change, { turnId: ctx.turnId }), ctx.timeZone)}`,
+      }),
     }),
   ];
 }
