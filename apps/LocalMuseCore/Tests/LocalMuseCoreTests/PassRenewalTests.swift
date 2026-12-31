@@ -46,7 +46,7 @@ final class PassRenewalTests: XCTestCase {
             }, relay: { _ in
                 calls.lock.withLock { calls.relay += 1 }
                 throw RelayError.refused("expired")
-            })
+            }, close: { _ in })
         }
         XCTAssertTrue(expired.passExpired(now: now))
         XCTAssertFalse(expired.passPastGrace(now: now))
