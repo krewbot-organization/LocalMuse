@@ -89,6 +89,32 @@ describe("with what the person remembers", () => {
     expect(await b.comingUp("2034-01-09")).toHaveLength(1);
   });
 
+  test("born on 29 February: told once in an ordinary year, whichever day the calendar shows", async () => {
+    for (const day of ["2034-02-28", "2034-03-01"]) {
+      const { b, state, facts } = setup();
+      state.found = [{ ...anna, day }];
+      const own = facts.add({
+        type: "event",
+        confidence: "high",
+        text: "Anna's birthday is on 29 February",
+        quote: "",
+        page: "MEMORY.md",
+        on_day: "2032-02-29",
+        yearly: true,
+      });
+      const [one, ...more] = await b.comingUp("2034-02-20");
+      expect([one!.day, one!.facts, more]).toEqual(["2034-02-28", [own], []]);
+      expect(facts.comingUp("2034-02-20").map((f) => f.day)).toEqual(["2034-02-28"]);
+      b.told(one!);
+      facts.told(own, one!.day);
+      expect([await b.comingUp("2034-02-21"), facts.comingUp("2034-02-21")]).toEqual([[], []]);
+    }
+    // Without the remembered one, the calendar's own day.
+    const { b, state } = setup();
+    state.found = [{ ...anna, day: "2034-03-01" }];
+    expect((await b.comingUp("2034-02-20")).map((c) => c.day)).toEqual(["2034-03-01"]);
+  });
+
   test("only a remembered birthday is folded in, never something else that day, nor a guest's", async () => {
     const { b, state, add } = setup();
     state.found = [anna];

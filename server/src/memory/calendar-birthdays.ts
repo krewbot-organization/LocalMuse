@@ -142,6 +142,17 @@ function samePerson(a: string, b: string): boolean {
   return x === y || x.split(" ")[0] === y || y.split(" ")[0] === x;
 }
 
+/**
+ * The day it's told for. In a year without 29 February some calendars show such a birthday on 1 March, while a remembered
+ * one is told for the 28th (nextDay): the 28th for both, so it's told once.
+ */
+function leapDay(e: CalendarDate, name: string, facts: Fact[]): string {
+  const before = addDays(e.day, -1);
+  if (!e.day.endsWith("-03-01") || !before.endsWith("-02-28")) return e.day;
+  const leap = facts.some((f) => f.yearly && f.on_day?.endsWith("-02-29") && isKind(f.text, e.kind) && knows([f.text], name));
+  return leap ? before : e.day;
+}
+
 export class CalendarBirthdays {
   constructor(private readonly d: CalendarBirthdaysDeps) {}
 
@@ -162,9 +173,11 @@ export class CalendarBirthdays {
     const kept = this.kept();
     const scheduled = this.d.scheduled().filter((s) => [...WORDS].some((w) => w !== "happy" && s.toLowerCase().includes(w)));
     const out: Array<CalendarComing & { name: string; kind: CalendarDate["kind"] }> = [];
-    for (const e of found) {
-      const name = nameIn(e.title);
-      if (!name || e.day < today || e.day > last || isOwn(name) || !knows(people, name)) continue;
+    for (const shown of found) {
+      const name = nameIn(shown.title);
+      if (!name) continue;
+      const e = { ...shown, day: leapDay(shown, name, facts) };
+      if (e.day < today || e.day > last || isOwn(name) || !knows(people, name)) continue;
       const text = `${name}'s ${e.kind}`;
       // By this name; by the first name alone, as people say it; or, for a first name, by the full one.
       const rows = [kept[hash(text)], kept[hash(`${name.split(" ")[0]}'s ${e.kind}`)]];
