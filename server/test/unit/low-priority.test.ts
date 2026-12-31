@@ -79,6 +79,7 @@ const SERVER_OWN: Record<string, { calls: number; why: string }> = {
   "app.ts": { calls: 1, why: "opens a link in the Mac's browser (Mac only)" },
   "net/tls.ts": { calls: 1, why: "the server's own certificate, made once at its start" },
   "core/flush.ts": { calls: 1, why: "the server's own flush before a hand-over or shutdown, which must finish in time" },
+  "runtime/opencode/leftover.ts": { calls: 1, why: "ps and lsof at the server's start, which the first OpenCode waits for" },
   "secrets/secret-store.ts": { calls: 2, why: "the Mac's Keychain (Mac only)" },
   "browser/chrome.ts": { calls: 2, why: "`open` and osascript for the person's Chrome (Mac only)" },
   "browser/chrome-access.ts": { calls: 2, why: "Mac permissions (Mac only)" },

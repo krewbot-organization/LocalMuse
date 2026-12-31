@@ -15,6 +15,7 @@ import { unknownToolReason } from "../offered-tools.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { CONTEXT_CAP, GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { endLeftovers, noteOpenCode } from "./leftover.ts";
 import { argNamesProblem, OPENCODE_TOOL_ARGS } from "../tool-args.ts";
 import { checkedSummary } from "../local/summary.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
@@ -108,6 +109,8 @@ export interface OpenCodeEngineOptions {
    * opencode.json from): the server's, empty, read-only to the agent like pluginDir. Every OpenCode gets it.
    */
   configDir: string;
+  /** Where its processes are noted, for the next start to end one left over: the server's alone. Absent (tests): not noted. */
+  notesDir?: string;
   /** The opencode binary; found next to the npm package when omitted. */
   executable?: string;
   /** The provider in Settings → Model (an API-key provider). */
@@ -380,6 +383,12 @@ export class OpenCodeEngine implements ModelRuntime {
     this.executable = opts.executable ?? findOpenCodeBinary();
     // Made up front, so a container's engine user can read it once the server shares it (read-only).
     this.writePlugin();
+    // One a killed server left running goes first: no two on the same data.
+    if (!opts.notesDir) return;
+    mkdirSync(opts.notesDir, { recursive: true, mode: 0o700 });
+    this.serving = endLeftovers(opts.notesDir, opts.stateDir).catch((err) =>
+      log.warn("couldn't look for an OpenCode left running", { error: String(err) }),
+    );
   }
 
   /**
@@ -409,6 +418,7 @@ export class OpenCodeEngine implements ModelRuntime {
         signInFrom: () => this.signIns(),
         stateDir: dir,
         runDir: join(dir, "run"),
+        ...(this.opts.notesDir ? { notesDir: join(this.opts.notesDir, Bun.hash(dir).toString(36)) } : {}),
         // Its temp files stay in its own folder (a friend session's sandbox opens no other temp folder).
         extraEnv: { ...this.opts.extraEnv, TMPDIR: join(dir, "tmp") },
       });
@@ -1000,6 +1010,7 @@ export class OpenCodeEngine implements ModelRuntime {
       stderr: logs ? "pipe" : "ignore",
       env,
     });
+    if (this.opts.notesDir) noteOpenCode(this.opts.notesDir, proc, this.executable);
     if (logs) {
       void drain(proc.stderr, (line) => log.debug("opencode stderr", { line: line.slice(0, 300) }));
       void drain(proc.stdout, () => {});
