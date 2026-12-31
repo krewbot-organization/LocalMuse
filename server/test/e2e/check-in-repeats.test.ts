@@ -97,7 +97,7 @@ test("still urgent, and a newer mail changes the amount: said, with an alert; th
   const more = { id: only(), status: "The landlord now wants €150 a month" };
   const line = "Sign the garage lease for Robin. The landlord now wants €150 a month";
   expect((await checkIn("2026-11-09T09:05", more)).said).toEqual([line]);
-  expect(bodies.at(-1)).toBe(line);
+  expect(bodies.at(-1)).toBe("The landlord now wants €150 a month");
   mail("m2");
   expect((await checkIn("2026-11-09T11:05", more)).said).toEqual([]);
 }, 90_000);
@@ -124,7 +124,7 @@ test("the model's own sentence about an item is sent, only its own", async () =>
 test("a watch told of it in its own words, after the item was added: not said", async () => {
   const camp = {
     title: "Decide on the spring camp",
-    status: "Sunny Trails $340 until Monday, then $380, 3 spots left",
+    status: "Sunny Trails $340 until Monday, then $380, 3 spots left; Riverside $395",
     dueDate: "2026-11-16",
   };
   await checkIn("2026-11-09T07:05", camp);
@@ -163,6 +163,7 @@ test("done, then a newer mail moves the deadline: added again, it's said", async
 test("the amount comes in a second call of the same check-in: judged at the end", async () => {
   await checkIn("2026-11-09T07:05", LEASE);
   await checkIn("2026-11-10T07:05", { id: only(), urgent: false });
+  mail("m1");
   const { said } = await checkIn(
     "2026-11-11T07:05",
     { id: only(), urgent: true },
@@ -203,7 +204,7 @@ test("an item of another chat is said there; one marked in a chat meanwhile isn'
   now = localToInstant("2026-11-09T07:05", tz);
   t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, urgent: true } }] }, () => {
     t.app.services.tracking.track(side, { title: "Call the school", status: "Today", urgent: true });
-    return { text: "Done." };
+    return { text: `${item.id}: Your doctor wrote. Lee waits for the keys.` };
   });
   expect(await t.app.services.checkIn.tick()).toMatchObject({ ok: true, posted: true });
   expect(await posts()).toEqual([]);
@@ -214,6 +215,67 @@ test("snoozed by the person: neither alerted nor said", async () => {
   await checkIn("2026-11-09T07:05", { title: "Call Mom", status: "She waits for it" });
   t.app.services.tracking.snooze(only(), localToInstant("2026-11-12T08:00", tz));
   expect(await checkIn("2026-11-10T07:05", { id: only(), urgent: true })).toEqual({ said: [], alerts: [] });
+  // Once the snooze is over it's said, though nothing else happened.
+  expect(await checkIn("2026-11-12T09:05", { id: only(), status: "She waits" })).toEqual({
+    said: ["Call Mom. She waits"],
+    alerts: ["Call Mom"],
+  });
+}, 90_000);
+
+test("a watch told of it the day before, and it's due today: said", async () => {
+  await checkIn("2026-11-09T07:05", {
+    title: "Sort the clash",
+    status: "Paolo 14:00 overlaps the car inspection 14:30",
+    dueDate: "2026-11-10",
+  });
+  now += 60_000;
+  t.app.services.chats.addMessage(t.mainChatId, "agent", [
+    { type: "text", text: "Tomorrow the car inspection at 14:30 overlaps Paolo at 14:00: a clash." },
+  ]);
+  expect((await checkIn("2026-11-10T07:05", { id: only(), urgent: true })).said).toHaveLength(1);
+}, 90_000);
+
+test("two alike, a watch told of one: the other is said", async () => {
+  const trip = (who: string, source: string) => ({
+    title: `Pay the ski trip deposit for school, for ${who}`,
+    status: "€40 now, €60 in March",
+    sourceRef: source,
+  });
+  await checkIn("2026-11-09T07:05", trip("Robin", "gmail:t1"), trip("Marlon", "gmail:t2"));
+  now += 60_000;
+  t.app.services.chats.addMessage(t.mainChatId, "agent", [
+    { type: "text", text: "The school wrote: the ski trip deposit for Robin is €40 now and €60 in March." },
+  ]);
+  const [robin, marlon] = ["Robin", "Marlon"].map((w) => t.app.services.tracking.openItems().find((i) => i.title.includes(w))!.id);
+  const { alerts } = await checkIn("2026-11-10T07:05", { id: robin, urgent: true }, { id: marlon, urgent: true });
+  expect(alerts).toEqual([trip("Marlon", "").title]);
+}, 90_000);
+
+test("a newer mail in an old thread asks for something else: said", async () => {
+  await checkIn("2026-11-09T07:05", LEASE);
+  await t.host.call("tracking.setDone", { id: only(), done: true });
+  mail("m1");
+  const papers = { title: "Send Lee the insurance papers", status: "He needs them for the lease", urgent: true, sourceRef: "gmail:t1" };
+  expect((await checkIn("2026-11-10T07:05", papers)).alerts).toEqual([papers.title]);
+}, 90_000);
+
+test("what the person changed in a chat isn't told back to them", async () => {
+  await checkIn("2026-11-09T07:05", { title: "Call Mom", status: "She waits for it", urgent: true });
+  t.app.services.tracking.update(only(), { status: "She waits, €70", dueDate: "2026-11-12" });
+  expect(await checkIn("2026-11-10T07:05", { id: only(), urgent: true })).toEqual({ said: [], alerts: [] });
+}, 90_000);
+
+test("no newer mail, the model adds an amount or puts the date off every morning: nothing after the day itself", async () => {
+  await checkIn("2026-11-09T07:05", { ...LEASE, dueDate: "2026-11-10" });
+  expect((await checkIn("2026-11-10T07:05", { id: only(), status: "€120, and €30 for the keys" })).said).toHaveLength(1);
+  expect((await checkIn("2026-11-11T07:05", { id: only(), status: "€120, €45", dueDate: "2026-11-12" })).said).toEqual([]);
+  expect((await checkIn("2026-11-12T07:05", { id: only(), dueDate: "2026-11-13" })).said).toEqual([]);
+  expect((await checkIn("2026-11-13T07:05", { id: only(), dueDate: "2026-11-14" })).said).toEqual([]);
+}, 90_000);
+
+test("marked and unmarked in the same check-in: no alert, and the next time it's said", async () => {
+  expect((await checkIn("2026-11-09T07:05", LEASE, { ...LEASE, urgent: false })).alerts).toEqual([]);
+  expect((await checkIn("2026-11-10T07:05", { id: only(), urgent: true })).alerts).toEqual([LEASE.title!]);
 }, 90_000);
 
 test("told before and due today, by a date from before this check-in: said that day, once", async () => {

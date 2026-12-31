@@ -29,7 +29,6 @@ function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
   const sinces: number[] = [];
   const prompts: string[] = [];
   const alerts: string[] = [];
-  tracking.onUrgent((i) => alerts.push(i.title));
   const deps = {
     db,
     settings: () => ({ enabled: true, startHour: 7, endHour: 22, everyHours: 2 }),
@@ -57,6 +56,7 @@ function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
       mailOrCalendarChanged: async (since: number) => (sinces.push(since), "changed" as const),
     },
     now: () => clock.now,
+    alert: (_chat: string, _message: string, _body: string, i?: { title: string }) => void alerts.push(i!.title),
   };
   const c = new CheckIn(deps as unknown as ConstructorParameters<typeof CheckIn>[0]);
   const runAt = async (local: string) => {

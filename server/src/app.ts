@@ -2885,7 +2885,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parked: () => parking.parked(),
     now: opts.clock,
     dates: facts,
-    alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
+    alert: (chatId, messageId, body, item) =>
+      events.publish({
+        type: "alert",
+        chatId,
+        messageId,
+        trackingItemId: item?.id,
+        title: item?.title ?? settings.assistantName,
+        body,
+      }),
     cameIn: () => {
       if (alphaOn(settingsFile.value, "proactive")) kvSet(db, "checkIn.changedAt", String((opts.clock ?? Date.now)()));
     },

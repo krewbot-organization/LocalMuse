@@ -10,7 +10,7 @@ import { eventTimes } from "../mcp/tools/mail-calendar.ts";
 import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
 import type { Feed } from "../feed/feed.ts";
 import type { Tracking } from "../tracking/tracking.ts";
-import { newAmount, Told } from "./told.ts";
+import { facts, type Telling, Told } from "./told.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 
 const log = logger("check-in");
@@ -93,7 +93,7 @@ export interface CheckInDeps {
     told(id: string, day: string): void;
   };
   /** A message the person should be told about now (a notification). */
-  alert?(chatId: string, messageId: string, body: string): void;
+  alert?(chatId: string, messageId: string, body: string, item?: TrackingItem): void;
   /** Something new came in from mail, a calendar or an app (proactive/look.ts goes by it). */
   cameIn?(): void;
   /** The owner was told about remembered dates: a message nobody asked for (proactive/unasked.ts counts it). */
@@ -304,9 +304,12 @@ export class CheckIn {
     const appsChanged =
       !morning && !changed.length && this.d.apps?.mailOrCalendarChanged ? await this.d.apps.mailOrCalendarChanged(win.start) : "quiet";
     const today = dayOf(this.now(), tz);
-    // Urgent already: that had its alert. (Kept from now on for one from before this was kept.)
-    for (const i of this.urgentNow()) if (!this.told.get(i)) this.told.said(i, "");
-    const due = this.urgentNow().some((i) => i.dueDate === today && this.told.get(i)!.day !== today);
+    // Urgent since before this was kept: those had their alert.
+    if (!kvGet(this.d.db, "checkIn.told")) {
+      for (const i of this.d.tracking.openItems()) if (i.urgent && !this.told.get(i)) this.told.said(i, "");
+      kvSet(this.d.db, "checkIn.told", "1");
+    }
+    const due = this.urgentNow().some((i) => !this.knows(this.told.get(i), i, today));
     if (!morning && !changed.length && appsChanged === "quiet" && !due) {
       this.saveCursors(changes);
       log.info("nothing new; skipped");
@@ -324,11 +327,10 @@ export class CheckIn {
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
     const endPass = this.d.apps?.beginBackgroundPass?.(passId, { morning, max: MAX_APP_CALLS }) ?? (() => {});
     const started = this.now();
-    const news = newsIn(changes, changes.length < accounts.length);
-    for (const ref of news.refs) this.told.news(ref);
+    const news = newsIn(changes, changes.length < accounts.length, !!this.d.apps?.feedApps().some((a) => a.mailOrCalendar));
     if (morning) this.told.prune();
     // The items as they are before the model runs: a date it moves to today itself doesn't make one due today.
-    const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, alerted: new Set() };
+    const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news };
     this.pass = pass;
     // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
     // counts as failed. It keeps the first failure's time.
@@ -358,13 +360,13 @@ export class CheckIn {
     }
     kvSet(this.d.db, "checkIn.lastRunAt", String(this.now()));
     for (const l of this.runListeners) l();
-    // What it alerted about gets its message, also when it didn't finish.
+    // Also when it didn't finish: what it marked is on the list.
     const posted = this.say(pass, result);
     // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
     // offers the same changes (apps' too) again.
     if (!result.ok || this.interrupted) {
       log.warn("check-in failed", { error: result.error ?? "stopped" });
-      return { ran: true, morning, ok: false, urgent: pass.alerted.size, posted };
+      return { ran: true, morning, ok: false, urgent: posted.length, posted: posted.length > 0 };
     }
     kvSet(this.d.db, "checkIn.lastOkAt", String(started));
     kvSet(this.d.db, "checkIn.failingSince", "");
@@ -372,8 +374,8 @@ export class CheckIn {
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const covered = coveredDates(result.text);
     this.tellDates(coming, covered, mainChatId);
-    log.info("check-in done", { morning, urgent: pass.alerted.size, tools: result.toolCalls.length });
-    return { ran: true, morning, ok: true, urgent: pass.alerted.size, posted };
+    log.info("check-in done", { morning, urgent: posted.length, tools: result.toolCalls.length });
+    return { ran: true, morning, ok: true, urgent: posted.length, posted: posted.length > 0 };
   }
 
   /** Open urgent items, but those snoozed now. */
@@ -382,34 +384,45 @@ export class CheckIn {
   }
 
   /**
-   * Posts what the person doesn't know yet, one line per item, in the item's chat. The model decides what's urgent, the
-   * server what was already said (`isRepeat`). The items are as they are after the run: one closed, no longer urgent or
-   * snoozed in it isn't said. One that became urgent had its alert from Tracking; the others get theirs here.
+   * Posts and alerts what the person doesn't know yet, one line per item, in the item's chat. The model decides what's
+   * urgent, the server what was already said. The items are as they are after the run: one closed, no longer urgent or
+   * snoozed in it isn't said.
    */
-  private say(p: Pass, result: HiddenTurnResult): boolean {
-    const ok = result.ok && !this.interrupted;
-    const items = this.urgentNow().filter((i) => p.alerted.has(i.id) || (ok && !this.isRepeat(i, p)));
+  private say(p: Pass, result: HiddenTurnResult): TrackingItem[] {
+    const open = this.d.tracking.openItems();
+    // One that didn't finish only says what's new on the list; the next one says the rest.
+    const failed = !result.ok || this.interrupted;
+    const putOff = open.filter((i) => !this.noteChange(i, p) && !failed && isPutOff(p.start.get(i.id), i, p.today));
+    const items = this.urgentNow().filter((i) => {
+      const t = this.told.get(i);
+      // By its date from before the model ran: one it moves to today itself isn't due today.
+      if ((t && failed) || this.knows(t, p.start.get(i.id) ?? {}, p.today)) return false;
+      if (t && !t.changed) return true;
+      const at = this.told.spokenOf(i, open, this.chatFor(i), t?.at ?? i.createdAt);
+      if (!at) return true;
+      this.told.said(i, dayOf(at, this.d.timeZone()));
+      return !this.knows(this.told.get(i), p.start.get(i.id) ?? {}, p.today);
+    });
     const own = sentences(result.text);
-    // The model's own sentence about an item; without one, its title and status. A status this check-in didn't write may
-    // say "tomorrow" about today, or name the old date.
-    const line = (i: TrackingItem) => {
-      const before = p.start.get(i.id);
-      const today = i.dueDate === p.today && before?.dueDate === p.today;
-      const moved = !!before && !!i.dueDate && before.dueDate !== i.dueDate;
-      const rest = !before || i.status !== before.status || !(today || moved) ? i.status : moved ? `Now due ${dayLabel(i.dueDate!)}` : "";
-      return own.get(i.id) ?? `${today ? "Due today: " : ""}${i.title}${rest && `. ${rest}`}`;
-    };
-    for (const chatId of new Set(items.map((i) => this.chatFor(i)))) {
-      const here = items.filter((i) => this.chatFor(i) === chatId);
-      const text = here.length === 1 ? line(here[0]!) : here.map((i) => `- ${line(i)}`).join("\n");
+    const main = this.d.chats.mainChatId();
+    for (const i of items) {
+      const chatId = this.chatFor(i);
+      const here = items.filter((o) => this.chatFor(o) === chatId);
+      if (here[0] !== i) continue;
+      // The model writes with the owner's mail and memory at hand: its words are for the main chat only.
+      const lines = here.map((o) => wording(o, p, chatId === main ? own.get(o.id) : undefined));
+      const text = lines.length === 1 ? lines[0]!.line : lines.map((l) => `- ${l.line}`).join("\n");
       const m = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text }]);
-      const quiet = here.filter((i) => !p.alerted.has(i.id));
-      if (quiet.length) this.d.alert?.(chatId, m.id, quiet.map(line).join("\n"));
+      here.forEach((o, k) => {
+        this.told.said(o, p.today, lines[k]!.line);
+        this.d.alert?.(chatId, m.id, lines[k]!.body, o);
+      });
     }
-    for (const i of items) this.told.said(i, p.today);
-    // Moved to today by this check-in, with nothing new behind it: not by a later one today either.
-    if (ok) for (const i of this.urgentNow()) if (i.dueDate === p.today) this.told.notToday(i, p.today);
-    return items.length > 0;
+    for (const i of putOff) {
+      const t = this.told.get(i);
+      if (t) this.told.put(i, { ...t, putOff: i.dueDate });
+    }
+    return items;
   }
 
   /** Where an item is said: its chat, a worker's parent, or the main chat when that one is archived or gone. */
@@ -420,39 +433,30 @@ export class CheckIn {
   }
 
   /**
-   * An item became urgent: whether to alert about it. Not when the running check-in marked it and the person was told
-   * before, or snoozed it; from anywhere else, always.
+   * An item became urgent: whether to alert about it now. The running check-in's own are said when it's done, message and
+   * alert together (`say`); from anywhere else, always.
    */
   tells(item: TrackingItem, turnId?: string): boolean {
-    const p = this.pass;
-    if (!p || p.id !== turnId) {
-      this.told.said(item, dayOf(this.now(), this.d.timeZone()));
-      return true;
-    }
-    if ((item.snoozedUntil && item.snoozedUntil > this.now()) || this.isRepeat(item, p)) return false;
-    p.alerted.add(item.id);
+    if (this.pass && this.pass.id === turnId) return false;
+    this.told.said(item, dayOf(this.now(), this.d.timeZone()));
     return true;
   }
 
-  /**
-   * Told before, and nothing calls for saying it again: it isn't due today (by a date set before this check-in; once
-   * that day), it names no new amount, and its date didn't move with a newer mail or event. When the server can't see
-   * whether there is news (an app's item, one without a source), a moved date counts, unless it was only put off once
-   * past: the model does that by itself, day after day.
-   */
-  private isRepeat(item: TrackingItem, p: Pass): boolean {
-    const before = p.start.get(item.id);
-    const told =
-      this.told.get(item) ??
-      (this.told.spokenOf(item, this.d.chats.mainChatId())
-        ? { title: item.title, status: item.status, due: before?.dueDate, day: "", news: false }
-        : undefined);
-    if (!told) return false;
-    if (before?.dueDate === p.today && told.day !== p.today) return false;
-    if (newAmount(item, told)) return false;
-    if (!item.dueDate || item.dueDate === told.due) return true;
-    const news = told.news || p.news.of(item.sourceRef);
-    return news === undefined ? !!told.due && told.due < p.today : !news;
+  /** Told of it, with nothing new since, and it isn't due today (said that day already, or put off to it by a check-in). */
+  private knows(t: Telling | undefined, item: { dueDate?: string }, today: string): boolean {
+    return !!t && !t.changed && (item.dueDate !== today || t.day === today || t.putOff === today);
+  }
+
+  /** Whether this check-in found something new about an item the person was told of; kept until it's said. */
+  private noteChange(i: TrackingItem, p: Pass): boolean {
+    const t = this.told.get(i);
+    if (!t) return false;
+    const before = p.start.get(i.id);
+    const news = p.news(i.sourceRef);
+    // Closed and added again: what a newer mail in the thread asks for now.
+    const changed = before ? isNews(before, i, t, news, p.today) : t.id !== i.id && news !== false;
+    if (changed) this.told.put(i, { ...t, changed });
+    return changed;
   }
 
   /**
@@ -717,16 +721,15 @@ type Pass = {
   /** The open items before the model ran. */
   start: Map<string, TrackingItem>;
   news: News;
-  /** What it marked urgent and the person was alerted about. */
-  alerted: Set<string>;
 };
 
-/** What came in, by source; `of` is undefined when it can't be told whether a source had news. */
-type News = { refs: Set<string>; of(ref: string | undefined): boolean | undefined };
+/** Whether a source had something new in this check-in; undefined when that can't be told. */
+type News = (ref: string | undefined) => boolean | undefined;
 
-function newsIn(changes: AccountChanges[], unread: boolean): News {
+/** `apps`: mail or calendars also come through an app, whose changes the server doesn't list. */
+function newsIn(changes: AccountChanges[], unread: boolean, apps: boolean): News {
   const refs = new Set<string>();
-  const unsure = { gmail: unread, cal: unread };
+  const unsure = { gmail: unread || apps, cal: unread || apps };
   for (const c of changes) {
     if (c.mail === "unknown") unsure.gmail = true;
     else {
@@ -737,27 +740,51 @@ function newsIn(changes: AccountChanges[], unread: boolean): News {
     if (c.calendar === "unknown") unsure.cal = true;
     else for (const e of c.calendar) refs.add(`cal:${e.id}`);
   }
-  return {
-    refs,
-    of(ref) {
-      if (!ref) return undefined;
-      if (refs.has(ref)) return true;
-      return ref.startsWith("gmail:")
-        ? unsure.gmail
-          ? undefined
-          : false
-        : ref.startsWith("cal:")
-          ? unsure.cal
-            ? undefined
-            : false
-          : undefined;
-    },
+  return (ref) => {
+    if (ref && refs.has(ref)) return true;
+    const kind = ref?.split(":")[0];
+    return (kind === "gmail" || kind === "cal") && !unsure[kind] ? false : undefined;
   };
+}
+
+/**
+ * Whether what a check-in changed on an item is news to the person: its date, or an amount or time of day it names, and
+ * its thread or event had something new. When the server can't see that (an app's item, one without a source), a new
+ * amount counts, and a date that comes closer; an app's also one that moves, unless it's only put off once due.
+ */
+function isNews(before: TrackingItem, now: TrackingItem, t: Telling, news: boolean | undefined, today: string): boolean {
+  if (news === false) return false;
+  const known = new Set([...facts(`${before.title} ${before.status}`), ...t.facts]);
+  if ([...facts(`${now.title} ${now.status}`)].some((f) => !known.has(f) && (news || !f.includes(":")))) return true;
+  if (!now.dueDate || now.dueDate === before.dueDate) return false;
+  if (news) return true;
+  if (before.dueDate && now.dueDate < before.dueDate) return true;
+  return !!now.sourceRef && (!before.dueDate || before.dueDate > today);
+}
+
+/** A date the check-in moved by itself, to today or once it was due: the item isn't due on it. */
+function isPutOff(before: TrackingItem | undefined, now: TrackingItem, today: string): boolean {
+  if (!before || !now.dueDate || now.dueDate === before.dueDate) return false;
+  return now.dueDate === today || (!!before.dueDate && before.dueDate <= today);
+}
+
+/**
+ * How an item is said, in the message and in its alert (which has the title above it): the model's own sentence, or its
+ * title and status. A status this check-in didn't write may say "tomorrow" about today, or name the old date.
+ */
+function wording(i: TrackingItem, p: Pass, own: string | undefined): { line: string; body: string } {
+  if (own) return { line: own, body: own };
+  const before = p.start.get(i.id);
+  const today = i.dueDate === p.today && before?.dueDate === p.today;
+  const moved = !!before && !!i.dueDate && before.dueDate !== i.dueDate;
+  const rest = !before || i.status !== before.status || !(today || moved) ? i.status : moved ? `Now due ${dayLabel(i.dueDate!)}` : "";
+  const due = today ? "Due today" : "";
+  return { line: `${due && `${due}: `}${i.title}${rest && `. ${rest}`}`, body: [due, rest].filter(Boolean).join(": ") };
 }
 
 /** What the model would tell the person, by To-do id: the closing message's `<id>: <sentence>` lines. */
 export function sentences(text: string): Map<string, string> {
-  const lines = [...text.matchAll(/^[\s*_`>[-]*([0-9a-z]{20,26})[\]*_`]*:[\s*_`]*(\S.*?)\s*$/gm)];
+  const lines = [...text.matchAll(/^[ \t*_`>[-]*([0-9a-z]{20,26})[\]*_`]*:[ \t*_`]*(\S.*?)[ \t]*$/gm)];
   return new Map(lines.map((m) => [m[1]!, m[2]!]));
 }
 

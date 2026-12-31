@@ -41,9 +41,9 @@ describe("urgent since an earlier day, due today", () => {
     add();
     listen();
     t.fake.enqueue({ text: "The lower price for the spring camp ends today: book it now." });
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, urgent: 0, posted: true });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, urgent: 1, posted: true });
     expect(await said()).toEqual(["Due today: Book the spring camp"]);
-    expect(alerts).toEqual(["Due today: Book the spring camp"]);
+    expect(alerts).toEqual(["Due today"]);
     expect(await tick("2026-11-10T09:05")).toEqual({ ran: false, reason: "no_changes" });
     expect(await said()).toHaveLength(1);
   }, 60_000);

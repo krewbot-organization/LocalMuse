@@ -1647,18 +1647,24 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
 - **Alerts:** it posts and alerts when something becomes urgent, when a newer mail or event changes an urgent item's
-  amount or date, and once on the day an urgent item is due. Each item is said in the chat it's from (a worker's: the
-  chat that started it; an archived one's: the main chat). Snoozed items aren't said.
+  amount, date or time, and once on the day an urgent item is due. Message and alert go out together when the check-in
+  is done, in the chat the item is from (a worker's: the chat that started it; an archived one's: the main chat).
+  Snoozed items are said once the snooze ends, if they weren't yet. A check-in that fails only says what it added; the
+  next one says the rest.
 - **What it posts:** one line per item, in the model's own words: it ends with `<To-do id>: <one or two sentences>` for
-  each urgent item, and the server posts the ones the person doesn't know yet. An item without such a line gets its
-  title and status ("Due today: …" on its day). A check-in that fails after it alerted still posts the message.
+  each urgent item, and the server posts the ones the person doesn't know yet. An item without such a line, or from
+  another chat than the main one (the model has the owner's mail and memory at hand), gets its title and status.
 - **Nothing twice** (`src/checkin/told.ts`): the model decides what's urgent, the server whether it was already said. It
-  keeps what the person last heard of each item (in `kv`, 180 days) under the item's mail thread or event, or its id if
-  it has none; another thread or event is another item, however alike. An item already told is said again only if it's
-  due today by a date set before this check-in (once that day), it names a new amount, or its date changed and its
-  thread or event had news since. When the server can't see whether there was news, a changed date counts, unless the
-  old one is simply past. An item nothing is kept of also counts as told if a message the assistant sent on its own (a
-  watch, a task) after the item was added names all its amounts and most of its words (a few, with two amounts or more). In doubt, it's said.
+  keeps what it said of each item (in `kv`, 180 days) under the item's mail thread or event, or its id if it has none;
+  another thread or event is another item, however alike. An item already told is said again only if:
+  - it's due today, by a date set before this check-in (once that day; not a date a check-in put it off to by itself);
+  - this check-in changed its date or an amount or time it names, and its thread or event had something new. When the
+    server can't see that (an app's item, one without a source), a new amount counts, and a date that comes closer;
+  - it was closed, and a newer mail in the thread brought it back.
+
+  What the person changes in a chat is never told back to them. An item also counts as told if a message the assistant
+  sent on its own (a watch, a task) names all its amounts and times, two at least, and fits no other open item better
+  (on its due day it's said all the same, unless that message was from the same day). In doubt, it's said.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a

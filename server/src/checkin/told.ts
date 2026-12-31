@@ -5,17 +5,22 @@ const KEPT_MS = 180 * 86_400_000;
 const LOOK_BACK_MS = 30 * 86_400_000;
 const MAX_READ = 300;
 
-/** What the person last heard about an item. */
+/** What's kept of an item the person was told of. */
 export interface Telling {
-  title: string;
-  status: string;
-  due?: string;
+  /** The To-do item it was. */
+  id: string;
   /** The last day it was said (theirs, YYYY-MM-DD); "" when only that it was, not when. */
   day: string;
-  /** Its mail thread or event had news since. */
-  news?: boolean;
   at: number;
+  /** The amounts and times of day it named. */
+  facts: string[];
+  /** Something new came in since: to be said when it's urgent. */
+  changed?: boolean;
+  /** The date a check-in put it off to by itself: no reason to say it on that day. */
+  putOff?: string;
 }
+
+type Item = Pick<TrackingItem, "id" | "sourceRef" | "title" | "status">;
 
 /**
  * What the person was told of each To-do item, kept under its source, so the same mail thread or event is the same item
@@ -27,25 +32,18 @@ export class Told {
     private readonly now: () => number,
   ) {}
 
-  get(item: Pick<TrackingItem, "id" | "sourceRef">): Telling | undefined {
-    const v = kvGet(this.db, key(item.sourceRef ?? item.id));
+  get(item: Pick<Item, "id" | "sourceRef">): Telling | undefined {
+    const v = kvGet(this.db, key(item));
     return v ? (JSON.parse(v) as Telling) : undefined;
   }
 
-  said(item: Pick<TrackingItem, "id" | "sourceRef" | "title" | "status" | "dueDate">, day: string): void {
-    this.put(item.sourceRef ?? item.id, { title: item.title, status: item.status, due: item.dueDate, day, at: this.now() });
+  /** The person was told, in these words when they aren't the item's own. */
+  said(item: Item, day: string, text = ""): void {
+    this.put(item, { id: item.id, day, at: this.now(), facts: [...facts(`${item.title} ${item.status} ${text}`)] });
   }
 
-  /** Not to come up again today, with what was last told unchanged. */
-  notToday(item: Pick<TrackingItem, "id" | "sourceRef">, day: string): void {
-    const t = this.get(item);
-    if (t) this.put(item.sourceRef ?? item.id, { ...t, day });
-  }
-
-  /** A mail thread or event has news: a date that moves after this may be said. */
-  news(sourceRef: string): void {
-    const t = this.get({ id: "", sourceRef });
-    if (t && !t.news) this.put(sourceRef, { ...t, news: true });
+  put(item: Pick<Item, "id" | "sourceRef">, t: Telling): void {
+    kvSet(this.db, key(item), JSON.stringify(t));
   }
 
   prune(): void {
@@ -53,52 +51,36 @@ export class Told {
   }
 
   /**
-   * Whether a message in the main chat already spoke of an item nothing is kept of: a watch or a task told of it, in its
-   * own words. Only a message from after the item was added, never an answer, that names every amount the item does (one
-   * at least) and has most of its title or status; two amounts or more need only a few words.
-   * Anything less is no proof, and once too often is better than lost.
+   * When a message in a chat last spoke of an item after `since`: a watch or a task told of it, in its own words. Never an
+   * answer, and only one that names every amount and time of day the item does, two at least, shares three words with it,
+   * and isn't closer to another open item. Anything less is no proof, and once too often is better than lost.
    */
-  spokenOf(item: Pick<TrackingItem, "title" | "status" | "createdAt">, mainChatId: string): boolean {
-    const mine = amounts(`${item.title} ${item.status}`);
-    if (!mine.size) return false;
+  spokenOf(item: Item, open: Item[], chatId: string, since: number): number | undefined {
+    const mine = facts(`${item.title} ${item.status}`);
+    if (mine.size < 2) return undefined;
+    const close = (i: Item, said: Set<string>) => [...words(`${i.title} ${i.status}`)].filter((w) => said.has(w)).length;
     const rows = this.db
       .query(
-        `SELECT parts FROM (
+        `SELECT parts, created_at at FROM (
            SELECT id, author, parts, created_at, LAG(author) OVER (ORDER BY id) before
            FROM messages WHERE chat_id = ?1 AND hidden = 0 AND author IN ('user', 'agent')
          ) WHERE author = 'agent' AND before IS NOT 'user' AND created_at > ?2 ORDER BY id DESC LIMIT ?3`,
       )
-      .all(mainChatId, Math.max(item.createdAt, this.now() - LOOK_BACK_MS), MAX_READ) as Array<{ parts: string }>;
-    return rows.some((m) => {
+      .all(chatId, Math.max(since, this.now() - LOOK_BACK_MS), MAX_READ) as Array<{ parts: string; at: number }>;
+    return rows.find((m) => {
       const text = (JSON.parse(m.parts) as Array<{ type: string; text?: string }>).map((p) => (p.type === "text" ? p.text : "")).join(" ");
-      const theirs = amounts(text);
-      return [...mine].every((a) => theirs.has(a)) && covers(text, item, mine.size > 1);
-    });
-  }
-
-  private put(ref: string, t: Telling): void {
-    kvSet(this.db, key(ref), JSON.stringify(t));
+      const [theirs, said] = [facts(text), words(text)];
+      const n = close(item, said);
+      return n >= 3 && [...mine].every((f) => theirs.has(f)) && !open.some((o) => o.id !== item.id && close(o, said) > n);
+    })?.at;
   }
 }
 
-const key = (ref: string) => `told:${ref}`;
-const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu));
-const shared = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length;
+const key = (item: Pick<Item, "id" | "sourceRef">) => `told:${item.sourceRef ?? item.id}`;
+const words = (s: string) => new Set(s.toLowerCase().match(/\p{L}{4,}/gu));
 
-/**
- * Whether a text has half of a title's longer words, three or more; or one of them and most of the status line's. With
- * `few`: any three.
- */
-function covers(text: string, item: { title: string; status: string }, few: boolean): boolean {
-  const said = words(text);
-  const title = words(item.title);
-  const status = new Set([...words(item.status)].filter((w) => !title.has(w)));
-  const [t, s] = [shared(title, said), shared(status, said)];
-  return (few && t + s >= 3) || (t >= 3 && t * 2 >= title.size) || (t >= 1 && s >= 4 && s >= status.size * 0.6);
-}
-
-const NUMBER = String.raw`\d{1,12}(?:[.,]\d{1,3}){0,4}`;
-const MONEY = String.raw`[$€£¥₹₩]|(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|INR|JPY|CAD|AUD|kr|zł|euros?|dollars?|pounds?)(?![\p{L}])`;
+const NUMBER = String.raw`(?:\d{1,3}(?:[.,'’ \u00a0\u202f]\d{3})+(?!\d)|\d{1,12})(?:[.,]\d{1,2}(?!\d))?`;
+const MONEY = String.raw`[$€£¥₹₩₪]|(?<!\p{L})(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|INR|JPY|CAD|AUD|Rs\.?|kr|zł|euros?|dollars?|pounds?)(?!\p{L})`;
 const AMOUNT = new RegExp(`(?:${MONEY})\\s?(${NUMBER})|(?<![\\d.,])(${NUMBER})\\s?(?:${MONEY})`, "giu");
 
 /** The amounts of money in a text, as numbers: "€1.200,50" and "1,200.50 EUR" are the same. */
@@ -107,13 +89,17 @@ export function amounts(s: string): Set<number> {
     [...s.matchAll(AMOUNT)].map((m) => {
       const n = (m[1] ?? m[2])!;
       const cents = /[.,](\d{1,2})$/.exec(n)?.[1];
-      return Number((cents ? n.slice(0, -cents.length - 1) : n).replace(/[.,]/g, "") + (cents ? `.${cents}` : ""));
+      return Number((cents ? n.slice(0, -cents.length - 1) : n).replace(/\D/g, "") + (cents ? `.${cents}` : ""));
     }),
   );
 }
 
-/** Whether an item names an amount the person wasn't told. */
-export function newAmount(item: { title: string; status: string }, told: { title: string; status: string }): boolean {
-  const known = amounts(`${told.title} ${told.status}`);
-  return [...amounts(`${item.title} ${item.status}`)].some((a) => !known.has(a));
+const TIME = /(?<![\d:.,])(\d{1,2})(?::([0-5]\d))?\s?([ap])\.?m\b|(?<![\d:.,])([01]?\d|2[0-3])[:h]([0-5]\d)(?![\d:])/giu;
+
+/** The amounts and times of day in a text: "€65", "5pm" and "17:00" as `65` and `17:00`. */
+export function facts(s: string): Set<string> {
+  const times = [...s.matchAll(TIME)].map((m) =>
+    m[3] ? `${(Number(m[1]) % 12) + (m[3].toLowerCase() === "p" ? 12 : 0)}:${m[2] ?? "00"}` : `${Number(m[4])}:${m[5]}`,
+  );
+  return new Set([...[...amounts(s)].map(String), ...times]);
 }
