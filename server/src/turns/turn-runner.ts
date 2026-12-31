@@ -417,7 +417,10 @@ export class TurnRunner {
     private readonly env: TurnEnvironment,
   ) {
     events.subscribe((e) => {
-      if (e.type === "worker.deleted") this.clearDeadline(e.workerId);
+      if (e.type === "worker.deleted") {
+        this.clearDeadline(e.workerId);
+        this.stopped.delete(e.workerId);
+      }
       if (e.type === "worker.upserted" && !e.worker.scheduleId && !this.shuttingDown) this.trackDeadline(e.worker);
     });
     approvals.onDecision = (a, waiting) => this.approvalDecision(a, waiting);
@@ -1087,14 +1090,56 @@ export class TurnRunner {
       a.status === "approved"
         ? approvedNote(a.id, this.approvals.forAgent(a.action), a.says)
         : `#${a.id} ${REJECTED} Continue independent work.`;
-    if (parent && !this.chats.worker(a.chatId).scheduleId) {
+    if (this.runningWorker(a)) {
       // A tool waiting on this exact decision already has its own continuation.
       if (!waiting) this.replyToWorker(a.chatId, text);
     } else if (a.status === "approved") {
       // A scheduled run still has the page: its chat is told once the page is handed over (Approvals.moveOpen).
       if (parent && a.tool.startsWith("browser_") && this.chats.worker(a.chatId).endedAt === undefined) return;
-      this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
+      this.answerTo(this.answeredIn(a), text, asker);
     }
+  }
+
+  /**
+   * An answer to a chat that isn't a running worker's continuation. A worker that has ended acts on it in its own chat,
+   * and what it then says reaches the chat it reports to, as its report did ("table booked"); any other chat answers
+   * the person itself.
+   */
+  private answerTo(chatId: string, text: string, asker: string | undefined) {
+    const w = this.chats.parentOf(chatId) ? this.chats.worker(chatId) : undefined;
+    if (!w || w.scheduleId || w.endedAt === undefined) {
+      this.sendSystem(chatId, text, { hidden: true, asker });
+      return;
+    }
+    this.sendSystem(chatId, text, { hidden: true, asker }, (reply) => {
+      // Only a step that went through: a stopped or failed turn says nothing, and one that asked again has its card.
+      const said = reply?.status === "complete" && !reply.error ? textOf(reply) : "";
+      if (!said || this.approvals.pendingForWorker(chatId) || !this.chats.exists(w.chatId) || this.chats.isClosing(w.chatId)) return;
+      const message = this.chats.addHiddenMessage(
+        w.chatId,
+        "system",
+        [{ type: "text", text: `The worker "${w.title}" finished. Its report:\n${said}` }],
+        asker,
+      );
+      this.enqueue(w.chatId, { kind: "system", message, ...(asker !== undefined ? { asker } : {}) });
+    });
+  }
+
+  /** A worker of a chat's that still runs: a card of its own is answered by continuing it (replyToWorker). */
+  private runningWorker(a: Approval): boolean {
+    if (!a.parentChatId) return false;
+    const w = this.chats.worker(a.chatId);
+    return !w.scheduleId && w.endedAt === undefined;
+  }
+
+  /**
+   * Where an answer that isn't a running worker's continuation goes: a scheduled run's to its schedule's chat; a card of
+   * a worker that had ended (its chat woken since by its own workers' results, where it asked) to that chat, which acts
+   * on it as any chat does. A card is never left that nobody can answer.
+   */
+  private answeredIn(a: Approval): string {
+    if (!a.parentChatId || this.chats.worker(a.chatId).scheduleId) return a.parentChatId ?? a.chatId;
+    return a.chatId;
   }
 
   /** A closed page never authorizes its replacement. Retry requests a new review. */
@@ -1102,22 +1147,22 @@ export class TurnRunner {
     const parent = a.parentChatId;
     const when = a.expiredReason?.endsWith(AFTER_APPROVED) ? "after they approved it, before it was done" : "before they decided";
     const text = `The user asked to try this again: ${a.action}. #${a.id} expired ${when}, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
-    if (parent && !this.chats.worker(a.chatId).scheduleId) {
-      this.checkWorkerAnswer(a.chatId, undefined, asker);
+    if (parent) this.checkWorkerAnswer(a.chatId, undefined, asker);
+    if (this.runningWorker(a)) {
       this.replyToWorker(a.chatId, text, `approval-${a.id}`);
       return;
     }
-    this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker: this.approvals.askerOf(a.id) });
+    this.answerTo(this.answeredIn(a), text, this.approvals.askerOf(a.id));
   }
 
-  /** The original request identifies the owning chat. A terminal worker cannot be revived. */
+  /** The original request identifies the owning chat: a running worker continues; any other chat, an ended worker's too, is told. */
   cardAnswered(chatId: string, text: string, asker?: string, id?: string) {
     if (!this.chats.exists(chatId)) return;
-    if (id && this.chats.parentOf(chatId) && !this.chats.worker(chatId).scheduleId) {
+    if (id && this.chats.parentOf(chatId) && !this.chats.worker(chatId).scheduleId && this.chats.worker(chatId).endedAt === undefined) {
       this.replyToWorker(chatId, text);
       return;
     }
-    this.sendSystem(chatId, text, { hidden: true, asker });
+    this.answerTo(chatId, text, asker);
   }
 
   handBackWorker(id: string, page: string, note: string) {
@@ -1529,6 +1574,9 @@ export class TurnRunner {
   }
 
   private readonly deadlines = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
+  /** Workers stopped on purpose (the person, the chat's agent, a dismissed question) in this server's run; not by an
+   *  expiry. A restart ends every running worker, so nothing can wake one of these after it. */
+  private readonly stopped = new Set<string>();
   private readonly continuations = new Map<string, string[]>();
 
   private trackDeadline(w: Worker) {
@@ -1573,7 +1621,7 @@ export class TurnRunner {
   private expireWorker(id: string): boolean {
     const deadline = this.deadlines.get(id);
     if (!deadline || this.now() < deadline.at) return false;
-    void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
+    void this.stopWorker(id, { expired: true }).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
     return true;
   }
 
@@ -1582,6 +1630,15 @@ export class TurnRunner {
     if (w.scheduleId) return;
     if (this.gone(asker) || this.chats.askerOf(id) !== asker)
       throw RpcError.forbidden("Only the person who requested this work can answer");
+    // Stopped by the person: nothing of it happens any more. A card it asked since (its chat woken by its own workers'
+    // results) closes, as its cards did at the stop.
+    if (w.endedAt !== undefined && this.stopped.has(id)) {
+      this.approvals.retireWorker(id, "The worker stopped");
+      throw RpcError.conflict("This question is no longer available");
+    }
+    // A worker that has ended can still ask: its chat is woken by its own workers' results. An approval still pending
+    // (a stop expires them) and a question asked since the end are answered as any chat's (answeredIn, cardAnswered).
+    if (w.endedAt !== undefined && (questionId === undefined || this.chats.getMessage(questionId).createdAt > w.endedAt)) return;
     if (w.endedAt !== undefined || (questionId && w.question?.id !== questionId))
       throw RpcError.conflict("This question is no longer available");
     if (this.expireWorker(id)) throw RpcError.conflict("This question expired");
@@ -1668,8 +1725,9 @@ export class TurnRunner {
   }
 
   /** Stop on a worker's row: that worker only. */
-  async stopWorker(workerId: string): Promise<void> {
+  async stopWorker(workerId: string, o: { expired?: boolean } = {}): Promise<void> {
     const w = this.chats.worker(workerId);
+    if (!o.expired) this.stopped.add(workerId);
     const taskId = this.chats.taskOf(workerId);
     if (!w.scheduleId && !w.endedAt) {
       retireWorkerCards(this.chats, workerId);
