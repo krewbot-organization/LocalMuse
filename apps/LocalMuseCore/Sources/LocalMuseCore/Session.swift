@@ -1207,7 +1207,6 @@ public final class Session {
                     try await c.macRegister(tools: macTools)
                     if screenLocked { try? await c.macSetLocked(true) } // locked while it was away
                 }
-                if let params = pushParams() { try? await c.setPushToken(params) }
                 guard current() else { c.close(); return }
                 #if os(iOS)
                 resumeDeadline?.cancel()
@@ -1221,6 +1220,7 @@ public final class Session {
                 sendOpenedIfPending()
                 rewatchBrowsers(c)
                 Task {
+                    if let params = pushParams() { try? await c.setPushToken(params) }
                     await enrollInRelayIfNeeded(c)
                     await attestWithRelayIfNeeded()
                     await checkAssistantBanned(c)
@@ -1274,7 +1274,7 @@ public final class Session {
         }
     }
 
-    /// Direct first, then the relay (Routing). The relay client (this device's key) is made only when the relay
+    /// Direct, and a moment later the relay too (Routing). The relay client (this device's key) is made only when the relay
     /// is tried, so a Keychain that won't give the key up never stands in the way of the direct route.
     /// `automatic`: nobody asked for this connect (a retry, the watch, a network change): no TURN.
     private func connectToBestEndpoint(automatic: Bool) async throws -> Connection {
@@ -1304,7 +1304,7 @@ public final class Session {
                 }
                 throw RelayError.refused(code)
             }
-        })
+        }, close: { $0.close() })
     }
 
     /// The relay client, made from this device's key the first time.
@@ -1322,28 +1322,30 @@ public final class Session {
         self.info = info
         refreshAddresses(from: info)
         learnGatewayURL(from: info)
-        // Live-only events: read again on every connect (absent on servers from before moves).
-        migration = try? await conn.migrationStatus()
+        // Asked together, taken in this order. Live-only events first: read again on every connect (absent on
+        // servers from before moves).
+        async let migrationNow = try? conn.migrationStatus()
         // Live browsers too: their opened/closed events aren't replayed, so one that closed while this device was
         // away (a worker's, once it finished) stayed in the list, showing its last frame.
-        if let open = try? await conn.browsers() { adoptBrowsers(open) }
+        async let browsersNow = try? conn.browsers()
+        async let ideasNow = try? conn.ideas()
+        let since = lastSeq > 0 ? lastSeq : Int.max / 2 // from nothing: just learn the current seq
+        async let missed = conn.sync(since: since)
+        migration = await migrationNow
+        if let open = await browsersNow { adoptBrowsers(open) }
+        // Before "connected", so the chat's own suggestions don't show for a moment; what was missed goes on top.
+        if let list = await ideasNow { setIdeas(list) }
+        let r = try await missed
+        try Task.checkCancellation()
         if let watchedWorker { try? await conn.watchWorker(watchedWorker) }
 
         // Only a complete snapshot can serve as the base for a later replay.
-        let snapshotSeq: Int
-        if lastSeq > 0 {
-            let r = try await conn.sync(since: lastSeq)
-            try Task.checkCancellation()
-            if !r.resync {
-                replay(r)
-                await loadIdeas(conn)
-                return
-            }
-            snapshotSeq = r.seq
-            lastSeq = 0
-        } else {
-            snapshotSeq = try await conn.sync(since: Int.max / 2).seq // just learn the current seq
+        if lastSeq > 0, !r.resync {
+            replay(r)
+            return
         }
+        let snapshotSeq = r.seq
+        lastSeq = 0
         async let chats = conn.chats(includeArchived: true)
         async let approvals = conn.approvals()
         async let devices = conn.devices()
@@ -1376,7 +1378,6 @@ public final class Session {
         let f = try await feed
         self.allFeedPosts = f.posts
         self.feedLastSeenAt = f.lastSeenAt
-        await loadIdeas(conn)
         try Task.checkCancellation()
         guard connection === conn else { throw ConnectionError.closed }
         lastSeq = snapshotSeq
@@ -2572,6 +2573,7 @@ public final class Session {
     public func startIdea(_ id: String, skipParts: [Int] = []) async throws -> String {
         let r = try await conn().startIdea(id, skipParts: skipParts)
         upsertIdea(r.idea)
+        usageSent(r.message)
         upsert(r.message)
         return r.chatId
     }
@@ -3128,6 +3130,29 @@ public final class Session {
         let r = try await conn().connectApp(id, values: values, messageId: messageId)
         if let c = r.connector { upsertConnector(c) }
         return (r.authUrl.flatMap(URL.init(string:)), r.fields)
+    }
+    /// Where the server's look-up of a connect card's app stands.
+    enum AppLookup: Equatable { case waiting, found(ConnectorRequest), none }
+    nonisolated static func lookup(_ card: Message?) -> AppLookup {
+        guard let part = card?.parts.compactMap({ part -> CardPart? in if case .card(let c) = part { c } else { nil } }).first,
+              part.done != true, let request = part.connector else { return .none }
+        if request.action == .composio { return .waiting }
+        return request.action != .unavailable && request.url.hasPrefix("composio:") ? .found(request) : .none
+    }
+
+    /// The app a connect card named, once the server has looked it up after the Composio sign-in (the card then carries
+    /// it). Nil when Composio doesn't offer it, or it isn't there within `timeout`.
+    public func appFound(forCard messageId: String, timeout: TimeInterval = 10) async -> ConnectorRequest? {
+        let until = Date().addingTimeInterval(timeout)
+        while Date() < until, !Task.isCancelled {
+            switch Self.lookup(messages.values.joined().first { $0.id == messageId }) {
+            case .found(let request): return request
+            case .none: return nil
+            case .waiting: break
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
     }
     public func setComposioKey(_ key: String?) async throws { info = try await conn().setComposioKey(key) }
     /// Composio's sign-in page (nil when already signed in); the server then tells every device in its info.

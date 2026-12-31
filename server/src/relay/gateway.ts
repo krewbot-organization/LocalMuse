@@ -125,7 +125,9 @@ export class Gateway {
       this.warnedNoGeneration = true;
       return { ok: false, error: "no_generation" };
     }
-    for (let attempt = 0; ; attempt++) {
+    let fresh = false;
+    let retried = false;
+    for (;;) {
       // Strictly increasing: a heartbeat must be newer than the last, and two device lists in one second both count.
       // shortcut: more than one message a second for a minute would run 60 s ahead (refused); none comes that often.
       const iat = Math.max((this.o.now ?? (() => Math.floor(Date.now() / 1000)))(), this.lastIat + 1);
@@ -143,12 +145,19 @@ export class Gateway {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ jws }),
           signal: AbortSignal.timeout(timeoutMs),
+          ...(fresh ? { keepalive: false } : {}),
         });
         status = r.status;
         const parsed: unknown = await r.json().catch(() => ({}));
         body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-      } catch {
+      } catch (err) {
         if (freeLimit) this.freeLimitSeen = true;
+        // A connection kept from before a suspend is dead after the resume: the send fails at once. Once more at
+        // once, on a new connection (a timeout isn't that: no second wait).
+        if (!fresh && !(err instanceof Error && err.name === "TimeoutError")) {
+          fresh = true;
+          continue;
+        }
         return { ok: false, error: "network" };
       }
       if (freeLimit && !(status >= 200 && status < 300)) this.freeLimitSeen = true;
@@ -174,7 +183,10 @@ export class Gateway {
       // A device list older than the gateway's: sign above the one it holds.
       if (error === "stale" && typeof body.iat === "number") this.lastIat = Math.max(this.lastIat, body.iat);
       const again = error === "bad_signature" || error === "replayed" || (error === "stale" && typeof body.iat === "number");
-      if (again && attempt === 0) continue;
+      if (again && !retried) {
+        retried = true;
+        continue;
+      }
       if (error === "bad_request") log.error("the gateway refused a malformed message", { kind });
       // A browser-machine start's refusal carries the credit.
       return kind === "lm-browser-start" ? { ok: false, error, body } : { ok: false, error };

@@ -40,6 +40,25 @@ struct UsageLedger: Codable {
     var firstFailures: Int?
     // When this device began sharing (seconds): what the assistant sent earlier is never counted.
     var since: Double?
+    // One extra report after this device's first message (set once, cleared by the next upload): someone who writes
+    // once and doesn't come back would otherwise count as never having written.
+    var hasSent: Bool? = false
+    var firstMessageDue: Double?
+
+    /// Minutes later, not at once: when a report arrives shouldn't say when the person wrote.
+    mutating func noteSent(at time: Double, delay: Double) {
+        if hasSent != true { firstMessageDue = time + delay }
+        hasSent = true
+    }
+
+    /// A queue from before this was kept: its days say whether it has sent any, if they go back to its start. One older
+    /// than the days kept counts as having sent.
+    mutating func settleSent(at time: Double) {
+        guard hasSent == nil else { return }
+        hasSent = time - (since ?? 0) > 6 * 86400 || days.values.contains { $0.turns_sent > 0 }
+    }
+
+    func due(at time: Double) -> Bool { min(nextUpload, firstMessageDue ?? .infinity) <= time }
 
     mutating func restoreSchedule(at time: Double) {
         guard hasDelivered == nil else { return }
@@ -146,7 +165,7 @@ public final class ClientUsage {
         if let lastAttempt { return lastAttempt }
         guard authorize != nil else { return .disconnected }
         guard let ledger else { return .collecting }
-        let seconds = ledger.nextUpload - now
+        let seconds = min(ledger.nextUpload, ledger.firstMessageDue ?? .infinity) - now
         guard seconds > 0 else { return .collecting }
         return .scheduled(minutes: Int(ceil(seconds / 60)))
     }
@@ -175,6 +194,7 @@ public final class ClientUsage {
         self.defaults = defaults
         if enabled, let data = defaults.data(forKey: storage) {
             ledger = try? JSONDecoder().decode(UsageLedger.self, from: data)
+            ledger?.settleSent(at: now)
             ledger?.trim(now)
             ledger?.restoreSchedule(at: now)
             if ledger?.since == nil { ledger?.since = now }
@@ -236,6 +256,8 @@ public final class ClientUsage {
         guard foreground != value else { return }
         // First short visits get one chance to report when focus leaves.
         if !value, previous != nil, ledger?.initialSnapshot == true { ledger?.nextUpload = 0 }
+        // Leaving soon after the first message: the app may not run again when its report is due.
+        if !value, previous != nil, ledger?.firstMessageDue != nil { ledger?.firstMessageDue = 0 }
         tick()
         foreground = value
         counted = false
@@ -292,6 +314,7 @@ public final class ClientUsage {
     func sent(_ owner: ObjectIdentifier, chat: String, id: String) {
         guard owner == selected, let key = ledger?.key, acknowledged.insert(digest(key + chat + id)).inserted else { return }
         let tag = digest(key + chat)
+        ledger?.noteSent(at: now, delay: .random(in: 180...420))
         // Latest visible user message only. Discard ambiguous concurrent replies.
         if pending.count >= 128 { pending = pending.filter { $0.value.expires > now } }
         if pending.count < 128 { pending[tag] = Pending(message: id, expires: now + 1800) }
@@ -352,7 +375,7 @@ public final class ClientUsage {
         pending = pending.filter { $0.value.expires > time }
         ledger?.trim(time)
         if previous != nil { save() }
-        guard let owner = selected, let authorize, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
+        guard let owner = selected, let authorize, upload == nil, let snapshot = ledger, snapshot.due(at: time),
               snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }) else { return }
         guard let endpoint = resolveEndpoint() else { lastAttempt = .unverified; return }
         let config = URLSessionConfiguration.ephemeral
@@ -423,6 +446,8 @@ public final class ClientUsage {
             }
             guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
             ledger?.schedule(at: now, failed: failed, rateLimited: rateLimited)
+            // This upload carried the first message; one that failed is tried again as any other.
+            if snapshot.firstMessageDue != nil { ledger?.firstMessageDue = nil }
         }
     }
 }

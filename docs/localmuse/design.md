@@ -203,8 +203,13 @@ PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
   has heard nothing on for 15 s (approved 2026-11-12; pings never reach the RPC). Either way and the device reconnects with its pass and catches up with `sync.since`. A connected
   phone doesn't hold a hosted machine awake: it suspends when idle and the reconnect wakes it. In the
   apps the relay is a second route for the same `Connection` (JSON-RPC over a WebSocket or over the
-  data channel, `RelayChannel`), and `Session` picks it (`Routing`): each direct address first, 3 s each
-  when the relay can take over, then the relay; a device paired through the relay has no token and uses
+  data channel, `RelayChannel`), and `Session` picks it (`Routing`): the direct addresses together (3 s
+  each when the relay can take over), and the relay 1 s later, or as soon as they have all failed. The first to
+  connect wins and the others are cancelled and closed, so away from home the phone doesn't wait for home
+  addresses that never answer. The head start keeps a phone at home from opening relay sessions it won't use
+  (the relay limits connects per device). An address that says the device was removed ends it, whatever the
+  relay says; the relay's own refusal waits until the addresses have had their time. The Mac running the server
+  tries its own loopback address by itself first. A device paired through the relay has no token and uses
   only the relay (hosted assistants). The relay route lives in the device's `ServerCredentials` (relay URL,
   the pinned assistant key, the pass; Keychain). Session's one reconnect loop serves either route: after a
   drop it backs off 1, 2, 4 … 30 s between failed tries, tries at once on a new network or when the app
@@ -251,7 +256,7 @@ PhoneAsDeviceUITests, SeveralAssistantsTests and AccountTests.
   `{error:"bad_proof"}`: most often the device's clock is off, and the apps say "Check this device's date
   and time is set automatically, then try again."); the server knows
   the device by that key from then on and returns its pass with its token (`PairResponse.relay`), so the
-  app keeps both routes (`Routing`: direct first, then the relay). The app takes the relay route only for
+  app keeps both routes (`Routing`: the direct addresses, and the relay a moment later). The app takes the relay route only for
   the assistant the QR names. If no address answers, it pairs through the relay with the ticket instead
   (relay only, as a hosted assistant). A device key a re-paired device brings back, with a good proof,
   shows it's the same device (2026-11-13): the old record that held the key is removed (its sockets close,
@@ -1641,7 +1646,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   reminders are never shifted; they fire on time.
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
-- **Alerts:** it messages the main chat and sends an alert only when something is urgent.
+- **Alerts:** it messages the main chat and sends an alert only when something becomes urgent, or was already urgent
+  and is due today. The second is said once that day, in the chat the item is from, and only if that date was set before
+  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day. KrewBot
+  writes that line itself ("Due today: …"), with the model's message under it when it's about the item.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a
@@ -2029,8 +2037,8 @@ Messages and container behaviour:
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
-- Not tied to a task, asked at the moment of need, never at first launch: Notifications when the first
-  notification would go out; Paste from other apps when Quick Ask or the clipboard first needs it (macOS
+- Not tied to a task, asked at the moment of need, never at first launch: Notifications on the Mac when the first
+  notification would go out (the iPhone asks once an assistant has joined, below); Paste from other apps when Quick Ask or the clipboard first needs it (macOS
   asks); Local Network by macOS when first needed; Start at login above. Quick Ask's Finder selection is
   something the user asked for there and then, so macOS asks itself.
 
@@ -2492,7 +2500,7 @@ from the default Mac browser.
       a test.
     - **`connector_request(name, reason)`, name only.** A tested app connects directly; any other goes
       through Composio: if the person isn't signed in, the card's first step is that sign-in, then the server
-      finds the app, or marks the card "not available". Adding by address is in Settings only.
+      finds the app and the app's own sign-in opens at once, as in Settings; or it marks the card "not available". Adding by address is in Settings only.
     - **Google and Outlook through Composio only** (§10). Their own code is removed.
     - SVG logos are turned into PNG on the server; a Feed post's app source is the item's own
       link from a read the run made, on that app's own domains; check-ins read apps on for the Feed
@@ -2593,7 +2601,11 @@ from the default Mac browser.
   editable, with Another name and Skip, on every device that runs the first run, hosted ones included). Finishing (`setup.finish`) posts "KrewBot is set
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
-  set up.
+  set up. With Run on this Mac, setup is done at once and the greeting waits for the model's download. A quit
+  meanwhile loses neither (2026-12-30): at the next start the download goes on from what it has, the greeting is
+  written into the reply the quit left empty, before anything sent meanwhile is answered, and once it's there one
+  notification says "I'm ready.", unless someone is reading the chat. A download that fails (offline) leaves the
+  greeting owed: the download is tried again every five minutes until the person writes, and at the next start.
   The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Connect my AI provider and Run on
   this Mac (where it can run), with the share box. "Choose a provider": Claude and ChatGPT (plans) and Gemini (a key,
   with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
@@ -3136,6 +3148,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - The key goes in with `krewbot push set-key --key-id … --team-id … < AuthKey_….p8`. The .p8 is kept
     encrypted as the secret `apns-key`; only `push.keyId` and `push.teamId` are in settings.json.
     `krewbot push test` sends a test; `krewbot push off` deletes the key.
+  - The iPhone asks to allow notifications as soon as an assistant is on it, paired by code or joined through the
+    account (2026-12-30; before, only pairing by code asked). One that joined earlier and was never asked is asked
+    when the app next opens; iOS asks once. Settings says "Notifications are off" for never allowed as well as for
+    turned off, with the button that turns them on.
   - The iPhone app registers at launch and sends its token on every connect (`devices.setPushToken`:
     hex token, `sandbox` for Debug builds or `production`, and its bundle ID as the topic). It's kept on
     the device's row and dropped when the device is removed or APNs says the token is gone (410,

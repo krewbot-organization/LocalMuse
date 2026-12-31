@@ -68,6 +68,7 @@ import { alphaFeatures, alphaOn } from "./settings/features.ts";
 import { configureTools, removeAccount } from "./mcp/tools/configure.ts";
 import { manualTools } from "./mcp/tools/manual.ts";
 import { setupDone } from "./mcp/tools/setup.ts";
+import { greetIfOwed } from "./settings/first-run.ts";
 import {
   cloudUrlOf,
   hostedAccountOf,
@@ -2398,6 +2399,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby && !hasMoved(db)) {
+    greetIfOwed(services); // before the messages sent while it waited
     void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
   }
   services.accountsApi = new AccountsApi(services.mailAccounts);
@@ -3000,15 +3002,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
-  services.tracking.onUrgent((item) =>
+  services.tracking.onUrgent((item) => {
+    services.checkIn.alerted(item);
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),
       trackingItemId: item.id,
       title: item.title,
       body: item.status,
-    }),
-  );
+    });
+  });
 
   // ---- server info ----
   // A function declaration, so it's there for anything that reads the server info during startup (the
@@ -3269,6 +3272,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         }
       };
       clearInterval(ticker);
+      // Before anything a turn uses goes: one ending now was cut off, and nothing queued behind it starts.
+      services.turns.closing();
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
       await step("local model", () => localModel.stop());
       stopPush();
@@ -3358,6 +3363,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   localModel.start();
   localModel.preload();
+  if (!opts.standby && !localCopy) localModel.resumeDownload();
   return { services, ports, hostTokenPath, stop };
 }
 
