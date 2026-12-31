@@ -94,6 +94,27 @@ final class IntegrationTests: XCTestCase {
         }
     }
 
+    /// "Let's do it" is the person's message: counted as one, like a typed one.
+    func testAnIdeaTheyStartCountsAsAMessage() async throws {
+        let session = Session(credentials: server.hostCredentials)
+        session.start()
+        try await eventually { session.state == .connected && !session.ideas.isEmpty }
+        let usage = ClientUsage.shared
+        let had = UserDefaults.standard.object(forKey: ClientUsage.preference)
+        usage.setEnabled(false)
+        usage.setEnabled(true)
+        defer {
+            usage.resetDevice()
+            UserDefaults.standard.set(had, forKey: ClientUsage.preference)
+        }
+        usage.select(ObjectIdentifier(session))
+        usage.focus(true)
+        _ = try await session.startIdea(XCTUnwrap(session.ideas.first { $0.state == .new }).id)
+        let ledger = try JSONDecoder().decode(UsageLedger.self, from: XCTUnwrap(UserDefaults.standard.data(forKey: "clientUsageLocalV1")))
+        XCTAssertEqual(ledger.days.values.map(\.turns_sent).reduce(0, +), 1)
+        session.stop()
+    }
+
     func testSystemFileSaveReturnsTheRevisionAndRejectsAnOldOne() async throws {
         let session = Session(credentials: server.hostCredentials)
         session.start()
