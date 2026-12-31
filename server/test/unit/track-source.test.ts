@@ -10,6 +10,7 @@ const tracking = {
     tracked.push(input);
     return { item: { id: "i1", title: input.title, status: input.status, state: "open" }, created: true };
   },
+  shownId: (id: string) => id,
 } as unknown as Tracking;
 const read = new Map([["t1", "https://mail.google.com/mail/#all/abc"]]);
 const [track] = trackingTools(tracking, undefined, (turnId, url) => (read.get(turnId) === url ? url : undefined));
