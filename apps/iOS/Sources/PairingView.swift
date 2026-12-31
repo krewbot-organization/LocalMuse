@@ -5,7 +5,6 @@ import LocalMuseCore
 import LocalMuseUI
 import AVFoundation
 import SwiftUI
-import UserNotifications
 import VisionKit
 
 struct PairingView: View {
@@ -63,6 +62,20 @@ struct PairingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .listRowBackground(Color.clear)
+                }
+                Section {
+                    HStack {
+                        Text("No KrewBot on your Mac yet? Get it free at krewbot.com")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("pairing.getForMac")
+                        Spacer(minLength: 12)
+                        // To the Mac: AirDrop, Messages, Mail.
+                        ShareLink(item: URL(string: "https://krewbot.com")!)
+                            .buttonStyle(.borderless)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("pairing.shareMac")
+                    }
                 }
                 Section("Or paste the pairing link") {
                     TextField("krewbot://pair?…", text: $pasted, axis: .vertical)
@@ -174,8 +187,6 @@ struct PairingView: View {
                     // Steps only go forward (they're reported from other threads); a cancelled run says nothing more.
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }
                 }
-                try Task.checkCancellation()
-                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                 try Task.checkCancellation()
                 onPaired(creds)
             } catch is CancellationError {

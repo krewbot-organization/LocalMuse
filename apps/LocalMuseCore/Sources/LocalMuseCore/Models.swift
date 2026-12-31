@@ -622,6 +622,11 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
     public var kind: String?
     public var isComposio: Bool { kind == "composio" }
     public var isOnMac: Bool { kind == "mac" }
+    /// Working mail or a calendar for the check-ins to look at.
+    public var isMailOrCalendar: Bool {
+        enabled && ["composio:gmail", "composio:googlecalendar", "composio:outlook"].contains(url)
+            && (status == .ok || accounts?.contains { $0.status == .ok } == true)
+    }
     /// The Mac it runs on.
     public var macDeviceId: String?
     /// The user's choice for all its tools.

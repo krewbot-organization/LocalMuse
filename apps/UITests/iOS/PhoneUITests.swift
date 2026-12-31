@@ -541,6 +541,41 @@ final class PhoneUITests: XCTestCase {
         attachSettled(app, "iphone-signin-settings")
     }
 
+    /// Asked once on this iPhone, as soon as an assistant is here; Settings says they're off when the answer was no.
+    func testNotificationsAreAskedForAndSettingsSaysWhenTheyreOff() throws {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_NOTIFICATIONS"] = "1"
+        app.launch()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let dont = springboard.alerts.buttons.element(boundBy: 0)
+        guard dont.waitForExistence(timeout: 20) else { throw XCTSkip("Answered on this Simulator before") }
+        attachSettled(springboard, "notifications-ask")
+        dont.tap()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneSettings()
+        let off = app.buttons["settings.notificationsOff"]
+        XCTAssertTrue(off.waitForExistence(timeout: 10))
+        XCTAssertTrue(off.label.contains("Open Settings"), off.label)
+        attachSettled(app, "settings-notifications-off")
+    }
+
+    /// Never asked: off as well, and turned on from there.
+    func testSettingsOffersToTurnOnNotificationsNeverAskedFor() throws {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneSettings()
+        let off = app.buttons["settings.notificationsOff"]
+        XCTAssertTrue(off.waitForExistence(timeout: 10))
+        guard off.label.contains("Turn on") else { throw XCTSkip("Answered on this Simulator before") }
+        attachSettled(app, "settings-notifications-never-asked")
+    }
+
+    func testAConnectCardSaysWhatComesAfterTheSignIn() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawerRow("Connect my mail").tap()
+        app.waitFor("Next, Gmail.", timeout: 15)
+        attachSettled(app, "connect-gmail-card")
+    }
+
     func testMacOnlyCardsSayWhereToDoThem() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneDrawerRow("Mac requests").tap()

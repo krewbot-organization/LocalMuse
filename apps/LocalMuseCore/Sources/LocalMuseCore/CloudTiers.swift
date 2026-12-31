@@ -218,6 +218,9 @@ public struct PlanFacts: Equatable, Sendable {
         return "\(Self.gb(s.usedBytes)) of \(Self.gb(s.quotaBytes))"
     }
 
+    /// Said with the plans' hours a month.
+    public static let hoursNote = "Hours count only while it's awake."
+
     /// "12 of 232 hours", this month's (UTC).
     public var hoursText: String? {
         guard let used = hoursUsed, let budget = hoursBudget else { return nil }

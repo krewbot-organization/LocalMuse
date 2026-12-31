@@ -67,6 +67,18 @@ final class CloudSetupUITests: XCTestCase {
         attachSettled(app, "cloud-ready")
     }
 
+    /// "Use it with your Mac" without KrewBot on the Mac yet: where to get it, and a way to send that to the Mac.
+    func testPairingSaysWhereToGetItForTheMac() {
+        let mac = app.buttons["welcome.mac"]
+        XCTAssertTrue(mac.waitForExistence(timeout: 15))
+        mac.tap()
+        app.waitFor("No KrewBot on your Mac yet? Get it free at krewbot.com", timeout: 10)
+        let share = app.buttons["pairing.shareMac"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        XCTAssertTrue(share.isHittable, "Share is below the fold")
+        attachSettled(app, "pairing")
+    }
+
     /// After the purchase and "Creating…", the hosted assistant's first run starts with its generated name
     /// (never KrewBot), Another name, Skip; then the AI choice. Needs a server whose setup isn't done:
     ///   SERVER_ARGS="--seed --first-run" apps/scripts/ui-tests.sh ios

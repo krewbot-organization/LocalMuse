@@ -1,4 +1,4 @@
-// The ideas pass, the after-chat memory pass and the nightly tidy keep their requests short (only their own tools, or
+// The ideas and news passes, the after-chat memory pass, the nightly tidy and chat titles keep their requests short (only their own tools, or
 // none) on every provider but OpenCode's free models. There they keep the usual list, the engine's own tools included,
 // and the guard refuses those tools as before. The free models are reached by OpenCode itself, not through our
 // proxy, so the engine's request is recorded where KrewBot hands it to OpenCode. Every provider's flag is checked too.
@@ -11,16 +11,20 @@ import type { TurnOutcome, TurnRequest, TurnSink } from "../../src/runtime/types
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
-type Kind = "ideas" | "memory" | "tidy" | "chat";
+type Kind = "ideas" | "memory" | "tidy" | "title" | "news" | "chat";
 const seen: Array<{ kind: Kind; req: TurnRequest }> = [];
 const kindOf = (req: TurnRequest): Kind =>
   req.prompt.includes("Pull the lasting facts about the user")
     ? "memory"
     : req.prompt.includes("Tidy the memory of a KrewBot")
       ? "tidy"
-      : /idea_add/.test(req.prompt)
-        ? "ideas"
-        : "chat";
+      : req.prompt.includes("Name this conversation for the chat list")
+        ? "title"
+        : req.prompt.includes("[KrewBot news pass]")
+          ? "news"
+          : /idea_add/.test(req.prompt)
+            ? "ideas"
+            : "chat";
 
 const realRunTurn = OpenCodeEngine.prototype.runTurn;
 beforeAll(() => {
@@ -52,6 +56,7 @@ const shape = (req: TurnRequest) => ({
   builtin: contextTools(req).builtin.length > 0,
   ideaToolsOff: (req.hiddenTools ?? []).some((n) => n.startsWith("idea_")),
   bare: !!req.bare,
+  searchOff: (req.hiddenTools ?? []).includes("web_search"),
 });
 
 /** Runs the three passes on `provider`; the request of each. */
@@ -69,7 +74,11 @@ async function passes(provider: "opencode-free" | "anthropic") {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     kvSet(t.app.services.db, "checkIn.lastDay", new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(Date.now()));
     await t.app.services.ideasPass.tick();
-    await until("the three passes", () => ["memory", "tidy", "ideas"].every((k) => seen.some((s) => s.kind === k)));
+    await t.app.services.memory.set("# MEMORY.md\n\n## Feed\n- robots\n");
+    await t.app.services.newsPass.tick();
+    const { chat: unnamed } = await t.host.call("chats.create", {});
+    await t.ask(unnamed.id, "Hello");
+    await until("the passes", () => ["memory", "tidy", "ideas", "news", "title"].every((k) => seen.some((s) => s.kind === k)));
     return Object.fromEntries(seen.filter((s) => s.kind !== "chat").map((s) => [s.kind, shape(s.req)]));
   } finally {
     await t.stop();
@@ -79,17 +88,21 @@ async function passes(provider: "opencode-free" | "anthropic") {
 describe("the passes' tool lists, by provider", () => {
   test("OpenCode's free models: the usual list, the engine's own tools included; the ideas pass keeps its idea tools", async () => {
     expect(await passes("opencode-free")).toEqual({
-      memory: { builtin: true, ideaToolsOff: true, bare: false },
-      tidy: { builtin: true, ideaToolsOff: true, bare: false },
-      ideas: { builtin: true, ideaToolsOff: false, bare: false },
+      memory: { builtin: true, ideaToolsOff: true, bare: false, searchOff: false },
+      tidy: { builtin: true, ideaToolsOff: true, bare: false, searchOff: false },
+      title: { builtin: true, ideaToolsOff: true, bare: false, searchOff: false },
+      news: { builtin: true, ideaToolsOff: true, bare: false, searchOff: false },
+      ideas: { builtin: true, ideaToolsOff: false, bare: false, searchOff: true },
     });
   }, 120_000);
 
   test("an API key (hosted paid): only the pass's own tools, none of the engine's", async () => {
     expect(await passes("anthropic")).toEqual({
-      memory: { builtin: false, ideaToolsOff: true, bare: true },
-      tidy: { builtin: false, ideaToolsOff: true, bare: true },
-      ideas: { builtin: false, ideaToolsOff: false, bare: true },
+      memory: { builtin: false, ideaToolsOff: true, bare: true, searchOff: true },
+      tidy: { builtin: false, ideaToolsOff: true, bare: true, searchOff: true },
+      title: { builtin: false, ideaToolsOff: true, bare: true, searchOff: true },
+      news: { builtin: false, ideaToolsOff: true, bare: true, searchOff: false },
+      ideas: { builtin: false, ideaToolsOff: false, bare: true, searchOff: true },
     });
   }, 120_000);
 

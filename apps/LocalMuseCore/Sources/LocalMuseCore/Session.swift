@@ -142,6 +142,8 @@ public final class Session {
     private var browserWatchCalls: [String: Task<Void, Never>] = [:]
     /// Connectors (design §15), kept current by events.
     public private(set) var connectors: [Connector] = []
+    /// A mail or calendar account is connected: one of KrewBot's own, or an app (Gmail, Google Calendar, Outlook).
+    public var hasMailOrCalendar: Bool { !accounts.isEmpty || connectors.contains(where: \.isMailOrCalendar) }
     @ObservationIgnored private var logoCache: [String: Data] = [:]
     /// The built-in connections (Settings → Connections); empty on servers from before them.
     public private(set) var connections: [ServiceConnection] = []
@@ -3133,6 +3135,29 @@ public final class Session {
         let r = try await conn().connectApp(id, values: values, messageId: messageId)
         if let c = r.connector { upsertConnector(c) }
         return (r.authUrl.flatMap(URL.init(string:)), r.fields)
+    }
+    /// Where the server's look-up of a connect card's app stands.
+    enum AppLookup: Equatable { case waiting, found(ConnectorRequest), none }
+    nonisolated static func lookup(_ card: Message?) -> AppLookup {
+        guard let part = card?.parts.compactMap({ part -> CardPart? in if case .card(let c) = part { c } else { nil } }).first,
+              part.done != true, let request = part.connector else { return .none }
+        if request.action == .composio { return .waiting }
+        return request.action != .unavailable && request.url.hasPrefix("composio:") ? .found(request) : .none
+    }
+
+    /// The app a connect card named, once the server has looked it up after the Composio sign-in (the card then carries
+    /// it). Nil when Composio doesn't offer it, or it isn't there within `timeout`.
+    public func appFound(forCard messageId: String, timeout: TimeInterval = 10) async -> ConnectorRequest? {
+        let until = Date().addingTimeInterval(timeout)
+        while Date() < until, !Task.isCancelled {
+            switch Self.lookup(messages.values.joined().first { $0.id == messageId }) {
+            case .found(let request): return request
+            case .none: return nil
+            case .waiting: break
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
     }
     public func setComposioKey(_ key: String?) async throws { info = try await conn().setComposioKey(key) }
     /// Composio's sign-in page (nil when already signed in); the server then tells every device in its info.

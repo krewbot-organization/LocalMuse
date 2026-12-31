@@ -433,7 +433,7 @@ struct ConnectorRequestCard: View {
                              : action == .addAccount ? "Added another **\(req.name)** account" : "Connected **\(req.name)**") {
                 if let reason = req.reason { Text(reason).foregroundStyle(.secondary) }
                 if action == .composio, !signedIn {
-                    Text("\(req.name) connects through Composio. Sign in to your Composio account first.")
+                    Text("\(req.name) connects through Composio. Sign in to your Composio account first. Next, \(req.name).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 // Mail and calendar content passes through Composio: said where they're connected (2026-11-16).
@@ -506,12 +506,15 @@ struct ConnectorRequestCard: View {
         runConnectionAction($busy, $error) {
             let flow = AppConnectFlow(session: session, web: web)
             if composio {
-                // Initial sign-in lets the server find the app. The refreshed card then offers it.
-                if action == .composio && !signedIn {
+                var app = req
+                if action == .composio, !signedIn {
                     try await ComposioSignInRunner(session: session, web: web).run()
-                } else {
-                    fields = try await flow.run(String(req.url.dropFirst("composio:".count)), messageId: messageId)
+                    // Signed in, the server looks the app up and puts it on this card: then straight on to its sign-in,
+                    // as in Settings. Not there in time, or not offered: the card says what's next.
+                    guard let found = await session.appFound(forCard: messageId) else { return }
+                    app = found
                 }
+                fields = try await flow.run(String(app.url.dropFirst("composio:".count)), messageId: messageId)
             } else if let id = req.connectorId {
                 switch action {
                 case .addAccount: fields = try await flow.run(id, accountOf: id, messageId: messageId)
