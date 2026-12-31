@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.39](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.38...v1.7.39) (2026-12-31)
+
+
+### Features
+
+* coming dates are said from 9:00, with the birthdays on your calendars ([#459](https://github.com/krewbot-organization/LocalMuse/issues/459)) ([6de5a7b](https://github.com/krewbot-organization/LocalMuse/commit/6de5a7b20463e77ff5dc08af8cd04bc587d9a18c))
+* the check-in doesn't repeat what it already told you ([#451](https://github.com/krewbot-organization/LocalMuse/issues/451)) ([e6eda2c](https://github.com/krewbot-organization/LocalMuse/commit/e6eda2cd5960ffce42d8416f1abbd36ccaab6a1d))
+
+
+### Bug Fixes
+
+* a card asked in a worker's chat after the worker ended can be answered ([#458](https://github.com/krewbot-organization/LocalMuse/issues/458)) ([75c7cab](https://github.com/krewbot-organization/LocalMuse/commit/75c7cab9a6bf6baff63907a572ad3484a2d5deda))
+
 ## [1.7.38](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.37...v1.7.38) (2026-12-31)
 
 
