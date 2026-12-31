@@ -2892,7 +2892,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parked: () => parking.parked(),
     now: opts.clock,
     dates: facts,
-    alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
+    alert: (chatId, messageId, body, item) =>
+      events.publish({
+        type: "alert",
+        chatId,
+        messageId,
+        trackingItemId: item?.id,
+        title: item?.title ?? settings.assistantName,
+        body,
+      }),
     cameIn: () => {
       if (alphaOn(settingsFile.value, "proactive")) kvSet(db, "checkIn.changedAt", String((opts.clock ?? Date.now)()));
     },
@@ -3007,8 +3015,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
   });
-  services.tracking.onUrgent((item) => {
-    services.checkIn.alerted(item);
+  services.tracking.onUrgent((item, turnId) => {
+    if (!services.checkIn.tells(item, turnId)) return;
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),

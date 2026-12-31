@@ -41,8 +41,8 @@ export interface TrackInput {
 
 export type TrackChange = Partial<Omit<TrackInput, "sourceRef" | "sourceUrl" | "sourceLabel">> & { state?: TrackingItem["state"] };
 
-/** Hears about urgent items (the server alerts on them). */
-export type UrgentListener = (item: TrackingItem) => void;
+/** Hears about urgent items (the server alerts on them), with the turn that marked it, when known. */
+export type UrgentListener = (item: TrackingItem, turnId?: string) => void;
 
 /**
  * Tracking (design §11): the short, curated list of open loops. The agent manages it through MCP tools;
@@ -53,6 +53,8 @@ export class Tracking {
   private urgentListeners = new Set<UrgentListener>();
   /** A check-in going over a failed one's window: its own calls don't add back what the person closed (holdRepeats). */
   private held: { turnId: string; since: number } | undefined;
+  /** The items a turn was shown, in the order of their numbers. */
+  private numbered: { turnId: string; ids: string[] } | undefined;
 
   constructor(
     private readonly db: Db,
@@ -98,11 +100,35 @@ export class Tracking {
     return () => void (this.held = undefined);
   }
 
+  /**
+   * Until the returned function is called, turn `turnId` sees and names items as T1, T2, …: a model that writes an id by
+   * hand gets a long one wrong. Only a number it was shown stands for an item; nothing is guessed.
+   */
+  numberFor(turnId: string): () => void {
+    this.numbered = { turnId, ids: [] };
+    return () => void (this.numbered = undefined);
+  }
+
+  /** An item's id as this turn sees it. */
+  shownId(id: string, turnId?: string): string {
+    const n = this.numbered;
+    if (!n || n.turnId !== turnId) return id;
+    if (!n.ids.includes(id)) n.ids.push(id);
+    return `T${n.ids.indexOf(id) + 1}`;
+  }
+
+  /** The item's id behind what this turn wrote (its own id stays as it is). */
+  meantId(shown: string, turnId?: string): string {
+    const n = this.numbered;
+    const m = n && n.turnId === turnId ? /^T([1-9]\d{0,3})$/i.exec(shown) : null;
+    return (m && n!.ids[Number(m[1]) - 1]) ?? shown;
+  }
+
   /** Adds an item, or updates the open item with the same source. */
   track(chatId: string, input: TrackInput, from?: { turnId?: string }): { item: TrackingItem; created: boolean } {
     validateDue(input.dueDate);
     const existing = input.sourceRef ? this.openBySource(input.sourceRef) : undefined;
-    if (existing) return { item: this.update(existing.id, input), created: false };
+    if (existing) return { item: this.update(existing.id, input, from), created: false };
     const held = this.held;
     if (input.sourceRef && held && from?.turnId === held.turnId) {
       const handled = this.db
@@ -134,12 +160,12 @@ export class Tracking {
         now,
       );
     const item = this.publish(id);
-    if (item.urgent) for (const l of this.urgentListeners) l(item);
+    if (item.urgent) for (const l of this.urgentListeners) l(item, from?.turnId);
     return { item, created: true };
   }
 
   /** The agent's changes. Closing an item here doesn't create a note back to the agent. */
-  update(id: string, change: TrackChange): TrackingItem {
+  update(id: string, change: TrackChange, from?: { turnId?: string }): TrackingItem {
     const cur = this.row(id);
     validateDue(change.dueDate);
     const state = change.state ?? cur.state;
@@ -160,7 +186,7 @@ export class Tracking {
         id,
       );
     const item = this.publish(id);
-    if (item.urgent && !wasUrgent && item.state === "open") for (const l of this.urgentListeners) l(item);
+    if (item.urgent && !wasUrgent && item.state === "open") for (const l of this.urgentListeners) l(item, from?.turnId);
     return item;
   }
 

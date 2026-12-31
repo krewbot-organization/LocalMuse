@@ -1646,10 +1646,33 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   reminders are never shifted; they fire on time.
 - **How it runs:** a hidden session on the fast model. It reads what's new in mail and calendar, with wiki
   context. It updates Tracking and the Feed.
-- **Alerts:** it messages the main chat and sends an alert only when something becomes urgent, or was already urgent
-  and is due today. The second is said once that day, in the chat the item is from, and only if that date was set before
-  the check-in began, it isn't snoozed, and it didn't become urgent (with its alert) that same day. KrewBot
-  writes that line itself ("Due today: …"), with the model's message under it when it's about the item.
+- **Alerts:** it posts and alerts when something becomes urgent, when a newer mail or event changes an urgent item's
+  amount, date or time, and once on the day an urgent item is due. Message and alert go out together when the check-in
+  is done, in the chat the item is from (a worker's: the chat that started it; an archived one's: the main chat).
+  Snoozed items are said once the snooze ends, if they weren't yet. A check-in that fails only says
+  urgent items the person never heard of; the next one says the rest.
+- **What it posts:** one line per item, in the model's own words: it ends with `<To-do id>: <one or two sentences>` for
+  each urgent item, and the server posts the ones the person doesn't know yet. For the run the items are numbered T1, T2, … (in the
+  list, the To-do tools and those lines): models get the long ids wrong. A line about an item that's due today or
+  overdue makes it urgent if the model didn't mark it (unless it took it off urgent in that check-in). An item without a line, or from another chat than the main one
+  (the model has the owner's mail and memory at hand), gets its title and status.
+- **Nothing twice** (`src/checkin/told.ts`): the model decides what's urgent, the server whether it was already said. It
+  keeps what it said of each item (in `kv`, 180 days) under the item's mail thread or event, or its id if it has none;
+  another thread or event is another item, however alike. An item already told is said again only if:
+  - it's due today, by a date set before this check-in (once that day; not one a check-in moved to today, or once due
+    to tomorrow, by itself);
+  - this check-in changed its date or an amount or time it names, and its thread or event had something new. When the
+    server can't see that (an app's item, one without a source), a new amount counts, and a date that comes closer
+    (an app's item: any new date, unless it was due already);
+  - it was closed, and a newer mail in the thread brought it back.
+
+  An overdue item the model moves to today by itself isn't said again; with a newer mail in its thread it is, since the
+  server can't tell whether that mail gave the new date. (So a mail that changes nothing can bring one
+  repeat; so can every such move of an app's item, whose news the server can't see.)
+
+  What the person changes in a chat isn't told back to them, except on its due day. An item also counts as told if a message the assistant
+  sent on its own (a watch, a task) names all its amounts and times, two at least, and fits this item better than any other
+  (on its due day it's said all the same, unless that message was from the same day). In doubt, it's said.
 - **Remembered dates** (owner, 2026-12-22): the morning pass mentions each dated memory fact (§7) once, about 14
   days before its day, in one message with an alert: only the current version, never one the person asked not to
   hear about again, and not one the model says is already on the calendar, in a reminder or a scheduled task (a

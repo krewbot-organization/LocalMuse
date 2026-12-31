@@ -18,11 +18,17 @@ type Turn = (t: HiddenTurn) => HiddenTurnResult | Promise<HiddenTurnResult>;
 /** A check-in with Gmail connected as an app; `turns` answers each run in order, each taking 3 minutes. */
 function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
   const clock = { now: at("2027-06-01T07:00") };
-  const tracking = new Tracking(db, { publish() {} } as never, {} as never, () => clock.now);
+  const chats = {
+    mainChatId: () => "main",
+    addMessage: () => ({ id: "m" }),
+    exists: () => true,
+    parentOf: () => undefined,
+    get: () => ({ archived: false }),
+  };
+  const tracking = new Tracking(db, { publish() {} } as never, chats as never, () => clock.now);
   const sinces: number[] = [];
   const prompts: string[] = [];
   const alerts: string[] = [];
-  tracking.onUrgent((i) => alerts.push(i.title));
   const deps = {
     db,
     settings: () => ({ enabled: true, startHour: 7, endHour: 22, everyHours: 2 }),
@@ -35,7 +41,7 @@ function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
     feed: { recent: () => [], activeBySources: () => [], signals: () => [] },
     systemPrompt: () => "",
     commitMemory: async () => {},
-    chats: { mainChatId: () => "main", addMessage: () => ({ id: "m" }), exists: () => true },
+    chats,
     runHidden: async (t: HiddenTurn) => {
       prompts.push(t.prompt);
       clock.now += 3 * MIN;
@@ -50,6 +56,7 @@ function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
       mailOrCalendarChanged: async (since: number) => (sinces.push(since), "changed" as const),
     },
     now: () => clock.now,
+    alert: (_chat: string, _message: string, _body: string, i?: { title: string }) => void alerts.push(i!.title),
   };
   const c = new CheckIn(deps as unknown as ConstructorParameters<typeof CheckIn>[0]);
   const runAt = async (local: string) => {

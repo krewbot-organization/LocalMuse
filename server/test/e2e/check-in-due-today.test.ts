@@ -1,6 +1,5 @@
 // An item that was already urgent and is due today: the check-in says so once that day, with an alert.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { closingMessage } from "../../src/checkin/check-in.ts";
 import type { TrackInput } from "../../src/tracking/tracking.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -42,11 +41,21 @@ describe("urgent since an earlier day, due today", () => {
     add();
     listen();
     t.fake.enqueue({ text: "The lower price for the spring camp ends today: book it now." });
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, urgent: 0, posted: true });
-    expect(await said()).toEqual(["Due today: Book the spring camp\n\nThe lower price for the spring camp ends today: book it now."]);
-    expect(alerts).toEqual(["Due today: Book the spring camp\n\nThe lower price for the spring camp ends today: book it now."]);
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, urgent: 1, posted: true });
+    expect(await said()).toEqual(["Due today: Book the spring camp"]);
+    expect(alerts).toEqual(["Due today"]);
     expect(await tick("2026-11-10T09:05")).toEqual({ ran: false, reason: "no_changes" });
     expect(await said()).toHaveLength(1);
+  }, 60_000);
+
+  test("its status is added when this check-in wrote it: an older one may be out of date", async () => {
+    const item = add();
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, status: "The lower price ends today: book it now." } }] },
+      { text: "Done." },
+    );
+    await tick("2026-11-10T07:05");
+    expect(await said()).toEqual(["Due today: Book the spring camp. The lower price ends today: book it now."]);
   }, 60_000);
 
   test("a date the model itself moves to today isn't said again", async () => {
@@ -87,15 +96,15 @@ describe("urgent since an earlier day, due today", () => {
     expect(await said()).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
 
-  test("moved to a later day in this check-in: nothing", async () => {
+  test('moved to a later day in this check-in: the new day is said, not "due today"', async () => {
     const item = add();
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, dueDate: "2026-11-17" } }] },
       { text: "The spring camp's lower price was extended by a week." },
     );
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: false });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
     expect(t.app.services.tracking.get(item.id).dueDate).toBe("2026-11-17");
-    expect(await said()).toEqual([]);
+    expect(await said()).toEqual(["Book the spring camp. Now due Tuesday 17 November"]);
   }, 60_000);
 
   test("it became urgent this morning, before the check-in: that alert was enough", async () => {
@@ -111,7 +120,7 @@ describe("urgent since an earlier day, due today", () => {
     const other = (await t.host.call("chats.create", {})).chat.id;
     t.app.services.tracking.track(other, { title: "Book the spring camp", status: "Open", urgent: true, dueDate: "2026-11-10" });
     t.fake.enqueue({ text: "The spring camp's lower price ends today." });
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: false });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
     expect(await said()).toEqual([]);
     expect((await t.host.call("messages.list", { chatId: other })).messages.map(textOf)).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
@@ -125,7 +134,7 @@ describe("urgent since an earlier day, due today", () => {
     await t.host.call("chats.archive", { chatId: old, archived: true });
     t.fake.enqueue({ text: "Nothing urgent." });
     expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: true });
-    expect(await said()).toEqual(["Due today: Book the spring camp\nDue today: Sign the lease"]);
+    expect(await said()).toEqual(["- Due today: Book the spring camp\n- Due today: Sign the lease"]);
   }, 60_000);
 
   test("a failed check-in that moved an overdue item to today doesn't silence it", async () => {
@@ -151,27 +160,4 @@ describe("urgent since an earlier day, due today", () => {
     expect(await tick("2026-11-10T09:05")).toMatchObject({ ok: true, morning: false, posted: true });
     expect(await said()).toEqual(["Due today: Book the spring camp"]);
   }, 60_000);
-});
-
-test("the message: always a line for each due item, and the model's words where they're about one", () => {
-  const camp = { title: "Book the spring camp" };
-  const line = "Due today: Book the spring camp";
-  expect(closingMessage("Nothing urgent.", false, [])).toEqual({ text: "" });
-  expect(closingMessage("The bill is due.", true, [])).toEqual({ text: "The bill is due." });
-  for (const text of [
-    "",
-    "Nothing urgent. The spring camp is still open.",
-    "There's nothing urgent; the spring camp is open.",
-    "All routine.",
-  ])
-    expect(closingMessage(text, false, [camp]).text).toBe(line);
-  const about = "The spring camp's price ends today.";
-  expect(closingMessage(about, false, [camp, { title: "Sign the lease" }]).text).toBe(`${line}\nDue today: Sign the lease\n\n${about}`);
-  // A text about a similar item doesn't stand in for this one.
-  const other = "Reply to Mark about the lease today.";
-  expect(closingMessage(other, false, [{ title: "Reply to Anna about the lease" }]).text).toContain(
-    "Due today: Reply to Anna about the lease",
-  );
-  // Something new is urgent too: that had its alert from the To-do list, the due one gets its own.
-  expect(closingMessage("Pay the bill now.", true, [camp])).toEqual({ text: `Pay the bill now.\n\n${line}`, alert: line });
 });

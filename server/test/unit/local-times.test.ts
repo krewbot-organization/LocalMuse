@@ -71,7 +71,9 @@ test("workers and attachments", async () => {
 
 test("days: To-do, vault and ideas; an idea's last day is the one it was given", async () => {
   const item = { id: "t", title: "Bins", status: "x", state: "open", snoozedUntil: LATE };
-  expect(await run(trackingTools(fake({ openItems: () => [item] })), "list_tracking")).toContain("snoozed until 2027-01-14");
+  expect(await run(trackingTools(fake({ openItems: () => [item], shownId: (id: string) => id })), "list_tracking")).toContain(
+    "snoozed until 2027-01-14",
+  );
   const entry = { name: "key", kind: "secret", lastUsedAt: LATE };
   expect(await run(vaultTools(fake({ list: () => [entry] }), fake({})), "vault_list")).toContain("last used 2027-01-14");
   for (const tz of [TZ, "Asia/Tokyo"]) {
