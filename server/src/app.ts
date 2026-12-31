@@ -1670,6 +1670,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),
     configured: () => !!linkUrl(),
+    eligible: onRelay,
     identity,
   };
   const push = new Push({

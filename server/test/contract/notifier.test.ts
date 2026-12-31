@@ -51,6 +51,7 @@ describe("Notifier", () => {
     // A stand-in for the relay link and the phone: the grant names the token; the phone opens what's sealed.
     const relay = (configured: boolean) => ({
       configured: () => configured,
+      eligible: () => false,
       passFor: async (did: string) => `pass:${did}`,
       identity: assistant,
       push: async (m: { grant: string; sealed?: string }) => {

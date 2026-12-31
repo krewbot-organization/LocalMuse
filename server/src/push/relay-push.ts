@@ -35,8 +35,13 @@ export interface RelayPushDeps {
   push(m: { grant: string; pass: string; sealed?: string; activity?: string; collapseId?: string }): Promise<PushAnswer>;
   /** A fresh pass for the device (RelayGate.issuePass): the relay checks the grant against it. */
   passFor(did: string): Promise<string>;
-  /** The relay link is set up (a relay URL); it may still be connecting. */
+  /** The relay link is set up (a URL this server may use); it may still be connecting. */
   configured(): boolean;
+  /**
+   * This server may use the relay (the published Mac app, a hosted assistant, or one a Mac registered).
+   * False for a self-hosted server. Independent of whether relay.url is set.
+   */
+  eligible(): boolean;
   /** This assistant's key: each alert is an lm-alert it signs. */
   identity: Pick<Identity, "id" | "publicJwk" | "privateKey">;
   /** Now, in seconds (tests). */
@@ -141,6 +146,11 @@ export async function alertFor(
 export class RelayPushNotifier implements Notifier {
   constructor(private readonly d: RelayPushDeps) {}
 
+  /** This server may use the relay when one is set (see RelayPushDeps.eligible). */
+  eligible(): boolean {
+    return this.d.eligible();
+  }
+
   async ready(): Promise<{ ok: true } | { ok: false; reason: string }> {
     return this.d.configured() ? { ok: true } : { ok: false, reason: "Push through the relay needs a relay (relay.url in settings.json)." };
   }
@@ -191,6 +201,15 @@ export class RoutedNotifier implements Notifier {
   async ready(): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (await this.key()) return { ok: true };
     if ((await this.relay.ready()).ok) return { ok: true };
+    // A server that may use the relay, with relay.url "", only needs it turned back on.
+    if (this.relay.eligible()) {
+      return {
+        ok: false,
+        reason:
+          'The relay is turned off (relay.url is "" in settings.json). ' +
+          "Turn it back on for background notifications to the App Store app. A paid Apple Developer account is not required.",
+      };
+    }
     return {
       ok: false,
       reason:
