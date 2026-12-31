@@ -808,6 +808,19 @@ export class LocalModel {
     return true;
   }
 
+  /** A download the last quit cut off goes on (one never begun, or stopped by choosing something else, doesn't start). */
+  resumeDownload() {
+    const m = this.current();
+    if (!m || !this.d.active() || this.revoked(m) || !this.needsDownload(m)) return;
+    if (this.downloads(m).some((f) => existsSync(join(this.dir, `${f.file}.part`)))) this.load();
+  }
+
+  /** The model in use has yet to be downloaded. */
+  get toDownload(): boolean {
+    const m = this.current();
+    return !!m && this.d.active() && this.needsDownload(m);
+  }
+
   private load() {
     // Not while starting up (no gate yet): the first call gets it ready.
     if (!this.gate || !this.d.active() || this.unavailable()) return;

@@ -653,6 +653,59 @@ export class ChatStore {
     });
   }
 
+  findMessage(id: string): Message | undefined {
+    const row = this.db.query("SELECT * FROM messages WHERE id = ?").get(id) as MessageRow | null;
+    return row ? toMessage(row) : undefined;
+  }
+
+  /** The chat's replies after a message, oldest first. */
+  repliesAfter(message: Message): Message[] {
+    const rows = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 AND id > ? ORDER BY id")
+      .all(message.chatId, message.id) as MessageRow[];
+    return rows.map(toMessage);
+  }
+
+  /** The person wrote in the chat after this message. */
+  wroteSince(message: Message): boolean {
+    return !!this.db
+      .query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND id > ? LIMIT 1")
+      .get(message.chatId, message.id);
+  }
+
+  /** Something after this message was answered, or the chat started fresh since. */
+  movedOn(message: Message): boolean {
+    const later = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND hidden = 0 AND id > ?")
+      .all(message.chatId, message.id) as MessageRow[];
+    return later
+      .map(toMessage)
+      .some(
+        (m) =>
+          (m.author === "agent" && m.status === "complete" && !m.error) ||
+          m.parts.some((p) => p.type === "card" && p.card === "started_fresh"),
+      );
+  }
+
+  /** A device has read the chat up to this message. */
+  readThrough(message: Message): boolean {
+    return (this.row(message.chatId).read_up_to ?? "") >= message.id;
+  }
+
+  /** A reply that was cut off or failed, written again from the start, in its place and unread. */
+  streamAgain(reply: Message): Message {
+    const { error: _, ...rest } = reply;
+    const message: Message = { ...rest, parts: [], status: "streaming" };
+    this.db
+      .query(
+        "UPDATE chats SET read_up_to = (SELECT MAX(id) FROM messages WHERE chat_id = ?1 AND id < ?2) WHERE id = ?1 AND read_up_to >= ?2",
+      )
+      .run(reply.chatId, reply.id);
+    this.updateMessage(message);
+    this.publishChat(reply.chatId);
+    return message;
+  }
+
   getMessage(id: string): Message {
     const row = this.db.query("SELECT * FROM messages WHERE id = ?").get(id) as MessageRow | null;
     if (!row) throw RpcError.notFound("Message");

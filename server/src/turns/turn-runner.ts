@@ -311,6 +311,8 @@ type MessageItem = (
       /** Replies in followed conversations only: the answer is held back unless it has something to tell. */
       held?: true;
       onReply?: (reply?: Message) => void;
+      /** An earlier reply that ended before it said anything: this item's answer goes there, in a turn of its own. */
+      into?: Message;
     }
 ) & {
   /** Resumed after a restart (resumeQueued): one from before RESUME_WITHIN_MS reads as old. */
@@ -470,6 +472,19 @@ export class TurnRunner {
       : this.chats.addMessage(chatId, "system", parts, "complete", undefined, opts.asker);
     this.enqueue(chatId, { kind: "system", message, note: opts.note, asker: opts.asker, onReply });
     return message;
+  }
+
+  /**
+   * A system message whose reply was cut off or failed (the first greeting, while the local model downloads): asked
+   * again, answered in that reply's place. Not once something after it was answered, or the chat started fresh.
+   */
+  systemAgain(message: Message, note: string, onReply: (reply?: Message) => void): boolean {
+    if (this.chats.movedOn(message)) return false;
+    // Its own is the first one after it.
+    const own = this.chats.repliesAfter(message)[0];
+    const into = own && own.status !== "streaming" && own.error !== RESTARTED_NOTE ? own : undefined;
+    this.enqueue(message.chatId, { kind: "system", message, note, onReply, resumed: true, ...(into ? { into } : {}) });
+    return true;
   }
 
   /** Stop: the running turn ends; what's queued behind it (follow-ups, approvals' "do it now", worker reports) runs next. */
@@ -733,7 +748,7 @@ export class TurnRunner {
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
       this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
-      this.resumeWaiting.add(chatId);
+      if (!this.running.has(chatId)) this.resumeWaiting.add(chatId);
       this.chats.setBusy(chatId, true);
       waiting.push(chatId);
     }
@@ -746,17 +761,27 @@ export class TurnRunner {
     await Promise.all(Array.from({ length: RESUME_AT_ONCE }, next));
   }
 
+  /** The server is stopping: a turn that ends now was cut off, not answered. */
+  get stopping(): boolean {
+    return this.shuttingDown;
+  }
+
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
   idle(chatId: string): Promise<void> {
     if (!this.running.has(chatId) && !this.queues.get(chatId)?.length) return Promise.resolve();
     return new Promise((r) => this.idleWaiters.set(chatId, [...(this.idleWaiters.get(chatId) ?? []), r]));
   }
 
-  async shutdown(): Promise<void> {
+  /** The server is stopping: no turn starts any more, and those running now end cut off (shutdown stops them). */
+  closing(): void {
     this.shuttingDown = true;
     // What waited, and the turns this stops (not those the person stopped just before): they run after a restart.
     for (const id of this.queues.keys()) this.waitedAtStop.set(id, this.firstWaiting(id));
     for (const [id, ctl] of this.running) if (!ctl.signal.aborted) this.cutOff.add(id);
+  }
+
+  async shutdown(): Promise<void> {
+    this.closing();
     for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const id of this.queues.keys()) this.discardQueue(id);
     for (const ctl of this.running.values()) ctl.abort();
@@ -1174,16 +1199,23 @@ export class TurnRunner {
 
   private async drainHeld(chatId: string) {
     // A freeze lets the running turn finish but starts nothing new (the waiters are told it's idle).
-    while (!this.frozen && this.queues.get(chatId)?.length) {
+    while (!this.frozen && !this.shuttingDown && this.queues.get(chatId)?.length) {
       // A turn with messages takes a waiting wake reply itself (the engine shows it first).
       // One person's messages per turn: its Mac tools run on that person's Mac (security #15).
       // KrewBot's notes and wakes go as their person's (an approval's, a worker's); those with none, with any turn.
       const q = this.queues.get(chatId)!;
       // A wake with several people's results: stopped on its own (their notes, queued after it, answer each).
       const split = q[0]!.kind === "wake" && !!q[0]!.split;
-      const asker = split ? undefined : q.map(personOf).find((a) => a !== undefined);
-      const other = split ? 1 : q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
-      let batch = q.splice(0, other < 0 ? q.length : other);
+      // One answered in an earlier reply's place: a turn of its own.
+      const again = q.findIndex((i) => i.kind === "system" && !!i.into);
+      if (again === 0 && this.chats.movedOn((q[0] as MessageItem).message)) {
+        (q.shift() as Extract<MessageItem, { kind: "system" }>).onReply?.();
+        continue;
+      }
+      const asker = split || again === 0 ? undefined : q.map(personOf).find((a) => a !== undefined);
+      const other = split || again === 0 ? 1 : q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
+      const end = Math.min(...[other, again].filter((n) => n > 0), q.length);
+      let batch = q.splice(0, end);
       // A removed guest's: nothing runs as them (as resumeQueued drops theirs); a reply the engine started with their
       // worker's result is stopped. What's no one's goes back first, to run on its own.
       const gone = split || this.gone(asker);
@@ -1956,7 +1988,12 @@ export class TurnRunner {
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
     // A followed conversation's wake alone: its answer shows only if it isn't "Nothing to tell."
     const held = items.every((i) => i.kind === "system" && i.held);
-    const reply = held ? this.chats.addHeldReply(chatId) : this.chats.addMessage(chatId, "agent", [], "streaming");
+    const first = items[0]!;
+    const reply = held
+      ? this.chats.addHeldReply(chatId)
+      : first.kind === "system" && first.into
+        ? this.chats.streamAgain(first.into)
+        : this.chats.addMessage(chatId, "agent", [], "streaming");
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
     // saved again after it.
     for (const i of this.queues.get(chatId) ?? []) {
