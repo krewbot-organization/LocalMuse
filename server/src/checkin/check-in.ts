@@ -762,8 +762,6 @@ function isNews(before: TrackingItem, now: TrackingItem, t: Telling, news: boole
   const known = new Set([...facts(`${before.title} ${before.status}`), ...t.facts]);
   if ([...facts(`${now.title} ${now.status}`)].some((f) => !known.has(f) && (news || !f.includes(":")))) return true;
   if (!now.dueDate || now.dueDate === before.dueDate) return false;
-  // Overdue and moved to today: the model does that by itself, whatever the mail says.
-  if (before.dueDate && before.dueDate < today && now.dueDate === today) return false;
   if (news) return true;
   if (before.dueDate && now.dueDate < before.dueDate) return true;
   return !!now.sourceRef && (!before.dueDate || before.dueDate > today);

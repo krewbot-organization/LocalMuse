@@ -148,13 +148,12 @@ test("a line about an item that's due counts, also when it isn't marked urgent; 
   expect((await closing("2026-11-10T09:05", text)).said).toEqual([]);
 }, 90_000);
 
-test("overdue and moved to today after a mail that changed nothing: not said; one that names a new time: said", async () => {
+test("overdue and moved to today: silent when nothing came in, said when a newer mail may have given the date", async () => {
   await checkIn("2026-11-09T07:05", { ...LEASE, dueDate: "2026-11-09" });
+  const moved = (dueDate: string) => ({ id: only(), dueDate, status: "Lee still takes it today" });
+  expect((await closing("2026-11-10T07:05", "Done.", moved("2026-11-10"))).said).toEqual([]);
   mail("m1");
-  expect((await closing("2026-11-10T07:05", "Done.", { id: only(), dueDate: "2026-11-10", status: "Lee sent a photo" })).said).toEqual([]);
-  mail("m2");
-  const until = { id: only(), dueDate: "2026-11-11", status: "Lee takes it until 18:00 today" };
-  expect((await closing("2026-11-11T07:05", "Done.", until)).said).toHaveLength(1);
+  expect((await closing("2026-11-11T07:05", "Done.", moved("2026-11-11"))).said).toHaveLength(1);
 }, 90_000);
 
 test("without a sentence, a status that has the title in it stands alone", async () => {

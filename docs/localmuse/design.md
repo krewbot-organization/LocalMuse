@@ -1665,8 +1665,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     (an app's item: any new date, unless it was due already);
   - it was closed, and a newer mail in the thread brought it back.
 
-  An overdue item moved to today isn't news by that alone, also after a newer mail: the model does it by itself. (So a real
-  new deadline of today is said only if an amount or time changed with it.)
+  An overdue item the model moves to today by itself isn't said again; with a newer mail in its thread it is, since the
+  server can't tell whether that mail gave the new date. (So a mail that changes nothing can bring one repeat.)
 
   What the person changes in a chat isn't told back to them, except on its due day. An item also counts as told if a message the assistant
   sent on its own (a watch, a task) names all its amounts and times, two at least, and fits this item better than any other
