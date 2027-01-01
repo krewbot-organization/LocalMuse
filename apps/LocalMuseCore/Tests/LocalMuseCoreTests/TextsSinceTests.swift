@@ -570,6 +570,23 @@ final class TextsSinceTests: XCTestCase {
         XCTAssertThrowsError(try look("a:0"))
     }
 
+    /// Messages is writing: with its usual journal (WAL) a look reads on. A store that's locked fails after a short wait, and the
+    /// next look finds the text.
+    func testALockedStoreFailsSoonAndNothingIsLost() throws {
+        let anna = chat(["+13125550101"])
+        say(anna, "Friday")
+        sql("BEGIN EXCLUSIVE")
+        let began = Date()
+        XCTAssertThrowsError(try look("a:0"))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 10)
+        sql("COMMIT")
+        XCTAssertEqual(texts(try look("a:0")), ["Friday"])
+        sql("PRAGMA journal_mode = WAL")
+        sql("BEGIN EXCLUSIVE")
+        XCTAssertEqual(texts(try look("a:0")), ["Friday"])
+        sql("COMMIT")
+    }
+
     /// What the server reads: optional parts only when they apply.
     func testTheAnswersShape() throws {
         let anna = chat(["+13125550101"])
