@@ -393,7 +393,8 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     private func play(_ buffer: AVAudioPCMBuffer) async {
         let b = buffer.format == playFormat ? buffer : (Self.convert(buffer, to: playFormat) ?? buffer)
-        let start = ProcessInfo.processInfo.systemUptime
+        // Scheduled while paused, it plays from the pause's end: stamped as if at its start, then moved with the rest.
+        let start = lock.withLock { _heldAt } ?? ProcessInfo.processInfo.systemUptime
         let frames = Self.frameRMS(b, every: 0.02)
         lock.withLock { _far += frames.enumerated().map { (start + Double($0.offset) * 0.02, $0.element) } }
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

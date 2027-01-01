@@ -91,7 +91,7 @@ final class VoiceCutInAudioTests: XCTestCase {
             }
             // As CallAudio: paused or stopped, nothing plays that a voice could be louder than.
             if paused || o.stopped { far = [] }
-            if let loudest = far.filter({ $0.at >= t - DoubleTalk.window }).map { $0.rms }.max() {
+            if let loudest = far.filter({ $0.at >= t - DoubleTalk.window }).map({ $0.rms }).max() {
                 if doubleTalk.heard(near: Self.rms(mic), far: loudest, at: t), t - lastVoice >= 0.25 {
                     lastVoice = t
                     if let action = cutIn.voice(at: now) {

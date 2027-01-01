@@ -169,20 +169,20 @@ public enum BargeIn {
 
         init(_ heard: String, saying: [String]) {
             raw = heard.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
-            let sentences = saying.map(BargeIn.words)
+            let sentences = saying.map { BargeIn.numbers(BargeIn.words($0)).map { $0.word } }
             said = Set(sentences.joined())
-            let words = raw.map { $0.lowercased() }
+            // Numbers as digits, whether heard as words or digits ("eighty nine", "89").
+            let heard = BargeIn.numbers(raw.map { $0.lowercased() })
+            let words = heard.map { $0.word }
             var i = 0
             while i < words.count {
                 var n = 1
                 for m in [3, 2] where i + m <= words.count && said.contains(words[i..<(i + m)].joined()) { n = m; break }
                 tokens.append(words[i..<(i + n)].joined())
-                spans.append(n)
+                spans.append(heard[i..<(i + n)].reduce(0) { $0 + $1.span })
                 i += n
             }
-            // Numbers can come back as digits or as words ("89", "eighty nine"): any number is one of its own then.
-            let numbers = said.contains(where: BargeIn.isNumber)
-            echo = tokens.map { $0.count >= 4 && said.contains($0) || numbers && BargeIn.isNumber($0) }
+            echo = tokens.map { $0.count >= 4 && said.contains($0) }
             for k in tokens.indices.dropLast() where sentences.contains(where: { Self.follows(tokens[k], tokens[k + 1], in: $0) }) {
                 echo[k] = true
                 echo[k + 1] = true
@@ -196,23 +196,39 @@ public enum BargeIn {
         var leadWords: Int { lead >= 3 ? spans.prefix(lead).reduce(0, +) : 0 }
 
         static func follows(_ a: String, _ b: String, in s: [String]) -> Bool {
-            s.indices.dropLast().contains { same(s[$0], a) && same(s[$0 + 1], b) }
+            s.indices.dropLast().contains { s[$0] == a && s[$0 + 1] == b }
         }
 
         /// How many of `t` from the start are a run of `s`.
         static func run(_ t: [String], in s: [String]) -> Int {
-            s.indices.map { j in zip(t, s[j...]).prefix(while: { same($0, $1) }).count }.max() ?? 0
+            s.indices.map { j in zip(t, s[j...]).prefix(while: { $0 == $1 }).count }.max() ?? 0
         }
-
-        static func same(_ a: String, _ b: String) -> Bool { a == b || BargeIn.isNumber(a) && BargeIn.isNumber(b) }
     }
 
-    static func isNumber(_ w: String) -> Bool { w.allSatisfy(\.isNumber) || numberWords.contains(w) }
+    /// Number words as digits, a tens word and a ones word together ("eighty nine" is "89"), with how many words each
+    /// is. "One" stays a word: it's more often "a later one" than a number.
+    static func numbers(_ words: [String]) -> [(word: String, span: Int)] {
+        var out: [(word: String, span: Int)] = []
+        var i = 0
+        while i < words.count {
+            if let tens = tensWords[words[i]], i + 1 < words.count, let ones = onesWords[words[i + 1]], ones > 0 {
+                out.append((String(tens + ones), 2))
+                i += 2
+            } else {
+                out.append((tensWords[words[i]].map(String.init) ?? onesWords[words[i]].map(String.init) ?? words[i], 1))
+                i += 1
+            }
+        }
+        return out
+    }
 
-    private static let numberWords: Set<String> = [
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
-        "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
+    private static let onesWords: [String: Int] = [
+        "zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+        "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+        "eighteen": 18, "nineteen": 19,
+    ]
+    private static let tensWords: [String: Int] = [
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
     ]
 
     static func words(_ s: String) -> [String] {
@@ -292,6 +308,12 @@ public struct CutIn: Sendable {
         let out = (until != nil, saidOver)
         self = CutIn()
         return out
+    }
+
+    /// The microphone was muted: what was heard and kept isn't sent.
+    public mutating func forgetWords() {
+        saidOver = nil
+        cutOver = []
     }
 
     /// The caller's words stop the reply; what they said over it before is sent with them.

@@ -88,7 +88,7 @@ public final class VoiceCallController {
             audio?.muted = muted
             guard muted != oldValue else { return }
             // What was heard before muting and is still being recognized is never sent.
-            if muted { audio?.resetListening(); heard = "" }
+            if muted { audio?.resetListening(); heard = ""; cutIn.forgetWords() }
             #if os(iOS)
             callKit.setMuted(muted)
             #endif

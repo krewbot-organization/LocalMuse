@@ -87,6 +87,13 @@ final class VoiceCallTests: XCTestCase {
         let meeting = ["Your meeting is at 3:30 with Ana."]
         XCTAssertFalse(BargeIn.isUser("at three thirty with Ana", saying: meeting))
         XCTAssertFalse(BargeIn.isUser("is at three thirty", saying: meeting))
+        // A caller changing a number isn't its echo.
+        let table = ["I can book a table for two at eight."]
+        for change in ["for four at nine", "actually 6 at 7", "for 4 at 9 instead please"] {
+            XCTAssertTrue(BargeIn.isUser(change, saying: table), change)
+            XCTAssertEqual(BargeIn.withoutEcho(change, saying: table), change)
+        }
+        XCTAssertEqual(BargeIn.withoutEcho("a later one please", saying: ["There is one at noon."]), "a later one please")
         XCTAssertTrue(BargeIn.isUser("book it for Friday", saying: ["Should I book it?"]))
         XCTAssertEqual(BargeIn.withoutEcho("book it for Friday", saying: ["Should I book it?"]), "book it for Friday")
     }
@@ -116,6 +123,11 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(d.voice(at: t + 10), .pause)
         XCTAssertNil(d.turn("in the morning", speaking: true, saying: reply).send, "its echo isn't sent")
         XCTAssertNil(d.done().send)
+        // Muted before its words were heard to the end: what was kept isn't sent later.
+        var m = CutIn()
+        _ = m.turn("yes", speaking: true, saying: reply)
+        m.forgetWords()
+        XCTAssertNil(m.done().send)
     }
 
     func testInterruptionAfterAnEchoedPhrase() {
