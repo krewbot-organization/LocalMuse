@@ -52,6 +52,84 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(BargeIn.isUser("stopping", saying: saying))
     }
 
+    /// Everyday short interruptions stop a long reply, early or late, with or without its echo in front, and as Apple's
+    /// recognition writes them too. Its own short words inside longer ones ("no" in "noon", "on" in "Lisbon") aren't
+    /// its echo.
+    func testShortInterruptionsStopALongReply() {
+        let reply = [
+            "Sure, here is what I found for your trip to Lisbon next week.",
+            "The cheapest flight leaves on Tuesday at seven in the morning and costs eighty nine euros.",
+            "There is also a later one at noon that is a bit more expensive but has more legroom.",
+        ]
+        let early = "sure here is what I found for your trip"
+        let late = "a bit more expensive but has more legroom"
+        for said in ["no wait", "hold on", "hold on a second", "can you stop", "hang on", "no no no", "wait a moment", "Hold on, wait."] {
+            for heard in [said, "\(early) \(said)", "\(late) \(said)"] {
+                XCTAssertTrue(BargeIn.isUser(heard, saying: reply), heard)
+                XCTAssertFalse(BargeIn.isEcho(heard, saying: reply), heard)
+            }
+            XCTAssertEqual(BargeIn.withoutEcho("\(late) \(said)", saying: reply), said, "sent without its echo")
+        }
+        for echo in [early, late, "the cheapest flight leaves on Tuesday", "eighty nine euros", "at noon", "Lisbon"] {
+            XCTAssertFalse(BargeIn.isUser(echo, saying: reply), echo)
+            XCTAssertTrue(BargeIn.isEcho(echo, saying: reply), echo)
+        }
+        XCTAssertEqual(BargeIn.withoutEcho("hold on", saying: []), "hold on")
+    }
+
+    /// Numbers come back as digits or words, and the caller may repeat the assistant's own words.
+    func testNumbersInItsEchoAndTheCallersOwnWordsKept() {
+        let reply = ["The cheapest flight leaves on Tuesday at seven in the morning and costs eighty nine euros."]
+        for echo in ["at 7 in the morning and costs 89 euros", "costs 89", "89 euros", "Tuesday at 7 and costs 89 euros"] {
+            XCTAssertFalse(BargeIn.isUser(echo, saying: reply), echo)
+            XCTAssertTrue(BargeIn.isEcho(echo, saying: reply), echo)
+        }
+        let meeting = ["Your meeting is at 3:30 with Ana."]
+        XCTAssertFalse(BargeIn.isUser("at three thirty with Ana", saying: meeting))
+        XCTAssertFalse(BargeIn.isUser("is at three thirty", saying: meeting))
+        // A caller changing a number isn't its echo.
+        let table = ["I can book a table for two at eight."]
+        for change in ["for four at nine", "actually 6 at 7", "for 4 at 9 instead please"] {
+            XCTAssertTrue(BargeIn.isUser(change, saying: table), change)
+            XCTAssertEqual(BargeIn.withoutEcho(change, saying: table), change)
+        }
+        XCTAssertEqual(BargeIn.withoutEcho("a later one please", saying: ["There is one at noon."]), "a later one please")
+        XCTAssertTrue(BargeIn.isUser("book it for Friday", saying: ["Should I book it?"]))
+        XCTAssertEqual(BargeIn.withoutEcho("book it for Friday", saying: ["Should I book it?"]), "book it for Friday")
+    }
+
+    /// A voice pauses the reply once; words stop it, with what was said over it before; without words it goes on.
+    func testCutInPausesOnceAndKeepsEveryWord() {
+        let t = Date(timeIntervalSince1970: 0)
+        let reply = ["The cheapest flight leaves on Tuesday at seven in the morning."]
+        var c = CutIn()
+        XCTAssertEqual(c.voice(at: t), .pause)
+        XCTAssertNil(c.voice(at: t + 0.5), "not pushed back by more voice")
+        XCTAssertNil(c.tick(at: t + 1.4))
+        XCTAssertEqual(c.tick(at: t + 1.6), .resume)
+        XCTAssertEqual(c.voice(at: t + 3), .duck, "a second voice in the same reply only lowers it")
+        XCTAssertEqual(c.tick(at: t + 4.1), .resume)
+        // "yes" over it is kept; then words that stop it are sent with it, without the echo before them.
+        XCTAssertEqual(c.turn("yes", speaking: true, saying: reply).action, nil)
+        XCTAssertEqual(c.partial("the cheapest flight leaves hold on a second", saying: reply), .stop)
+        XCTAssertEqual(c.turn("the cheapest flight leaves hold on a second", speaking: false, saying: []).send, "yes hold on a second")
+        // A new call or reply pauses again; what's said over a reply that ends is sent after it.
+        var d = CutIn()
+        XCTAssertEqual(d.voice(at: t), .pause)
+        XCTAssertEqual(d.turn("yes", speaking: true, saying: reply).send, nil)
+        let done = d.done()
+        XCTAssertTrue(done.resume)
+        XCTAssertEqual(done.send, "yes")
+        XCTAssertEqual(d.voice(at: t + 10), .pause)
+        XCTAssertNil(d.turn("in the morning", speaking: true, saying: reply).send, "its echo isn't sent")
+        XCTAssertNil(d.done().send)
+        // Muted before its words were heard to the end: what was kept isn't sent later.
+        var m = CutIn()
+        _ = m.turn("yes", speaking: true, saying: reply)
+        m.forgetWords()
+        XCTAssertNil(m.done().send)
+    }
+
     func testInterruptionAfterAnEchoedPhrase() {
         let reply = ["We can take the train to the park."]
         XCTAssertTrue(BargeIn.isUser("we can change the subject", saying: reply))
@@ -414,13 +492,23 @@ final class VoiceCallTests: XCTestCase {
         c.voice(at: t + 5.6)
         c.stopped(at: t + 5.9)
         c.partial(at: t + 6) // the next words, already coming in
-        XCTAssertEqual(c.line(), "call turn: final=320ms reply=1000ms gaps=2 maxGap=120ms voiceToStop=400ms")
+        XCTAssertEqual(c.line(), "call turn: final=320ms reply=1000ms gaps=2 maxGap=120ms voices=3 voiceToStop=400ms")
         c.turn(at: t + 6.5)
         c.loudest(0.4)
         c.loudest(nil)
         c.loudest(1.25)
         XCTAssertEqual(c.line(), "call turn: final=500ms micOverPlayback=1.25")
         XCTAssertNil(c.line())
+        // A voice that paused the reply: it went on without words, or words stopped it.
+        c.voice(at: t + 10)
+        c.paused(at: t + 10)
+        c.resumed(at: t + 11.5)
+        c.voiceIgnored()
+        XCTAssertEqual(c.line(), "call turn: voices=1 paused resumedAfter=1500ms")
+        c.voice(at: t + 20)
+        c.paused(at: t + 20)
+        c.stopped(at: t + 20.6)
+        XCTAssertEqual(c.line(), "call turn: voices=1 paused voiceToStop=600ms")
     }
 
     func testInterruptingDropsTheRestOfTheReply() {
