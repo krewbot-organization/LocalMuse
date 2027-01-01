@@ -1551,6 +1551,7 @@ export class OpenCodeEngine implements ModelRuntime {
           // instructions are the chat's (its note opens its brief).
           system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
           ...contextTools(turn.req, !!turn.worker, this.opts.coreOnly?.() ?? false),
+          ...(turn.req.bare ? { bare: true } : {}),
           ...(turn.req.stable
             ? {
                 stable: true,

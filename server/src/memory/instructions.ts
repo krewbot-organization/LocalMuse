@@ -414,7 +414,7 @@ export function memory(wiki: Wiki): string {
 }
 
 /**
- * The prompt of a background job that acts for the user (the check-in, the news pass): who it is and what it knows.
+ * The prompt of a background job that acts for the user (the check-in): who it is and what it knows.
  * What the job is, and its rules, come in its message.
  */
 export function jobSystemPrompt(wiki: Wiki, assistantName: string): string {

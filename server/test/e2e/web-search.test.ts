@@ -1,6 +1,9 @@
 // Web search and the daily news pass (feed-design.md, approved changes) end to end: real servers on both
 // engines; the model (and Anthropic's server-side search) is the scripted fake, Tavily a tiny fake.
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { kvSet } from "../../src/db/database.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -12,6 +15,13 @@ const RESULTS = [
   { title: "Figure ships humanoids to a second carmaker", url: "https://www.example-news.com/robotics/figure?utm_source=feed#top" },
   { title: "New gripper benchmark", url: "https://robots.example.org/gripper-benchmark/" },
 ];
+/** A skill of the person's own, whose description comes with every chat. */
+const addSkill = (s: TestServer) => {
+  const dir = join(s.dirs.userDir, "skills", "kazoo");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: kazoo\ndescription: Plans the kazoo evenings\n---\nPlan them.\n");
+  s.app.services.skills.sync();
+};
 
 const tavily = {
   calls: [] as Array<{ auth: string; query: string }>,
@@ -116,7 +126,7 @@ describe("web search with an API key", () => {
     const reply = textOf(await api.ask(api.mainChatId, "any robot news?"));
     expect(reply).toContain("Searched with Anthropic web search for “humanoid robots news”.");
     expect(reply).toContain(
-      "1. Figure ships humanoids to a second carmaker\n   https://www.example-news.com/robotics/figure?utm_source=feed#top",
+      "1. Figure ships humanoids to a second carmaker (1 day ago)\n   https://www.example-news.com/robotics/figure?utm_source=feed#top",
     );
     expect(reply).toContain("Found 2 results.");
     expect(api.fake.searches).toHaveLength(1);
@@ -201,22 +211,60 @@ describe("daily news pass", () => {
   }, 60_000);
 
   test("searches the interests, posts what it found, within its limits and tools; once a day", async () => {
-    await t.app.services.memory.set("# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n- grippers\n");
+    await t.app.services.memory.set(
+      "# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n- grippers\n- Skip:\n  - crypto\n### Tone\n- short and dry\n\n## Home\n- Lives in Quillhaven\n",
+    );
+    writeFileSync(join(t.app.services.wiki.dir, "USER.md"), "# USER.md\n- Called Zebedee\n");
+    writeFileSync(join(t.app.services.wiki.dir, "NOW.md"), "# NOW.md\n- Waiting for the xylophone\n");
+    addSkill(t);
+    // Posts from a mail, one marked "less like this", and one a chat made: none is the news run's own.
+    const add = (id: string, title: string, feedback: string | null, type = "gmail", pass = "check-in") =>
+      t.app.services.db
+        .query(
+          "INSERT INTO feed_posts (id, title, body, source_type, source_ref, pass_id, feedback, created_at, updated_at) VALUES (?, ?, 'b', ?, ?, ?, ?, ?, ?)",
+        )
+        .run(id, title, type, `${type}:${id}`, pass, feedback, now, now);
+    add("mail-post", "Zumba class moved", null);
+    add("mail-post-2", "Ukulele lesson paid", "less");
+    add("robots.example.org/old", "Old robot arm recalled", "less", "web", "news 2026-11-08");
+    // A page that's on the To-do list, under a name the person gave it.
+    t.app.services.tracking.track(t.mainChatId, {
+      title: "Surprise for Oriane",
+      status: "s",
+      sourceRef: "web:robots.example.org/gripper-benchmark",
+    });
     t.fake.searchResults = () => RESULTS;
     t.fake.enqueue(
       (req) => {
         expect(req.body.model).toBe("claude-haiku-5-5");
         expect(req.lastUser).toContain("[KrewBot news pass]");
-        // The interests come from MEMORY.md's Feed section, in its system prompt, not copied into the message.
-        expect(req.lastUser).toContain("build queries only from the Feed section of MEMORY.md");
-        expect(req.lastUser).not.toContain("humanoid robots");
-        // Its own prompt: SOUL.md and MEMORY.md, not the chat's instructions (decided 2026-11-30).
-        const system = JSON.stringify(req.body.system);
-        expect(system).toContain("You're not a chatbot.");
-        expect(system).toContain("Works on robot hands");
-        expect(system).toContain("## Feed\\n- humanoid robots\\n- grippers");
-        expect(system).not.toContain("## The browser");
-        expect(req.lastUser).toContain("“Gripper benchmark out” [web:robots.example.org/gripper-benchmark]");
+        expect(req.lastUser).toContain(
+          "as they're written down:\n- humanoid robots\n- grippers\n- Skip:\n  - crypto\n### Tone\n- short and dry\n",
+        );
+        // Only what it needs, anywhere in the request: nothing else from memory, no other posts, no skills, no To-do
+        // list, no place, and only its own tools.
+        expect((req.body.tools as { name: string }[]).map((x) => x.name).sort()).toEqual([
+          "DeferredToolPlaceholder", // Claude Code's own, for tools it lists later: there are none
+          "WebSearch",
+          "mcp__krewbot__feed_post",
+          "mcp__krewbot__feed_remove",
+        ]);
+        const sent = JSON.stringify(req.body);
+        for (const other of [
+          "robot hands",
+          "Quillhaven",
+          "Zebedee",
+          "xylophone",
+          "Zumba",
+          "Ukulele",
+          "You're not a chatbot",
+          "kazoo",
+          "Oriane",
+          "Gripper benchmark out",
+        ])
+          expect(sent).not.toContain(other);
+        expect(req.lastUser).not.toContain(`(${tz})`);
+        expect(req.lastUser).toContain("“Old robot arm recalled” [web:robots.example.org/old]");
         return { tools: [search("humanoid robots")] };
       },
       {
@@ -225,11 +273,19 @@ describe("daily news pass", () => {
           { name: "Read", input: { file_path: "/etc/hosts" } },
           { name: "WebFetch", input: { url: "https://example-news.com/robotics/figure", prompt: "summary" } },
           { name: "mcp__krewbot__mail_search", input: { query: "bank" } },
+          { name: "mcp__krewbot__feed_list", input: {} },
+          post("New gripper benchmark", "https://robots.example.org/gripper-benchmark"),
+          { name: "mcp__krewbot__feed_post", input: { title: "T", body: "b", sourceRef: "gmail:123" } },
         ],
       },
       (req) => {
-        expect(req.toolResults[0]!.text).toContain('Posted "Figure ships to a second carmaker"');
-        for (const r of req.toolResults.slice(1)) expect(r.text).toContain("Not available in the news pass");
+        const texts = req.toolResults.map((r) => r.text);
+        const of = (part: string) => texts.filter((x) => x.includes(part)).length;
+        expect(of('Posted "Figure ships to a second carmaker"')).toBe(1);
+        expect(of("No such tool available") + of("Not available in the news pass")).toBe(4);
+        expect(of("The user has this page already: don't post it.")).toBe(1);
+        expect(of("News comes from web:<url>")).toBe(1);
+        expect(texts.join("\n")).not.toContain("Oriane");
         return { tools: ["robot arms", "robot hands", "humanoid pilots", "warehouse robots", "one too many"].map(search) };
       },
       (req) => {
@@ -266,7 +322,9 @@ describe("daily news pass", () => {
       (req) => {
         const refused = req.toolResults.filter((r) => r.text.includes("most news posts for today"));
         expect(refused.length).toBeGreaterThan(0);
-        return { tools: Array.from({ length: 6 }, () => ({ name: "mcp__krewbot__feed_list", input: {} })) };
+        return {
+          tools: Array.from({ length: 6 }, (_, i) => ({ name: "mcp__krewbot__feed_remove", input: { id: `none-${i}`, reason: "old" } })),
+        };
       },
       (req) => {
         // Calls in one step run in parallel; one of the six is past the limit.
@@ -279,6 +337,26 @@ describe("daily news pass", () => {
     expect(web.length).toBe(5);
   }, 60_000);
 });
+
+test("with an API key the news run gets the same: its own tools, no skills", async () => {
+  addSkill(api);
+  const s = api.app.services;
+  await api.host.call("settings.setCheckIn", { enabled: true, startHour: 0, endHour: 24, everyHours: 12 });
+  kvSet(s.db, "checkIn.lastDay", new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(Date.now()));
+  await s.memory.set("# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n");
+  api.fake.enqueue((req) => {
+    const sent = JSON.stringify(req.body);
+    expect(sent).toContain("- humanoid robots");
+    for (const other of ["robot hands", "kazoo", "available_skills"]) expect(sent).not.toContain(other);
+    expect((req.body.tools as { name: string }[]).map((x) => x.name).sort()).toEqual([
+      "krewbot_feed_post",
+      "krewbot_feed_remove",
+      "krewbot_web_search",
+    ]);
+    return { text: "Nothing new." };
+  });
+  expect(await s.newsPass.tick()).toEqual({ ran: true, ok: true, posts: 0 });
+}, 60_000);
 
 for (const engine of ["Claude Code", "OpenCode"] as const) {
   test(

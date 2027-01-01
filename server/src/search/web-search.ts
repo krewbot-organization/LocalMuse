@@ -20,6 +20,8 @@ export interface SearchResult {
   title: string;
   url: string;
   snippet?: string;
+  /** When the page was published or how old it is, as the service says it. */
+  published?: string;
 }
 
 export interface SearchOutcome {
@@ -208,7 +210,9 @@ export class WebSearch {
     let summary = "";
     for (const block of msg.content ?? []) {
       if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
-        for (const r of block.content) if (r.type === "web_search_result" && r.url) results.push({ title: r.title ?? r.url, url: r.url });
+        for (const r of block.content)
+          if (r.type === "web_search_result" && r.url)
+            results.push({ title: r.title ?? r.url, url: r.url, ...(r.page_age ? { published: oneLine(String(r.page_age), 40) } : {}) });
       } else if (block.type === "web_search_tool_result") {
         throw new Error(`Search failed: ${block.content?.error_code ?? "unknown error"}`);
       } else if (block.type === "text") summary += block.text;
@@ -358,7 +362,15 @@ export function parseExa(text: string): SearchResult[] {
     if (!url) return [];
     const title = block.match(/^Title:\s*(.+)$/m)?.[1]?.trim();
     const body = block.match(/^(?:Highlights|Text):\s*\n?([\s\S]*)$/m)?.[1]?.trim();
-    return [{ title: title && title !== "N/A" ? title : url, url, ...(body ? { snippet: oneLine(body, 300) } : {}) }];
+    const published = /^Published:\s*(\d{4}-\d{2}-\d{2})/m.exec(block)?.[1];
+    return [
+      {
+        title: title && title !== "N/A" ? title : url,
+        url,
+        ...(body ? { snippet: oneLine(body, 300) } : {}),
+        ...(published ? { published } : {}),
+      },
+    ];
   });
 }
 

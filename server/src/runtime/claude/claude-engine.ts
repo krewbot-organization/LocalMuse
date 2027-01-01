@@ -210,8 +210,12 @@ export class ClaudeEngine implements ModelRuntime {
       settingSources: [],
       // No git-commit attribution note in each request: KrewBot isn't a coding tool (2026-11-30).
       settings: { attribution: false },
-      // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools.
-      tools: req.bare ? [] : [...(req.stable ? STABLE_CLAUDE_TOOLS : CLAUDE_TOOLS), ...(req.live?.workers ? ["Agent"] : [])],
+      // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools (the daily news: its web search too).
+      tools: req.bare
+        ? req.engineSearch
+          ? ["WebSearch"]
+          : []
+        : [...(req.stable ? STABLE_CLAUDE_TOOLS : CLAUDE_TOOLS), ...(req.live?.workers ? ["Agent"] : [])],
       disallowedTools: LEFT_OUT,
       // Workers: the usual instructions and the same model, in the background.
       ...(req.live?.workers && !req.bare

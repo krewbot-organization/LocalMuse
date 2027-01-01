@@ -653,10 +653,17 @@ export class Approvals {
 
   /** A scheduled run's chat, or a worker of one: a scan the person set up. */
   scheduled(chatId: string): boolean {
+    return this.scheduledRun(chatId) !== undefined;
+  }
+
+  /** The chat of the scheduled run this chat is, or is a worker of; undefined outside one. */
+  scheduledRun(chatId: string): string | undefined {
     const row = this.db
-      .query("SELECT c.schedule_id s, p.schedule_id ps FROM chats c LEFT JOIN chats p ON p.id = c.parent_chat_id WHERE c.id = ?")
-      .get(chatId) as { s: string | null; ps: string | null } | null;
-    return !!(row?.s || row?.ps);
+      .query(
+        "SELECT c.id id, c.schedule_id s, p.id pid, p.schedule_id ps FROM chats c LEFT JOIN chats p ON p.id = c.parent_chat_id WHERE c.id = ?",
+      )
+      .get(chatId) as { id: string; s: string | null; pid: string | null; ps: string | null } | null;
+    return row?.s ? row.id : row?.ps ? row.pid! : undefined;
   }
 
   /** Whether the user set all of these asks to Always: they run without a card. */
