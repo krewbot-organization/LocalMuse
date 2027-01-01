@@ -52,6 +52,17 @@ const tick = () => {
 };
 const says = (o: object) =>
   (t.fake.answering = () => ({ text: JSON.stringify([{ id: "A1", settled: false, newDate: null, quote: "", ...o }]) }));
+/** A model that takes every answer for a yes. */
+const allSettled = () =>
+  (t.fake.answering = ({ lastUser }) => ({
+    text: JSON.stringify(
+      lastUser
+        .split("\n")
+        .filter((l) => l.startsWith('{"id":"A'))
+        .map((l) => JSON.parse(l))
+        .map((a) => ({ id: a.id, settled: true, newDate: null, quote: a.answer.split("\n")[0] })),
+    ),
+  }));
 const item = (id: string) => t.app.services.tracking.get(id);
 
 test("an answer that settles it closes it, without a word; brought back, it's as it was and stays", async () => {
@@ -212,6 +223,18 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   answer(twice.threadId, "Not the date yet, I must ask my boss.", "anna@acme.com", new Date(now + 1000).toISOString());
   answer(twice.threadId, "And yes, the garden is fine.", "anna@acme.com", new Date(now + 2000).toISOString());
   // Anna asks something else before the answer, which may be to that.
+  const amount = asked("Reply to the caterer", "$120 by Friday");
+  answer(amount.threadId, "Thanks, all fine.");
+  await tick();
+  expect(t.fake.answeringRequests.length).toBe(0);
+  for (const { id } of [all, first, cc, two, twice, amount]) {
+    expect(item(id).state).toBe("open");
+    t.app.services.tracking.dismiss(id);
+  }
+}, 60_000);
+
+/** Whatever the model says: it may be about something else, so the item stays and asks. */
+test("an answer that doesn't name the item closes it only when nothing else is open", async () => {
   const anna = (threadId: string, at: number, body: string) =>
     box.add({
       id: `INBOX:${++n}`,
@@ -241,14 +264,26 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
     { title: "Confirm the lights", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   ).item;
-  const amount = asked("Reply to the caterer", "$120 by Friday");
-  answer(amount.threadId, "Thanks, all fine.");
+  const both = asked("Confirm the curtain");
+  box.mail.find((m) => m.threadId === both.threadId)!.body = "Could you confirm the curtain? And shall we have lunch?";
+  answer(both.threadId, "Yes, sure!");
+  const pair = asked("Confirm the chairs");
+  const other = t.app.services.tracking.track(t.mainChatId, { title: "Send Anna the tables", status: "Anna waits", sourceRef: `gmail:${pair.threadId}-2` }, { auto: true }).item; // prettier-ignore
+  t.app.services.db.query("UPDATE tracking_items SET source_ref = ? WHERE id = ?").run(`gmail:${pair.threadId}`, other.id);
+  answer(pair.threadId, "Yes, done!");
+  const ids = [lunch, moved, late, both, pair, other].map((x) => x.id);
+  allSettled();
   await tick();
-  expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [all, first, cc, two, twice, lunch, moved, late, amount]) {
-    expect(item(id).state).toBe("open");
-    t.app.services.tracking.dismiss(id);
+  for (const id of ids) {
+    expect(item(id).state, item(id).title).toBe("open");
+    expect(item(id).status, item(id).title).toMatch(/ · You answered on \w+, \w+ \d+\. Is this done\?$/);
   }
+  // Once closed and brought back, the question is gone.
+  const { item: closed } = await t.host.call("tracking.setDone", { id: both.id, done: true });
+  expect(closed.state).toBe("done");
+  await t.host.call("tracking.setDone", { id: both.id, done: false });
+  expect(item(both.id).status).toBe("Anna needs a yes by Friday");
+  for (const id of ids) t.app.services.tracking.dismiss(id);
 }, 60_000);
 
 test("a word of thanks in between is no second question, filler is no name", async () => {
@@ -269,7 +304,7 @@ test("a word of thanks in between is no second question, filler is no name", asy
   const b = asked("Tell Anna if the evening works for the lights");
   anna(b.threadId, 1000, "And lunch on Friday?");
   answer(b.threadId, "Yes, that works for me!", "anna@acme.com", at(2000));
-  says({ settled: true, quote: "Yes, go ahead." });
+  allSettled();
   await tick();
   expect(t.fake.answeringRequests).toHaveLength(1);
   expect(item(a.id).state).toBe("done");

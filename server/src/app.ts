@@ -3161,6 +3161,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive"),
     tracking: services.tracking,
+    promisedTo: (address) => services.promises.open().some((p) => p.by === "person" && p.address.split(" ").includes(address)),
     runHidden: (t) => services.turns.runHidden(t),
     model: fastModel,
     mainChatId: () => chats.mainChatId(),

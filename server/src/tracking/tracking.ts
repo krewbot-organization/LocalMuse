@@ -218,14 +218,15 @@ export class Tracking {
 
   /**
    * The person's own mail of `at` was looked at, and what it changes, if anything: written on day `on`, it settles the
-   * item, or says it comes by another day. What the item says stays, with that added.
+   * item, says it comes by another day, or may have settled it (`maybe`: it stays open, with the question in its line). What the item says stays, with that added.
    */
-  noteAnswer(id: string, at: number, change?: { on: string; by?: string }): TrackingItem {
+  noteAnswer(id: string, at: number, change?: { on: string; by?: string; maybe?: boolean }): TrackingItem {
     this.db.query("UPDATE tracking_items SET answered_at = ? WHERE id = ?").run(at, id);
     const cur = this.row(id);
     if (!change) return this.item(cur);
-    const { on, by } = change;
-    const status = `${withoutAnswer(cur.status)}${ANSWER}${weekDay(on)}${by ? `: by ${weekDay(by)}` : ""}`;
+    const { on, by, maybe } = change;
+    const status = `${withoutAnswer(cur.status)}${ANSWER}${weekDay(on)}${by ? `: by ${weekDay(by)}` : ""}${maybe ? ". Is this done?" : ""}`;
+    if (maybe) return this.update(id, { status });
     if (!by) return this.update(id, { status, state: "done" });
     // Put off by the person: no longer urgent, unless it's for today or tomorrow.
     return this.update(id, { status, dueDate: by, ...(by > addDays(this.dayAt(this.now()), 1) ? { urgent: false } : {}) });

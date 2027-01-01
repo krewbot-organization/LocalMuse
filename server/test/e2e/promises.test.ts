@@ -276,10 +276,13 @@ test("kept in plain words in its thread; another promise about the same subject 
 test('"yes, done" keeps nothing when it may answer something else', async () => {
   const wrote: Array<[string, string, string]> = [
     ["Great, thanks!", "Just sent it.", "done"],
-    ["Where's the plan?", "Just sent it.", "done"],
-    ["Great. Did you transfer the deposit?", "Yes, done this morning.", "open"],
-    ["Thanks for the plan so far. Have you called Bob?", "Yes, all done!", "open"],
-    ["Could you scan the receipt?", "Sure: https://files.example/scan1", "open"],
+    ["Thanks!\nBest regards\nAnna Smith", "Just sent it.", "done"],
+    ["Where's the plan?", "Just sent it.", "maybe"],
+    ["Did Bob approve the plan?", "Yes, he did, all done.", "maybe"],
+    ["Where's the plan?", "I sent the plan this morning.", "done"],
+    ["Great. Did you transfer the deposit?", "Yes, done this morning.", "maybe"],
+    ["Thanks for the plan so far. Have you called Bob?", "Yes, all done!", "maybe"],
+    ["Could you scan the receipt?", "Sure: https://files.example/scan1", "maybe"],
     ["Could you scan the receipt?", "Sure, and the plan is at https://files.example/scan2", "done"],
   ];
   for (const [asks, answers, state] of wrote) {
@@ -294,7 +297,9 @@ test('"yes, done" keeps nothing when it may answer something else', async () => 
       return { text: JSON.stringify(id ? [{ mail: id, promise: "P1", kept: true, quote: answers }] : []) };
     };
     await tick();
-    expect(list(), `${asks} ${answers}`).toMatchObject([{ what: "Send the plan", state }]);
+    const [p, ...more] = list();
+    expect(more).toEqual([]);
+    expect(p!.maybeDone ? "maybe" : p!.state, `${asks} ${answers}`).toBe(state);
     t.app.services.promises.forget("mail");
   }
 }, 90_000);

@@ -3,14 +3,15 @@
 // so a model only reads, in a run of its own without tools, and the server decides what of it counts:
 // - only mails in the account's Sent folder, in the item's own thread, to the one other person who wrote in it;
 // - only the person's own words count. Where it isn't certain what's theirs and what they quote, the item is left alone;
-// - the model gets what the other one asked with it, as an answer may be to something else ("Yes, that works", to lunch): at
-//   most they'd close what they asked for themselves. When they asked more than once, the answer has to name the item too;
+// - an answer may be to something else ("Yes, that works", to lunch). So it closes the item only when it names it, or when
+//   nothing else is open with them in the thread (`onlyOpen`); otherwise the item stays, and its line asks "Is this done?";
+// - the model gets what the other one asked with it: at most they'd close what they asked for themselves;
 // - the sentence the model goes by has to stand in those words, and the day it names too;
 // - a bill is never touched.
 // Each mail is looked at once per item. Nothing is said about it; a closed item can be brought back.
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { mentions, onlyThanks } from "../core/said.ts";
+import { mentions, onlyThanks, questionsIn } from "../core/said.ts";
 import { type MailBox, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -55,6 +56,8 @@ interface Found {
   /** The other one's address, and what they wrote before the answer. */
   asker: string;
   asked: string[];
+  /** It names the item, or nothing else is open: only then the item may close. */
+  sure: boolean;
 }
 
 interface Reading {
@@ -67,6 +70,8 @@ export interface AnsweredDeps {
   db: Db;
   enabled(): boolean;
   tracking: Pick<Tracking, "openItems" | "answeredUpTo" | "noteAnswer">;
+  /** The person has an open promise to this address. */
+  promisedTo(address: string): boolean;
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
   model(): string | undefined;
   mainChatId(): string;
@@ -178,23 +183,31 @@ export class Answered {
     const several = rest.some((m) => m.sent && m.at > since && m.at < mail.at);
     const bodies = (sent: boolean) => rest.filter((m) => m.sent === sent).map((m) => m.body);
     const words = answers && !later && !several ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
-    // They wrote more than once since the person's last mail from before the item: the answer may be to something else.
-    const made = Math.min(item.createdAt, mail.at);
-    const last = Math.max(0, ...rest.filter((m) => m.sent && m.at < made).map((m) => m.at));
-    const before = rest.filter((m) => !m.sent && m.at > last && m.at < mail.at).sort((a, b) => a.at - b.at);
-    const askedTwice = before.filter((m) => !onlyThanks(askedIn(m, rest) ?? m.body)).length > 1;
-    const named = !askedTwice || (!!words && names(words, item.title, before[0]!.from));
-    if (!asker || !words || words.length > MAX_WORDS || !named) {
+    if (!asker || !words || words.length > MAX_WORDS) {
       this.d.tracking.noteAnswer(item.id, mail.at);
       return undefined;
     }
+    const sure = names(words, item.title, thread.find((m) => !m.sent)!.from) || this.onlyOpen(item, mail, rest, asker, box);
     // What they asked, the newest last: whatever the order was, the model sees what the answer may be about.
     const asked = rest
       .filter((m) => !m.sent && m.at < mail.at)
       .sort((a, b) => a.at - b.at)
       .slice(-MAX_ASKED)
       .map((m) => middleCut(askedIn(m, rest) ?? m.body));
-    return { item, mail, words, files: own.files, asker, asked };
+    return { item, mail, words, files: own.files, asker, asked, sure };
+  }
+
+  /**
+   * An answer that doesn't name the item can only be about it when nothing else is open with them in the thread: one question
+   * in all they wrote, in one mail since the person's last one from before the item, no other item and no promise to them.
+   */
+  private onlyOpen(item: TrackingItem, mail: Sent, rest: ThreadMail[], asker: string, box: MailBox): boolean {
+    const theirs = rest.filter((m) => !m.sent && m.at < mail.at).map((m) => ({ at: m.at, words: askedIn(m, rest) ?? m.body }));
+    const made = Math.min(item.createdAt, mail.at);
+    const last = Math.max(0, ...rest.filter((m) => m.sent && m.at < made).map((m) => m.at));
+    const since = theirs.filter((m) => m.at > last && !onlyThanks(m.words));
+    const others = this.d.tracking.openItems().some((i) => i.id !== item.id && !!i.sourceRef && box.isFrom(i.sourceRef, mail.threadId)); // prettier-ignore
+    return since.length <= 1 && questionsIn(theirs.map((m) => m.words).join("\n")) <= 1 && !others && !this.d.promisedTo(asker);
   }
 
   /** False: the model didn't answer. */
@@ -216,7 +229,7 @@ export class Answered {
     });
     const result = await run.catch((err) => ({ ok: false, text: String(err) }));
     const readings = result.ok ? parse(result.text) : undefined;
-    let [closed, moved] = [0, 0];
+    let [closed, moved, maybe] = [0, 0, 0];
     for (const [i, f] of found.entries()) {
       const r = readings?.get(`A${i + 1}`);
       if (!r) {
@@ -229,21 +242,23 @@ export class Answered {
       const change = this.decide(f, r, day(f.mail.at));
       this.d.tracking.noteAnswer(f.item.id, f.mail.at, change);
       if (change?.by) moved++;
+      else if (change?.maybe) maybe++;
       else if (change) closed++;
     }
-    log.info("looked at answers", { ok: result.ok, items: found.length, closed, moved });
+    log.info("looked at answers", { ok: result.ok, items: found.length, closed, moved, maybe });
     return result.ok;
   }
 
   /** What of a reading counts. */
-  private decide({ words }: Found, r: Reading, written: string): { on: string; by?: string } | undefined {
+  private decide({ words, sure }: Found, r: Reading, written: string): { on: string; by?: string; maybe?: boolean } | undefined {
     if (!r.quote || !flat(words).includes(flat(r.quote))) return undefined;
     // A day it names is when the rest comes: not settled, whatever the model says.
     if (r.newDate) {
       const today = withOffset(this.d.now(), this.d.timeZone()).slice(0, 10);
-      return namesDay(r.quote, r.newDate, written) && r.newDate >= today ? { on: written, by: r.newDate } : undefined;
+      return sure && namesDay(r.quote, r.newDate, written) && r.newDate >= today ? { on: written, by: r.newDate } : undefined;
     }
-    return r.settled ? { on: written } : undefined;
+    if (!r.settled) return undefined;
+    return sure ? { on: written } : { on: written, maybe: true };
   }
 }
 
