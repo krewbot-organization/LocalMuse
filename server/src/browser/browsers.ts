@@ -72,6 +72,8 @@ const STEPS_WAIT_MS = 30_000;
  * (15 s) and a move's two waits for steps (30 s each), it's still up when the pages go over.
  */
 const KEEP_READY_MS = 90_000;
+/** The pages go over within this long of the browser machine being ready, or it's let go (the cloud's 3 minutes). */
+const OPEN_BY_MS = 140_000;
 /** While a kept machine is this fresh, the memory watchdog waits for the move instead of closing a page. */
 const KEPT_WAITING_MS = 50_000;
 /**
@@ -373,8 +375,13 @@ export class Browsers {
     return !!s && s.began && s.moves !== this.moves;
   }
 
+  /** Times the pages were reopened elsewhere (moved, or back here): a step that waited across one looks again first. */
+  get moveCount(): number {
+    return this.moves;
+  }
+
   /** Called where a step reaches the pages: one begun before they were reopened can't. */
-  private notStale(): void {
+  notStale(): void {
     if (this.stale()) throw new Error(MOVED_UNDER_STEP);
   }
 
@@ -514,6 +521,11 @@ export class Browsers {
               ? "a step still under way after 30 s: the browser machine is kept for the next look"
               : `${this.busyWhy()}: the browser machine is kept for the next look`,
         );
+      }
+      // Its start and the waits since took long: the cloud may suspend it before the pages get there. Let go.
+      if (Date.now() - readyAt > OPEN_BY_MS) {
+        ready.cancel();
+        return this.noMove(why, "the browser machine waited too long for the pages: it was let go");
       }
       this.moved = true;
       this.movedFor = why;
