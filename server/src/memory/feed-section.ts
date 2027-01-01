@@ -41,13 +41,21 @@ export const OLD_FEED_PAGES = ["feed.md", "pages/feed.md"] as const;
 /** The old page's template lines, as it came: not the person's. */
 const TEMPLATE = new Set(["interests: (add a few)", "tone: clear and direct, quick to skim, no clickbait", "skip: newsletters, promotions"]);
 
-/** The person's own entries on an old feed.md: its lines without headings, blanks, the template and "(…)" placeholders. */
-export function oldFeedEntries(page: string): string[] {
-  return page
-    .split("\n")
+/**
+ * The person's own entries on an old feed.md: its lines without headings, blanks, a page's summary line, the template
+ * and "(…)" placeholders. None at all unless one is an interest: a Tone or Skip line alone starts no news.
+ */
+export function oldFeedEntries(page: string, path = "feed.md"): string[] {
+  const lines = page.split("\n");
+  // A page under pages/ starts with its summary ("Feed: … Also: …"), not an entry.
+  const first = path.startsWith("pages/") ? lines.findIndex((l) => l.trim() && !/^\s*#/.test(l)) : -1;
+  const entries = lines
+    .filter((_, i) => i !== first)
     .map((l) => l.replace(/^\s*[-*]\s*/, "").trim())
-    .filter((l) => l && !l.startsWith("#") && !TEMPLATE.has(l.toLowerCase().replace(/\s+/g, " ")) && !/^[^:]{1,30}:\s*\(.*\)$/.test(l) && !/^\(.*\)$/.test(l))
-    .map((l) => l.replace(/^interests?:\s*/i, ""));
+    .filter((l) => l && !l.startsWith("#") && !TEMPLATE.has(l.toLowerCase().replace(/\s+/g, " ")))
+    .map((l) => l.replace(/^interests?:\s*/i, "").trim())
+    .filter((l) => l && !/^[^:]{1,30}:\s*\(.*\)$/.test(l) && !/^\(.*\)$/.test(l) && !/^[^:]{1,30}:\s*$/.test(l));
+  return entries.some((e) => !/^(tone|skip|style)\s*:/i.test(e)) ? entries : [];
 }
 
 /** MEMORY.md with entries added to its Feed section (a "## Feed" heading at the end when there's none); those already there aren't added again. */
@@ -79,7 +87,7 @@ export async function moveOldFeedPage(db: Db, wiki: FeedWiki): Promise<number> {
   if (kvGet(db, OLD_FEED_MOVED)) return 0;
   let moved = 0;
   await wiki.update((read) => {
-    const entries = OLD_FEED_PAGES.flatMap((p) => oldFeedEntries(read(p)));
+    const entries = OLD_FEED_PAGES.flatMap((p) => oldFeedEntries(read(p), p));
     const memory = read("MEMORY.md");
     const next = withFeedEntries(memory, [...new Set(entries)]);
     moved = feedLines(next).length - feedLines(memory).length;
