@@ -133,6 +133,10 @@ describe("OpenCode workers", () => {
     await until("the worker's end", async () => (await stateOf(worker.id)) === "done");
     expect(next).toContain("Take a fresh snapshot");
     expect((await messagesOf(worker.id)).filter((m) => m.author === "agent")).toHaveLength(1);
+    // The chat's reply to the worker's result, before cleaning up: a wake arriving later takes the next test's replies.
+    await until("the chat's reply to the result", async () => (await messagesOf(chat.id)).filter((m) => m.author === "agent").length >= 2);
+    await t.app.services.turns.idle(chat.id);
+    await t.host.call("chats.delete", { chatId: chat.id });
   }, 120_000);
 
   test("the chat's agent corrects a worker: it goes into the worker's own session, taken at its next step", async () => {
