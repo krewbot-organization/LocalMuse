@@ -112,7 +112,7 @@ function hasWord(text: string, word: string): boolean {
 /** Others' words (a title, a subject) in quotes, without what would let them end the quote or the line's list. */
 const quote = (s: string, max = 80) => {
   const one = s
-    .replace(/[“”„‟"«»‹›\[\]{};]/g, "'")
+    .replace(/[“”„‟"«»‹›[\]{};]/g, "'")
     .replace(/\s+/g, " ")
     .trim();
   return `“${one.length > max ? `${one.slice(0, max - 1)}…` : one}”`;
