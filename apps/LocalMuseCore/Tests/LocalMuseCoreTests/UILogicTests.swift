@@ -466,7 +466,8 @@ final class UILogicTests: XCTestCase {
     }
 
     func testRemindersBecomeOneNotificationPerUpcomingTime() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // Today, in whole seconds: the system works out a trigger's next date from the real clock.
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let past = now.addingTimeInterval(-60), soon = now.addingTimeInterval(3600), later = now.addingTimeInterval(86_400)
         let requests = LocalNotifications.reminderRequests([
             schedule("r1", kind: .reminder, upcoming: [past, later, soon]),

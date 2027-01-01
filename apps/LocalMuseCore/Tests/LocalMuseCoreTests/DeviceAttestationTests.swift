@@ -326,13 +326,13 @@ final class DeviceAttestationTests: XCTestCase {
     func testRenewalJitterAndBackoffPersist() async throws {
         let relay = FakeRelay()
         let store = MemoryStore()
-        let clock = Clock(1_800_000_000)
+        let clock = Clock(Date().timeIntervalSince1970) // the fake relay's expiry counts from today too
         let (a, apple) = try make(.deviceCheck, relay: relay, store: store, now: { clock.value })
         try await a.attest(relay: relayURL)
         let first = await a.stored(relay: relayURL)
         let jitter = try XCTUnwrap(first?.renewJitterDays)
         XCTAssertTrue((0..<14).contains(jitter))
-        clock.value += (90 - 44.5) * 86_400 // 44.5 days left: past 30 + 14
+        clock.value += (90 - 29.5) * 86_400 // 29.5 days left: due whatever the jitter
         relay.refuse = "apple_unavailable"
         relay.retryAfter = 7200
         await a.renewIfDue(relay: relayURL)
