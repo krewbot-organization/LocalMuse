@@ -105,7 +105,7 @@ export interface CheckInDeps {
   /** Renewals a mailbox couldn't be asked about before are checked again, each morning. */
   retryRenewals?(day: string): Promise<void>;
   /** On Sunday afternoon: the week ahead for the Feed (feed/week-ahead.ts). */
-  weekAhead?: { tick(): Promise<void>; nextAt(): number | undefined };
+  weekAhead?: { tick(): Promise<boolean>; nextAt(): number | undefined };
   /** Holds back posts that only repeat the calendar. */
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
@@ -269,9 +269,12 @@ export class CheckIn {
     if (!cfg.enabled) return { ran: false, reason: "disabled" };
     await this.tellHeld();
     // Needs no model, and has its own time.
-    if (!this.d.parked?.()) await this.d.weekAhead?.tick();
+    const week = !this.d.parked?.() && (await this.d.weekAhead?.tick());
     const slot = this.dueSlot(cfg);
-    if (slot === undefined) return { ran: false, reason: "not_due" };
+    if (slot === undefined) {
+      if (week && !this.running) this.d.afterRun?.();
+      return { ran: false, reason: "not_due" };
+    }
     if (this.d.parked?.()) return { ran: false, reason: "parked" };
     if (!this.d.modelReady()) return { ran: false, reason: "no_model" };
     if (this.running) return { ran: false, reason: "busy" };

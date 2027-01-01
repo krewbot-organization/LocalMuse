@@ -1,6 +1,7 @@
 // IMAP/SMTP and CalDAV accounts end to end (decisions of 2026-11-08): connecting with an app password, the
 // same mail and calendar tools as Google, the approval rules, and the cursors the check-in and Feed use.
 // Real servers: GreenMail (IMAP + SMTP) and Radicale (CalDAV) in Docker; skipped without Docker.
+import { kvGet, kvSet } from "../../src/db/database.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -113,6 +114,14 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(readSecrets(t.dirs.dataDir)).toContain(me.password);
     const db = t.app.services.db.query("SELECT value FROM kv WHERE key LIKE 'mail.servers.%'").all() as Array<{ value: string }>;
     expect(JSON.stringify(db)).not.toContain(me.password);
+    // Whether it has a calendar goes by the servers that were stored.
+    const { mailAccounts, db: kv } = t.app.services;
+    expect(mailAccounts.hasCalendar(account.id)).toBe(true);
+    const stored = kvGet(kv, `mail.servers.${account.id}`)!;
+    const { caldav: _, ...mailOnly } = (JSON.parse(stored) as { servers: Record<string, unknown> }).servers;
+    kvSet(kv, `mail.servers.${account.id}`, JSON.stringify({ ...JSON.parse(stored), servers: mailOnly }));
+    expect(mailAccounts.hasCalendar(account.id)).toBe(false);
+    kvSet(kv, `mail.servers.${account.id}`, stored);
   });
 
   test("from the terminal: `krewbot connect-mail` with the password on stdin", async () => {

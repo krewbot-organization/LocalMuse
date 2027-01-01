@@ -144,17 +144,17 @@ export class WeekAhead {
     return kvGet(this.d.db, "feed.weekAhead") === monday ? undefined : monday;
   }
 
-  /** Called every minute, whatever the check-in's hours: posts on Sunday afternoon, once a week. */
-  async tick(): Promise<void> {
+  /** Called every minute, whatever the check-in's hours: posts on Sunday afternoon, once a week. Says whether it did anything. */
+  async tick(): Promise<boolean> {
     const now = this.d.now();
     const tz = this.d.timeZone();
     const monday = this.dueFor(now, tz);
-    if (!monday || now < this.retryAt || this.running || !this.d.enabled()) return;
+    if (!monday || now < this.retryAt || this.running || !this.d.enabled()) return false;
     const accounts = this.d.accounts();
     if (!accounts.length) {
       if (this.noneFor !== monday) log.info("no week ahead: no readable calendar in a mail account");
       this.noneFor = monday;
-      return;
+      return false;
     }
     this.running = true;
     try {
@@ -183,5 +183,6 @@ export class WeekAhead {
     } finally {
       this.running = false;
     }
+    return true;
   }
 }

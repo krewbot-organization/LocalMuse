@@ -75,11 +75,13 @@ test("parked: nothing due and no run, the morning pass included, until a use", a
 test("the week ahead has its own time: without a slot or a model, and a hosted assistant wakes for it", async () => {
   const sunday = localToInstant("2027-06-06T15:00", NY);
   let ticks = 0;
-  const weekAhead = { tick: async () => void ticks++, nextAt: () => sunday };
+  let after = 0;
+  const weekAhead = { tick: async () => !!++ticks, nextAt: () => sunday };
   const settings = () => ({ enabled: true, startHour: 7, endHour: 8, everyHours: 1 });
-  const noon = checkIn(localToInstant("2027-06-06T12:00", NY), 60_000, false, { weekAhead, settings });
+  const noon = checkIn(localToInstant("2027-06-06T12:00", NY), 60_000, false, { weekAhead, settings, afterRun: () => after++ });
   await noon.tick();
   expect(ticks).toBe(1);
+  expect(after).toBe(1); // it may sleep again
   expect(noon.nextDueAt()).toBe(sunday + 60_000);
   await checkIn(sunday, 0, false, { weekAhead, settings, modelReady: () => false }).tick();
   expect(ticks).toBe(2);

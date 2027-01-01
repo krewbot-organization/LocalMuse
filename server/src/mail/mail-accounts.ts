@@ -150,7 +150,7 @@ export class MailAccounts {
   /** Whether it has a calendar: some providers, and some accounts, are mail alone. */
   hasCalendar(id: string): boolean {
     const raw = kvGet(this.db, serversKey(id));
-    return !raw || !!(JSON.parse(raw) as { caldav?: string }).caldav;
+    return !raw || !!(JSON.parse(raw) as Stored).servers.caldav;
   }
 
   async provider(id: string): Promise<AccountProvider> {
