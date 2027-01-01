@@ -238,6 +238,8 @@ live(
         break;
       }
       const way: Way = (["check-in", "task", "chat"] as const)[n % 3]!;
+      // KREWBOT_LIVE_PLANS_WAY: only the plans that go that way (a rerun after a change to one of them).
+      if (process.env.KREWBOT_LIVE_PLANS_WAY && process.env.KREWBOT_LIVE_PLANS_WAY !== way) continue;
       const start = calls;
       let now = at("2026-11-09T08:00");
       t = await startTestServer(dry ? { clock: () => now } : { clock: () => now, liveToken: readFileSync(tokenFile!, "utf8").trim() });
