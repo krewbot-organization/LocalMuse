@@ -83,6 +83,33 @@ describe("the nightly pass", () => {
     expect(read("NOW.md")).toContain("renew the passport");
   }, 60_000);
 
+  test("the Feed's lines the assistant wrote survive: a condense that drops, merges or moves one out is refused", async () => {
+    const long = Array.from({ length: 40 }, (_, i) => `- Another fact ${i} about the user's week ${"y".repeat(160)}`);
+    // Written by a reply (not on the card): the interests are the assistant's lines, not the user's.
+    await agentWrites("MEMORY.md", `# MEMORY.md\n\n${long.join("\n")}\n\n## Feed\n- Sailing races\n- Local elections, skip polls\n`);
+    const before = read("MEMORY.md");
+    for (const page of [
+      // The heading kept, its lines gone.
+      "# MEMORY.md\n\n- Short\n\n## Feed\n",
+      // Merged into one line.
+      "# MEMORY.md\n\n- Short\n\n## Feed\n- Sailing and elections\n",
+      // Moved out from under the heading.
+      "# MEMORY.md\n\n- Short\n- Sailing races\n- Local elections, skip polls\n\n## Feed\n",
+    ]) {
+      t.fake.tidying = () => ({ text: JSON.stringify({ pages: { "MEMORY.md": page } }) });
+      await night();
+      expect(read("MEMORY.md")).toBe(before);
+    }
+    // Reordered is fine: every line is still in the Feed section.
+    const kept = "# MEMORY.md\n\n- Short\n\n## Feed\n- Local elections, skip polls\n- Sailing races\n";
+    t.fake.tidying = (req) => {
+      expect(req.lastUser.replace(/\s+/g, " ")).toContain("a Feed heading or any line under it");
+      return { text: JSON.stringify({ pages: { "MEMORY.md": kept } }) };
+    };
+    expect(await night()).toBe(true);
+    expect(read("MEMORY.md")).toBe(kept);
+  }, 60_000);
+
   test("a dated fact expires and its bullet goes, even from the model's rewrite; line 1 is refreshed, nothing else", async () => {
     await agentWrites("pages/anna.md", "Anna: the user's sister\n\n- Anna is a nurse\n");
     const id = t.app.services.facts.add({

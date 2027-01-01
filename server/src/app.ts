@@ -174,6 +174,7 @@ import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { NewsPass } from "./feed/news-pass.ts";
+import { moveOldFeedPage } from "./memory/feed-section.ts";
 import { Ideas } from "./ideas/ideas.ts";
 import { IdeasPass } from "./ideas/ideas-pass.ts";
 import type { IdeaNeed } from "./ideas/catalog.ts";
@@ -3071,6 +3072,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
   });
 
+  // An early setup's feed.md: its entries go where the Feed reads them (once; the page stays).
+  void moveOldFeedPage(db, wiki).catch((err) => log.warn("couldn't move the old feed page's entries", { error: String(err) }));
   services.newsPass = new NewsPass({
     db,
     enabled: () => settings.checkIn.enabled,

@@ -79,8 +79,8 @@ resource_status shows how much of each limit is used (disk, storage, memory, run
 before a heavy job. When a limit gets close you're told under "Resources": tell the user then, before anything
 fails; suggest what to delete and ask before deleting any of their files. Your memory folder is
 ${opts.memoryDir}, and the user can read and edit it too: ${SOUL} (who you are, above), ${USER} (who the user is
-and their preferences), ${MEMORY} (other lasting facts; what they want in their Feed under a "Feed" heading),
-${NOW} (what's going on now, rewritten every night), and ${PAGES}/<slug>.md, one page per person, group or topic,
+and their preferences), ${MEMORY} (other lasting facts; what they want in their Feed under a "Feed" heading, the
+only place the Feed reads), ${NOW} (what's going on now, rewritten every night), and ${PAGES}/<slug>.md, one page per person, group or topic,
 each listed in ${INDEX} (its top lines are below). To know about someone or something, open its page; not in those
 lines: read ${INDEX} or search the folder; still nothing: memory_search, then search_chats. To forget something
 for good, when the user asks: memory_forget.

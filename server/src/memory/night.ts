@@ -9,6 +9,7 @@ import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import { type Fact, type Facts, bulletText } from "./facts.ts";
 import { untilDay } from "./pass.ts";
+import { FEED_HEADING, feedRange, keepsFeed } from "./feed-section.ts";
 import { MEMORY, NOW, PAGES, USER, type Wiki } from "./wiki.ts";
 
 const log = logger("memory-night");
@@ -124,16 +125,14 @@ export class NightPass {
     // The pages as the model sees them: one changed meanwhile (a card edit, a pass) keeps that change, not the model's.
     const sent = new Map([NOW, ...condense, ...refresh].map((p) => [p, wiki.read(p)]));
     const dueOn = (page: string) => new Set(due.filter((f) => f.page === page).map((f) => f.text));
-    /** A page without its expired bullets (a line the user wrote stays). */
+    /** A page without its expired bullets (a line the user wrote stays, and so do the lines of MEMORY.md's Feed section). */
     const expire = (page: string, text: string) => {
       const gone = dueOn(page);
       const mine = keep.get(page);
-      return gone.size
-        ? text
-            .split("\n")
-            .filter((l) => !gone.has(bulletText(l)) || mine?.has(l.trim()))
-            .join("\n")
-        : text;
+      const lines = text.split("\n");
+      const feed = page === MEMORY ? feedRange(lines) : undefined;
+      const inFeed = (i: number) => !!feed && i > feed.heading && i < feed.end;
+      return gone.size ? lines.filter((l, i) => !gone.has(bulletText(l)) || mine?.has(l.trim()) || inFeed(i)).join("\n") : text;
     };
 
     let answer: Answer = {};
@@ -181,7 +180,11 @@ export class NightPass {
         const was = expire(page, read(page));
         const next = expire(page, text.endsWith("\n") ? text : `${text}\n`);
         const moreThanLine1 = refresh.includes(page) && rest(next) !== rest(was);
-        if (moreThanLine1 || !keeps(was, next, keep.get(page)!) || (condense.includes(page) && next.length >= was.length)) {
+        if (
+          moreThanLine1 ||
+          !keeps(was, next, keep.get(page)!, page === MEMORY) ||
+          (condense.includes(page) && next.length >= was.length)
+        ) {
           log.info("nightly change to a page dropped: it lost a line the user wrote, changed more than line 1, or didn't shrink", { page });
           continue;
         }
@@ -239,7 +242,8 @@ export class NightPass {
       `   committed to (with dates), open threads. Drop what's done or past. A "# NOW.md" heading, then short bullets,`,
       `   at most ${capOf(NOW)} characters. A line that still says something under <no_longer_true> is changed or dropped.`,
       "2. Each page with a cap: it's too long. Merge and shorten its bullets to fit the cap, keeping every fact that's",
-      "   still true and its headings. Never drop a line listed under <keep> for that page, or a Feed heading.",
+      "   still true and its headings. Never drop a line listed under <keep> for that page, or a Feed heading or any",
+      "   line under it.",
       "3. Each other page: rewrite its first line only if it no longer sums the page up, as",
       "   `<Name>: <summary>. Also: <other names, nicknames, other languages>` (at most 200 characters).",
       "Everywhere, running totals, amounts paid and amounts still owed stay, with their figures, until they're settled or",
@@ -264,11 +268,14 @@ export class NightPass {
   }
 }
 
-/** Whether the new text keeps every line the user wrote, and the Feed heading if there was one. */
-export function keeps(before: string, after: string, mine: Set<string>): boolean {
+/**
+ * Whether the new text keeps every line the user wrote and the Feed heading if there was one; in MEMORY.md also every
+ * line of the Feed section, whoever wrote it: the daily news searches for those lines, and without them it stops.
+ */
+export function keeps(before: string, after: string, mine: Set<string>, memory = false): boolean {
   const lines = new Set(after.split("\n").map((l) => l.trim()));
-  const feed = before.split("\n").find((l) => /^#+\s*feed\b/i.test(l.trim()));
-  return [...mine].every((l) => lines.has(l)) && (!feed || lines.has(feed.trim()));
+  const feed = before.split("\n").find((l) => FEED_HEADING.test(l));
+  return [...mine].every((l) => lines.has(l)) && (!feed || lines.has(feed.trim())) && (!memory || keepsFeed(before, after));
 }
 
 /** A page after its first line (a line-1 refresh changes nothing else). */

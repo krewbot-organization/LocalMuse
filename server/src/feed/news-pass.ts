@@ -7,6 +7,7 @@ import { localTime } from "../schedules/recurrence.ts";
 import type { SearchLog } from "../search/search-log.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 import type { Feed } from "./feed.ts";
+import { feedInterests } from "../memory/feed-section.ts";
 
 const log = logger("news");
 /** feed-design.md §2: at most 5 searches per pass; the step limit bounds the whole loop. */
@@ -55,6 +56,8 @@ export type NewsOutcome =
 export class NewsPass {
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
+  /** The last day and reason a due pass was skipped for, so the log says it once a day. */
+  private skipped = "";
   private readonly now: () => number;
 
   constructor(private readonly d: NewsPassDeps) {
@@ -90,9 +93,19 @@ export class NewsPass {
     const today = dayOf(this.now(), tz);
     if (kvGet(this.d.db, "checkIn.lastDay") !== today || kvGet(this.d.db, "news.lastDay") === today)
       return { ran: false, reason: "not_due" };
-    if (!this.d.modelReady()) return { ran: false, reason: "no_model" };
-    if (!this.d.searchService()) return { ran: false, reason: "no_search" };
-    if (!interests(this.d.memory())) return { ran: false, reason: "no_interests" };
+    const skip = !this.d.modelReady()
+      ? "no_model"
+      : !this.d.searchService()
+        ? "no_search"
+        : !interests(this.d.memory())
+          ? "no_interests"
+          : undefined;
+    if (skip) {
+      // Due today and not run: the reason goes in the log once a day (the reason only, never the memory's words).
+      if (this.skipped !== `${today} ${skip}`) log.info("news pass skipped", { reason: skip });
+      this.skipped = `${today} ${skip}`;
+      return { ran: false, reason: skip };
+    }
     if (this.running) return { ran: false, reason: "busy" };
     this.running = true;
     try {
@@ -150,21 +163,11 @@ export class NewsPass {
 }
 
 /**
- * The lines of MEMORY.md's Feed section (decided 2026-11-30), under a heading that names the Feed or interests
- * ("## Feed", "## Feed interests"); undefined when there are none, and the news pass doesn't run. The pass
- * itself reads the section in its system prompt.
+ * The lines of MEMORY.md's Feed section (memory/feed-section.ts); undefined when there are none, and the news pass
+ * doesn't run. The pass itself reads the section in its system prompt.
  */
 export function interests(memoryMd: string): string | undefined {
-  const lines = memoryMd.split("\n");
-  const h = lines.findIndex((l) => /^\s*#+\s*(?:my\s+|the\s+)?(?:feed|interests?)\b/i.test(l));
-  if (h < 0) return undefined;
-  const found: string[] = [];
-  for (const l of lines.slice(h + 1)) {
-    if (/^\s*#/.test(l)) break;
-    const s = l.replace(/^\s*[-*]\s*/, "").trim();
-    if (s && !/^\(.*\)$/.test(s)) found.push(s);
-  }
-  return found.join("; ") || undefined;
+  return feedInterests(memoryMd).join("; ") || undefined;
 }
 
 /** Web search and the Feed tools only (feed-design.md §5): no mail, files, shell or page fetches. */
