@@ -219,6 +219,11 @@ final class TextsSinceTests: XCTestCase {
             (["es tan bonito", "Te llevo 350 fotos mañana"], ["es tan bonito", "Te llevo 350 fotos mañana"]),
             (["it cost $1,200", "we met in 2024", "at 10:30", "I'll pay you back Friday"], ["we met in 2024", "at 10:30", "I'll pay you back Friday"]),
             (["Call me tomorrow at +1 312 555 0101"], ["Call me tomorrow at +1 312 555 0101"]),
+            (["Können wir das lösen?", "ja", "bis Friday"], ["Können wir das lösen?", "ja", "bis Friday"]),
+            (["vad är lösen?", "bluemonkey", "see you tonight"], []),
+            (["I'm free Friday 10-12, 14-16", "Friday 18.30 – 20.00 works"], ["I'm free Friday 10-12, 14-16", "Friday 18.30 – 20.00 works"]),
+            (["See you tomorrow, 12/25/26"], ["See you tomorrow, 12/25/26"]),
+            (["48/29/13 tonight"], []),
             (["12.04.27 or Friday at 1030 pm", "ok"], ["12.04.27 or Friday at 1030 pm", "ok"]),
         ]
         for c in cases {
