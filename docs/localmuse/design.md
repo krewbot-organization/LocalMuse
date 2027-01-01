@@ -1785,7 +1785,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   before a look. First of them (`promises/ask.ts`): what somebody promised in a mail and whose day has passed. It's asked about once, from
   the morning after until two days after the day, several in one message. Right before it asks, the server looks in the mail
   (`promises/arrived.ts`): every mailbox, all folders, for what was written since: by them, also from another address under their full
-  name, to them from that day on, and by anybody with the matter in its subject; and the promise's own thread, where a colleague may have
+  name, to them from that day on, and by colleagues (the same mail domain, unless it's a public one) with the matter in a subject; and the promise's own thread, where a colleague may have
   answered. It doesn't ask if anything about it came (in its words or subject, a file, a
   link), if there were more than 8 such mails, or if something can't be read; then it looks again after two hours. Nothing is asked while
   guests are on the assistant. The chat's agent learns what a yes means: a mail to draft, which asks before it's sent. In the answer it may

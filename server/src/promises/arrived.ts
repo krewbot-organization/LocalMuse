@@ -1,9 +1,10 @@
 // Whether anything about somebody's promise has come, looked up right before the person is asked about it (ask.ts): "I haven't
 // seen it yet" has to be true at that moment. Every mailbox is searched, all folders, for what was written since: by them, from
-// another address of theirs too (a shared file's notice has their name), to them, and by anybody with the matter in its subject.
+// another address of theirs too (a shared file's notice has their name), to them, and by colleagues with the matter in a subject.
 // The promise's own thread is read, where a colleague may have answered. What can't be read is no answer: then nothing is asked.
 import { mentions, subjectOf } from "../core/said.ts";
 import { ownWords } from "../checkin/answered.ts";
+import { ANYONES } from "../checkin/refused-mail.ts";
 import { type FoundMail, type MailBox, Unread } from "../mail/boxes.ts";
 import { linksIn } from "./find.ts";
 import type { OpenPromise } from "./promises.ts";
@@ -11,13 +12,24 @@ import type { OpenPromise } from "./promises.ts";
 /** More mail than this between the two since: they're in touch, and it isn't read through. */
 const MAX_MAILS = 8;
 const DAY_MS = 86_400_000;
+/** The same mail reaches two mailboxes within this. */
+const COPY_MS = 120_000;
+const TITLES = new Set("dr prof mr mrs ms miss herr frau mme mlle sr sra sig dott ing ir mag dipl".split(" "));
+
+/** "Smith, Anna (ACME)" and "Dr. Anna Smith" are the same first and last name; a name alone is many people's. */
+function namesOf(who: string): string[] {
+  if (who.includes("@")) return [];
+  const words = who.split(/[([|/]| [-–—] | via /i)[0]!.match(/\p{L}[\p{L}\p{M}'’-]+/gu) ?? [];
+  const names = words.filter((w) => !TITLES.has(w.toLowerCase()));
+  return names.length > 1 ? [names[0]!, names.at(-1)!] : [];
+}
 
 /** What each mailbox is searched for; `named` and `about` only when there's enough to go by. */
 export function searches(p: Pick<OpenPromise, "address" | "who" | "what" | "writtenAt">, now: number) {
   if (!/^[^\s"()<>]+@[^\s"()<>]+$/.test(p.address)) throw new Unread("no address to look for");
   const since = `newer_than:${Math.ceil((now - p.writtenAt) / DAY_MS) + 1}d`;
-  // A first name alone is many people's.
-  const name = p.who.match(/[\p{L}\p{M}'’.-]+/gu) ?? [];
+  const names = namesOf(p.who);
+  const host = p.address.slice(p.address.lastIndexOf("@") + 1);
   const words = (
     subjectOf(p.what)
       .toLowerCase()
@@ -28,8 +40,12 @@ export function searches(p: Pick<OpenPromise, "address" | "who" | "what" | "writ
   return {
     theirs: `from:${p.address} ${since}`,
     mine: `to:${p.address} ${since}`,
-    named: name.length > 1 && !p.who.includes("@") ? `from:"${name.join(" ")}" ${since}` : undefined,
-    about: words.length ? `(${words.map((w) => `subject:${w}`).join(" OR ")}) ${since}` : undefined,
+    named: names.length ? `${names.map((w) => `from:${w}`).join(" ")} ${since}` : undefined,
+    // A stranger's "Your invoice" says nothing about theirs.
+    about:
+      words.length && !ANYONES.test(host.toLowerCase())
+        ? `from:${host} (${words.map((w) => `subject:${w}`).join(" OR ")}) ${since}`
+        : undefined,
   };
 }
 
@@ -59,18 +75,21 @@ export async function arrived(p: OpenPromise, boxes: MailBox[], now: number, day
   // mail may have the same one; a copy of the promise's has its words.
   if (thread.some((m) => m.at >= own.at && m.body !== own.body && (!m.sent || dayOf(m.at) >= p.day))) return true;
 
+  // The promise's mail may be in another mailbox too: sent to both, forwarded, or Gmail connected twice.
+  const maybeCopy = (box: MailBox, m: FoundMail) => box !== home && m.subject === promise.subject && Math.abs(m.at - promise.at) < COPY_MS;
   const later = new Map<string, { box: MailBox; m: FoundMail; sent: boolean }>();
   for (const { box, theirs, mine, named, about } of found) {
     const isNew = (m: FoundMail) => m.at >= Math.min(promise.at, p.writtenAt) && !(box === home && m.threadId === promise.threadId);
-    if (about.some((m) => isNew(m) && mentions(m.subject, p.what))) return true;
+    if (about.some((m) => isNew(m) && !maybeCopy(box, m) && mentions(m.subject, p.what))) return true;
     for (const m of [...theirs, ...named]) if (isNew(m)) later.set(`${box.id} ${m.id}`, { box, m, sent: false });
     for (const m of mine) if (isNew(m) && dayOf(m.at) >= p.day) later.set(`${box.id} ${m.id}`, { box, m, sent: true });
   }
-  if (later.size > MAX_MAILS || [...later.values()].some(({ m }) => mentions(m.subject, p.what))) return true;
+  if (later.size > MAX_MAILS || [...later.values()].some(({ box, m }) => !maybeCopy(box, m) && mentions(m.subject, p.what))) return true;
   for (const { box, m, sent } of later.values()) {
     const mails = await box.thread(m.threadId, m.id, true);
     const mail = mails.find((x) => x.id === m.id);
     if (!mail) throw new Unread("a mail isn't in its thread");
+    if (maybeCopy(box, m) && oneLine(mail.body).includes(oneLine(p.quote))) continue;
     const bodies = (own: boolean) => mails.filter((x) => x !== mail && x.sent === own).map((x) => x.body);
     const words = ownWords(mail.body, bodies(!mail.sent), bodies(mail.sent)) ?? mail.body;
     if (mentions([words, ...mail.files].join("\n"), p.what)) return true;
@@ -79,3 +98,5 @@ export async function arrived(p: OpenPromise, boxes: MailBox[], now: number, day
   }
   return false;
 }
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
