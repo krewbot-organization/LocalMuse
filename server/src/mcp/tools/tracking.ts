@@ -150,7 +150,10 @@ export function trackingTools(
           }
         }
         const item = tracking.update(tracking.meantId(id, ctx.turnId), change, by(ctx));
-        return { text: `Updated ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}` };
+        const kept = change.dueDate !== undefined && (item.dueDate ?? null) !== change.dueDate;
+        return {
+          text: `Updated ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}${kept ? ". The date stays: nothing new moved it, as far as KrewBot can see" : ""}`,
+        };
       },
     }),
   ];

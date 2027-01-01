@@ -18,6 +18,7 @@ const OLD_DAYS = 14;
 const TIDY_FROM = 3;
 const TIDY_EVERY_DAYS = 7;
 /** kv: the day the person last answered the tidy question; the items from before who added them was kept are asked about once. */
+const NOTICES_SAID = "tracking.noticesSaidAt";
 const TIDIED = "tracking.tidied";
 const TIDIED_FIRST = "tracking.tidiedFirst";
 
@@ -77,8 +78,22 @@ export interface From {
 }
 
 /** A bill by its words, also without an amount: never offered for closing. */
-const BILL =
-  /\b(?:bills?|invoices?|pay|payments?|rent|tax(?:es)?|fees?|fines?|rechnung(?:en)?|bezahlen|zahlen|miete|steuern?|mahnung|factures?|payer|loyer|imp[oô]ts?|bollett[ae]|fattur[ae]|pagare|affitto|tasse|facturas?|pagar|alquiler|impuestos?|faturas?|aluguel|rachun(?:ek|ki)|faktur\w*|zapłac\w*|czynsz|betala|hyra|betalen|huur)\b/iu;
+const BILL = new RegExp(
+  String.raw`(?<!\p{L})(?:${[
+    "bills?|invoices?|pay(?:ing|ments?)?|rent|tax(?:es)?|fees?|fines?|transfers?|deposits?|mortgage|loans?|debts?|owes?|owed|instal?lments?|balance|overdue|premiums?|refunds?|insurance",
+    String.raw`\p{L}*rechnung(?:en)?|be?zahlen|\p{L}*zahlung(?:en)?|überweis\p{L}*|miete|kaution|\p{L}*steuern?|mahnung\p{L}*|gebühr(?:en)?|\p{L}*rate|kredit\p{L}*|\p{L}*beitrag|\p{L}*versicherung`,
+    String.raw`factures?|payer|paiements?|virements?|verser|loyer|caution|imp[oô]ts?|amendes?|prêt|assurance|cotisations?`,
+    String.raw`bollett[ae]|fattur[ae]|pagare|pagament[oi]|bonific[oi]|affitto|caparra|tass[ae]|mult[ae]|mutuo|rat[ae]|assicurazione`,
+    String.raw`facturas?|pagar|pagos?|transferencias?|alquiler|fianza|impuestos?|multas?|hipoteca|cuotas?|préstamo|seguro`,
+    String.raw`faturas?|pagamentos?|transferências?|aluguel|boletos?|parcelas?|empréstimo`,
+    String.raw`rachun(?:ek|ki)|faktur\p{L}*|zapłac\p{L}*|płatnoś\p{L}*|przelew\p{L}*|czynsz|kaucj\p{L}*|rat[aę]|podat\p{L}*`,
+    String.raw`betala|hyra|räkning\p{L}*|betalen|betaling\p{L}*|huur|overmak\p{L}*|borg|belasting\p{L}*`,
+  ].join("|")})(?!\p{L})`,
+  "iu",
+);
+/** A deadline that's only in its words: a word for one, or "by", "until" and the like before a day. */
+const DEADLINE =
+  /(?<!\p{L})(?:deadlines?|due|expir\p{L}*|\p{L}*frist|fällig|spätestens|échéance|date limite|au plus tard|plazo|vence\p{L}*|caduca\p{L}*|scade\p{L}*|scadenza|prazo|uiterlijk|termin\p{L}*|senast)(?!\p{L})|(?<!\p{L})(?:by|until|till|before|bis|vor|avant|jusqu\p{L}*|d['’]ici|hasta|antes|entro|prima|até|tot|vóór|do|przed|innan)(?!\p{L}).{0,14}\d/iu;
 
 export interface TrackInput {
   title: string;
@@ -156,7 +171,7 @@ export class Tracking {
 
   /** Whether a change brings something new: the person asked for it, its source had news, or it names another amount. */
   private isNew(cur: Row, change: TrackChange, from?: From): boolean {
-    if (!from || from.owner) return true;
+    if (!from?.auto) return true;
     const news = this.news?.turnId === from.turnId ? this.news?.of(cur.source_ref ?? undefined) : undefined;
     if (news !== undefined) return news;
     // Amounts it ever named: dropped and named again isn't new.
@@ -359,10 +374,15 @@ export class Tracking {
       );
       onAdded?.(item);
     }
-    this.db.query("UPDATE tracking_items SET agent_told = 0 WHERE id = ?").run(id);
     if (this.notices(id).every((x) => x.answer)) return this.userClose(id, "done");
     this.describeNotices(id);
     return this.shown(this.row(id));
+  }
+
+  /** Whether the account notices hold this thread, answered or not: then it's no Feed post and no message. */
+  noticedThread(ref: string): boolean {
+    const key = refKey(ref);
+    return (this.db.query("SELECT source FROM account_notices").all() as NoticeRow[]).some((n) => refKey(n.source) === key);
   }
 
   /** The open question that holds this thread: it's nowhere else (a To-do of its own, the Feed, a message). */
@@ -453,6 +473,13 @@ export class Tracking {
 
   noticesTold(ids: string[]): void {
     for (const id of ids) this.db.query("UPDATE account_notices SET untold = 0 WHERE id = ?").run(id);
+    // The real time, as the approvals keep it for what a chat read (outsideReadAt): the two are compared.
+    kvSet(this.db, NOTICES_SAID, String(Date.now()));
+  }
+
+  /** When the person was last asked in the chat. */
+  noticesSaidAt(): number {
+    return Number(kvGet(this.db, NOTICES_SAID) ?? 0);
   }
 
   private openNotices(): Row[] {
@@ -519,7 +546,10 @@ export class Tracking {
           lastOf(lastOf(this.dayAt(Math.max(r.created_at, r.updated_at)), r.due_date), r.snoozed_until && this.dayAt(r.snoozed_until)) <=
           before,
       )
-      .filter((r) => !amounts(`${r.title} ${r.status}`).size && !BILL.test(`${r.title} ${r.status}`));
+      .filter((r) => {
+        const text = `${r.title} ${r.status}`;
+        return !amounts(text).size && !BILL.test(text) && !DEADLINE.test(text);
+      });
     return old.filter((r) => r.added_by === (kind === "first" ? null : "assistant")).map((r) => r.id);
   }
 
@@ -570,10 +600,18 @@ export class Tracking {
     this.db
       .query("UPDATE tracking_items SET state = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
       .run(state, state === "open" ? null : this.now(), this.now(), id);
+    // Closed while urgent, before the day it ends was kept: that day was no later than the day it was closed or due.
+    if (state === "open" && cur.urgent && !cur.urgent_day)
+      this.db
+        .query("UPDATE tracking_items SET urgent_day = ? WHERE id = ?")
+        .run(lastOf(this.dayAt(cur.closed_at ?? cur.updated_at), cur.due_date), id);
     // Ticked: the rest were theirs. Dismissed: closed without an answer. Brought back: asked again.
     if (cur.kind === "notices") {
-      if (state === "open") this.db.query("UPDATE account_notices SET answer = NULL WHERE item_id = ?").run(id);
-      else if (state === "done")
+      // A "not me" stays, unless there's nothing else to ask again.
+      if (state === "open") {
+        const mine = this.db.query("UPDATE account_notices SET answer = NULL WHERE item_id = ? AND answer = 'mine'").run(id).changes;
+        if (!mine) this.db.query("UPDATE account_notices SET answer = NULL WHERE item_id = ?").run(id);
+      } else if (state === "done")
         this.db.query("UPDATE account_notices SET answer = 'mine', untold = 0 WHERE item_id = ? AND answer IS NULL").run(id);
       if (state === "open") this.describeNotices(id);
     }

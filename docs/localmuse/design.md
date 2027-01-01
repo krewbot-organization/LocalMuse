@@ -1775,6 +1775,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   and an app's access are said at once. Only the person answers, by tapping (`tracking.answerNotice`; done
   means all were theirs, dismissed leaves them unanswered) or in a chat message of their own in a turn that read no outside text. "Not me" adds an urgent
   item with what to do. What came in while they were looking stays open.
+  After each run the server looks through the new mails itself: one whose subject says a password or a way back into an
+  account was changed (`notice-words.ts`), and that the run neither noted nor put in To-do, is added too. A service is
+  named only where the sender's site is its own. An answer in the chat counts for the notices a message told the person
+  of, and only when the chat has read nothing from outside since they were asked; otherwise they answer in To-do.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are

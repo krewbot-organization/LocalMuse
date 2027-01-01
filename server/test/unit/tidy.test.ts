@@ -97,3 +97,27 @@ test("items from before it was kept who added them: asked about once, never agai
   now = at("2027-02-20");
   expect(tracking.tidy()).toBeUndefined();
 });
+
+test("money to pay and a deadline that's only in the words are never offered, in the main languages", () => {
+  for (const title of [
+    "Zahlung an den Vermieter",
+    "Überweisung an die Schule",
+    "Kaution überweisen",
+    "Paiement du dentiste",
+    "Pago del colegio",
+    "Pagamento asilo",
+    "Transfer the deposit to the landlord",
+    "Mortgage installment",
+    "Settle the hospital balance",
+    "Overdue subscription",
+    "Apply for the grant by March 15",
+    "Submit the visa form (deadline 2027-03-15)",
+    "Antrag bis 15. März abgeben",
+    "Envoyer le dossier avant le 15 mars",
+    "Entregar los papeles antes del 15 de marzo",
+  ])
+    add(title);
+  const plain = ["Reply to Sara", "Anna wrote on December 1", "Bilder sortieren"].map((x) => add(x));
+  now = at("2026-12-20");
+  expect(tracking.tidy()).toEqual({ kind: "weekly", itemIds: plain });
+});

@@ -106,7 +106,7 @@ export interface CheckInDeps {
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** Mails about the person's own accounts (notices.ts): what has to be said at once. */
-  notices?: Pick<AccountNotices, "message">;
+  notices?: Pick<AccountNotices, "addMissed" | "message" | "since">;
   /** A message the person should be told about now (a notification). */
   alert?(chatId: string, messageId: string, body: string, item?: TrackingItem): void;
   /** Something new came in from mail, a calendar or an app (proactive/look.ts goes by it). */
@@ -368,6 +368,7 @@ export class CheckIn {
     // The items as they are before the model runs: a date it moves to today itself doesn't make one due today.
     const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, startedAt: started };
     this.pass = pass;
+    if (this.d.notices) this.d.notices.since = win.start;
     const endNumbers = this.d.tracking.numberFor(passId);
     const endNews = this.d.tracking.newsFor(passId, news);
     const endRefused = this.d.refusedMail?.begin(passId) ?? (() => {});
@@ -400,6 +401,11 @@ export class CheckIn {
     for (const l of this.runListeners) l();
     // Also when it didn't finish: what it marked is on the list.
     const posted = this.say(pass, result);
+    if (result.ok && !this.interrupted && this.d.notices) {
+      const since = Number(kvGet(this.d.db, "checkIn.noticesSince") || win.start);
+      if (await this.d.notices.addMissed(Math.max(since, started - MAX_CATCH_UP_MS)))
+        kvSet(this.d.db, "checkIn.noticesSince", String(started));
+    }
     const noticed = this.sayNotices();
     this.pass = undefined;
     endNumbers();
@@ -448,7 +454,7 @@ export class CheckIn {
     // later it may say "fine until the 27th"; one it took off urgent itself stays off.)
     for (const i of this.d.tracking.openItems())
       if (own.has(i.id) && !i.urgent && !p.start.get(i.id)?.urgent && i.dueDate && i.dueDate <= p.today)
-        this.d.tracking.update(i.id, { urgent: true }, { turnId: p.id });
+        this.d.tracking.update(i.id, { urgent: true }, { turnId: p.id, auto: true });
     const open = this.d.tracking.openItems();
     // One that didn't finish only says what's new on the list; the next one says the rest.
     const failed = !result.ok || this.interrupted;

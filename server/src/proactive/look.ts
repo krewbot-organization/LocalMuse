@@ -70,7 +70,7 @@ export interface LookDeps {
   /** A turn or another run is going. */
   busy(): boolean;
   unasked: Unasked;
-  tracking: Pick<Tracking, "openItems" | "get" | "everUrgent" | "noticeBySource">;
+  tracking: Pick<Tracking, "openItems" | "get" | "everUrgent" | "noticedThread">;
   facts: Pick<Facts, "comingUp" | "recent" | "get" | "told">;
   ideas: Pick<Ideas, "live">;
   sources: FeedSources;
@@ -272,7 +272,7 @@ export class Look {
     const [, kind, id] = /^(gmail|cal|app|todo|chat|memory|idea):(.+)$/.exec(ref) ?? [];
     if (!kind || !id) return { refused: "source must be gmail:, cal:, app:, todo:, chat:, memory: or idea: and an id." };
     const told = { refused: "They've already been told about this. Never twice: pick something else, or send nothing." };
-    if (this.d.tracking.noticeBySource(ref)) return told;
+    if (this.d.tracking.noticedThread(ref)) return told;
     if (kind === "todo") {
       const item = this.d.tracking.openItems().find((i) => i.id === id);
       if (!item) return none;
@@ -306,6 +306,7 @@ export class Look {
     }
     const found = await this.d.sources.check(ref, passId);
     if (typeof found === "string") return { refused: found };
+    if (this.d.tracking.noticedThread(found.key ?? found.sourceRef) || this.d.tracking.noticedThread(found.sourceRef)) return told;
     // A To-do that's urgent, or was, has told them already, whichever of the mail's ids it holds.
     for (const i of this.d.tracking.openItems()) {
       if (!i.sourceRef || !this.d.tracking.everUrgent(i.id)) continue;

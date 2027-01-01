@@ -158,8 +158,15 @@ test("the check-in can't close or reword it, nor a chat turn that read a mail; t
   close([{ name: "mcp__krewbot__mail_read", input: { threadId: "t-n7" } }]);
   await t.ask(t.mainChatId, "What does Anna write?");
   expect(open().map((i) => i.id)).toEqual([id]);
+  // Nor in a later turn: what it read is still before it. To-do is where they answer then.
   close([]);
-  await t.ask(t.mainChatId, "Yes, the passkey was me.");
+  await t.ask(t.mainChatId, "Thanks!");
+  expect(open().map((i) => i.id)).toEqual([id]);
+  // Asked again since (a new one came): their word counts.
+  mail("q7", "Example Mail <no-reply@examplemail.example>", "A new passkey was added", "2027-01-07T12:10");
+  await checkIn("2027-01-07T13:05", [note("q7", "no-reply@examplemail.example", "passkey", "Example Mail")]);
+  close([]);
+  await t.ask(t.mainChatId, "Yes, both passkeys were me.");
   expect(open()).toEqual([]);
 }, 90_000);
 
@@ -375,7 +382,12 @@ test("a mail without a readable date is listed too; with no mailbox to ask, so i
   const undated = { id: "nd", threadId: "t-nd", from, subject: "New passkey", date: "" };
   const box = { ref: () => ["gmail:t-nd"], search: async () => ({ mails: [undated], partial: false }), read: async () => "" };
   const notices = (boxes: object[]) =>
-    new AccountNotices({ mailboxes: () => ({ boxes: boxes as never, skipped: false }), tracking, chatId: () => t.mainChatId });
+    new AccountNotices({
+      mailboxes: () => ({ boxes: boxes as never, skipped: false }),
+      tracking,
+      chatId: () => t.mainChatId,
+      now: () => now,
+    });
   await notices([box]).note(note("nd", "no-reply@examplemail.example", "passkey", "Example Mail"));
   expect(await notices([]).note(note("no", "no-reply@examplemail.example", "password", "Example Mail"))).toHaveProperty("text");
   expect(open()[0]!.notices!.map((n) => [n.what, n.at])).toEqual(
@@ -385,3 +397,82 @@ test("a mail without a readable date is listed too; with no mailbox to ask, so i
     ]),
   );
 });
+
+test("a changed password the check-in passed by is listed and said all the same, once; a newsletter isn't", async () => {
+  mail("m18", "Poczta Przyklad <pomoc@pocztaprzyklad.example>", "Hasło do Twojego konta zostało zmienione", "2027-01-18T06:10");
+  mail("w18", "Example Cloud <hello@examplecloud.example>", "Your January security newsletter", "2027-01-18T06:15");
+  mail("s18", "Example Mail <news@examplemail.example>", "5 tips for a safer account", "2027-01-18T06:20");
+  mail("h18", "Example Mail <news@examplemail.example>", "How to change your password in two steps", "2027-01-18T06:25");
+  // One it put in To-do is handled; one from before this check-in's time isn't looked for.
+  mail("t18", "Example Shop <shop@exampleshop.example>", "Your password was changed", "2027-01-18T06:30");
+  mail("o18", "Example Cloud <id@examplecloud.example>", "Your password was changed", "2027-01-10T06:30");
+  await checkIn("2027-01-18T07:05", [{ title: "Example Shop password", status: "Look at it", sourceRef: "gmail:t-t18" }], "track");
+  const item = () => open().find((i) => i.kind === "notices");
+  expect(item()!.notices!.map((n) => [n.what, n.service, n.sender])).toEqual([
+    ["password", "Poczta Przyklad", "pomoc@pocztaprzyklad.example"],
+  ]);
+  expect(said()).toEqual([
+    expect.stringContaining("`pomoc@pocztaprzyklad.example` says the password of your Poczta Przyklad account was changed. Was that you?"),
+  ]);
+  // Answered: not again. A mailbox that didn't answer is asked again next time.
+  await t.host.call("tracking.setDone", { id: item()!.id, done: true });
+  mail("r18", "Example Mail <no-reply@examplemail.example>", "Your recovery email was changed", "2027-01-18T08:10");
+  const search = box.provider.searchMail;
+  box.provider.searchMail = async () => {
+    throw new Error("down");
+  };
+  await checkIn("2027-01-18T09:05", []);
+  expect(item()).toBeUndefined();
+  box.provider.searchMail = search;
+  mail("n18", "Anna <anna@example.com>", "Hello", "2027-01-18T10:10");
+  await checkIn("2027-01-18T11:05", []);
+  expect(item()!.notices!.map((n) => n.what)).toEqual(["recovery"]);
+  expect(said()).toHaveLength(2);
+}, 90_000);
+
+test("a service is named only where the site is its own, not anyone's or one that looks like it", async () => {
+  const { tracking } = t.app.services;
+  now = at("2027-01-19T09:00");
+  const named = async (address: string, name: string) => {
+    tracking["db"].query("DELETE FROM account_notices").run();
+    const found = { id: "x", threadId: "t-x", from: `X <${address}>`, subject: "s", date: new Date(now).toISOString() };
+    const box = { ref: () => ["gmail:t-x"], search: async () => ({ mails: [found], partial: false }), read: async () => "" };
+    const n = new AccountNotices({
+      mailboxes: () => ({ boxes: [box] as never, skipped: false }),
+      tracking,
+      chatId: () => t.mainChatId,
+      now: () => now,
+    });
+    await n.note(note("x", address, "password", name));
+    return n.message()!.text.includes(`your ${name} account`);
+  };
+  for (const [address, name] of [
+    ["a@accounts.examplemail.com", "Example Mail"],
+    ["a@examplemail.co.uk", "Example Mail"],
+    ["a@examplemail.de", "Example Mail"],
+  ] as const)
+    expect([address, await named(address, name)]).toEqual([address, true]);
+  for (const [address, name] of [
+    ["a@examplemail.abc.io", "Example Mail"],
+    ["a@example-mail.com", "Examplemail"],
+    ["a@examplemail.xyz", "Example Mail"],
+    ["a@examplemail.other.com", "Example Mail"],
+    ["someone@gmail.com", "Gmail"],
+  ] as const)
+    expect([address, await named(address, name)]).toEqual([address, false]);
+});
+
+test("an older mail in the same thread isn't news; after the answer it's no Feed post, and \"not me\" isn't said again", async () => {
+  mail("o20", "Example Mail <no-reply@examplemail.example>", "Security alert", "2026-12-28T06:10", "t-s20");
+  mail("p20", "Example Mail <no-reply@examplemail.example>", "Security alert", "2027-01-20T06:10", "t-s20");
+  const one = note("s20", "no-reply@examplemail.example", "device", "Example Mail");
+  expect((await checkIn("2027-01-20T07:05", [one, one])).filter((b) => b.startsWith("Already there"))).toHaveLength(1);
+  const item = open()[0]!;
+  expect(item.notices).toHaveLength(1);
+  await t.host.call("tracking.answerNotice", { id: item.id, noticeId: item.notices![0]!.id, mine: false });
+  const before = said().length;
+  mail("n20", "Anna <anna@example.com>", "Hello", "2027-01-20T08:10");
+  const back = await checkIn("2027-01-20T09:05", [{ title: "New sign-in", body: "Today.", sourceRef: "gmail:t-s20" }], "feed_post");
+  expect(back[0]).toContain("account notices");
+  expect(said()).toHaveLength(before);
+}, 60_000);

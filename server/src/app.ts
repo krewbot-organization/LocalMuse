@@ -2712,7 +2712,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         services.tracking,
         (item) => services.feed.sourceTracked(item),
         (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
-        (id) => approvals.writesFromOutside(id),
+        // Also in a later turn: what it read since the question was asked is still before it.
+        (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
       ),
       refusedMail,
     ),
@@ -2942,6 +2943,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     mailboxes: () => ({ boxes: mailboxes(), skipped: mailSkipped() }),
     tracking: services.tracking,
     chatId: () => chats.mainChatId(),
+    now: opts.clock ?? Date.now,
   });
   const birthdays = new CalendarBirthdays({
     db,
@@ -3144,7 +3146,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
   });
   services.tracking.onUrgent((item, turnId) => {
-    if (turnId === TAPPED || !services.checkIn.tells(item, turnId)) return;
+    const tells = services.checkIn.tells(item, turnId);
+    // Their own answer made it: they know.
+    if (turnId === TAPPED || !tells) return;
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),

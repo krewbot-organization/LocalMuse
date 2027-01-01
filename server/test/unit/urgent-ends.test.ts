@@ -170,3 +170,29 @@ test("closed after its mark ended: a check-in going over that time again doesn't
   end();
   expect(heard).toEqual([]);
 });
+
+test("a scheduled task's or a guest's turn moves a date as it says; only a run of its own with nothing new doesn't", () => {
+  const id = add({ dueDate: "2026-12-14", urgent: false });
+  expect(tracking.update(id, { dueDate: "2026-12-15" }, pass).dueDate).toBe("2026-12-14");
+  expect(tracking.update(id, { dueDate: "2026-12-15" }, { turnId: "scheduled", owner: false }).dueDate).toBe("2026-12-15");
+});
+
+test("closed while urgent before its last day was kept: brought back later, it's an ordinary item", () => {
+  const id = add();
+  tracking.setDone(id, true);
+  db.query("UPDATE tracking_items SET urgent_day = NULL WHERE id = ?").run(id);
+  now = at("2026-12-20");
+  tracking.setDone(id, false);
+  expect(item(id).urgent).toBe(false);
+});
+
+test('brought back, a "not me" stays; an answer to one of two isn\'t told as reopened', () => {
+  for (const mailId of ["1", "2"]) tracking.addNotice("main", { source: `gmail:${mailId}`, mailId, what: "passkey", serious: true });
+  tracking.noticesTold(tracking.untoldNotices()!.notices.map((n) => n.id));
+  const { id, notices } = tracking.openItems()[0]!;
+  tracking.answerNotice(id, notices![0]!.id, false);
+  expect(tracking.takeAgentNotes("main").join()).not.toContain("reopened");
+  tracking.answerNotice(id, notices![1]!.id, true);
+  tracking.setDone(id, false);
+  expect(tracking.setDone(id, true).notices!.map((n) => n.answer)).toEqual(["not_mine", "mine"]);
+});
