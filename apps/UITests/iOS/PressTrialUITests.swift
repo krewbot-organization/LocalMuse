@@ -54,6 +54,41 @@ final class PressTrialUITests: XCTestCase {
         return app
     }
 
+    /// The list beside the chat on a large iPhone on its side: what's open and what looks chosen after each step.
+    func testWide() throws {
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        for variant in ["now", "fixed"] {
+            XCUIDevice.shared.orientation = .portrait
+            let app = try launch(variant)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            Thread.sleep(forTimeInterval: 4)
+            func cell(_ t: String) -> XCUIElement { app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", t)).firstMatch }
+            if !app.cells.firstMatch.waitForExistence(timeout: 5) { app.navigationBars.buttons.firstMatch.tap() }
+            for _ in 0..<8 where !(cell("Vendors").exists && cell("Vendors").isHittable) { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+            func say(_ step: String) {
+                Thread.sleep(forTimeInterval: 1.5)
+                let menu = app.buttons["Rename…"].exists
+                let bars = app.navigationBars.allElementsBoundByIndex.map(\.identifier).joined(separator: "|")
+                let chosen = app.cells.allElementsBoundByIndex.filter(\.isSelected).map { $0.staticTexts.firstMatch.label }.joined(separator: "|")
+                print("PRESS \(variant) wide \(step): bars \(bars); chosen \(chosen); menu \(menu)")
+                let a = XCTAttachment(screenshot: app.screenshot()); a.name = "wide-\(variant)-\(step)"; a.lifetime = .keepAlways; add(a)
+                if menu { app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap(); Thread.sleep(forTimeInterval: 1.5) }
+            }
+            func press(_ t: String, _ seconds: Double) { cell(t).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: seconds) }
+            say("start")
+            press("Vendors", 0.4); say("press 1")
+            press("Vendors", 0.05); say("tap after a press")
+            press("Vendors", 0.05); say("tap again")
+            press("Mac requests", 0.05); say("tap another")
+            press("Vendors", 0.05); say("tap back")
+            press("Mac requests", 0.4); say("press another")
+            press("Mac requests", 0.05); say("tap it")
+            press("Vendors", 1); say("long press")
+            press("Vendors", 0.05); say("tap after the menu")
+            app.terminate()
+        }
+    }
+
     func testAround() throws {
         for variant in ["now", "fixed"] {
             let app = try launch(variant)
