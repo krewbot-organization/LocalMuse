@@ -166,6 +166,7 @@ export class FakeMailbox {
                 id: m.id,
                 threadId: m.threadId,
                 at: m.date,
+                from: /<([^<>]*)>/.exec(m.from)?.[1] ?? m.from,
                 starts: ![...this.own, ...this.mail].some((o) => o.threadId === m.threadId && o.seq < m.seq),
               })),
       cursor: String(this.seq),

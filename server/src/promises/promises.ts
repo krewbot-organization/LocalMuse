@@ -32,6 +32,7 @@ interface Row {
   kept_quote: string | null;
   created_at: number;
   closed_at: number | null;
+  quiet_at: number | null;
 }
 
 export interface NewPromise {
@@ -50,6 +51,8 @@ export interface NewPromise {
 
 export interface OpenPromise extends NewPromise {
   id: string;
+  /** The person was asked about it, or something came that may be it: no question about it. */
+  quiet: boolean;
 }
 
 export class Promises {
@@ -96,6 +99,7 @@ export class Promises {
       from: r.origin,
       sourceRef: r.source_ref,
       mailId: r.mail_id,
+      quiet: r.quiet_at !== null,
     }));
   }
 
@@ -122,9 +126,15 @@ export class Promises {
   /** The one who promised named another day. */
   move(id: string, to: Pick<NewPromise, "day" | "quote" | "writtenAt" | "mailId">): void {
     this.db
-      .query("UPDATE promises SET day = ?, quote = ?, written_at = ?, mail_id = ? WHERE id = ? AND state = 'open'")
+      .query("UPDATE promises SET day = ?, quote = ?, written_at = ?, mail_id = ?, quiet_at = NULL WHERE id = ? AND state = 'open'")
       .run(to.day, to.quote, to.writtenAt, to.mailId, id);
     this.events.publish({ type: "promises.changed" });
+  }
+
+  /** No question about these (any more). */
+  asked(ids: string[]): void {
+    const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
+    for (const id of ids) set.run(this.now(), id);
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {

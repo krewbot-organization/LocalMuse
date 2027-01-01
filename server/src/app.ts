@@ -165,6 +165,8 @@ import { noticeTools } from "./mcp/tools/notices.ts";
 import { renewalTools, withoutRefused } from "./mcp/tools/renewals.ts";
 import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
+import { Questions } from "./proactive/questions.ts";
+import { promisesToAsk } from "./promises/ask.ts";
 import { dayOf, Unasked } from "./proactive/unasked.ts";
 import { unaskedTools } from "./mcp/tools/unasked.ts";
 import { Feed } from "./feed/feed.ts";
@@ -3189,6 +3191,32 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (alphaOn(settingsFile.value, "proactive")) unasked.dateTold(messageId, text, sources);
     },
   });
+  const questions = new Questions(
+    {
+      unasked,
+      enabled: () => alphaOn(settingsFile.value, "proactive") && settings.checkIn.enabled && settings.proactive.enabled,
+      perDay: () => settings.proactive.perDay,
+      busy: () => services.turns.busyCount() > 0,
+      chats,
+      alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
+      now: opts.clock ?? Date.now,
+    },
+    [
+      // The main chat is everybody's: with a guest on the assistant nothing of the owner's mail is said there.
+      () =>
+        interests.shared() || settingsFile.value.promises?.mail === false
+          ? []
+          : promisesToAsk({
+              promises: services.promises,
+              readAt: (box) => finder.readAt(box),
+              unread: () =>
+                services.accountsApi.list().some((a) => hasMail(a) && a.status !== "ok") ||
+                connectors.mailAppSources(chats.mainChatId(), { background: true }).some((s) => s.why),
+              today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
+              timeZone: () => userTimeZone(),
+            }),
+    ],
+  );
   services.look = new Look({
     db,
     enabled: () => alphaOn(settingsFile.value, "proactive") && settings.checkIn.enabled,
@@ -3214,6 +3242,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     closeBrowsers: async (chatId) => void (await Promise.all(browsers.list(chatId).map((b) => browsers.close(b.id)))),
     alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
     afterRun: () => clock.scheduledRunDone(),
+    questions,
     now: opts.clock,
   });
   services.checkIn.onRun(() => publishInfo());

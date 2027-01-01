@@ -12,6 +12,7 @@ import { localTime, localToInstant, withOffset } from "../schedules/recurrence.t
 import type { Tracking } from "../tracking/tracking.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 import { dayOf, FIRST_HOUR, LAST_HOUR, type Unasked } from "./unasked.ts";
+import type { Questions } from "./questions.ts";
 
 const log = logger("look");
 /**
@@ -86,6 +87,8 @@ export interface LookDeps {
   closeBrowsers(chatId: string): Promise<void>;
   alert(chatId: string, messageId: string, body: string): void;
   afterRun?: () => void;
+  /** The server's own questions: they go before the look's message. */
+  questions?: Pick<Questions, "tick" | "nextAt">;
   now?: () => number;
 }
 
@@ -117,6 +120,12 @@ export class Look {
 
   /** Now, or when the due look may run (WakeClock); undefined: none is due. */
   nextDueAt(): number | undefined {
+    const question = this.d.questions?.nextAt();
+    const look = this.lookDueAt();
+    return question === undefined || look === undefined ? (question ?? look) : Math.min(question, look);
+  }
+
+  private lookDueAt(): number | undefined {
     const lifts = this.d.limitedUntil?.();
     if (!this.on() || (!this.d.modelReady() && lifts === undefined)) return undefined;
     const due = this.due();
@@ -127,6 +136,7 @@ export class Look {
 
   async tick(): Promise<LookOutcome> {
     if (!this.on()) return { ran: false, reason: "disabled" };
+    if (!this.running && this.d.questions?.tick()) this.d.afterRun?.();
     const due = this.due();
     if (!due || due.at > this.now()) return { ran: false, reason: "not_due" };
     if (!this.d.modelReady()) return { ran: false, reason: "no_model" };

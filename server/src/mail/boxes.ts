@@ -23,6 +23,8 @@ export interface NewMail {
   id: string;
   threadId: string;
   at: number;
+  /** The sender's address, lower case. */
+  from?: string;
   /** The first of its thread: an answer to nothing. */
   starts?: boolean;
 }
@@ -51,7 +53,13 @@ export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "
       const r = await api.mailSince(id, folder, cursor);
       return {
         cursor: r.cursor,
-        messages: r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.at) || Date.now(), starts: !!m.starts })),
+        messages: r.messages.map((m) => ({
+          id: m.id,
+          threadId: m.threadId,
+          at: Date.parse(m.at) || Date.now(),
+          starts: !!m.starts,
+          ...(m.from ? { from: m.from.toLowerCase() } : {}),
+        })),
       };
     },
     thread: async (threadId) => {

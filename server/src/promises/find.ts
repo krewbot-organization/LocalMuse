@@ -37,6 +37,8 @@ const MAX_WHAT = 60;
 /** Mails that were read, so they aren't again. */
 const SEEN = "promises.seen";
 const MAX_SEEN = 500;
+/** When all that had come into a box was last read (kv, by box). */
+const READ = "promises.read.";
 /** Runs in one look. */
 const MAX_ROUNDS = 4;
 
@@ -58,6 +60,8 @@ interface Mail {
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
+  /** No model reads it: written outside a thread the person wrote in, or not clear what in it is the writer's own. */
+  loose: boolean;
 }
 /** One a model reads, with its writer's open promises to the other. */
 interface Hit extends Mail {
@@ -69,7 +73,7 @@ export interface FinderDeps {
   enabled(): boolean;
   /** The setting itself (promises.mail): off, what was noted from mail goes. */
   wanted(): boolean;
-  promises: Pick<Promises, "open" | "add" | "move" | "setState" | "forget" | "tidy">;
+  promises: Pick<Promises, "open" | "add" | "move" | "setState" | "asked" | "forget" | "tidy">;
   /** An open To-do from the same thread has the person's own promise already. */
   openItems(): TrackingItem[];
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
@@ -87,7 +91,8 @@ export class PromiseFinder {
     try {
       if (!this.d.enabled()) return this.clear();
       this.d.promises.tidy();
-      const queue = await this.queue(boxes);
+      const started = this.d.now();
+      const { queue, whole } = await this.queue(boxes);
       const today = this.day(this.d.now());
       const [ranOn, ran] = (kvGet(this.d.db, RUNS) ?? "").split(" ");
       const runs = ranOn === today ? Number(ran) : 0;
@@ -110,7 +115,10 @@ export class PromiseFinder {
         }
       }
       await this.readAll(mails, done, runs);
-      this.save(queue.filter((m) => !done.has(m) && (m.tries ?? 0) < MAX_TRIES));
+      const left = queue.filter((m) => !done.has(m));
+      for (const m of left) if ((m.tries ?? 0) >= MAX_TRIES) this.lost(m);
+      this.save(left.filter((m) => (m.tries ?? 0) < MAX_TRIES));
+      for (const box of whole) if (!left.some((m) => m.box === box)) kvSet(this.d.db, READ + box, String(started));
       const seen = JSON.parse(kvGet(this.d.db, SEEN) ?? "[]") as string[];
       kvSet(this.d.db, SEEN, JSON.stringify([...seen, ...[...done].map(keyOf)].slice(-MAX_SEEN)));
     } catch (err) {
@@ -134,8 +142,11 @@ export class PromiseFinder {
           continue;
         }
         const about = open.filter((p) => p.by === m.by && p.writtenAt < m.at && shares(p.address, m.address));
-        if (namesTime(m.words) || about.length) ready.push({ ...m, open: about });
-        else done.add(m.mail);
+        if (!m.loose && (namesTime(m.words) || about.length)) ready.push({ ...m, open: about });
+        else {
+          done.add(m.mail);
+          this.heard(m);
+        }
       }
       if (!ready.length) return;
       const first = groupOf(ready[0]!);
@@ -143,8 +154,10 @@ export class PromiseFinder {
       kvSet(this.d.db, RUNS, `${this.day(this.d.now())} ${++runs}`);
       const read = await this.read(hits);
       for (const h of hits) {
-        if (read) done.add(h.mail);
-        else h.mail.tries = (h.mail.tries ?? 0) + 1;
+        if (read) {
+          done.add(h.mail);
+          this.heard(h);
+        } else h.mail.tries = (h.mail.tries ?? 0) + 1;
       }
       // Turned off, or a model that doesn't answer: the rest waits.
       if (!read || !this.d.enabled()) return;
@@ -152,11 +165,36 @@ export class PromiseFinder {
     }
   }
 
+  /**
+   * What others promised is asked about once its day has passed (ask.ts), but not when there's been something about it:
+   * from them in the same thread, with a file or a link, or in its words; or the person has written to them about it.
+   */
+  private heard(m: Mail): void {
+    const about = this.d.promises.open().filter((p) => {
+      if (p.by !== "other" || p.writtenAt >= m.at || !shares(p.address, m.address)) return false;
+      if (m.isFrom(p.sourceRef) || sharesWord(p.what, m.words)) return m.by === "other" || this.day(m.at) >= p.day;
+      return m.by === "other" && (m.files.length > 0 || /https?:\/\//i.test(m.words));
+    });
+    this.d.promises.asked(about.map((p) => p.id));
+  }
+
+  /** A mail that couldn't be read: it may have been what they promised. */
+  private lost(m: Queued): void {
+    const { from } = m;
+    if (!from || m.sent) return;
+    this.d.promises.asked(this.d.promises.open().filter((p) => p.by === "other" && shares(p.address, from)).map((p) => p.id)); // prettier-ignore
+  }
+
+  /** When all that had come into this box was last read; 0: not yet. */
+  readAt(box: string): number {
+    return Number(kvGet(this.d.db, READ + box) ?? 0);
+  }
+
   /** Off: nothing waits, and turned on again it starts from then. What was noted goes only when the setting itself is off. */
   clear(): void {
     this.d.promises.tidy();
     if (!this.d.wanted()) this.d.promises.forget("mail");
-    this.d.db.query("DELETE FROM kv WHERE key = ? OR key LIKE 'promises.cursor.%'").run(QUEUE);
+    this.d.db.query("DELETE FROM kv WHERE key = ? OR key LIKE 'promises.cursor.%' OR key LIKE 'promises.read.%'").run(QUEUE);
   }
 
   private save(queue: Queued[]): void {
@@ -164,15 +202,16 @@ export class PromiseFinder {
   }
 
   /** What's waiting, with what's new: what the person sent first, each the oldest first. */
-  private async queue(boxes: MailBox[]): Promise<Queued[]> {
+  private async queue(boxes: MailBox[]): Promise<{ queue: Queued[]; whole: string[] }> {
     const { db } = this.d;
     let queue = JSON.parse(kvGet(db, QUEUE) ?? "[]") as Queued[];
     const asked = await Promise.all(
       boxes.flatMap((box) =>
         (["sent", "inbox"] as const).map(async (folder) => {
           const key = `promises.cursor.${box.id}.${folder}`;
+          const before = kvGet(db, key);
           try {
-            return { key, folder, box: box.id, ...(await within(LIST_MS, box.since(folder, kvGet(db, key)))) };
+            return { key, folder, first: before === undefined, box: box.id, ...(await within(LIST_MS, box.since(folder, before))) };
           } catch (err) {
             log.warn("couldn't see what's new", { box: box.id, folder, error: whyUnread(err) });
             return undefined;
@@ -180,22 +219,27 @@ export class PromiseFinder {
         }),
       ),
     );
+    const promisers = new Set(this.d.promises.open().flatMap((p) => (p.by === "other" ? p.address.split(" ") : [])));
     // Gmail tells of the last hour again: what was read isn't read twice.
     const known = new Set([...queue.map(keyOf), ...(JSON.parse(kvGet(db, SEEN) ?? "[]") as string[])]);
     for (const r of asked)
       for (const { starts, ...m } of r?.messages ?? []) {
         const mail = { box: r!.box, ...m, ...(r!.folder === "sent" ? { sent: true } : {}) };
-        // Others count only in a thread the person wrote in, so one that starts a thread (a newsletter) isn't read at all.
-        if (!known.has(keyOf(mail)) && (mail.sent || !starts)) queue.push(mail);
+        // Others count only in a thread the person wrote in, so one that starts a thread (a newsletter) isn't read at all,
+        // but for one from somebody whose promise is open.
+        if (!known.has(keyOf(mail)) && (mail.sent || !starts || promisers.has(m.from ?? ""))) queue.push(mail);
       }
-    queue = queue
+    const all = queue;
+    queue = all
       .filter((m) => m.at > this.d.now() - MAX_AGE_MS)
       .sort((a, b) => a.at - b.at)
       .slice(-MAX_QUEUE)
       .sort((a, b) => Number(b.sent ?? false) - Number(a.sent ?? false) || a.at - b.at);
+    for (const m of all) if (!queue.includes(m)) this.lost(m);
     this.save(queue);
     for (const r of asked) if (r) kvSet(db, r.key, r.cursor);
-    return queue;
+    const whole = boxes.map((b) => b.id).filter((id) => asked.filter((r) => r?.box === id && !r.first).length === 2);
+    return { queue, whole };
   }
 
   /** What of a mail a model may read, if anything. */
@@ -206,22 +250,27 @@ export class PromiseFinder {
     const by = own.sent ? "person" : "other";
     const from = addressOf(own.from);
     const to = own.to.split(",").filter((t) => t.trim());
-    if (own.sent ? !to.length || to.length > MAX_RECIPIENTS : false) return undefined;
+    if (own.sent && !to.length) return undefined;
     // Not a stranger, nor a newsletter: the person wrote to them in this thread, by the Sent folder, not by a name in From.
-    if (!own.sent && !rest.some((m) => m.sent && m.at < own.at && m.to.split(",").map(addressOf).includes(from))) return undefined;
-    const words = ownWords(
-      own.body,
-      rest.filter((m) => m.sent !== own.sent).map((m) => m.body),
-      rest.filter((m) => m.sent === own.sent).map((m) => m.body),
-    );
-    if (!words || words.length > MAX_WORDS) return undefined;
+    const counts = own.sent
+      ? to.length <= MAX_RECIPIENTS
+      : rest.some((m) => m.sent && m.at < own.at && m.to.split(",").map(addressOf).includes(from));
+    const words = counts
+      ? ownWords(
+          own.body,
+          rest.filter((m) => m.sent !== own.sent).map((m) => m.body),
+          rest.filter((m) => m.sent === own.sent).map((m) => m.body),
+        )
+      : undefined;
+    const loose = !words || words.length > MAX_WORDS;
     const address = own.sent ? to.map(addressOf).sort().join(" ") : from;
     return {
       mail,
       by,
       who: own.sent ? to.map(nameOf).join(", ").slice(0, 80) : nameOf(own.from),
       address,
-      words,
+      words: loose ? own.body.slice(0, MAX_WORDS) : words,
+      loose,
       files: own.files,
       at: own.at,
       ref: box.ref(mail.threadId),
