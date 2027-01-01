@@ -168,12 +168,12 @@ test("in a group each one is somebody of their own, and the group's name is nobo
   await look();
   expect(calls.at(-1)!.chats).toEqual(["chat12"]);
   // Carl neither closes it nor moves it, not even in a group he named after Bob.
+  const [was] = list();
   const done = "Max, the cake is here";
   finds({ mail: "M1", what: "bring the cake", quote: done, promise: "P1", kept: true });
   await look(group(text(done, carl), "Bob"));
   const his = `Max, I'll bring the cake on ${day(5)}`;
   finds({ mail: "M1", what: "bring the cake", day: day(5), quote: his });
-  const [was] = list();
   await look(group(text(his, carl), "Bob"));
   expect(list().find((p) => p.who === "Bob")).toEqual(was!);
   expect(list().map((p) => p.who).sort()).toEqual(["Bob", "Carl"]); // prettier-ignore
@@ -185,7 +185,7 @@ test("in a group each one is somebody of their own, and the group's name is nobo
 
 test("a group called like somebody doesn't move what was told in a chat about them", async () => {
   const { promises } = s();
-  promises.add({ by: "person", who: "Anna", address: "", what: "bring the ladder", day: day(2), quote: "", writtenAt: now, from: "chat", sourceRef: "", mailId: "" }); // prettier-ignore
+  promises.add({ by: "person", who: "Anna", address: "", what: "bring the ladder", day: day(2), quote: "", writtenAt: now - 3_600_000, from: "chat", sourceRef: "", mailId: "" }); // prettier-ignore
   const line = `I'll bring the ladder on ${day(4)}`;
   finds({ mail: "M1", what: "bring the ladder", day: day(4), quote: line });
   await look({ hits: [chat([mine(line)], { chat: GROUP, group: true, name: "Anna" })] });
@@ -264,7 +264,13 @@ test("turned off and on while the Mac looks or the model reads: nothing of it is
   interests.shared = shared;
   const { model } = settings;
   meanwhile = () => Object.defineProperty(settings, "model", { configurable: true, get: () => ({ ...model, provider: "google" }) });
+  const { turns } = s();
+  const { runHidden } = turns;
+  let ran = 0;
+  turns.runHidden = (x) => (ran++, runHidden.call(turns, x));
   await look({ hits: [chat([text(line)])] });
+  turns.runHidden = runHidden;
+  expect(ran).toBe(0);
   delete (settings as unknown as Record<string, unknown>).model;
   meanwhile = undefined;
   expect(t.fake.promisingRequests).toHaveLength(0);
@@ -303,9 +309,13 @@ test("eight runs a day at most, also when it's turned off and on, and one that w
     waiting.push(same);
     await promiseTexts.look();
   }
-  promises.add = add;
   const { failed, runs } = JSON.parse((s().db.query("SELECT value FROM kv WHERE key = 'promises.texts'").get() as { value: string }).value); // prettier-ignore
   expect({ failed, runs }).toEqual({ failed: 3, runs: 3 });
+  // It isn't tried for ever: the fourth look passes it over without a run.
+  waiting.push(same);
+  await promiseTexts.look();
+  expect(t.fake.promisingRequests).toHaveLength(3);
+  promises.add = add;
   finds();
   for (let i = 0; i < 2; i++) await one();
   promiseTexts.clear();

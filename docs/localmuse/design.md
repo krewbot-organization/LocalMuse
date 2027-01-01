@@ -1850,8 +1850,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   texts that name a day or time (§13, "Texts in the background"), and for every new one in a chat with an open promise from a text. The same reader as
   for mail, in a run of its own: at most one a check-in and 8 a day. The two texts around each go along to understand it by; a promise or
   its quote never comes from them. Others' count only in chats the person has written in, and in a group only when the text names the
-  person; the person's own to a group do. The Mac's cursor is kept once the run worked; after three failed runs on the same texts they're
-  passed over. Texts read before aren't read again when the person changes Macs. A Mac that was away at the check-in is asked once when it
+  person; the person's own to a group do. Each one in a group is somebody of their own: nobody settles or moves another's. A text with
+  a file or link that names what was promised closes it; words alone only ask "Is this done?". The Mac's cursor moves once all it gave was
+  read. After a run that failed half of the texts go, then one alone, and one that fails then is passed over. Texts read before aren't read again when the person changes Macs. A Mac that was away at the check-in is asked once when it
   connects. Nothing is asked of the Mac while others use the assistant, and what was noted from texts goes. Nor with a model whose
   provider may train on what it gets (`mayTrain` in `runtime/model-catalog.ts`), or with a Gemini key, which doesn't say whether it's a free one.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
