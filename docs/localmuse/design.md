@@ -1785,13 +1785,14 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   - The server matches changed mail and events to existing posts.
   - Posts are refused if the item is already in Tracking. "Track this" moves it there.
 - **Daily news pass** after the morning check-in:
-  - **Gets only what it needs:** the lines of MEMORY.md's Feed section, the day, and earlier news posts with the
-    person's reactions to them.
+  - **Gets only what it needs:** MEMORY.md's Feed section as it's written, the day, and its own earlier posts with the
+    person's reactions to them. (The engine adds its folder and the computer's system, as in every chat.)
   - **Tools:** web search, and posting and removing news. No email, no memory, no shell, no fetching full articles.
-  - Its request lists only those tools, none of the engine's own, except with Claude Code, whose WebSearch it uses,
-    and on the free models (`passesListTools`).
+  - Its request lists only those tools, and no skills (with Claude Code, the search is Claude Code's own WebSearch).
+    The free models need the usual list (`passesListTools`): there the other tools are listed and refused.
   - **Topics:** only those in the Feed section.
-  - **News** is from the last 7 days or about a day still ahead, and says only what the linked page's search result says.
+  - **News** is from the last 7 days or about a day still ahead, and says only what the linked page's search
+    result, or the search's summary of it, says. Results carry the page's date where the search service gives one.
   - **Limits:** at most 5 searches and 5 news posts a day, with a step limit, on the fast model.
   - There is no "run now" button.
 - **Web search:**

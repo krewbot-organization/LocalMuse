@@ -35,6 +35,24 @@ export function feedInterests(memoryMd: string): string[] {
     .filter((s) => s && !/^\(.*\)$/.test(s));
 }
 
+/**
+ * What the person wrote there, as it stands, for the news run: nested lines keep their place ("- Skip:" over what to
+ * skip), smaller headings inside a section stay, and every section that names the Feed or interests counts.
+ */
+export function feedText(memoryMd: string): string {
+  const out: string[] = [];
+  let level = 0;
+  for (const line of memoryMd.split("\n")) {
+    const at = /^\s*(#+)(?:\s|$)/.exec(line)?.[1]!.length ?? 0;
+    if (FEED_HEADING.test(line) && (!level || at <= level)) level = at || 1;
+    else {
+      if (at && at <= level) level = 0;
+      if (level && line.trim()) out.push(line.trimEnd());
+    }
+  }
+  return out.join("\n");
+}
+
 /** Every line of the Feed section before is still in the Feed section after (reordered is fine). */
 export function keepsFeed(before: string, after: string): boolean {
   const kept = new Set(feedLines(after));

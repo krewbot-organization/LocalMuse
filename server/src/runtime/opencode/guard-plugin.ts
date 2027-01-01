@@ -259,6 +259,14 @@ export default {
         if (e.system[0]) e.system[0] = { ...e.system[0], text: turn.system };
         else e.system.push({ type: "text", text: turn.system });
       }
+      // A bare run has no skills: their list goes too.
+      if (turn.bare) {
+        for (let i = e.system.length - 1; i > 0; i--) {
+          const text = (e.system[i].text || "").replace(/(?:Skills provide specialized instructions(?:(?!<available_skills>)[^])*)?<available_skills>[^]*?<\\/available_skills>/, "").trim();
+          if (!text) e.system.splice(i, 1);
+          else e.system[i] = { ...e.system[i], text };
+        }
+      }
       // The stable context: no date line, so the start is the same every day (the time comes in the notes at the end
       // of each message); our tools' descriptions carry their how-tos. The environment block stays: it's the same in
       // every chat (their folder is the workspace), and OpenCode's free models refuse requests without it.

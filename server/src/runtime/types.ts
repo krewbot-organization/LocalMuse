@@ -42,6 +42,8 @@ export interface TurnRequest {
   sandboxProfile?: string;
   /** No built-in tools and no skills: only our MCP tools (scoped by the token) — a friend session (friends.md). */
   bare?: boolean;
+  /** With `bare`: the engine's own web search stays (the daily news). */
+  engineSearch?: boolean;
   /**
    * The chat is on the stable context (settings.json model.stableContext): the same start for every chat and day (no
    * engine date or environment block, fewer built-in tools, no tool search of the engine's own), the memory as a

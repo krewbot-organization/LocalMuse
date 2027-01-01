@@ -5,7 +5,7 @@ import { WebSearch } from "../../src/search/web-search.ts";
 
 const EXA_TEXT = [
   "Title: Knicks ticket giveaway\nURL: https://example.com/knicks\nPublished: N/A\nHighlights:\n# Win two tickets\n\nOfficial rules apply.",
-  "Title: N/A\nURL: https://example.org/rules\nText: The rules",
+  "Title: N/A\nURL: https://example.org/rules\nPublished: 2026-12-30T00:01:40.000Z\nText: The rules",
 ].join("\n\n---\n\n");
 
 let exa: { status: number; calls: Array<{ name: string; query: string }> } = { status: 200, calls: [] };
@@ -104,7 +104,7 @@ test("a provider without search of its own searches with Exa, no key needed", as
     service: "Exa",
     results: [
       { title: "Knicks ticket giveaway", url: "https://example.com/knicks", snippet: "# Win two tickets Official rules apply." },
-      { title: "https://example.org/rules", url: "https://example.org/rules", snippet: "The rules" },
+      { title: "https://example.org/rules", url: "https://example.org/rules", snippet: "The rules", published: "2026-12-30" },
     ],
   });
 });

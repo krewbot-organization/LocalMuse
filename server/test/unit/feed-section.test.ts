@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { interests } from "../../src/feed/news-pass.ts";
 import { addBullet } from "../../src/memory/pass.ts";
 import { openDatabase } from "../../src/db/database.ts";
-import { feedLines, keepsFeed, moveOldFeedPage, oldFeedEntries } from "../../src/memory/feed-section.ts";
+import { feedLines, feedText, keepsFeed, moveOldFeedPage, oldFeedEntries } from "../../src/memory/feed-section.ts";
 
 describe("the Feed section of MEMORY.md", () => {
   test("the first Feed or interests heading, up to the next heading; a placeholder isn't an interest", () => {
@@ -12,6 +12,15 @@ describe("the Feed section of MEMORY.md", () => {
     expect(interests("## Feed\n- (none yet)\n")).toBeUndefined();
     expect(interests("## Feedback\n- Not a Feed\n")).toBeUndefined();
     expect(feedLines("no heading\n")).toEqual([]);
+  });
+
+  test("the news run reads it as written: nested lines, smaller headings and every such section; nothing else", () => {
+    expect(
+      feedText(
+        "# MEMORY.md\n- A fact\n\n## Interests\n- pottery\n\n## Home\n- x\n\n## Feed\n- AI\n- Skip:\n  - crypto\n\n### Tone\n- dry\n#hashtag\n## Work\n- y\n",
+      ),
+    ).toBe("- pottery\n- AI\n- Skip:\n  - crypto\n### Tone\n- dry\n#hashtag");
+    expect(feedText("# MEMORY.md\n- A fact\n")).toBe("");
   });
 
   test("a rewrite keeps the Feed when every line stays in it, in any order; dropping, merging or moving one out doesn't", () => {
