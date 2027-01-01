@@ -191,7 +191,7 @@ describe("Mac tools", () => {
     const reply = textOf(await t.ask(t.mainChatId, "send the recap to Sconfi"));
     expect(reply).toContain("Give exactly one of `to`");
     expect(reply).toContain("queued as #");
-    expect(calls.at(-1)).toEqual({ tool: "mac_messages_chats", args: { chat, limit: 1 } }); // read for the card; nothing sent
+    expect(calls.at(-1)).toEqual({ tool: "mac_messages_chats", args: { chat, limit: 10 } }); // read for the card; nothing sent
     const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find(
       (a) => a.tool === "mac_message_send" && a.action.includes("Sconfi"),
     )!;
@@ -207,7 +207,7 @@ describe("Mac tools", () => {
       t.fake.reset();
       t.fake.enqueue({ tools: [tool("mac_message_send", { chat, text: "Recap" })] }, (req) => ({ text: lastResult(req) }));
       expect(textOf(await t.ask(t.mainChatId, "send the recap"))).toContain("queued as #");
-      expect(calls.at(-1)).toEqual({ tool: "mac_messages_chats", args: { chat: GROUP, limit: 1 } });
+      expect(calls.at(-1)).toEqual({ tool: "mac_messages_chats", args: { chat: GROUP, limit: 10 } });
       const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_message_send")!;
       cards.push({ action: pending.action, kind: pending.kind, scope: pending.scope });
       await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
