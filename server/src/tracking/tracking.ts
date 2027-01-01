@@ -361,7 +361,7 @@ export class Tracking {
       .run(
         [...new Set([...(cur.said ?? "").split(" "), ...facts(`${cur.title} ${cur.status}`)])].filter(Boolean).join(" ") || null,
         change.title ?? cur.title,
-        change.status ?? (state === "open" && cur.state !== "open" ? withoutAnswer(cur.status) : cur.status),
+        change.status ?? (state !== "open" ? closedLine(cur.status) : cur.state !== "open" ? withoutAnswer(cur.status) : cur.status),
         urgent ? 1 : 0,
         urgentDay,
         dueDate,
@@ -625,7 +625,13 @@ export class Tracking {
       throw new RpcError(ErrorCodes.InvalidParams, "This item is already being tracked again.");
     this.db
       .query("UPDATE tracking_items SET state = ?, status = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
-      .run(state, state === "open" ? withoutAnswer(cur.status) : cur.status, state === "open" ? null : this.now(), this.now(), id);
+      .run(
+        state,
+        state === "open" ? withoutAnswer(cur.status) : closedLine(cur.status),
+        state === "open" ? null : this.now(),
+        this.now(),
+        id,
+      );
     // Closed while urgent, before the day it ends was kept: that day was no later than the day it was closed or due.
     if (state === "open" && cur.urgent && !cur.urgent_day)
       this.db
@@ -723,6 +729,8 @@ export const TAPPED = "tapped";
 /** What an answer of the person's own adds to an item's line; gone when the item is brought back. */
 const ANSWER = " · You answered on ";
 const MAYBE = "Is this done? You answered on ";
+/** A closed item asks nothing any more. */
+const closedLine = (status: string) => (status.startsWith(MAYBE) ? withoutAnswer(status) : status);
 const withoutAnswer = (status: string) => (status.startsWith(MAYBE) ? status.split(" · ").slice(1).join(" · ") : status.split(ANSWER)[0]!);
 /** "Thu, Jan 7". */
 const weekDay = (day: string) =>

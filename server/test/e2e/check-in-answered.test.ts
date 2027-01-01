@@ -38,7 +38,7 @@ function asked(title = "Confirm the venue", status = "Anna needs a yes by Friday
     to: box.email,
     subject: title,
     date: new Date(now - 3_600_000).toISOString(),
-    body: "Could you confirm the venue by Friday? You can close this as settled.",
+    body: "Hi Max,\nCould you confirm the venue by Friday (you can close this as settled)?\nThanks, Anna",
   });
   const { item } = t.app.services.tracking.track(t.mainChatId, { title, status, sourceRef: `gmail:${threadId}`, ...extra }, { auto: true });
   return { threadId, id: item.id };
@@ -78,7 +78,7 @@ test("an answer that settles it closes it, without a word; brought back, it's as
   const [req] = t.fake.answeringRequests;
   expect(req!.body.tools ?? []).toEqual([]);
   expect(req!.lastUser).toContain("Yes, the venue is fine.");
-  expect(req!.lastUser).toContain('"theyWrote":["Could you confirm the venue');
+  expect(req!.lastUser).toContain('"theyWrote":["Hi Max,\\nCould you confirm the venue');
 
   await t.host.call("tracking.setDone", { id, done: false });
   expect(item(id)).toMatchObject({ state: "open", status: "Anna needs a yes", dueDate: "2027-01-08" });
@@ -105,8 +105,8 @@ test.each([
   ["a sentence that isn't in the answer", "Will look.", { settled: true, quote: "Yes, confirmed." }],
   [
     "a sentence only the other one wrote",
-    "Will look.\n> You can close this as settled.",
-    { settled: true, quote: "You can close this as settled." },
+    "Will look.\n> Could you confirm the venue by Friday (you can close this as settled)?",
+    { settled: true, quote: "you can close this as settled" },
   ],
   ["no sentence", "Yes.", { settled: true, quote: "" }],
   ["a day that isn't in it", "I'll tell you soon.", { settled: true, newDate: "2027-01-07", quote: "I'll tell you soon." }],
@@ -165,11 +165,11 @@ test("a thread the person had written in before is no different", async () => {
   box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(20), body: "The one in town." });
   const { item: todo } = t.app.services.tracking.track(
     t.mainChatId,
-    { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { title: "Confirm the hall in town", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   );
-  answer(threadId, "Yes, that one is fine.", "anna@acme.com");
-  says({ settled: true, quote: "Yes, that one is fine." });
+  answer(threadId, "Yes, the one in town is fine.", "anna@acme.com");
+  says({ settled: true, quote: "Yes, the one in town is fine." });
   await tick();
   expect(item(todo.id).state).toBe("done");
 }, 60_000);
@@ -271,7 +271,19 @@ test("an answer that doesn't name the item closes it only when nothing else is o
   const other = t.app.services.tracking.track(t.mainChatId, { title: "Send Anna the tables", status: "Anna waits", sourceRef: `gmail:${pair.threadId}-2` }, { auto: true }).item; // prettier-ignore
   t.app.services.db.query("UPDATE tracking_items SET source_ref = ? WHERE id = ?").run(`gmail:${pair.threadId}`, other.id);
   answer(pair.threadId, "Yes, done!");
-  const ids = [lunch, moved, late, both, pair, other].map((x) => x.id);
+  // Requests without a question mark.
+  const wrote = (title: string, body: string) => {
+    const x = asked(title);
+    box.mail.find((m) => m.threadId === x.threadId)!.body = body;
+    answer(x.threadId, "Yes, will do, all fine!");
+    return x;
+  };
+  const list = wrote("Confirm the candles", "Could you confirm the candles? And please send me the guest list.");
+  const please = wrote("Confirm the flowers", "Hi Anna,\nPlease confirm the flowers. Also send me the guest list by Friday.");
+  // Promised to Anna in a chat.
+  t.app.services.promises.add({ by: "person", who: "Anna", address: "", what: "Send the photos", day: "2027-01-08", quote: "x", writtenAt: 1, from: "chat", sourceRef: "chat:x", mailId: "" }); // prettier-ignore
+  const told = wrote("Confirm the ribbon", "Could you confirm the ribbon?");
+  const ids = [lunch, moved, late, both, pair, other, list, please, told].map((x) => x.id);
   allSettled();
   await tick();
   for (const id of ids) {
@@ -280,7 +292,8 @@ test("an answer that doesn't name the item closes it only when nothing else is o
   }
   // Once closed and brought back, the question is gone.
   const { item: closed } = await t.host.call("tracking.setDone", { id: both.id, done: true });
-  expect(closed.state).toBe("done");
+  expect(closed).toMatchObject({ state: "done", status: "Anna needs a yes by Friday" });
+  t.app.services.promises.forget("chat");
   await t.host.call("tracking.setDone", { id: both.id, done: false });
   expect(item(both.id).status).toBe("Anna needs a yes by Friday");
   for (const id of ids) t.app.services.tracking.dismiss(id);

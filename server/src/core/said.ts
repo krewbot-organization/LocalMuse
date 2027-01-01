@@ -36,13 +36,22 @@ const GREETING = new Set(
     " ",
   ),
 );
-/** Thanks, a greeting and names only. */
-export const saysNothing = (text: string, names: string) => {
-  const known = new Set(wordsOf(names));
-  return wordsOf(text).every((w) => THANKS.has(w) || GREETING.has(w) || known.has(w));
+/** "Hi Max,": a greeting, then only names. */
+const isGreeting = (line: string) => {
+  const [first, ...names] = line.match(/[\p{L}\p{N}'’-]+/gu) ?? [];
+  return !!first && GREETING.has(first.toLowerCase()) && names.length <= 3 && /,\s*$/.test(line) && names.every((w) => /^\p{Lu}/u.test(w));
 };
-/** How many questions a text has; the one in a link is none. */
-export const questionsIn = (text: string) => text.replace(/https?:\/\/\S+/g, "").match(/[?？؟]+/g)?.length ?? 0;
+/** How many sentences say something: not only thanks, a greeting or names. Counts rather too many than too few. */
+export const sentencesIn = (text: string, names: string) => {
+  const known = new Set(wordsOf(names));
+  return text
+    .replace(/https?:\/\/\S+/g, "link")
+    .replace(/([^\n]{50})\r?\n(?=\p{Ll})/gu, "$1 ") // a line the mail app wrapped
+    .replace(/(\d)\.(?=\d| \p{Ll})/gu, "$1") // "am 12. um 10", "3.50"
+    .split(/[.!?？؟。！;\n]+/)
+    .filter((s) => !isGreeting(s))
+    .filter((s) => wordsOf(s).some((w) => !THANKS.has(w) && !GREETING.has(w) && !known.has(w))).length;
+};
 /** Every number in `what` stands in `text` too. */
 export const numbersIn = (what: string, text: string) => {
   const has = new Set<string>(text.match(/\d+/g) ?? []);

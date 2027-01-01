@@ -244,7 +244,7 @@ test("promised and kept, or put off, between two looks: one promise, as it stand
   ]);
 }, 60_000);
 
-test("kept in plain words in its thread; another promise about the same subject is one of its own", async () => {
+test("kept only by a mail that names it; another promise about the same subject is one of its own", async () => {
   const thread = await noted("other");
   const first = list()[0]!.day;
   const d = day(5);
@@ -260,23 +260,24 @@ test("kept in plain words in its thread; another promise about the same subject 
   says({ mail: "M1", promise: "P1", kept: true, quote: "Here's the plan." });
   await tick();
   expect(list().map((p) => p.state)).toEqual(["open", "open"]);
-  // With two of theirs open there, "it" may be either.
-  const sent = async () => {
-    theirs("Just sent it over, sorry for the delay.", thread, undefined, 1000);
-    says({ mail: "M1", promise: "P1", kept: true, quote: "Just sent it over, sorry for the delay." });
-    await tick();
-    return list().map((p) => p.state);
-  };
-  expect(await sent()).toEqual(["open", "open"]);
-  const [, signed] = list();
-  t.app.services.promises.setState(signed!.id, "done");
-  expect(await sent()).toEqual(["done", "done"]);
+  // Without naming it: it stays, and asks.
+  theirs("Just sent it over, sorry for the delay.", thread, undefined, 1000);
+  says({ mail: "M1", promise: "P1", kept: true, quote: "Just sent it over, sorry for the delay." });
+  await tick();
+  expect(list()).toMatchObject([{ state: "open", maybeDone: true }, { state: "open" }]);
+  theirs("The unsigned plan is in the post.", thread, undefined, 1000);
+  says({ mail: "M1", promise: "P1", kept: true, quote: "The unsigned plan is in the post." });
+  await tick();
+  expect(list().map((p) => [p.what, p.state, p.maybeDone])).toEqual([
+    ["Bring the signed plan", "open", undefined],
+    ["Send the plan", "done", undefined],
+  ]);
 }, 60_000);
 
-test('"yes, done" keeps nothing when it may answer something else', async () => {
+test("a mail that doesn't name the promise doesn't keep it, whatever the model says", async () => {
   const wrote: Array<[string, string, string]> = [
-    ["Great, thanks!", "Just sent it.", "done"],
-    ["Thanks!\nBest regards\nAnna Smith", "Just sent it.", "done"],
+    ["Great, thanks!", "Just sent it.", "maybe"],
+    ["Great, thanks!", "I've sent the plan.", "done"],
     ["Where's the plan?", "Just sent it.", "maybe"],
     ["Did Bob approve the plan?", "Yes, he did, all done.", "maybe"],
     ["Where's the plan?", "I sent the plan this morning.", "done"],

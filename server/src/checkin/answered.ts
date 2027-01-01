@@ -11,7 +11,7 @@
 // Each mail is looked at once per item. Nothing is said about it; a closed item can be brought back.
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { mentions, onlyThanks, questionsIn } from "../core/said.ts";
+import { mentions, sentencesIn } from "../core/said.ts";
 import { type MailBox, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -70,8 +70,8 @@ export interface AnsweredDeps {
   db: Db;
   enabled(): boolean;
   tracking: Pick<Tracking, "openItems" | "answeredUpTo" | "noteAnswer">;
-  /** The person has an open promise to this address. */
-  promisedTo(address: string): boolean;
+  /** The person has an open promise to whoever this is (a From line). */
+  promisedTo(from: string): boolean;
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
   model(): string | undefined;
   mainChatId(): string;
@@ -187,7 +187,7 @@ export class Answered {
       this.d.tracking.noteAnswer(item.id, mail.at);
       return undefined;
     }
-    const sure = names(words, item.title, thread.find((m) => !m.sent)!.from) || this.onlyOpen(item, mail, rest, asker, box);
+    const sure = names(words, item.title, thread.find((m) => !m.sent)!.from) || this.onlyOpen(item, mail, rest, box);
     // What they asked, the newest last: whatever the order was, the model sees what the answer may be about.
     const asked = rest
       .filter((m) => !m.sent && m.at < mail.at)
@@ -198,16 +198,15 @@ export class Answered {
   }
 
   /**
-   * An answer that doesn't name the item can only be about it when nothing else is open with them in the thread: one question
-   * in all they wrote, in one mail since the person's last one from before the item, no other item and no promise to them.
+   * An answer that doesn't name the item can only be about it when nothing else is open with them: one sentence in all they
+   * wrote in the thread, thanks and greetings aside, no other item from it, and no promise to them.
    */
-  private onlyOpen(item: TrackingItem, mail: Sent, rest: ThreadMail[], asker: string, box: MailBox): boolean {
-    const theirs = rest.filter((m) => !m.sent && m.at < mail.at).map((m) => ({ at: m.at, words: askedIn(m, rest) ?? m.body }));
-    const made = Math.min(item.createdAt, mail.at);
-    const last = Math.max(0, ...rest.filter((m) => m.sent && m.at < made).map((m) => m.at));
-    const since = theirs.filter((m) => m.at > last && !onlyThanks(m.words));
+  private onlyOpen(item: TrackingItem, mail: Sent, thread: ThreadMail[], box: MailBox): boolean {
+    const theirs = thread.filter((m) => !m.sent && m.at < mail.at);
+    const names = thread.map((m) => `${m.from} ${m.to}`).join(" ");
+    const said = theirs.reduce((n, m) => n + sentencesIn(askedIn(m, thread) ?? m.body, names), 0);
     const others = this.d.tracking.openItems().some((i) => i.id !== item.id && !!i.sourceRef && box.isFrom(i.sourceRef, mail.threadId)); // prettier-ignore
-    return since.length <= 1 && questionsIn(theirs.map((m) => m.words).join("\n")) <= 1 && !others && !this.d.promisedTo(asker);
+    return said <= 1 && !others && !theirs.some((m) => this.d.promisedTo(m.from));
   }
 
   /** False: the model didn't answer. */

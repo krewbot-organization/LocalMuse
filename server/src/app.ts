@@ -234,7 +234,7 @@ import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
 import { accountBox } from "./mail/boxes.ts";
 import { promiseTools } from "./mcp/tools/promises.ts";
-import { PromiseFinder } from "./promises/find.ts";
+import { isWith, PromiseFinder } from "./promises/find.ts";
 import { Promises } from "./promises/promises.ts";
 import { LATE_TEXT } from "./mail/types.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
@@ -3165,7 +3165,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive"),
     tracking: services.tracking,
-    promisedTo: (address) => services.promises.open().some((p) => p.by === "person" && p.address.split(" ").includes(address)),
+    promisedTo: (from) => services.promises.open().some((p) => p.by === "person" && isWith(p, from)),
     runHidden: (t) => services.turns.runHidden(t),
     model: fastModel,
     mainChatId: () => chats.mainChatId(),
