@@ -120,6 +120,9 @@ struct RunsParams: Encodable { let id: String; let before: String?; let limit: I
 public struct ScheduleResult: Decodable, Sendable { public let schedule: Schedule }
 public struct TrackingItemsResult: Decodable, Sendable { public let items: [TrackingItem] }
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
+/// `mail`: whether promises are looked for in mail.
+public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool }
+public struct PromiseResult: Decodable, Sendable { public let promise: NotedPromise }
 public struct AccountsResult: Decodable, Sendable {
     public let accounts: [Account]
 }
