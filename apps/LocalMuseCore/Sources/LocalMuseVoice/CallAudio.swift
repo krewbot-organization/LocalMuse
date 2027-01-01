@@ -285,10 +285,18 @@ public final class CallAudio: @unchecked Sendable {
                 // A moment later: Bluetooth connects in steps, and a phone call taking the audio also stops the
                 // engine (that one comes back when the call gives it back, not now).
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    guard let self, self.audioBreak.off, !self.audioBreak.taken else { return }
-                    do { try self.resume("the new route") } catch {
-                        self.continuation.yield(.audioLost("The microphone couldn't start again: \(error.localizedDescription)"))
+                    // A failed start may be a phone call whose notice is still on its way: it gets 3 s to come.
+                    for wait in [0.5, 3] {
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                        guard let self, self.audioBreak.off, !self.audioBreak.taken else { return }
+                        do {
+                            try self.resume("the new route")
+                            return
+                        } catch where wait < 3 {
+                            continue
+                        } catch {
+                            self.continuation.yield(.audioLost("The microphone couldn't start again: \(error.localizedDescription)"))
+                        }
                     }
                 }
             }
@@ -321,11 +329,17 @@ public final class CallAudio: @unchecked Sendable {
     /// The audio back on a new engine (the route may have changed): the cut sentence again, then the rest.
     @MainActor
     public func resume(_ why: String) throws {
+        let kept = audioBreak
         guard !ended, let back = audioBreak.resume() else { return }
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
         breaks += 1
-        try start()
+        do { try start() } catch {
+            // Still off, with what it was saying: a later try (or the end of the call) decides.
+            teardown()
+            audioBreak = kept
+            throw error
+        }
         voiceLog.notice("audio back: \(why, privacy: .public)")
         queue = back.say + queue
         if back.held { hold(true) }
