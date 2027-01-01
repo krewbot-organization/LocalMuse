@@ -204,7 +204,7 @@ Confirm the time in one line.`,
     section: "Mail and calendar",
     emoji: "🤝",
     title: "Before your meetings, I'll get you ready",
-    summary: "Who's coming, what you last wrote to each other and what's still open, an hour before.",
+    summary: "Who's coming, what you last wrote to each other and what's still open, every weekday morning.",
     howItWorks:
       "Each morning a task looks at the day's meetings and, for each one with other people, writes a short prep from your mail and my notes.",
     parts: [
