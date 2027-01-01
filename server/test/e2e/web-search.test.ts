@@ -1,6 +1,6 @@
 // Web search and the daily news pass (feed-design.md, approved changes) end to end: real servers on both
 // engines; the model (and Anthropic's server-side search) is the scripted fake, Tavily a tiny fake.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -183,8 +183,22 @@ describe("daily news pass", () => {
     );
     expect(await checkIn("2026-11-09T07:01")).toMatchObject({ ran: true, morning: true, ok: true });
     expect(t.fake.searches).toHaveLength(0);
-    // MEMORY.md has no Feed interests yet.
-    expect(await news("2026-11-09T07:02")).toEqual({ ran: false, reason: "no_interests" });
+    // MEMORY.md has no Feed interests yet: skipped, and the log says why, once a day (the reason only).
+    const logged: string[] = [];
+    const level = process.env.KREWBOT_LOG;
+    process.env.KREWBOT_LOG = "info";
+    const spy = spyOn(console, "log").mockImplementation((...a: unknown[]) => void logged.push(a.join(" ")));
+    try {
+      expect(await news("2026-11-09T07:02")).toEqual({ ran: false, reason: "no_interests" });
+      expect(await news("2026-11-09T07:03")).toEqual({ ran: false, reason: "no_interests" });
+    } finally {
+      spy.mockRestore();
+      if (level === undefined) delete process.env.KREWBOT_LOG;
+      else process.env.KREWBOT_LOG = level;
+    }
+    expect(logged.filter((l) => l.includes("[news] news pass skipped"))).toEqual([
+      expect.stringContaining('{"reason":"no_interests"}'),
+    ]);
     expect(t.fake.mainRequests).toHaveLength(2);
   }, 60_000);
 
