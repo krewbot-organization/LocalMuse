@@ -580,6 +580,13 @@ test("the question goes when it's over: another model, texts off, a guest; witho
   aWeek();
   await asked();
   expect(openQuestions()).toHaveLength(1);
+  // Put while the clock was ahead: that doesn't hold it up.
+  await look();
+  s()
+    .db.query("UPDATE kv SET value = ? WHERE key = 'training.askedAt'")
+    .run(String(now + 90 * 86_400_000));
+  await asked();
+  expect(openQuestions()).toHaveLength(1);
   await settings.file.update((d) => void (d.promises = { ...d.promises, texts: false }));
   expect(openQuestions()).toEqual([]);
   await asked();

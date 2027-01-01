@@ -53,7 +53,9 @@ export class Training {
       if (open && !there && found.card.training?.provider === open) there = true;
       else completeCard(this.d.chats, found, (c) => void (c.skipped = true));
     }
-    if (!open || there || this.d.now() - Number(kvGet(this.d.db, ASKED) ?? 0) < AGAIN_MS) return;
+    // A time ahead of now is from a clock that was wrong.
+    const since = this.d.now() - Number(kvGet(this.d.db, ASKED) ?? 0);
+    if (!open || there || (since >= 0 && since < AGAIN_MS)) return;
     kvSet(this.d.db, ASKED, String(this.d.now()));
     const text = open === "google" ? GEMINI : FREE;
     this.d.chats.addMessage(this.d.chats.mainChatId(), "system", [
