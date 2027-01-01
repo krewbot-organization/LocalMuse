@@ -1747,7 +1747,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   **Tell, then offer** (owner, 2027-01-01, "also prepare the change"): news that doesn't fit becomes a To-do naming
   both, whose status asks the next step ("Ask the restaurant to move it to 8:30?"); the run takes no step and changes
   nothing until the user says yes, and the step then asks as usual. With a local model it only tells, until a trial
-  shows it offers without acting.
+  shows it offers without acting. In the check-in this is held in code too: a To-do listed as a plan under a piece of
+  news can't have its date moved or be closed in that pass (its status can say what came in); a To-do the person
+  answered themselves is still closed by the check-in's own code.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):

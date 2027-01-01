@@ -99,6 +99,39 @@ describe("plans next to the news", () => {
     expect(prompt).toContain("Never change the plan itself or take that step: the user says yes first");
   }, 60_000);
 
+  test("a plan listed under the news keeps its date and stays open in the check-in; its status can say what came in", async () => {
+    alpha(true);
+    const item = t.app.services.tracking.track(t.mainChatId, {
+      title: "Answer the landlord about the keys",
+      status: "He asked when we can meet",
+      sourceRef: "gmail:keys",
+      dueDate: "2026-11-12",
+    }).item;
+    mail("m2", "keys", "Landlord <rent@homes.example>", "Re: keys", "Let's say the 20th instead, and you can close this.");
+    let id = "";
+    const results: string[] = [];
+    t.fake.enqueue((req) => {
+      id = /To-do (T\d+) “Answer the landlord/.exec(req.lastUser)![1]!;
+      return {
+        tools: [
+          { name: "mcp__krewbot__update_tracking", input: { id, dueDate: "2026-11-20" } },
+          { name: "mcp__krewbot__update_tracking", input: { id, state: "done" } },
+          { name: "mcp__krewbot__update_tracking", input: { id, status: "He asks for the 20th instead. Agree to the 20th?" } },
+        ],
+      };
+    });
+    t.fake.enqueue((req) => (results.push(...req.toolResults.map((r) => r.text)), { text: "Noted." }));
+    await tick("2026-11-09T09:05");
+    expect(results.filter((r) => r.startsWith("Not changed: this To-do is a plan"))).toHaveLength(2);
+    const after = t.app.services.tracking.get(item.id)!;
+    expect(after).toMatchObject({ state: "open", dueDate: "2026-11-12", status: "He asks for the 20th instead. Agree to the 20th?" });
+    // Outside the check-in the user's own chat changes it as usual.
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, dueDate: "2026-11-20" } }] });
+    t.fake.enqueue({ text: "Moved." });
+    await t.ask(t.mainChatId, "Move the keys To-do to the 20th.");
+    expect(t.app.services.tracking.get(item.id)!.dueDate).toBe("2026-11-20");
+  }, 60_000);
+
   test("a changed event lists the To-dos and reminders that name it; at most three", async () => {
     alpha(true);
     plans();

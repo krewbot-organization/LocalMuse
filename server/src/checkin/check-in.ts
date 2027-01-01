@@ -163,6 +163,8 @@ export class CheckIn {
   private interrupted = false;
   /** The running check-in, for `tells`. */
   private pass: Pass | undefined;
+  /** The To-dos listed as plans under this pass's news (ids), with the pass: see keepsPlan. */
+  private kept: { passId: string; ids: Set<string> } | undefined;
   private runListeners = new Set<() => void>();
   private readonly now: () => number;
   private readonly told: Told;
@@ -404,6 +406,13 @@ export class CheckIn {
         passId,
       )
       .catch((err) => void log.warn("couldn't look for plans", { error: String(err) }));
+    if (plans)
+      this.kept = {
+        passId,
+        ids: new Set(
+          [...plans.mail.values(), ...plans.events.values()].flat().flatMap((p) => (p.key.startsWith("todo:") ? [p.key.slice(5)] : [])),
+        ),
+      };
     const endCalendar = this.d.calendarNews?.begin(passId, {
       events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
       threads: new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
@@ -447,6 +456,7 @@ export class CheckIn {
     }
     const noticed = this.sayNotices();
     this.pass = undefined;
+    this.kept = undefined;
     endNumbers();
     endNews();
     endRefused();
@@ -546,6 +556,20 @@ export class CheckIn {
     const own = this.d.tracking.chatOf(i.id);
     const chatId = this.d.chats.parentOf(own) ?? own;
     return this.d.chats.get(chatId).archived ? this.d.chats.mainChatId() : chatId;
+  }
+
+  /**
+   * In this pass, a To-do listed as a plan under a piece of news keeps its date and stays open: the news may be about
+   * something else, or someone else's word, and the user decides. Its status can still say what came in. (A To-do the
+   * person has answered themselves is closed by the check-in's own code, not by this call.) Why not, or undefined.
+   */
+  keepsPlan(turnId: string, id: string, change: { dueDate?: string | null; state?: string }): string | undefined {
+    if (this.kept?.passId !== turnId || !this.kept.ids.has(id)) return undefined;
+    const item = this.d.tracking.openItems().find((i) => i.id === id);
+    const moved = change.dueDate !== undefined && change.dueDate !== (item?.dueDate ?? null);
+    const closed = change.state === "done" || change.state === "dismissed";
+    if (!moved && !closed) return undefined;
+    return "Not changed: this To-do is a plan the news may be about, and news doesn't move or close a plan; the user decides. Put what came in and the question for the user in its status instead, or add a To-do about it.";
   }
 
   /**

@@ -175,7 +175,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
-import { findPlanLinks, newsForEvents, newsForTask } from "./checkin/plan-links.ts";
+import { findPlanLinks, keepingPlans, newsForEvents, newsForTask } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
@@ -2808,15 +2808,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...scheduleTools(services.schedules, (id) => approvals.writesFromOutside(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
-    ...withoutRefused(
-      trackingTools(
-        services.tracking,
-        (item) => services.feed.sourceTracked(item),
-        (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
-        // Also in a later turn: what it read since the question was asked is still before it.
-        (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
+    ...keepingPlans(
+      withoutRefused(
+        trackingTools(
+          services.tracking,
+          (item) => services.feed.sourceTracked(item),
+          (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
+          // Also in a later turn: what it read since the question was asked is still before it.
+          (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
+        ),
+        refusedMail,
       ),
-      refusedMail,
+      (turnId, id, change) => services.checkIn?.keepsPlan(turnId, services.tracking.meantId(id, turnId), change),
     ),
     ...spaceTools(services.spaces, paths.workspace),
     // Offered only in the ideas pass (passOnly).
