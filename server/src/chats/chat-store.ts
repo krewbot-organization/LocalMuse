@@ -262,6 +262,18 @@ export class ChatStore {
    * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
    * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
    */
+  /** The owner's latest message in a chat of theirs; undefined in a worker's or a task's, whose messages are the assistant's. */
+  lastSaid(chatId: string): { id: string; text: string } | undefined {
+    const r = this.db
+      .query(
+        `SELECT m.id, m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.author = 'user' AND m.hidden = 0
+         AND c.parent_chat_id IS NULL AND c.schedule_id IS NULL ORDER BY m.id DESC LIMIT 1`,
+      )
+      .get(chatId) as { id: string; parts: string } | null;
+    if (!r || this.personOf(r.id) !== "") return undefined;
+    return { id: r.id, text: (JSON.parse(r.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") };
+  }
+
   askerOf(chatId: string): string {
     return askerOf(this.db, chatId);
   }

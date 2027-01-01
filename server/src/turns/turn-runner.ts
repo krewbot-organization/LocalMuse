@@ -626,6 +626,10 @@ export class TurnRunner {
     return this.running.size;
   }
 
+  busyChats(): string[] {
+    return [...this.running.keys()];
+  }
+
   /** A conversation for this person's ongoing work. A worker's own turn belongs to its parent. */
   ongoingChat(asker: string): string | undefined {
     const worker = this.chats.activeWorkerChat(asker);

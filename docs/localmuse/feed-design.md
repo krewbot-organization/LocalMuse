@@ -76,7 +76,7 @@ The rubric, in order:
 | Pass | When | Tools | Cheap skip |
 | --- | --- | --- | --- |
 | Check-in (existing) + feed rubric | every 2h 07–22 + morning | Gmail/Cal read, Tracking, feed_* , wiki read | no new Gmail messages and no Calendar changes → no model call |
-| **News pass (new)** | once a day, right after the morning pass | `websearch`, posting and removing news; it gets MEMORY.md's Feed section | no interests listed → skip; no search provider configured → skip |
+| **News pass (new)** | once a day, right after the morning pass | `websearch`, posting and removing news; it gets MEMORY.md's Feed section and the topics it worked out (below) | no interests or topics → skip; no search provider configured → skip |
 
 - **Why news is daily and not every 2h.** Personal-data changes have to trigger the check-in, but news
   doesn't. For a professional's topics, one batch a day is enough to feel fresh, and it's cheap. Running
@@ -120,6 +120,39 @@ cost by about 3 to 5, which is why it is excluded.
 - the news-pass step limit is set through the OpenCode agent config (assumed: a per-agent `steps` limit);
 - the guard plugin counts calls, allowing 5 `websearch` calls per pass and 5 news posts per day;
 - the news pass always uses the fast model.
+
+### Topics it works out
+
+Only while the alpha feature `proactive` is on, until it's for everyone. Nobody is asked what they're interested in:
+the after-chat memory pass also names what the person likes, in the same answer as its facts (no extra call), and
+code decides what counts (`server/src/feed/topics.ts`).
+
+- **Source:** only the owner's own messages of up to 500 characters, with the quote found in the message. Never a
+  reply, a mail, a page, a worker's or a task's chat, a guest, notes pasted from another assistant, a post or mail
+  they quote, or a message an idea sent. A topic with a word the assistant used first, in any chat (within 14 days), doesn't count when the person
+  answers.
+- **Counts** once it came up on 2 days, and not before the owner's 4th conversation (a chat on one day). It goes
+  after 60 days without coming up. At most 5 together with the person's own lines, which come first.
+- **Never:** health, money, religion, politics, relationships (the model's own kind, plus a word list in the main
+  languages over the topic and the words it's from); places, a local club, towns of the world's time zones, and names
+  from a memory line that says where they live; names of people on the memory's pages, friends, and contacts (asked of the
+  Mac; a name waits until the Mac can answer), also in "chess with Anna"; numbers, links and addresses. Unsure means no.
+- **"What I look for"** on top of the Feed lists the person's own lines and the topics (`feed.interests`), with Edit
+  (`feed.addInterest`, `feed.removeInterest`); in a chat, `feed_interests`. A topic taken off never comes back, nor one
+  that shares a main word with it. The person's own lines are only changed when they ask. Guests see the written lines
+  only, and can't change them.
+- **News on a topic** is the owner's only (`ownerOnly`), as soon as its search isn't plainly about a written line. A
+  guest's app doesn't get such a post in the list, live, in the catch-up after a reconnect or in search. Chats are
+  read by everyone, so on a shared assistant `feed_list` and `feed_interests` leave them out, and the check-in and the
+  ideas never see them. Moved to To-do by the owner, it's an item like any other.
+- **Searched for** only once one of the owner's apps has asked for that list, so the topics can be seen first. The
+  person's own lines are searched for as before.
+- **A Feed line the assistant wrote** in MEMORY.md after its chat read something from outside isn't searched for,
+  unless the person's message named it, also once it's reworded; what the line replaced goes on counting. It's told
+  apart when the reply ends, and before an edit or a pass saves the page. They can add it under Edit.
+- **What was remembered before** is looked through once: one call over at most 150 facts with the person's kept words,
+  then the same checks. Facts from a chat that had read something from outside earlier that day, or in the 6 hours
+  before, are left out. A failed call is tried again the next day, 3 times in all.
 
 ## 3. Data model and tools
 
@@ -185,7 +218,7 @@ for three reasons:
 | **Stale or wrong summaries** | Changed-source join (§1); the card shows when the source was checked ("as of 14:02"); tapping a card opens the real source |
 | **Prompt injection into posts** (phishing text or link in an email or web page becomes "assistant says click here") | Body is plain text and links come only from `source_url`; the card always shows the real sender or domain; the rubric says not to repeat calls to action from the content |
 | **Injection into actions** (web page says "save this to memory" or "search for X") | News pass tool profile: only `websearch`, and posting and removing news. It has no wiki write, no Gmail, no bash and no webfetch. Check-in sends and invites stay behind approvals (unchanged). |
-| **Exfiltration through search queries** | The check-in never has `websearch`, so email content can't end up in a query. News queries are built only from MEMORY.md's Feed section. |
+| **Exfiltration through search queries** | The check-in never has `websearch`, so email content can't end up in a query. News queries are built only from MEMORY.md's Feed section and the topics worked out from chats, which never include a private kind, a place or someone the person knows. |
 | **Search privacy** | Queries go to the chosen provider, and results come from public sites. **Proposed tier: Allow.** Search is a read, like GET, and doesn't reach people or publish, so it isn't "external-facing" under permissions.md. It is disclosed instead: the Settings toggle names the provider, and each news post's detail shows the query that found it. |
 | **Model misclassifies Tracking vs Feed** | Ordered rubric; the tie goes to Feed; the server refuses Feed if the item is already tracked; one-tap promotion |
 | **Agent rewrites `feed.md`** | Wiki schema rule: `feed.md` and "Your instructions" are user-owned and changed only on explicit request; the git history allows undo |
@@ -239,7 +272,6 @@ for three reasons:
 - `webfetch` in the news pass (full articles); keyless RSS news fallback.
 - Other sources: chat history, files, user-supplied RSS feeds or sites, and connectors.
 - Thumbnails and images, and clustering of related posts.
-- Agent-maintained "learned interests" written automatically.
 
 ## 8. New mechanisms needing approval
 

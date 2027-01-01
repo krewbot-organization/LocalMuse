@@ -176,8 +176,10 @@ import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
+import { Interests } from "./feed/interests.ts";
+import { Topics, named } from "./feed/topics.ts";
 import { NewsPass } from "./feed/news-pass.ts";
-import { moveOldFeedPage } from "./memory/feed-section.ts";
+import { feedText, moveOldFeedPage } from "./memory/feed-section.ts";
 import { Ideas } from "./ideas/ideas.ts";
 import { IdeasPass } from "./ideas/ideas-pass.ts";
 import type { IdeaNeed } from "./ideas/catalog.ts";
@@ -548,6 +550,8 @@ export interface Services {
   follows: Follows;
   tracking: Tracking;
   feed: Feed;
+  /** "What I look for": what the daily news searches for. */
+  interests: Interests;
   bugReports: BugReports;
   /** SOUL.md, USER.md, MEMORY.md and pages/<slug>.md: the memory pages the user sees (design §7). */
   soul: MemoryPage;
@@ -1710,6 +1714,54 @@ export async function startApp(opts: AppOptions): Promise<App> {
         "retracted",
       ),
     );
+  // What the daily news searches for: the person's own lines, and topics worked out from their chats.
+  const interests = new Interests(db, memoryPage(MEMORY), () => topics);
+  const contactSearch = "mac_contacts_search";
+  const topics: Topics = new Topics({
+    db,
+    chats,
+    // With the messages on its own, until it's for everyone.
+    on: () => alphaOn(settingsFile.value, "proactive"),
+    timeZone: () => userTimeZone(),
+    own: () => feedText(interests.memory()),
+    ownCount: () => interests.count(),
+    hasGuests: () => (account.hosted ? account.mirror().guests.length > 0 : false),
+    people: (topic) => [
+      settingsFile.value.user?.name ?? "",
+      ...services.friends.list().flatMap((f) => [f.name, f.theirName]),
+      ...facts.people(wiki, topic),
+    ],
+    about: () => [USER, MEMORY].flatMap((p) => wiki.read(p).split("\n")),
+    inContacts: async (name) => {
+      if (!devices.list().some((d) => d.platform === "mac" && account.macAccount(d) === "")) return "none";
+      if (!mac.connectedFor()) return undefined;
+      // Connected and not offered: the person keeps their contacts to themselves, so there's nothing to compare with.
+      if (!mac.has(contactSearch)) return "none";
+      const r = await mac.call(contactSearch, { query: name });
+      if (r.isError) return /hasn't allowed/.test(r.text) ? "none" : undefined;
+      return !/^No contacts match/.test(r.text);
+    },
+    now: opts.clock,
+  });
+  const hasReadOutside = (chatId: string) => {
+    const last = chats.lastSaid(chatId);
+    return approvals.writesFromOutside(chatId) || (!!last && topics.afterOutside(last.id));
+  };
+  // What running replies wrote, before an edit in the apps or a pass commits it as its own.
+  wiki.unsaved = {
+    page: () => (topics.on() ? MEMORY : undefined),
+    took: (change) => {
+      const busy = services.turns.busyChats();
+      const said = busy.map((id) => chats.lastSaid(id)?.text ?? "").join("\n");
+      interests.replied(change, !busy.length || busy.some(hasReadOutside), said);
+    },
+  };
+  // Changed from a chat: by the owner, in their own words where the chat has read something from outside.
+  const topicsMay = (chatId: string, what: string) => {
+    const last = chats.lastSaid(chatId);
+    if (!last || chats.askerOf(chatId) !== "") return false;
+    return named(what, last.text) || !hasReadOutside(chatId);
+  };
   const cua = new CuaDriver(mac, db, {
     images: desktopImages,
     owner: (id) => chats.exists(id) && chats.askerOf(id) === "",
@@ -1727,6 +1779,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     cua,
     transcripts,
     eventFor: (e, deviceId) => {
+      if (e.type === "feed.upserted" && e.post.ownerOnly) {
+        // News on a topic worked out from the owner's chats: for anyone else it isn't there.
+        const device = devices.list().find((d) => d.id === deviceId);
+        return device && account.roleOf(device) !== "guest" ? e : { type: "feed.deleted", postId: e.post.id, seq: e.seq };
+      }
       if (e.type !== "always.changed" && e.type !== "connector.upserted") return e;
       // A device that's being removed still listens for a moment: it's nobody's.
       const device = devices.list().find((d) => d.id === deviceId);
@@ -1811,6 +1868,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }),
     soul: soulPage,
     memory: memoryPage(MEMORY),
+    interests,
     memoryPage,
     systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
@@ -2292,6 +2350,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterTurn: async (title, chatId) => {
       await shareFiles?.();
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
+      if (commit && topics.on()) {
+        const last = chats.lastSaid(chatId);
+        // Any reply's commit takes in what another running one wrote: that one having read something counts too.
+        const outside = hasReadOutside(chatId) || services.turns.busyChats().some(hasReadOutside);
+        interests.replied(await wiki.pageChange(commit, MEMORY), outside, last?.text);
+      }
       if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
       services.memoryPass?.schedule();
       // The assistant changed its soul: the user hears it, with Undo (decided 2026-11-30). SOUL.md asks it to say so
@@ -2703,7 +2767,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.register(
     ...chatSearchTools(chats),
     ...searchEverywhereTools(mcp, undefined, (ctx) => connectors.mailAppSources(ctx.chatId)),
-    ...memoryTools(facts, wiki, chats, approvals, () => {
+    ...memoryTools(facts, wiki, chats, approvals, (matches) => {
+      interests.forget(matches);
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
       const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
       if (newest) kvSet(db, PASS_CURSOR, newest);
@@ -2771,7 +2836,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => connectors.mailAppFiles(),
     ),
     ...bugReportTools(services.bugReports),
-    ...withoutRefused(feedTools(services.feed, checkedSources, calendarNews), refusedMail),
+    ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay, calendarNews), refusedMail),
     ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
@@ -2989,6 +3054,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterPass: () => services.nightPass!.afterChatPass(),
     quietMs: opts.memoryQuietMs,
     hushBirthday: (text) => birthdays.hush(text),
+    topics,
     now: opts.clock,
   });
   services.chatTitles = new ChatTitler({
@@ -3116,7 +3182,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     searchService: () => services.webSearch.service(),
     engineSearches: () => !!settings.model.provider && PROVIDERS[settings.model.provider].engine === "claude",
     feed: services.feed,
-    memory: () => wiki.read(MEMORY),
+    memory: () => interests.memory(),
+    topics: () => interests.searched(),
     searches: searchLog,
     chats,
     runHidden: (t) => services.turns.runHidden(t),

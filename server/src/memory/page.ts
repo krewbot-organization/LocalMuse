@@ -56,6 +56,17 @@ export class MemoryPage {
     return this.get();
   }
 
+  /** Changes the page for the user from what it is at that moment, so nothing written meanwhile is lost. */
+  async change(edit: (text: string) => string): Promise<void> {
+    await this.retract(
+      await this.wiki.update((read) => {
+        const now = read(this.name);
+        const next = edit(now);
+        return next === now ? undefined : { [this.name]: next };
+      }, this.userEdit),
+    );
+  }
+
   /** Puts back the page as it was before the agent's latest change. Nothing to undo → unchanged. */
   async undo(revision?: string): Promise<MemoryPageInfo> {
     await this.retract(

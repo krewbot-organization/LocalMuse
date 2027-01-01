@@ -133,7 +133,7 @@ export class ScriptedModel {
       const main = toMainRequest(body);
       this.titlingRequests.push(main);
       reply = this.titling(main);
-    } else if (ours && JSON.stringify(body.messages ?? []).includes("Pull the lasting facts about the user")) {
+    } else if (ours && /Pull the lasting facts about the user|things the user said, kept by/.test(JSON.stringify(body.messages ?? []))) {
       // The memory passes run with no tools at all, as titles do.
       const main = toMainRequest(body);
       this.rememberingRequests.push(main);

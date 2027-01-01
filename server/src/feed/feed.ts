@@ -30,6 +30,7 @@ interface Row {
   feedback: "less" | null;
   tracking_item_id: string | null;
   search_query: string | null;
+  owner_only: number;
   created_at: number;
   updated_at: number;
 }
@@ -39,6 +40,8 @@ export interface PostInput {
   body: string;
   /** Update this post instead (the same story arrived through a new source). */
   replaces?: string;
+  /** Guests don't get it. A post that was once stays so. */
+  ownerOnly?: boolean;
 }
 
 /**
@@ -90,7 +93,7 @@ export class Feed {
     if (target) {
       this.db
         .query(
-          `UPDATE feed_posts SET title = ?, body = ?, source_type = ?, source_ref = ?, source_url = ?, source_label = ?, search_query = ?, pass_id = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE feed_posts SET title = ?, body = ?, source_type = ?, source_ref = ?, source_url = ?, source_label = ?, search_query = ?, pass_id = ?, owner_only = MAX(owner_only, ?), updated_at = ? WHERE id = ?`,
         )
         .run(
           title,
@@ -101,6 +104,7 @@ export class Feed {
           source.sourceLabel ?? null,
           source.searchQuery ?? null,
           passId,
+          input.ownerOnly ? 1 : 0,
           now,
           target.id,
         );
@@ -109,8 +113,8 @@ export class Feed {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO feed_posts (id, title, body, source_type, source_ref, source_url, source_label, search_query, pass_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO feed_posts (id, title, body, source_type, source_ref, source_url, source_label, search_query, pass_id, owner_only, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -122,6 +126,7 @@ export class Feed {
         source.sourceLabel ?? null,
         source.searchQuery ?? null,
         passId,
+        input.ownerOnly ? 1 : 0,
         now,
         now,
       );
@@ -199,9 +204,20 @@ export class Feed {
 
   // ---- for the agent ----
 
-  /** Recent posts of any status, for dedupe and `replaces`. */
-  recent(limit = 30): FeedPost[] {
-    return (this.db.query("SELECT * FROM feed_posts ORDER BY updated_at DESC LIMIT ?").all(limit) as Row[]).map(toPost);
+  /**
+   * Recent posts of any status, for dedupe and `replaces`. Without the owner's only ones (`all`: with them), since what
+   * an assistant says or suggests from them can be read by everyone it's shared with.
+   */
+  recent(limit = 30, all = false): FeedPost[] {
+    return (
+      this.db.query("SELECT * FROM feed_posts WHERE owner_only <= ? ORDER BY updated_at DESC LIMIT ?").all(all ? 1 : 0, limit) as Row[]
+    ).map(toPost);
+  }
+
+  /** A post by its id, if there is one. */
+  find(id: string): FeedPost | undefined {
+    const r = this.rowOrUndefined(id);
+    return r && toPost(r);
   }
 
   /** The daily news run's own recent posts, of any status. */
@@ -217,7 +233,9 @@ export class Feed {
   signals(limit = 20): FeedPost[] {
     return (
       this.db
-        .query("SELECT * FROM feed_posts WHERE feedback IS NOT NULL OR status = 'tracked' ORDER BY updated_at DESC LIMIT ?")
+        .query(
+          "SELECT * FROM feed_posts WHERE owner_only = 0 AND (feedback IS NOT NULL OR status = 'tracked') ORDER BY updated_at DESC LIMIT ?",
+        )
         .all(limit) as Row[]
     ).map(toPost);
   }
@@ -298,6 +316,7 @@ function toPost(r: Row): FeedPost {
     ...(r.feedback ? { feedback: r.feedback } : {}),
     ...(r.tracking_item_id ? { trackingItemId: r.tracking_item_id } : {}),
     ...(r.search_query ? { searchQuery: r.search_query } : {}),
+    ...(r.owner_only ? { ownerOnly: true } : {}),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

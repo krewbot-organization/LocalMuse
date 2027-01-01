@@ -6,7 +6,7 @@ import { completeCard, declineCard, findCard } from "../chats/cards.ts";
 import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
-import type { Connector, Device } from "../protocol/models.ts";
+import type { Connector, Device, FeedPost } from "../protocol/models.ts";
 import { PAGE_FILES } from "../memory/wiki.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { COMPILED, NO_CHROMIUM_MAC } from "../browser/browsers.ts";
@@ -217,11 +217,14 @@ export function buildRouter(s: Services): RpcRouter {
   }));
   r.on("turn.cancel", ({ chatId }) => ({ cancelled: s.turns.cancel(chatId) }));
 
-  r.on("search.query", ({ q }) => ({
+  r.on("search.query", ({ q }, { device }) => ({
     hits: [
       ...s.chats.search(q),
       ...s.library.search(q).map((item) => ({ kind: "library" as const, item })),
-      ...s.feed.search(q).map((post) => ({ kind: "feed" as const, post })),
+      ...s.feed
+        .search(q)
+        .filter((p) => maySee(p, device))
+        .map((post) => ({ kind: "feed" as const, post })),
       ...s.tracking.search(q).map((item) => ({ kind: "tracking" as const, item })),
     ],
   }));
@@ -311,17 +314,38 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("tracking.snooze", ({ id, until }) => ({ item: s.tracking.snooze(id, until) }));
   r.on("tracking.dismiss", ({ id }) => ({ item: s.tracking.dismiss(id) }));
 
-  r.on("feed.list", () => {
+  // News on a topic worked out from the owner's chats: for a guest it isn't there.
+  const maySee = (post: FeedPost, device: { account?: string }) => !post.ownerOnly || s.account.roleOf(device) !== "guest";
+  const seen = (id: string, device: { account?: string }) => {
+    const post = s.feed.find(id);
+    if (post && !maySee(post, device)) throw RpcError.notFound("Feed post");
+    return id;
+  };
+  r.on("feed.list", (_, { device }) => {
     const lastSeenAt = s.feed.lastSeenAt;
     // Friends off (alpha): its "ask a friend" suggestions stay, unseen, until it's back on.
     const friendsOn = alphaOn(s.settings.file.value, "friends");
-    const posts = s.feed.list().filter((p) => friendsOn || p.sourceType !== "friend");
+    const posts = s.feed.list().filter((p) => (friendsOn || p.sourceType !== "friend") && maySee(p, device));
     return { posts, ...(lastSeenAt ? { lastSeenAt } : {}) };
   });
   r.on("feed.markSeen", () => ({ lastSeenAt: s.feed.markSeen() }));
-  r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
-  r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
-  r.on("feed.track", ({ id }) => s.feed.track(id));
+  r.on("feed.hide", ({ id }, { device }) => ({ post: s.feed.hide(seen(id, device)) }));
+  r.on("feed.lessLikeThis", ({ id }, { device }) => ({ post: s.feed.lessLikeThis(seen(id, device)) }));
+  // A guest sees the written lines, as in the memory; what was worked out from the owner's chats is the owner's.
+  r.on("feed.interests", (_, { device }) => ({
+    interests: s.account.roleOf(device) === "guest" ? s.interests.list(true) : s.interests.show(),
+  }));
+  r.on("feed.addInterest", async ({ text }, { device }) => {
+    ownerOnly(device);
+    await s.interests.add(text);
+    return { interests: s.interests.list() };
+  });
+  r.on("feed.removeInterest", async ({ id }, { device }) => {
+    ownerOnly(device);
+    await s.interests.remove(id);
+    return { interests: s.interests.list() };
+  });
+  r.on("feed.track", ({ id }, { device }) => s.feed.track(seen(id, device)));
 
   r.on("ideas.list", () => ({ ideas: s.ideas.list(s.ideasSetUp()) }));
   r.on("ideas.start", ({ id, skipParts }, { device }) => {
@@ -1245,8 +1269,17 @@ export function buildRouter(s: Services): RpcRouter {
   // The memory pages, the cards at the end of Settings → KrewBot (design §7): SOUL, USER, MEMORY, and People & topics.
   const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
   r.on("memory.get", ({ page: name }) => page(name).get());
-  r.on("memory.set", ({ page: name, text, revision }) => page(name).set(text, revision));
-  r.on("memory.undo", ({ page: name, revision }) => page(name).undo(revision));
+  r.on("memory.set", async ({ page: name, text, revision }) => {
+    const before = s.memory.text();
+    const info = await page(name).set(text, revision);
+    s.interests.edited(before);
+    return info;
+  });
+  r.on("memory.undo", async ({ page: name, revision }) => {
+    const info = await page(name).undo(revision);
+    s.interests.edited(""); // what the assistant added and they undid wasn't theirs to take out
+    return info;
+  });
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
   // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file
   // downloaded (GET /files/<path>) and deleted.

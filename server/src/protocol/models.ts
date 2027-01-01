@@ -1062,10 +1062,19 @@ export const FeedPost = Type.Object({
   feedback: Type.Optional(Type.Literal("less")),
   trackingItemId: Type.Optional(Id),
   searchQuery: Type.Optional(Type.String({ description: "Web posts: the search that found the page (disclosed on the card)" })),
+  ownerOnly: Type.Optional(Type.Boolean({ description: "About a topic worked out from the owner's chats: guests don't get it" })),
   createdAt: Type.Integer(),
   updatedAt: Type.Integer({ description: 'Later than createdAt → show an "Updated" chip; also when the source was last checked' }),
 });
 export type FeedPost = Static<typeof FeedPost>;
+
+/** One line of "What I look for" on top of the Feed. */
+export const FeedInterest = Type.Object({
+  id: Id,
+  text: Type.String(),
+  own: Type.Boolean({ description: "The person wrote it (or had it written); false: KrewBot worked it out from their chats" }),
+});
+export type FeedInterest = Static<typeof FeedInterest>;
 
 /** One thing an idea makes or does (ideas.md): shown under "What's included", each with a tick on the preview. */
 export const IdeaPart = Type.Object({
