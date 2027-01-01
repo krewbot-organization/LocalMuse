@@ -145,7 +145,7 @@ async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; 
   if (!res.body) return { res, text: "" };
   if (!res.ok) {
     const bytes = await res.arrayBuffer().catch(() => new ArrayBuffer(0));
-    return { res: new Response(bytes, { status: res.status, headers: res.headers }), text: "" };
+    return { res: new Response(bytes, { status: res.status, statusText: res.statusText, headers: res.headers }), text: "" };
   }
   let bytes: ArrayBuffer;
   try {

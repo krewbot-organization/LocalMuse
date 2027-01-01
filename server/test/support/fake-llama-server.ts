@@ -126,7 +126,8 @@ Bun.serve({
       const full = real && asksSummary && promptTokens + SUMMARY_TOKENS > Number(arg("-c"));
       if (full) log({ full: { promptTokens, room: Number(arg("-c")) - promptTokens } });
       // A "summary-retry-exceeds" file next to the model: a summary's retry (its longer output limit) is refused as too
-      // long for the context, as llama-server refused one a dense chat sent a few tokens over its window.
+      // long for the context, as llama-server refused one a dense chat sent a few tokens over its window. 16,384:
+      // summary.ts SUMMARY_RETRY_TOKENS (this script runs on its own, so the number is written out).
       const retryRefused =
         asksSummary && (body as { max_tokens?: number }).max_tokens === 16_384 && existsSync(join(dirname(model), "summary-retry-exceeds"));
       if (retryRefused || (real && promptTokens > Number(arg("-c")))) {
