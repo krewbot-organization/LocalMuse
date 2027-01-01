@@ -65,7 +65,7 @@ test("moved, another place, new, cancelled, and a change that's none of these", 
   delete data["/c.ics"];
   const r = await look(first.syncToken);
   expect(short(r)).toEqual(["- Run", "cancelled Call", "moved Dentist", "moved Lunch", "new Market"]);
-  expect(r.events.find((e) => e.summary === "Dentist")!.was).toEqual({
+  expect(r.events.find((e) => e.summary === "Dentist")!.was).toMatchObject({
     start: new Date(at).toISOString(),
     end: new Date(at + 3600_000).toISOString(),
   });
@@ -166,4 +166,63 @@ test("a series: one time moved, one taken out, the whole of it moved, a long one
   // Its next time, not the first of the series.
   expect(Date.parse(yoga.start)).toBeGreaterThanOrEqual(START);
   expect(Date.parse(yoga.start) - Date.parse(yoga.was!.start)).toBe(3600_000);
+});
+
+const inSeries = (d: string, vevent: string) => d.replace("END:VCALENDAR", `BEGIN:VEVENT\r\n${vevent}END:VEVENT\r\nEND:VCALENDAR`);
+
+test("put into another calendar it's the same event; the rest of a series taken out is cancelled", async () => {
+  data["/home/a.ics"] = ics("Dentist", START + DAY);
+  data["/y.ics"] = ics("Yoga", START - 32 * DAY, "RRULE:FREQ=WEEKLY\r\n"); // last four days ago
+  const first = await look();
+  data["/work/a.ics"] = data["/home/a.ics"]!;
+  delete data["/home/a.ics"];
+  const second = await look(first.syncToken);
+  expect(second.events).toEqual([]);
+  data["/home/a.ics"] = ics("Dentist", START + 2 * DAY);
+  delete data["/work/a.ics"];
+  Object.assign(cal, { objects: withoutOver });
+  data["/y.ics"] = ics("Yoga", START - 32 * DAY, `RRULE:FREQ=WEEKLY;UNTIL=${stamp(START - DAY)}\r\n`);
+  expect(short(await look(second.syncToken))).toEqual(["cancelled Yoga", "moved Dentist"]);
+});
+const withoutOver = async () =>
+  Object.entries(data)
+    .filter(([, d]) => !d.includes("UNTIL"))
+    .map(([url, d]) => ({ url, data: d, etag: String(Bun.hash(d)) }));
+
+test("what isn't a move: an end date for a series, one more date; what is told as it is: tentative, then confirmed", async () => {
+  data["/y.ics"] = ics("Yoga", START + DAY, "RRULE:FREQ=WEEKLY\r\n");
+  data["/w.ics"] = ics("Class", START + DAY, "RRULE:FREQ=WEEKLY;BYDAY=TU\r\n");
+  data["/r.ics"] = ics("Talk", START + DAY);
+  data["/t.ics"] = ics("Trip", START + DAY, "STATUS:TENTATIVE\r\n");
+  const first = await look();
+  data["/y.ics"] = ics("Yoga", START + DAY, `RRULE:FREQ=WEEKLY;UNTIL=${stamp(START + 15 * DAY)}\r\n`);
+  data["/w.ics"] = ics("Class", START + DAY, "RRULE:FREQ=WEEKLY;BYDAY=TH\r\n");
+  data["/r.ics"] = ics("Talk", START + DAY, `RDATE:${stamp(START + 3 * DAY)}\r\n`);
+  data["/t.ics"] = ics("Trip", START + DAY, "STATUS:CONFIRMED\r\n");
+  const r = await look(first.syncToken);
+  expect(short(r)).toEqual(["- Talk", "- Yoga", "moved Class", "moved Trip"]);
+  expect(r.events.find((e) => e.summary === "Trip")).toMatchObject({ status: "confirmed", was: { status: "tentative" } });
+});
+
+test("single times: one called off is called off in the list, one moved here from later is in it, an old series is counted through", async () => {
+  const from = START - 600 * DAY;
+  const at = (ms: number) => `DTSTART:${stamp(ms)}\r\nDTEND:${stamp(ms + 3600_000)}\r\n`;
+  data["/s.ics"] = inSeries(
+    inSeries(
+      ics("Standup", from, "RRULE:FREQ=DAILY\r\n"),
+      `UID:Standup\r\nSUMMARY:Standup\r\nSTATUS:CANCELLED\r\nRECURRENCE-ID:${stamp(START + DAY)}\r\n${at(START + DAY)}`,
+    ),
+    `UID:Standup\r\nSUMMARY:Standup\r\nRECURRENCE-ID:${stamp(START + 9 * DAY)}\r\n${at(START + DAY + 7200_000)}`,
+  );
+  const range = { from: new Date(START + DAY / 2).toISOString(), to: new Date(START + 1.5 * DAY).toISOString() };
+  expect((await cal.listEvents(range)).map((e) => `${e.status} ${e.start}`)).toEqual([
+    `cancelled ${new Date(START + DAY).toISOString()}`,
+    `confirmed ${new Date(START + DAY + 7200_000).toISOString()}`,
+  ]);
+  const first = await look();
+  data["/s.ics"] = ics("Standup", from + 3 * 3600_000, "RRULE:FREQ=DAILY\r\n");
+  const r = await look(first.syncToken);
+  expect(r.events).toMatchObject([
+    { change: "moved", start: new Date(START + 3 * 3600_000).toISOString(), was: { start: new Date(START).toISOString() } },
+  ]);
 });

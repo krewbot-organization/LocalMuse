@@ -871,8 +871,10 @@ function eventChange(e: ChangedEvent, tz: string): string {
   const name = e.summary ? `“${oneLine(e.summary, 160)}” ` : "";
   // Whoever sends an invitation writes its place.
   const at = (x: { location?: string }) => (x.location ? ` at ${oneLine(x.location, 120)}` : "");
-  const before = e.was && `${eventTimes({ ...e, wall: undefined, ...e.was }, tz)}${at(e.was)}`;
-  if (e.status === "cancelled") return `CANCELLED${name ? ` ${name.trim()}` : ""}${before ? ` (was ${before})` : ""}`;
+  const times = e.was && `${eventTimes({ ...e, wall: undefined, ...e.was }, tz)}${at(e.was)}`;
+  const same = times === `${eventTimes(e, tz)}${at(e)}` && e.was?.status !== e.status;
+  const before = same ? `${e.was!.status}, now ${e.status}` : times;
+  if (e.status === "cancelled") return `CANCELLED${name ? ` ${name.trim()}` : ""}${times ? ` (was ${times})` : ""}`;
   const now = `${name}${eventTimes(e, tz)}${at(e)}`;
   const clash = e.overlaps
     ? `; OVERLAPS ${e.overlaps.map((o) => `“${oneLine(o.summary, 80)}” ${eventTimes(o, tz)} [cal:${o.id}]`).join(" and ")}`

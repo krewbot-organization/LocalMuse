@@ -111,7 +111,7 @@ export interface CalendarEvent {
 export interface ChangedEvent extends CalendarEvent {
   /** "moved": another time, place or standing (also when how it was isn't known). Left out: something else in it changed. */
   change?: "new" | "moved" | "cancelled";
-  was?: Pick<CalendarEvent, "start" | "end" | "wall" | "location">;
+  was?: Pick<CalendarEvent, "start" | "end" | "wall" | "location" | "status">;
   /** New or moved onto these (checkin/calendar-news.ts). */
   overlaps?: CalendarEvent[];
 }

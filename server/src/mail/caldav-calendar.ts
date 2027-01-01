@@ -213,6 +213,9 @@ export class CalDavCalendar {
     const etags: Record<string, string> = {};
     const seen: Record<string, Seen> = {};
     const events: ChangedEvent[] = [];
+    const here = new Set(objects.map((o) => o.url));
+    const missing = new Set(Object.keys(before?.etags ?? {}).filter((url) => !here.has(url)));
+    const byUid = new Map([...missing].flatMap((url) => (before?.seen?.[url]?.uid ? [[before.seen[url].uid, url] as const] : [])));
     for (const o of objects) {
       const etag = (etags[o.url] = o.etag ?? hash(o.data));
       const old = before?.seen?.[o.url];
@@ -226,7 +229,12 @@ export class CalDavCalendar {
       seen[o.url] = read.seen;
       if (!before || same) continue;
       if (o.url in before.etags) events.push(...differences(read, old, selves, o, window));
-      else {
+      else if (read.seen.uid && byUid.has(read.seen.uid)) {
+        // Put into another calendar: told only when something else about it is new.
+        const from = byUid.get(read.seen.uid)!;
+        missing.delete(from);
+        events.push(...differences(read, before.seen![from], selves, o, window).filter((e) => e.change));
+      } else {
         const { event } = read;
         const ahead = before.at === undefined ? undefined : before.at + WINDOW_AHEAD_MS;
         const [first] = event.recurring ? toEvents(o, selves, window) : [event];
@@ -234,8 +242,7 @@ export class CalDavCalendar {
         if (isInvitation(event, true) || ahead === undefined || ms(shown.start) < ahead) events.push({ ...shown, change: "new" });
       }
     }
-    const missing = Object.keys(before?.etags ?? {}).filter((url) => !(url in etags));
-    const elsewhere = missing.length ? await this.byUrl(c, missing) : new Map<string, DAVCalendarObject>();
+    const elsewhere = missing.size ? await this.byUrl(c, [...missing]) : new Map<string, DAVCalendarObject>();
     for (const url of missing) {
       const old = before!.seen?.[url];
       const o = elsewhere.get(url);
@@ -243,6 +250,9 @@ export class CalDavCalendar {
         // Still there, so at another time than the months looked at: over, or moved far ahead.
         const read = (o.etag ?? hash(o.data)) === before!.etags[url] ? undefined : readObject(o, selves);
         if (read && ms(read.event.start) >= window.to) events.push(...differences(read, old, selves, o, window));
+        // "This and all future ones" taken out: what's left of the series is over.
+        else if (read && old?.repeats && !(old.last && ms(old.last) <= now))
+          events.push({ ...read.event, status: "cancelled", change: "cancelled" });
         continue;
       }
       if (old?.last && ms(old.last) <= now) continue;
@@ -290,6 +300,8 @@ interface Cursor {
 }
 type Times = Pick<CalendarEvent, "start" | "end" | "wall">;
 interface Seen extends Times {
+  /** The same in every calendar it's moved to. */
+  uid?: string;
   summary: string;
   location?: string;
   status: string;
@@ -310,7 +322,7 @@ interface ReadObject {
 const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 200);
 const ms = (at: string) => new Date(at).getTime();
 const timesOf = (e: Times): Times => ({ start: e.start, end: e.end, ...(e.wall ? { wall: e.wall } : {}) });
-const wasOf = (s: Times & { location?: string }) => ({ ...timesOf(s), ...(s.location ? { location: s.location } : {}) });
+const wasOf = (s: Single) => ({ ...timesOf(s), ...(s.location ? { location: s.location } : {}), status: s.status });
 const standing = (s: Single) => [s.start, s.end, s.location ?? "", s.status].join("\n");
 /** At most this many single times of one series are told. */
 const MAX_SINGLES = 5;
@@ -326,16 +338,19 @@ function readObject(o: DAVCalendarObject, selves: ReadonlySet<string>): ReadObje
   try {
     const event = toEvents(o, selves)[0];
     if (!event) return undefined;
+    const all = new ICAL.Component(ICAL.parse(o.data)).getAllSubcomponents("vevent");
+    const master = new ICAL.Event(all.find((v) => !v.hasProperty("recurrence-id"))!);
     const place = event.location ? { location: short(event.location) } : {};
-    const seen: Seen = { summary: short(event.summary), ...timesOf(event), ...place, status: event.status };
+    const seen: Seen = {
+      ...{ summary: short(event.summary), ...timesOf(event), ...place, status: event.status },
+      ...(master.uid ? { uid: hash(master.uid) } : {}),
+    };
     const plain = (key: string): Single => {
       const length = ms(event.end) - ms(event.start);
       const end = new Date(ms(key) + length).toISOString();
       return { start: key, end: event.allDay ? end.slice(0, 10) : end, ...place, status: event.status };
     };
     if (!event.recurring) return { event, seen: { ...seen, last: event.end }, plain };
-    const all = new ICAL.Component(ICAL.parse(o.data)).getAllSubcomponents("vevent");
-    const master = new ICAL.Event(all.find((v) => !v.hasProperty("recurrence-id"))!);
     const moved: Record<string, Single> = {};
     for (const v of all) {
       if (!v.hasProperty("recurrence-id")) continue;
@@ -349,7 +364,11 @@ function readObject(o: DAVCalendarObject, selves: ReadonlySet<string>): ReadObje
       if (standing(single) !== standing(plain(key))) moved[key] = single;
     }
     const out = master.component.getAllProperties("exdate").flatMap((p) => p.getValues().map((t) => iso(t as ICAL.Time)));
-    const rule = ["rrule", "rdate"].flatMap((n) => master.component.getAllProperties(n).map((p) => p.toICALString())).join("\n");
+    // Where it ends isn't when it is.
+    const rule = master.component
+      .getAllProperties("rrule")
+      .map((p) => p.toICALString().replace(/;(?:UNTIL|COUNT)=[^;]*|(?<=:)(?:UNTIL|COUNT)=[^;]*;?/gi, ""))
+      .join("\n");
     const last = lastTime(master);
     return { event, seen: { ...seen, ...(last ? { last } : {}), repeats: { rule, moved, out } }, plain };
   } catch {
@@ -357,17 +376,22 @@ function readObject(o: DAVCalendarObject, selves: ReadonlySet<string>): ReadObje
   }
 }
 
-/** When a series' last time ends; undefined without an end, or with one too far to count to. */
+/** When a series' last time ends; undefined without an end, or when it can't be told. */
 function lastTime(master: ICAL.Event): string | undefined {
   const rules = master.component.getAllProperties("rrule").map((p) => p.getFirstValue() as ICAL.Recur);
   if (rules.some((r) => !r.count && !r.until)) return undefined;
-  const it = master.iterator();
-  let last: ICAL.Time | undefined;
-  for (let next = it.next(), n = 0; next; next = it.next(), n++) {
-    if (n >= 2000) return undefined;
-    last = next;
+  try {
+    const it = master.iterator();
+    let last: ICAL.Time | undefined;
+    let n = 0;
+    for (let next = it.next(); next; next = it.next()) {
+      if (++n > 5000) return undefined;
+      last = next;
+    }
+    return last && iso(master.getOccurrenceDetails(last).endDate);
+  } catch {
+    return undefined;
   }
-  return last && iso(master.getOccurrenceDetails(last).endDate);
 }
 
 /** What's different about an event with another version. Of a series: the times it's about, not its first date. */
@@ -384,7 +408,7 @@ function differences(
   const shown: CalendarEvent = { ...event, ...(next ? timesOf(next) : {}) };
   // From before how it stood was kept: something changed, and that may be it.
   if (!old) return [{ ...shown, change: kind(event.status) }];
-  if (standing(seen) !== standing(old) || seen.repeats?.rule !== old.repeats?.rule) {
+  if (standing(seen) !== standing(old) || (seen.repeats && old.repeats && seen.repeats.rule !== old.repeats.rule)) {
     const by = ms(seen.start) - ms(old.start);
     const was =
       !event.recurring && !old.repeats
@@ -398,23 +422,38 @@ function differences(
   const [a, b] = [old.repeats, seen.repeats];
   const singles: ChangedEvent[] = [];
   for (const key of new Set([...Object.keys(a.moved), ...Object.keys(b.moved), ...b.out])) {
-    if (a.out.includes(key)) continue;
+    if (a.out.includes(key)) {
+      // Taken out before and back at another time: how it was before that isn't kept.
+      const back = a.moved[key] ? undefined : b.moved[key];
+      if (back && ms(back.end) >= window.from) singles.push({ ...single(event, back), change: kind(back.status) });
+      continue;
+    }
     const before = a.moved[key] ?? now.plain(key);
     // A time moved by an exception isn't taken out, also where the server lists it as both.
     const after = b.moved[key] ?? (b.out.includes(key) ? { ...before, status: "cancelled" } : now.plain(key));
     if (standing(before) === standing(after) || Math.max(ms(before.end), ms(after.end)) < window.from) continue;
-    const { location: _l, wall: _w, ...rest } = event;
-    singles.push({ ...rest, ...wasOf(after), status: after.status, change: kind(after.status), was: wasOf(before) });
+    singles.push({ ...single(event, after), change: kind(after.status), was: wasOf(before) });
   }
   singles.sort((x, y) => ms(x.start) - ms(y.start));
   return singles.length ? singles.slice(0, MAX_SINGLES) : [shown];
 }
 
+/** One time of a series. */
+function single(event: CalendarEvent, at: Single): CalendarEvent {
+  const { location: _l, wall: _w, ...rest } = event;
+  return { ...rest, ...wasOf(at) };
+}
+
 /** A series' next time as it was before the whole series moved. */
-function shifted(next: CalendarEvent, old: Seen, by: number): Times & { location?: string } {
+function shifted(next: CalendarEvent, old: Seen, by: number): Single {
   const start = ms(next.start) - by;
   const at = (t: number) => (next.allDay ? new Date(t).toISOString().slice(0, 10) : new Date(t).toISOString());
-  return { start: at(start), end: at(start + ms(old.end) - ms(old.start)), ...(old.location ? { location: old.location } : {}) };
+  return {
+    start: at(start),
+    end: at(start + ms(old.end) - ms(old.start)),
+    ...(old.location ? { location: old.location } : {}),
+    status: old.status,
+  };
 }
 
 const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "DECLINED", maybe: "TENTATIVE" };
@@ -434,7 +473,10 @@ export function invitationReply(data: string, self: string | ReadonlySet<string>
   for (const e of events) {
     if (String(e.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED" && !e.hasProperty("recurrence-id"))
       throw new AccountApiError(400, "The event is cancelled");
-    const mine = e.getAllProperties("attendee").filter((a) => selves.has(person(a)));
+    const all = e.getAllProperties("attendee").filter((a) => selves.has(person(a)));
+    // Listed by email and by the server's own address: the email is the one the organizer knows.
+    const byEmail = all.filter((a) => selves.has(address(a.getFirstValue())));
+    const mine = byEmail.length ? byEmail : all;
     if (mine.length > 1) throw new AccountApiError(400, `${email} is listed twice on the event`);
     const a = mine[0];
     if (!a) continue;
@@ -499,37 +541,62 @@ export function toEvents(
       .map((v) => new ICAL.Event(v))
       .find((e) => !e.isRecurrenceException()) ?? undefined;
   if (!master) return [];
-  const attendees = master.attendees.map((a) => {
-    const raw = String(a.getFirstValue()).replace(/^mailto:/i, "");
-    const email = raw.includes("@") ? raw : person(a);
+  /** A single time of a series may have its own place, answer or standing. */
+  const about = (e: ICAL.Event) => {
+    const organizer = e.component.getFirstProperty("organizer");
     return {
-      email,
-      ...(selves.has(email.toLowerCase()) ? { self: true } : {}),
-      ...(a.getParameter("partstat") ? { responseStatus: String(a.getParameter("partstat")).toLowerCase() } : {}),
+      summary: e.summary ?? "",
+      allDay: e.startDate.isDate,
+      ...(e.location ? { location: e.location } : {}),
+      ...(e.description ? { description: e.description } : {}),
+      attendees: e.attendees.map((a) => {
+        const raw = String(a.getFirstValue()).replace(/^mailto:/i, "");
+        const email = raw.includes("@") ? raw : person(a);
+        return {
+          email,
+          ...(selves.has(email.toLowerCase()) ? { self: true } : {}),
+          ...(a.getParameter("partstat") ? { responseStatus: String(a.getParameter("partstat")).toLowerCase() } : {}),
+        };
+      }),
+      ...(e.organizer ? { organizer: String(e.organizer).replace(/^mailto:/i, "") } : {}),
+      ...(organizer && selves.has(person(organizer)) ? { organizerIsSelf: true } : {}),
+      status: String(e.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
+      ...(String(e.component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT" ? { free: true } : {}),
+      ...(master.isRecurring() ? { recurring: true } : {}),
     };
-  });
-  const base = {
-    summary: master.summary ?? "",
-    allDay: master.startDate.isDate,
-    ...(master.location ? { location: master.location } : {}),
-    ...(master.description ? { description: master.description } : {}),
-    attendees,
-    ...(master.organizer ? { organizer: String(master.organizer).replace(/^mailto:/i, "") } : {}),
-    ...(master.organizer && selves.has(person(master.component.getFirstProperty("organizer"))) ? { organizerIsSelf: true } : {}),
-    status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
-    ...(String(master.component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT" ? { free: true } : {}),
-    ...(master.isRecurring() ? { recurring: true } : {}),
   };
-  if (!master.isRecurring() || !range)
-    return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate), ...wall(master.startDate, master.endDate) }];
+  const base = about(master);
+  const first = () => ({
+    id: o.url,
+    ...base,
+    start: iso(master.startDate),
+    end: iso(master.endDate),
+    ...wall(master.startDate, master.endDate),
+  });
+  if (!master.isRecurring() || !range) return [first()];
   const out: CalendarEvent[] = [];
-  const it = master.iterator();
-  for (let next = it.next(), n = 0; next && n < 500; next = it.next(), n++) {
-    const at = next.toJSDate().getTime();
-    if (at > range.to) break;
-    const occ = master.getOccurrenceDetails(next);
-    if (occ.endDate.toJSDate().getTime() < range.from) continue;
-    out.push({ id: o.url, ...base, start: iso(occ.startDate), end: iso(occ.endDate), ...wall(occ.startDate, occ.endDate) });
+  const add = (item: ICAL.Event, start: ICAL.Time, end: ICAL.Time) => {
+    if (end.toJSDate().getTime() < range.from || start.toJSDate().getTime() > range.to) return;
+    out.push({ id: o.url, ...(item === master ? base : about(item)), start: iso(start), end: iso(end), ...wall(start, end) });
+  };
+  const done = new Set<string>();
+  try {
+    const it = master.iterator();
+    for (let next = it.next(), n = 0; next && n < 20_000 && out.length < 500; next = it.next(), n++) {
+      if (next.toJSDate().getTime() > range.to) break;
+      const occ = master.getOccurrenceDetails(next);
+      done.add(iso(occ.recurrenceId));
+      add(occ.item, occ.startDate, occ.endDate);
+    }
+  } catch {
+    // Its first time, rather than no list at all.
+    if (!out.length) add(master, master.startDate, master.endDate);
+  }
+  // Moved here from a later date.
+  for (const v of comp.getAllSubcomponents("vevent")) {
+    if (!v.hasProperty("recurrence-id")) continue;
+    const e = new ICAL.Event(v);
+    if (!done.has(iso(e.recurrenceId)) && e.recurrenceId.toJSDate().getTime() > range.to) add(e, e.startDate, e.endDate);
   }
   return out;
 }

@@ -117,8 +117,9 @@ export class AppLinkLog {
       if (!link || links!.size >= MAX_LINKS) return;
       const known = links!.get(link.href);
       const read = eventOf(item, app.toolkit === "googlecalendar" || (app.toolkit === "outlook" && /calendar/i.test(link.href)));
-      // A shorter answer about the same event (only its name and link) takes nothing away.
-      const event = known?.event && !(read && read.start >= 0) ? known.event : read;
+      // Another answer about the same event, with less in it or times that can't be read, takes nothing away.
+      const event =
+        known?.event && read ? { ...known.event, ...read, ...(read.start >= 0 ? {} : timesOf(known.event)) } : (known?.event ?? read);
       // A thread's messages share its link: the newest counts.
       const came = event ? undefined : timeOf(item.messageTimestamp ?? item.receivedDateTime ?? item.internalDate);
       const at = came === undefined ? known?.at : Math.max(came, known?.at ?? came);
@@ -182,6 +183,8 @@ function timeOf(v: unknown): number | undefined {
     }
   return Number.isNaN(at) ? undefined : at;
 }
+
+const timesOf = ({ start, end, allDay }: AppEvent) => ({ start, end, allDay });
 
 /** The item as an event; `always`: the link is a calendar's, so it is one even when its times can't be read. */
 function eventOf(item: Record<string, unknown>, always: boolean): AppEvent | undefined {

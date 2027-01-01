@@ -3,6 +3,7 @@
 // here, from what the calendar says: the instructions alone didn't stop posts like "Design market today 10:30".
 import { type CheckedSource, eventSource, lastPart } from "../feed/sources.ts";
 import type { AppEvent, AppLink } from "../feed/app-links.ts";
+import { logger } from "../core/log.ts";
 import { isInvitation } from "../mail/caldav-calendar.ts";
 import type { CalendarEvent, ChangedEvent } from "../mail/types.ts";
 import type { Account, TrackingItem } from "../protocol/models.ts";
@@ -11,6 +12,9 @@ import { localToInstant } from "../schedules/recurrence.ts";
 /** Less than this between two events and one affects the other. */
 const CLOSE_MS = 3600_000;
 const DAY_MS = 86_400_000;
+const log = logger("calendar-news");
+/** A calendar that takes longer doesn't hold up the check-in. */
+const READ_MS = 30_000;
 /** At most this many are named for one event. */
 const MAX_OVERLAPS = 3;
 
@@ -78,19 +82,27 @@ export class CalendarNews {
   async findOverlaps(changed: ChangedEvent[], accounts: Account[]): Promise<void> {
     const tz = this.d.timeZone();
     const moved = changed
-      .filter((e) => (e.change === "new" || e.change === "moved") && takesTime(e))
+      .filter((e) => (e.change === "new" || (e.change === "moved" && !(e.was?.start === e.start && e.was.end === e.end))) && takesTime(e))
       .map((e) => ({ e, at: span(e, tz) }))
       .filter((x) => x.at.end > this.d.now());
     if (!moved.length) return;
     const [from, to] = [Math.min(...moved.map((x) => x.at.start)) - DAY_MS, Math.max(...moved.map((x) => x.at.end)) + DAY_MS];
-    const read = await Promise.all(accounts.map((a) => this.d.events(a.id, from, to).catch(() => [])));
+    const read = await Promise.all(
+      accounts.map((a) =>
+        Promise.race([this.d.events(a.id, from, to), Bun.sleep(READ_MS).then(() => Promise.reject(new Error("no answer")))]).catch(() => {
+          // Two events that clash are in the week ahead too.
+          log.warn("couldn't read a calendar for clashes", { account: a.id });
+          return [];
+        }),
+      ),
+    );
     const others = read.flat().filter(takesTime);
     const said = new Set<string>();
     for (const { e, at } of moved)
       for (const o of others) {
         const its = span(o, tz);
         if (o.id === e.id || at.start >= its.end || its.start >= at.end) continue;
-        if (at.start === its.start && nameOf({ event: e }) === nameOf({ event: o })) continue; // the same one in two calendars
+        if (at.start === its.start && nameOf({ event: e }) && nameOf({ event: e }) === nameOf({ event: o })) continue; // the same one in two calendars
         // By name and time: either may be in two calendars.
         const pair = [`${at.start} ${nameOf({ event: e })}`, `${its.start} ${nameOf({ event: o })}`].sort().join("\n");
         if (said.has(pair) || (e.overlaps?.length ?? 0) >= MAX_OVERLAPS) continue;

@@ -221,6 +221,11 @@ test("an app's calendar: times it can't read, a shorter second answer, whose eve
   expect(await post(`app:${url("asked")}`)).toBe("posted");
   expect(await post(`app:${url("bare")}`)).not.toBe("posted");
 
+  // The short answer first, then the full one with times that can't be read.
+  links.record(RUN, outlook, JSON.stringify({ value: [{ webLink: url("later"), subject: "later" }] }));
+  links.record(RUN, outlook, JSON.stringify({ value: [item("later", after, { isOrganizer: false })] }));
+  expect(await post(`app:${url("later")}`)).toBe("posted");
+
   const gmail = { slug: "gmail", name: "Gmail", toolkit: "gmail" };
   links.record(RUN, gmail, JSON.stringify({ messages: [after, before].map((t) => ({ threadId: "t1", messageTimestamp: t })) }));
   expect(links.found(RUN, "https://mail.google.com/mail/#all/t1")?.at).toBe(Date.parse(after));
@@ -255,6 +260,8 @@ test("what a new or moved event overlaps is named: once for a pair, and nothing 
     [],
     [],
   ]);
+  // Only its place changed: the pair was named before.
+  expect(await find({ ...dinner, change: "moved", was: dinner })).toEqual([[]]);
   // The person's own new event is news when it overlaps.
   expect(await post(`cal:${dinner.id}`)).not.toBe("posted");
   const own: ChangedEvent = { ...dinner, change: "new" };

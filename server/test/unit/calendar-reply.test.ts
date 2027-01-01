@@ -96,3 +96,12 @@ test("an iCloud address is the same account at me.com and mac.com, and at any ad
   expect([...selves]).toEqual(["me@example.org", "me@me.com"]);
   expect(invitationReply(aliased, selves, "maybe")).toContain("PARTSTAT=TENTATIVE:mailto:Me@me.com");
 });
+
+test("listed by email and by the server's own address too: the email's entry is answered", () => {
+  const twice = invite().replace("END:VEVENT", "ATTENDEE;EMAIL=me@example.com;PARTSTAT=NEEDS-ACTION:/p/me/\r\nEND:VEVENT");
+  const lines = invitationReply(twice, "me@example.com", "accept")
+    .replace(/\r?\n /g, "")
+    .split(/\r?\n/);
+  expect(lines.find((l) => l.endsWith("mailto:me@example.com"))).toContain("PARTSTAT=ACCEPTED");
+  expect(lines.find((l) => l.endsWith("/p/me/"))).toContain("PARTSTAT=NEEDS-ACTION");
+});
