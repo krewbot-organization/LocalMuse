@@ -2819,7 +2819,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ),
         refusedMail,
       ),
-      (turnId, id, change) => services.checkIn?.keepsPlan(turnId, services.tracking.meantId(id, turnId), change),
+      (turnId, ref, change) => services.checkIn?.keepsPlan(turnId, ref, change),
     ),
     ...spaceTools(services.spaces, paths.workspace),
     // Offered only in the ideas pass (passOnly).

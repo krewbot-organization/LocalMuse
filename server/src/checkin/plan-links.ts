@@ -60,6 +60,8 @@ export interface Plan {
   key: string;
   /** Found by a name alone: the sender chooses it, so it may be someone else ("maybe:"). */
   weak?: boolean;
+  /** A To-do found by the very thread or event it came from: news there may settle it. */
+  thread?: boolean;
 }
 
 export interface PlanLinksDeps {
@@ -239,7 +241,9 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
   for (const { m, from } of fromPeople) {
     const found: Plan[] = [
       // The same thread: certain.
-      ...items.filter((i) => i.sourceRef === `gmail:${m.threadId}` || i.sourceRef === `app:${GMAIL_THREAD}${m.threadId}`).map(todo),
+      ...items
+        .filter((i) => i.sourceRef === `gmail:${m.threadId}` || i.sourceRef === `app:${GMAIL_THREAD}${m.threadId}`)
+        .map((i) => ({ ...todo(i), thread: true })),
       // The same address: a guest of an event, someone a wait is for.
       ...allUpcoming.filter((e) => e.attendees.some((a) => !a.self && a.email.toLowerCase() === from.address)).map(event),
       ...follows.filter((f) => f.people.some((p) => p.toLowerCase() === from.address)).map(wait),
@@ -253,7 +257,7 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
     if (!Array.isArray(n.calendar)) continue;
     for (const e of n.calendar) {
       const found: Plan[] = [
-        ...items.filter((i) => i.sourceRef === `cal:${e.id}`).map(todo),
+        ...items.filter((i) => i.sourceRef === `cal:${e.id}`).map((i) => ({ ...todo(i), thread: true })),
         // A reminder, task or To-do in the event's words ("Dinner at Lokanta"): its title, whole.
         // Whoever sent the invitation wrote its title and guests: these are "maybe".
         ...(e.summary && e.summary.trim().length >= 4
@@ -297,7 +301,8 @@ function nearest(found: Plan[], now: number): Plan[] {
   const best = new Map<string, Plan>();
   const rank = (p: Plan) => (p.at === undefined ? Infinity : p.at >= now - DAY_MS ? p.at - now : 1e15 + (now - p.at));
   // Certain beats maybe; then the nearer (a series' next time, not a later one).
-  const better = (p: Plan, was: Plan) => (!!was.weak !== !!p.weak ? !p.weak : rank(p) < rank(was));
+  const better = (p: Plan, was: Plan) =>
+    !!was.weak !== !!p.weak ? !p.weak : !!was.thread !== !!p.thread ? !!p.thread : rank(p) < rank(was);
   for (const p of found) if (!best.has(p.key) || better(p, best.get(p.key)!)) best.set(p.key, p);
   return [...best.values()].sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || rank(a) - rank(b)).slice(0, MAX_PLANS);
 }
@@ -445,21 +450,30 @@ export async function newsForEvents(d: Omit<TaskNewsDeps, "followsOf">, read: Ca
 }
 
 /**
- * update_tracking, held back where `keeps` gives a reason (the check-in keeps the plans it was shown under news: a
- * date moved or a plan closed because of someone's mail waits for the user).
+ * update_tracking and track (which updates the open To-do with the same source), held back where `keeps` gives a
+ * reason: the check-in keeps the plans it was shown under news (a date moved or a plan closed because of someone's mail
+ * waits for the user).
  */
 export function keepingPlans(
   tools: McpTool[],
-  keeps: (turnId: string, id: string, change: { dueDate?: string | null; state?: string }) => string | undefined,
+  keeps: (
+    turnId: string,
+    ref: { id: string } | { sourceRef: string },
+    change: { dueDate?: string | null; state?: string },
+  ) => string | undefined,
 ): McpTool[] {
   return tools.map((t) =>
-    t.name !== "update_tracking"
+    t.name !== "update_tracking" && t.name !== "track"
       ? t
       : {
           ...t,
           handler: async (ctx, args) => {
-            const a = args as { id?: unknown; dueDate?: string | null; state?: string };
-            const why = typeof a.id === "string" ? keeps(ctx.turnId, a.id, { dueDate: a.dueDate, state: a.state }) : undefined;
+            const a = args as { id?: unknown; sourceRef?: unknown; dueDate?: string | null; state?: string };
+            const ref =
+              t.name === "update_tracking"
+                ? typeof a.id === "string" && { id: a.id }
+                : typeof a.sourceRef === "string" && { sourceRef: a.sourceRef };
+            const why = ref ? keeps(ctx.turnId, ref, { dueDate: a.dueDate, state: t.name === "track" ? undefined : a.state }) : undefined;
             return why ? { text: why, isError: true } : t.handler(ctx, args);
           },
         },

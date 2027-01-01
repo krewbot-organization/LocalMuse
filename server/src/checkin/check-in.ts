@@ -163,8 +163,8 @@ export class CheckIn {
   private interrupted = false;
   /** The running check-in, for `tells`. */
   private pass: Pass | undefined;
-  /** The To-dos listed as plans under this pass's news (ids), with the pass: see keepsPlan. */
-  private kept: { passId: string; ids: Set<string> } | undefined;
+  /** The To-dos listed as plans under this pass's news: id → found by its own thread or event. With the pass: see keepsPlan. */
+  private kept: { passId: string; ids: Map<string, boolean> } | undefined;
   private runListeners = new Set<() => void>();
   private readonly now: () => number;
   private readonly told: Told;
@@ -409,9 +409,10 @@ export class CheckIn {
     if (plans)
       this.kept = {
         passId,
-        ids: new Set(
-          [...plans.mail.values(), ...plans.events.values()].flat().flatMap((p) => (p.key.startsWith("todo:") ? [p.key.slice(5)] : [])),
-        ),
+        ids: [...plans.mail.values(), ...plans.events.values()]
+          .flat()
+          .filter((p) => p.key.startsWith("todo:"))
+          .reduce((m, p) => m.set(p.key.slice(5), !!m.get(p.key.slice(5)) || !!p.thread), new Map<string, boolean>()),
       };
     const endCalendar = this.d.calendarNews?.begin(passId, {
       events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
@@ -559,17 +560,32 @@ export class CheckIn {
   }
 
   /**
-   * In this pass, a To-do listed as a plan under a piece of news keeps its date and stays open: the news may be about
-   * something else, or someone else's word, and the user decides. Its status can still say what came in. (A To-do the
-   * person has answered themselves is closed by the check-in's own code, not by this call.) Why not, or undefined.
+   * In this pass, a To-do listed as a plan under a piece of news keeps its date: the news may be about something else,
+   * or someone else's word, and the user decides. Only one found by the very thread or event it came from may be closed by that
+   * news ("got it, thanks"); one found by address or name stays open. Its status can still say what came in. Moving an
+   * overdue date to today or tomorrow (put off, as anywhere) isn't news moving it. (A To-do the person has answered
+   * themselves is closed by the check-in's own code, not by these calls.) Why not, or undefined.
    */
-  keepsPlan(turnId: string, id: string, change: { dueDate?: string | null; state?: string }): string | undefined {
-    if (this.kept?.passId !== turnId || !this.kept.ids.has(id)) return undefined;
-    const item = this.d.tracking.openItems().find((i) => i.id === id);
-    const moved = change.dueDate !== undefined && change.dueDate !== (item?.dueDate ?? null);
-    const closed = change.state === "done" || change.state === "dismissed";
-    if (!moved && !closed) return undefined;
-    return "Not changed: this To-do is a plan the news may be about, and news doesn't move or close a plan; the user decides. Put what came in and the question for the user in its status instead, or add a To-do about it.";
+  keepsPlan(
+    turnId: string,
+    ref: { id: string } | { sourceRef: string },
+    change: { dueDate?: string | null; state?: string },
+  ): string | undefined {
+    if (this.kept?.passId !== turnId) return undefined;
+    const item =
+      "id" in ref
+        ? this.d.tracking.openItems().find((i) => i.id === this.d.tracking.meantId(ref.id, turnId))
+        : this.d.tracking.openBySource(ref.sourceRef);
+    if (!item || !this.kept.ids.has(item.id)) return undefined;
+    const today = this.pass?.today ?? dayOf(this.now(), this.d.timeZone());
+    const putOff = !!item.dueDate && item.dueDate <= today && (change.dueDate === today || change.dueDate === nextDay(today));
+    const moved = change.dueDate !== undefined && change.dueDate !== (item.dueDate ?? null) && !putOff;
+    const closed = (change.state === "done" || change.state === "dismissed") && !this.kept.ids.get(item.id);
+    if (moved)
+      return "Not changed: this To-do is a plan the news may be about, and news doesn't move a plan's date; the user decides. Put what came in and the question for the user in its status instead.";
+    if (closed)
+      return "Not closed: this To-do is a plan found only by who wrote or what it's called, not by its own thread or event, so this news may not settle it; the user decides. Put what came in in its status instead.";
+    return undefined;
   }
 
   /**

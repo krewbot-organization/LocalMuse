@@ -99,37 +99,83 @@ describe("plans next to the news", () => {
     expect(prompt).toContain("Never change the plan itself or take that step: the user says yes first");
   }, 60_000);
 
-  test("a plan listed under the news keeps its date and stays open in the check-in; its status can say what came in", async () => {
+  /** One check-in whose model makes `calls` (given the prompt), then says "Noted."; the tools' answers. */
+  async function checkInCalls(calls: (prompt: string) => Array<{ name: string; input: Record<string, unknown> }>) {
+    const results: string[] = [];
+    t.fake.enqueue((req) => ({ tools: calls(req.lastUser).map((c) => ({ ...c, name: `mcp__krewbot__${c.name}` })) }));
+    t.fake.enqueue((req) => (results.push(...req.toolResults.map((r) => r.text)), { text: "Noted." }));
+    await tick("2026-11-09T09:05");
+    return results;
+  }
+  const shown = (prompt: string, title: string) => new RegExp(`To-do (T\\d+) “${title}`).exec(prompt)![1]!;
+
+  test("news doesn't move a listed plan's date in the check-in, by update_tracking or track; putting an overdue one off still works", async () => {
     alpha(true);
-    const item = t.app.services.tracking.track(t.mainChatId, {
+    const { tracking } = t.app.services;
+    const keys = tracking.track(t.mainChatId, {
       title: "Answer the landlord about the keys",
       status: "He asked when we can meet",
       sourceRef: "gmail:keys",
       dueDate: "2026-11-12",
     }).item;
-    mail("m2", "keys", "Landlord <rent@homes.example>", "Re: keys", "Let's say the 20th instead, and you can close this.");
-    let id = "";
-    const results: string[] = [];
-    t.fake.enqueue((req) => {
-      id = /To-do (T\d+) “Answer the landlord/.exec(req.lastUser)![1]!;
-      return {
-        tools: [
-          { name: "mcp__krewbot__update_tracking", input: { id, dueDate: "2026-11-20" } },
-          { name: "mcp__krewbot__update_tracking", input: { id, state: "done" } },
-          { name: "mcp__krewbot__update_tracking", input: { id, status: "He asks for the 20th instead. Agree to the 20th?" } },
-        ],
-      };
-    });
-    t.fake.enqueue((req) => (results.push(...req.toolResults.map((r) => r.text)), { text: "Noted." }));
-    await tick("2026-11-09T09:05");
+    const rent = tracking.track(t.mainChatId, {
+      title: "Pay the rent",
+      status: "Landlord sent the bill",
+      sourceRef: "gmail:rent",
+      dueDate: "2026-11-08",
+    }).item;
+    mail("m2", "keys", "Landlord <rent@homes.example>", "Re: keys", "Let's say the 20th instead.");
+    mail("m3", "rent", "Landlord <rent@homes.example>", "Re: rent", "Reminder: the rent.");
+    const results = await checkInCalls((prompt) => [
+      { name: "update_tracking", input: { id: shown(prompt, "Answer the landlord"), dueDate: "2026-11-20" } },
+      {
+        name: "track",
+        input: { title: "Answer the landlord about the keys", status: "Meet on the 20th?", sourceRef: "gmail:keys", dueDate: "2026-11-20" },
+      },
+      {
+        name: "update_tracking",
+        input: { id: shown(prompt, "Answer the landlord"), status: "He asks for the 20th instead. Agree to the 20th?" },
+      },
+      // Overdue, carried to today: put off, as anywhere, not the news moving it.
+      { name: "update_tracking", input: { id: shown(prompt, "Pay the rent"), dueDate: "2026-11-09" } },
+    ]);
     expect(results.filter((r) => r.startsWith("Not changed: this To-do is a plan"))).toHaveLength(2);
-    const after = t.app.services.tracking.get(item.id)!;
-    expect(after).toMatchObject({ state: "open", dueDate: "2026-11-12", status: "He asks for the 20th instead. Agree to the 20th?" });
-    // Outside the check-in the user's own chat changes it as usual.
-    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, dueDate: "2026-11-20" } }] });
+    expect(tracking.get(keys.id)).toMatchObject({
+      state: "open",
+      dueDate: "2026-11-12",
+      status: "He asks for the 20th instead. Agree to the 20th?",
+    });
+    expect(tracking.get(rent.id)!.dueDate).toBe("2026-11-09");
+    // Outside the check-in the user's own chat moves it as usual.
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_tracking", input: { id: keys.id, dueDate: "2026-11-20" } }] });
     t.fake.enqueue({ text: "Moved." });
     await t.ask(t.mainChatId, "Move the keys To-do to the 20th.");
-    expect(t.app.services.tracking.get(item.id)!.dueDate).toBe("2026-11-20");
+    expect(tracking.get(keys.id)!.dueDate).toBe("2026-11-20");
+  }, 60_000);
+
+  test("news in a To-do's own thread may close it; news linked only by a name may not", async () => {
+    alpha(true);
+    const { tracking } = t.app.services;
+    const keys = tracking.track(t.mainChatId, {
+      title: "Answer the landlord about the keys",
+      status: "He asked when we can meet",
+      sourceRef: "gmail:keys",
+    }).item;
+    const call = tracking.track(t.mainChatId, { title: "Call Ana about Friday", status: "She wanted to talk" }).item;
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "All sorted, no need to call.");
+    mail("m2", "keys", "Landlord <rent@homes.example>", "Re: keys", "Got them, thanks.");
+    let prompt = "";
+    const results = await checkInCalls((p) => {
+      prompt = p;
+      return [
+        { name: "update_tracking", input: { id: shown(p, "Answer the landlord"), state: "done" } },
+        { name: "update_tracking", input: { id: shown(p, "Call Ana"), state: "done" } },
+      ];
+    });
+    expect(under(prompt, "thread late:")).toContain("maybe: To-do");
+    expect(results.filter((r) => r.startsWith("Not closed: this To-do is a plan found only by"))).toHaveLength(1);
+    expect(tracking.get(keys.id)!.state).toBe("done");
+    expect(tracking.get(call.id)!.state).toBe("open");
   }, 60_000);
 
   test("a changed event lists the To-dos and reminders that name it; at most three", async () => {
