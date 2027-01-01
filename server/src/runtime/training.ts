@@ -19,8 +19,8 @@ const GEMINI = `You're using Google Gemini with your own key. If the key is on G
 export interface TrainingDeps {
   chats: ChatStore;
   file: Pick<SettingsFile, "value" | "update">;
-  /** The provider of the model that would get it, when it may train on it. */
-  provider(): ProviderId | undefined;
+  /** The provider of the model that would get it, unless it doesn't train on it. `known` false: nobody could say. */
+  provider(): { id: ProviderId; known: boolean } | undefined;
 }
 
 export class Training {
@@ -33,13 +33,14 @@ export class Training {
   /** The model in use may have it: its provider doesn't train on it, or the owner said yes. */
   allowed(what: Covered): boolean {
     const provider = this.d.provider();
-    return !provider || this.answered(provider, what) === true;
+    return !provider || this.answered(provider.id, what) === true;
   }
 
   /** The question for the provider in use, if it's open and not there yet; any other one still there is over. */
   ask(what: Covered, needed: boolean): void {
     const provider = needed ? this.d.provider() : undefined;
-    const open = provider && this.answered(provider, what) === undefined ? provider : undefined;
+    if (provider && !provider.known) return;
+    const open = provider && this.answered(provider.id, what) === undefined ? provider.id : undefined;
     let there = false;
     for (const found of this.d.chats.openCards(CARD)) {
       if (open && !there && found.card.training?.provider === open) there = true;

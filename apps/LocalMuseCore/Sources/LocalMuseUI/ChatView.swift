@@ -2626,6 +2626,9 @@ struct TrainingCard: View {
                         if busy { ProgressView().controlSize(.small) }
                     }
                     .disabled(busy || !session.isConnected)
+                } else {
+                    Label(card.declined == true ? "Kept off" : "Allowed", systemImage: card.declined == true ? "minus.circle" : "checkmark.circle")
+                        .foregroundStyle(.secondary)
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             }

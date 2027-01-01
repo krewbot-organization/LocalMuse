@@ -144,7 +144,7 @@ export class PromiseReader {
     if (!bringsSomething(h) && HERE.test(h.words)) return "refused";
     // A text is short and read among those of other chats: words alone, or a question with a picture, only make it a question
     // ("Is this done?").
-    const asks = h.words.replace(/https?:\/\/\S+/gi, "").includes("?");
+    const asks = h.words.replace(/https?:\/\/\S*[^\s?!.,)]/gi, "").includes("?");
     if (this.from === "text" && !bringsSomething(h)) return asks ? "refused" : "maybe";
     if (this.from === "text" && asks) return "maybe";
     if (mentions([h.words, ...h.files].join("\n"), promise.what)) return "kept";

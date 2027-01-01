@@ -78,16 +78,18 @@ const FORBIDDEN: SettingsRule[] = [
         () => `usage metrics now go to ${JSON.stringify(n.telemetry?.metrics?.url || "nowhere")}`,
       ),
   },
-  // The owner's yes alone sends what others wrote to a provider that may train on it.
+  // The owner's yes alone sends what others wrote to a provider that may train on it, and a no is theirs to take back.
   {
-    what: "training set to true",
+    what: "training (to true, or a false removed)",
     changes: (p, n) =>
-      Object.entries(n.training ?? {}).flatMap(([provider, answers]) =>
-        when(
-          answers.texts === true && p.training?.[provider]?.texts !== true,
-          () => `texts may now go to ${provider}, which may train on them`,
-        ),
-      ),
+      [...new Set([...Object.keys(p.training ?? {}), ...Object.keys(n.training ?? {})])].flatMap((provider) => {
+        const was = p.training?.[provider]?.texts;
+        const is = n.training?.[provider]?.texts;
+        return when(
+          is !== was && (is === true || was === false),
+          () => `whether texts may go to ${provider}, which may train on them, set to ${is ?? "not answered"}`,
+        );
+      }),
   },
   // The assistant may stop offering bug reports, never start again (only the user turns them back on).
   {
@@ -176,6 +178,10 @@ const OWNER_ONLY: SettingsRule[] = [
   {
     what: "promises",
     changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail or texts turned on or off"),
+  },
+  {
+    what: "training",
+    changes: (p, n) => when(!same(p.training, n.training), () => "what may go to a provider that may train on it changed"),
   },
   { what: "push", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { forbiddenChanges } from "../../src/security/critical.ts";
+import { applyChange, undoChange } from "../../src/settings/agent-settings.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -164,6 +165,12 @@ test("a question mark in a link is no question", async () => {
   finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
   await look({ hits: [chat([text(line)])] });
   const link = "the photos: https://photos.example.com/a/b?usp=sharing";
+  finds({ mail: "M1", what: "Send the photos", quote: link, promise: "P1", kept: true });
+  // One after the link is.
+  const asks = "are these the photos https://photos.example.com/a/b?";
+  finds({ mail: "M1", what: "Send the photos", quote: asks, promise: "P1", kept: true });
+  await look({ hits: [chat([text(asks)])] });
+  expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
   finds({ mail: "M1", what: "Send the photos", quote: link, promise: "P1", kept: true });
   await look({ hits: [chat([text(link)])] });
   expect(list()).toMatchObject([{ state: "done" }]);
@@ -533,6 +540,7 @@ test("a provider that may train on texts: asked once, and only a yes sends any t
     // An answered one can't be answered again.
     await expect(t.host.call("training.answer", { messageId: q!.id, allow: true })).rejects.toThrow("already done");
     // Turned on again by hand: asked again, and a yes starts at once.
+    await t.host.call("promises.setFinding", { texts: false });
     await t.host.call("promises.setFinding", { texts: true });
     await Bun.sleep(100);
     const again = openQuestions();
@@ -594,10 +602,48 @@ test("free models that say they don't train, and paid ones, are read without a q
   expect(questions()).toHaveLength(before);
 }, 60_000);
 
-test("the assistant can't say yes itself, only no", () => {
-  const was = { training: { google: { texts: false } } };
-  expect(forbiddenChanges(was, { training: { google: { texts: true } } })).toHaveLength(1);
-  expect(forbiddenChanges({}, { training: { openrouter: { texts: true } } })).toHaveLength(1);
-  expect(forbiddenChanges({ training: { google: { texts: true } } }, was)).toEqual([]);
-  expect(forbiddenChanges(was, { ...was, promises: { texts: true } })).toEqual([]);
+test("the assistant can't say yes itself or take back a no; a guest's Undo can't bring a yes back", async () => {
+  const no = { training: { google: { texts: false } } };
+  const yes = { training: { google: { texts: true } } };
+  expect(forbiddenChanges(no, yes)).toHaveLength(1);
+  expect(forbiddenChanges({}, yes)).toHaveLength(1);
+  expect(forbiddenChanges(no, {})).toHaveLength(1);
+  expect(forbiddenChanges(no, { training: { google: {} } })).toHaveLength(1);
+  expect(forbiddenChanges(yes, no)).toEqual([]);
+  expect(forbiddenChanges({}, no)).toEqual([]);
+  expect(forbiddenChanges(no, { ...no, promises: { texts: true } })).toEqual([]);
+
+  const { settings, account } = s();
+  await settings.file.update((d) => void (d.training = yes.training));
+  const card = applyChange(s(), s().chats.mainChatId(), no, true);
+  const { roleOf } = account;
+  account.roleOf = () => "guest";
+  try {
+    expect(() => undoChange(s(), card.id, { account: "g", name: "G", isHost: false } as never)).toThrow();
+  } finally {
+    account.roleOf = roleOf;
+  }
+  expect(settings.file.value.training).toEqual(no.training);
+  await settings.file.update((d) => void delete d.training);
 });
+
+test("an OpenRouter model nobody can say anything about isn't read or asked about; one known to be free is asked about", async () => {
+  const before = questions().length;
+  const { modelCatalog } = s();
+  const { fetchedEntry } = modelCatalog;
+  modelCatalog.fetchedEntry = () => undefined;
+  await withModel("openrouter", "x/y", () => look());
+  expect(calls).toEqual([]);
+  expect(questions()).toHaveLength(before);
+  modelCatalog.fetchedEntry = (_, id) => ({ id, name: id, free: true });
+  await withModel("openrouter", "x/y", () => look());
+  expect(openQuestions()).toMatchObject([{ training: { provider: "openrouter" } }]);
+  expect(calls).toEqual([]);
+  // The list can't be had for a moment: the question stays.
+  modelCatalog.fetchedEntry = () => undefined;
+  await withModel("openrouter", "x/y", () => look());
+  expect(openQuestions()).toHaveLength(1);
+  modelCatalog.fetchedEntry = fetchedEntry;
+  await look();
+  expect(openQuestions()).toEqual([]);
+}, 60_000);

@@ -3189,7 +3189,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const model = fastModel();
       const listed = provider && model ? entryOf(provider, model) : undefined;
       // Gemini doesn't say whether a key is on its free tier, where it may.
-      return provider === "google" || mayTrain(provider, model, listed) ? provider : undefined;
+      if (!provider || (provider !== "google" && !mayTrain(provider, model, listed))) return undefined;
+      // Free ones say so in OpenRouter's list. Without it (no network), or for one that isn't in it, nobody knows: no question.
+      return { id: provider, known: provider !== "openrouter" || !!listed || !!model?.endsWith(":free") };
     },
   }));
   const texts = (services.promiseTexts = new PromiseTexts({
@@ -3214,6 +3216,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   settingsFile.onChange((next, prev) => {
     if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
     if (next.promises?.texts === false && prev.promises?.texts !== false) texts.clear();
+    // Turned on again, in an app or in settings.json: a "Keep off" is asked about again.
+    if (prev.promises?.texts === false && next.promises?.texts !== false) void training.askAgain("texts").then(() => texts.look());
   });
   mac.onRegistered(() => void texts.arrived());
   const answered = new Answered({

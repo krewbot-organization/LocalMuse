@@ -331,10 +331,6 @@ export function buildRouter(s: Services): RpcRouter {
     await s.settings.file.update(
       (d) => void (d.promises = { ...d.promises, ...(mail === undefined ? {} : { mail }), ...(texts === undefined ? {} : { texts }) }),
     );
-    if (texts) {
-      await s.training.askAgain("texts");
-      void s.promiseTexts.look();
-    }
     return promiseList();
   });
   r.on("training.answer", async ({ messageId, allow }, { device }) => {
