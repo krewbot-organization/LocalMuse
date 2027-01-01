@@ -65,6 +65,8 @@ export function mailCalendarTools(
   onSaved?: () => void,
   /** The connected mail apps' accounts (Gmail, Outlook), for saving their attachments. */
   appFiles?: () => MailAppFiles[],
+  /** Recent mail from the people in the events a chat read ("" for none; plan-links.ts newsForEvents). */
+  eventNews?: (chatId: string, events: CalendarEvent[]) => Promise<string>,
 ) {
   const attachments = z
     .array(z.string().min(1).max(1000))
@@ -767,7 +769,14 @@ export function mailCalendarTools(
               (e) => `${eventLine(a, e, ctx.timeZone)}${e.description?.trim() ? ` notes: “${oneLine(e.description, NOTES_SHOWN)}”` : ""}`,
             ),
           );
-          return { text: lines.length ? lines.join("\n") : "No events in that range." };
+          const news =
+            lines.length && eventNews
+              ? await eventNews(
+                  ctx.chatId,
+                  results.flatMap((r) => r.events),
+                ).catch(() => "")
+              : "";
+          return { text: lines.length ? `${lines.join("\n")}${news}` : "No events in that range." };
         });
       },
     }),

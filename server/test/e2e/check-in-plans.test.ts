@@ -95,7 +95,8 @@ describe("plans next to the news", () => {
     expect(under(prompt, "thread shop:")).toBe("");
     // With something listed, the instructions say what a clash is, and that the plan isn't changed.
     expect(prompt).toContain("that's a conflict to resolve");
-    expect(prompt).toContain("Never change the plan itself");
+    expect(prompt).toContain("and in its status the next step as a question");
+    expect(prompt).toContain("Never change the plan itself or take that step: the user says yes first");
   }, 60_000);
 
   test("a changed event lists the To-dos and reminders that name it; at most three", async () => {
@@ -251,6 +252,39 @@ describe("plans next to the news", () => {
     expect(news.indexOf("[gmail:late]")).toBeLessThan(news.indexOf("maybe: "));
     expect(news).toMatch(/- maybe: .*\[gmail:other\]/);
     expect(news).not.toContain("gmail:shop");
-    expect(news).toContain("change nothing because of it without the user's yes");
+    expect(news).toContain("offer the next step as a question the user can answer yes to; take no step and change nothing");
+  }, 60_000);
+
+  test("reading the calendar in the owner's chat brings recent mail from the events' guests; off or a guest's chat, nothing", async () => {
+    plans();
+    now = at("2026-11-09T10:00");
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    const read = async (chatId: string, asker?: string) => {
+      let result = "";
+      t.fake.enqueue(
+        { tools: [{ name: "mcp__krewbot__calendar_list", input: { from: "2026-11-13T00:00", to: "2026-11-14T00:00" } }] },
+        (req) => ((result = req.toolResults.at(-1)!.text), { text: "Dinner is at 7." }),
+      );
+      if (asker === undefined) await t.ask(chatId, "Does Friday still fit?");
+      else {
+        t.app.services.turns.send(chatId, "Does Friday still fit?", { asker });
+        await t.app.services.turns.idle(chatId);
+      }
+      return result;
+    };
+    alpha(false);
+    const off = await read(t.mainChatId);
+    expect(off).toContain("Dinner at the harbour");
+    expect(off).not.toContain("Recent mail");
+    alpha(true);
+    const on = await read(t.mainChatId);
+    expect(on).toContain("Recent mail from the people in these events");
+    expect(on).toContain("about “Dinner at the harbour”");
+    expect(on).toContain("[gmail:late]");
+    expect(on).toContain("offer the next step as a question");
+    (t.app.services.turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
+    const guest = await read(t.app.services.chats.create("Guest").id, "guest-account");
+    expect(guest).toContain("Dinner at the harbour");
+    expect(guest).not.toContain("Recent mail");
   }, 60_000);
 });

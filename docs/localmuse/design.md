@@ -1736,6 +1736,15 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   at most 5 mails, about 100 to 500 tokens when something matches. The run then counts as having read others' words
   (what it sends or changes afterwards asks first), and it's told to change nothing because of them without the user's
   yes. An event's changes and texts aren't included yet.
+
+  **When a chat reads the calendar** (`calendar_list`, in the owner's chats only: a guest isn't shown the owner's mail),
+  the result gets the last 14 days' mail from the guests of the upcoming events it listed, or `maybe:`, from a sender an
+  event's title names. Same limits. The result already counts as others' words.
+
+  **Tell, then offer** (owner, 2027-01-01, "also prepare the change"): news that doesn't fit becomes a To-do naming
+  both, whose status asks the next step ("Ask the restaurant to move it to 8:30?"); the run takes no step and changes
+  nothing until the user says yes, and the step then asks as usual. With a local model it only tells, until a trial
+  shows it offers without acting.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):

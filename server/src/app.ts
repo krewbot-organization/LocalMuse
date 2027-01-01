@@ -175,7 +175,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
-import { findPlanLinks, newsForTask } from "./checkin/plan-links.ts";
+import { findPlanLinks, newsForEvents, newsForTask } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
@@ -2491,6 +2491,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             followsOf: (id) => services.follows?.ofSchedule(id) ?? [],
             timeZone: () => userTimeZone(),
             now: opts.clock ?? Date.now,
+            offer: !isLocal(settings.model.provider),
           },
           s,
         )
@@ -2851,6 +2852,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ownNotes(services.db),
       () => events.publish({ type: "library.changed" }),
       () => connectors.mailAppFiles(),
+      // Only the owner's chats (hidden alpha): a guest isn't shown the owner's mail.
+      (chatId, read) =>
+        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === ""
+          ? newsForEvents(
+              {
+                mailAccounts: () => services.accountsApi.list().filter((a) => hasMail(a)),
+                searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
+                timeZone: () => userTimeZone(),
+                now: opts.clock ?? Date.now,
+                offer: !isLocal(settings.model.provider),
+              },
+              read,
+            )
+          : Promise.resolve(""),
     ),
     ...bugReportTools(services.bugReports),
     ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay, calendarNews), refusedMail),
@@ -3164,6 +3179,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         },
         news,
         passId,
+        // Local models only tell until a trial shows they offer without doing (owner, 2027-01-01).
+        !isLocal(settings.model.provider),
       );
     },
     weekAhead,

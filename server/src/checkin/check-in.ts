@@ -846,7 +846,7 @@ export class CheckIn {
       );
     const morningText = hasAccounts || mailApps.length ? MORNING : MORNING_TRACKING_ONLY;
     const planned = !!plans && (plans.mail.size > 0 || plans.events.size > 0);
-    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}${planned ? PLANS : ""}`;
+    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}${planned ? plansText(plans.offer) : ""}`;
   }
 }
 
@@ -903,9 +903,13 @@ const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own,
 Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: ") and what you'd say to the user about it: one or two plain sentences, the way you'd talk to them, with who or what it's about, by when, and the next step. Keep each line to its own item. KrewBot leaves out what they've been told before and sends the rest. If nothing is urgent, finish with: Nothing urgent.`;
 
 /** Only when some news has plans listed under it. */
-const PLANS = `
+/**
+ * With `offer`, the To-do also says the next step as a question the user can answer yes to (owner, 2027-01-01: "also
+ * prepare the change"); without it (local models until a trial says otherwise), it only tells.
+ */
+const plansText = (offer: boolean) => `
 
-"plans it may be about" under a piece of news lists the user's own plans found by its thread or the sender's address; "maybe:" marks one found only by a name or an event's title or guests, which others choose. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both, such as "Ana's train gets in at 8 on Friday; dinner is at 7". Never change the plan itself: the user decides.`;
+"plans it may be about" under a piece of news lists the user's own plans found by its thread or the sender's address; "maybe:" marks one found only by a name or an event's title or guests, which others choose. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both, such as "Ana's train gets in at 8 on Friday; dinner is at 7"${offer ? `, and in its status the next step as a question, such as "Ask the restaurant to move it to 8:30?"` : ""}. Never change the plan itself${offer ? " or take that step: the user says yes first" : ": the user decides"}.`;
 
 /** What changed on an event, with how it was before where that's known. */
 function eventChange(e: ChangedEvent, tz: string): string {
