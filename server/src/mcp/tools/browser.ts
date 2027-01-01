@@ -902,7 +902,7 @@ export function browserTools(
       handler: (ctx, args) =>
         guarded(ctx, async () => {
           page(ctx, args.browser);
-          await browsers.close(args.browser);
+          await browsers.close(args.browser, "the agent closed it");
           return { text: `Closed ${args.browser}.` };
         }),
     }),

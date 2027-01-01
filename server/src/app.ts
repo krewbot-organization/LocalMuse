@@ -2414,7 +2414,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     manualPage: (id) => browsers.list(id).find((b) => b.takenOver)?.id,
     closeWorkerPages: async (id) => {
-      await Promise.all(browsers.list(id).map((b) => browsers.close(b.id)));
+      await Promise.all(browsers.list(id).map((b) => browsers.close(b.id, "its worker ended")));
     },
     brief: (scheduleId) =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && services.schedules.isBriefOf(scheduleId, "")
@@ -2432,7 +2432,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         if (w.scheduleId && moved.size) approvals.moveOpen(id, w.chatId, (tool, key) => moved.has(browserApprovalOf(tool, key) ?? ""));
       } else
         for (const b of browsers.list(id))
-          void browsers.close(b.id).catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
+          void browsers.close(b.id, "its worker ended").catch((err) => log.warn("worker page cleanup failed", { error: String(err) }));
       // The run's other page approvals, approved or not, can't be used now: their cards say the page closed (and offer a retry).
       if (w.scheduleId) approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) !== undefined, id, true);
     },
@@ -2727,7 +2727,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       try {
         return toResults(await page.evaluate(readResultsPage), 8);
       } finally {
-        await browsers.close(id).catch(() => {});
+        await browsers.close(id, "a web search read it").catch(() => {});
       }
     },
     noticedAt: (who) => Number(kvGet(db, `search.limitNoticedAt.${who}`)) || undefined,
@@ -3274,7 +3274,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     readableRoots: [...new Set([paths.memory, real(paths.memory)])],
     systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),
     runHidden: (t) => services.turns.runHidden(t),
-    closeBrowsers: async (chatId) => void (await Promise.all(browsers.list(chatId).map((b) => browsers.close(b.id)))),
+    closeBrowsers: async (chatId) => void (await Promise.all(browsers.list(chatId).map((b) => browsers.close(b.id, "its job ended")))),
     alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,

@@ -534,7 +534,7 @@ export class HarnessGate {
         return reply({});
       case "Target.closeTarget": {
         const { id } = own(p.targetId);
-        await this.browsers.close(id);
+        await this.browsers.close(id, "the agent closed its tab");
         return reply({ success: true });
       }
     }
