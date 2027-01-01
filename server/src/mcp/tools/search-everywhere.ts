@@ -150,7 +150,11 @@ function localTime(iso: string, timeZone: string): string {
  * `mailApps`: each account of the connected mail apps (Gmail, Outlook; decided 2026-12-25), searched as a source of its
  * own with the query, and on a miss its newest inbox mail; one that can't be read without asking is named with why.
  */
-export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_MS, mailApps?: (ctx: McpCallContext) => MailAppSource[]) {
+export function searchEverywhereTools(
+  own: OwnTools,
+  timeoutMs = SOURCE_TIMEOUT_MS,
+  mailApps?: (ctx: McpCallContext) => MailAppSource[] | Promise<MailAppSource[]>,
+) {
   const ask = async (ctx: McpCallContext, tool: string, args: Record<string, unknown>): Promise<Outcome> => {
     const r = await withTimeout(
       own.runOwn(ctx, tool, args).catch((e: unknown): ToolResult => ({ text: e instanceof Error ? e.message : String(e), isError: true })),
@@ -202,7 +206,7 @@ export function searchEverywhereTools(own: OwnTools, timeoutMs = SOURCE_TIMEOUT_
       handler: async (ctx, { query }) => {
         const started = Date.now();
         // Not in a run that may call none of the apps (only), nor in a background pass, which holds its app reads to a count.
-        const apps = ctx.only || ctx.krewbotTools ? [] : (mailApps?.(ctx) ?? []);
+        const apps = ctx.only || ctx.krewbotTools ? [] : ((await mailApps?.(ctx)) ?? []);
         const appOutcomes = Promise.all(apps.map((a) => searchApp(a, query, ctx.timeZone)));
         const outcomes = await Promise.all(
           SOURCES.map(async (s) => {

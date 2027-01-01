@@ -28,7 +28,7 @@ import { DeviceRegistry, HOSTED_NO_RELAY, PLATFORM_NAMES } from "./devices/devic
 import { deviceLabel } from "./devices/names.ts";
 import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
-import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
+import { McpEndpoint, type McpCallContext, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
 import { Follows } from "./follows/follows.ts";
 import { followSent, followUpTools } from "./mcp/tools/follow-up.ts";
@@ -81,7 +81,7 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { mayTrain, ModelCatalog } from "./runtime/model-catalog.ts";
-import { Training } from "./runtime/training.ts";
+import { READ, type Read, type Run, Training } from "./runtime/training.ts";
 import { keyRefused } from "./runtime/key-check.ts";
 import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
@@ -255,6 +255,22 @@ import { nerFinder } from "./telemetry/ner.ts";
 import { Telemetry, type NameFinder } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
 import { systemBin } from "./core/system-bin.ts";
+
+/** What KrewBot's own tools read of the person's mail and calendars (an app's: connectors.readsOf). */
+const READ_BY: Record<string, readonly Read[]> = {
+  mail_search: ["mail"],
+  mail_read: ["mail"],
+  mail_save_files: ["mail"],
+  mail_move: ["mail"],
+  mail_flag: ["mail"],
+  calendar_list: ["calendar"],
+  calendar_move: ["calendar"],
+  calendar_respond: ["calendar"],
+  calendar_cancel: ["calendar"],
+  mac_calendar_events: ["calendar"],
+  mac_calendar_update: ["calendar"],
+  mac_calendar_delete: ["calendar"],
+};
 
 const log = logger("app");
 /** The shortest a hosted assistant's repeating schedule may repeat (decided 2026-11-13). */
@@ -2519,8 +2535,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       : [];
   // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first). Only the owner's
   // tasks: a guest's task isn't shown the owner's mail.
-  services.schedules.newsFor = (s, since) =>
-    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === ""
+  services.schedules.newsFor = async (s, since) =>
+    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === "" && !(await mailHeld())
       ? newsForTask(
           {
             mailAccounts: readableMail,
@@ -2554,6 +2570,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       cursor: (id) => services.accountsApi.mailHistoryId(id),
       addedSince: (id, cursor) => services.accountsApi.mailAddedSince(id, cursor),
       summaries: (id, ids) => services.accountsApi.mailSummaries(id, ids),
+      held: () => mailHeld(),
     },
     mac: (chatId, tool, args) => mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: "follows" }, tool, args),
     deliver: (chatId, asker, title, note) => services.turns.deliverFollow(chatId, asker, title, note),
@@ -2637,6 +2654,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       macAvailable: () => onMac || mac.connected,
       // Google Calendar and Outlook through Composio: read by the server, never by the model (friends.md).
       appCalendars: (from, to) => connectors.readCalendarApps(from, to),
+      held: async () => (await training.heldNow(["calendar"], "background")).length > 0,
     }),
   });
   const friends = new Friends({
@@ -2822,7 +2840,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   mcp.register(
     ...chatSearchTools(chats),
-    ...searchEverywhereTools(mcp, undefined, (ctx) => connectors.mailAppSources(ctx.chatId)),
+    ...searchEverywhereTools(mcp, undefined, async (ctx) => {
+      const sources = connectors.mailAppSources(ctx.chatId);
+      const held = sources.length ? await training.refuse(["mail"], askedIn(ctx)) : undefined;
+      return held ? sources.map(({ label }) => ({ label, why: held })) : sources;
+    }),
     ...memoryTools(facts, wiki, chats, approvals, (matches) => {
       interests.forget(matches);
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
@@ -2894,8 +2916,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => events.publish({ type: "library.changed" }),
       () => connectors.mailAppFiles(),
       // Only the owner's chats (hidden alpha): a guest isn't shown the owner's mail.
-      (chatId, read) =>
-        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === ""
+      async (chatId, read) =>
+        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === "" && !(await mailHeld())
           ? newsForEvents(
               {
                 mailAccounts: readableMail,
@@ -3188,24 +3210,55 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock ?? Date.now,
   });
   const textsWanted = () => (settingsFile.value.promises?.texts ?? true) && !interests.shared();
+  const modelListReady = async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter")));
   const training = (services.training = new Training({
     db,
     chats,
     now: opts.clock ?? Date.now,
     file: settingsFile,
-    provider: () => {
-      // "x/y:nitro" is x/y by another route.
-      const entryOf = (p: ProviderId, id: string) =>
-        services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
-      const { provider } = settings.model;
-      const model = fastModel();
-      const listed = provider && model ? entryOf(provider, model) : undefined;
+    provider: (run) => {
+      const { provider, model, voiceModel } = settings.model;
+      if (!provider) return undefined;
       // Gemini doesn't say whether a key is on its free tier, where it may.
-      if (!provider || (provider !== "google" && !mayTrain(provider, model, listed))) return undefined;
+      if (provider === "google") return { id: provider, known: true };
+      // "x/y:nitro" is x/y by another route.
+      const entryOf = (id: string) =>
+        services.modelCatalog.fetchedEntry(provider, id) ?? services.modelCatalog.fetchedEntry(provider, id.replace(/:[^:/]*$/, ""));
+      const chats = [model, ...(voiceModel && alphaOn(settingsFile.value, "voiceCalls") ? [voiceModel] : [])];
+      const models = { chat: chats, fast: [fastModel()], background: [...chats, fastModel()] }[run];
+      const may = models.map((m) => ({ m, listed: m ? entryOf(m) : undefined })).filter(({ m, listed }) => mayTrain(provider, m, listed));
+      if (!may.length) return undefined;
       // Free ones say so in OpenRouter's list. Without it (no network), or for one that isn't in it, nobody knows: no question.
-      return { id: provider, known: provider !== "openrouter" || !!listed || !!model?.endsWith(":free") };
+      return { id: provider, known: provider !== "openrouter" || may.some(({ m, listed }) => !!listed || !!m?.endsWith(":free")) };
     },
+    connected: () => {
+      const accounts = services.accountsApi.list();
+      const reads = new Set(connectors.connectedReads());
+      if (accounts.some(hasMail)) reads.add("mail");
+      if (accounts.some(hasCalendar) || (mac.has("mac_calendar_events") && services.connections.usable(["apple_calendar"], "read_events")))
+        reads.add("calendar");
+      return [...reads];
+    },
+    prepare: modelListReady,
+    goOn: (chatId, text) => services.turns.cardAnswered(chatId, text, ""),
   }));
+  const mailHeld = async () => (await training.heldNow(["mail"], "chat")).length > 0;
+  mcp.hold = (ctx, name) => {
+    const what = READ_BY[name] ?? connectors.readsOf(name);
+    return what.length ? training.refuse(what, askedIn(ctx)) : Promise.resolve(undefined);
+  };
+  /** Where the question belongs: in the owner's chat that wants it (for a worker, the one it reports to), else in the main chat. */
+  function askedIn(ctx: McpCallContext): { run: Run; chatId?: string } {
+    if (ctx.background || !chats.exists(ctx.chatId)) return { run: "background" };
+    const parent = chats.parentOf(ctx.chatId);
+    const waits = parent ? !chats.worker(ctx.chatId).scheduleId : !!ctx.ownerTurn;
+    const chatId = parent ?? ctx.chatId;
+    return { run: "chat", ...(waits && chats.askerOf(chatId) === "" ? { chatId } : {}) };
+  }
+  // Another model, or something connected or gone: the question with it.
+  settingsFile.onChange((next, prev) => {
+    if (JSON.stringify([next.model, next.connectors]) !== JSON.stringify([prev.model, prev.connectors])) void training.check();
+  });
   const texts = (services.promiseTexts = new PromiseTexts({
     db,
     mac,
@@ -3215,7 +3268,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // To a provider that may train on them only after the owner's yes.
     mayRead: () => training.allowed("texts"),
     ask: (needed) => training.ask("texts", needed),
-    prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),
+    prepare: modelListReady,
     ownName: userName,
     promises: services.promises,
     openItems: () => services.tracking.openItems(),
@@ -3300,8 +3353,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
           shownId: (id, turnId) => services.tracking.shownId(id, turnId),
           schedules: () => services.schedules.list().filter((x) => chats.creatorOf(x.id) === owner && !services.schedules.isBrief(x.id)),
           follows: () => services.follows.openOf(owner),
-          events: (accountId, from, to) =>
-            services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 500 }),
+          events: async (accountId, from, to) =>
+            (await training.heldNow(["calendar"], "background")).length
+              ? []
+              : services.accountsApi.listEvents(accountId, {
+                  from: new Date(from).toISOString(),
+                  to: new Date(to).toISOString(),
+                  max: 500,
+                }),
           timeZone: () => userTimeZone(),
           now: opts.clock ?? Date.now,
         },
@@ -3316,6 +3375,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     promises: finder,
     texts,
     boxes: mailBoxes,
+    held: async () => {
+      await training.check();
+      return training.held(READ, "background");
+    },
+    waiting: () => training.waitingText(),
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)

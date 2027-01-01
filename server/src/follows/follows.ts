@@ -94,6 +94,8 @@ export interface FollowDeps {
   mail: {
     /** The person's mail accounts this server reads (built-in connections). */
     accounts(): Array<{ id: string; email: string }>;
+    /** Mail may not go to the model in use now (runtime/training.ts). */
+    held?(): Promise<boolean>;
     cursor(accountId: string): Promise<string>;
     addedSince(
       accountId: string,
@@ -294,6 +296,8 @@ export class Follows {
     const accounts = new Set(
       due.filter((r) => r.kind === "mail").flatMap((r) => (r.account ? [r.account] : this.d.mail.accounts().map((a) => a.id))),
     );
+    // Not for a model that may not have it: the cursors stay, so a later look finds what came.
+    if (accounts.size && (await this.d.mail.held?.())) accounts.clear();
     for (const account of accounts) await this.lookMail(account, due).catch((e) => log.warn("mail look failed", { error: String(e) }));
     for (const r of due.filter((x) => x.kind === "text"))
       await this.lookTexts(r).catch((e) => log.warn("texts look failed", { error: String(e) }));

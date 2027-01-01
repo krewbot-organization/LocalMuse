@@ -284,6 +284,19 @@ export const MacPermissionState = Type.Union(
 );
 export type MacPermissionState = Static<typeof MacPermissionState>;
 
+/** What an answer about training can cover. Texts: those looked through for promises. */
+const TrainingCover = Type.Union([Type.Literal("mail"), Type.Literal("calendar"), Type.Literal("drive"), Type.Literal("texts")]);
+
+/** For the switch in Settings: the provider in use, if it may train on what it gets. Nothing in it: there's nothing to switch. */
+export const TrainingState = Type.Object({
+  provider: Type.Optional(Type.String()),
+  covers: Type.Optional(Type.Array(TrainingCover, { description: "What the switch is about: what's connected" })),
+  title: Type.Optional(Type.String({ description: "The switch's label, shown as is" })),
+  allowed: Type.Optional(Type.Boolean({ description: "All of it may go there" })),
+  text: Type.Optional(Type.String({ description: "What it gets and may do with it, as on the card, shown as is" })),
+});
+export type TrainingState = Static<typeof TrainingState>;
+
 export const CardPart = Type.Object({
   type: Type.Literal("card"),
   card: Type.Union([
@@ -672,7 +685,7 @@ export const CardPart = Type.Object({
     Type.Object(
       {
         provider: Type.String({ description: "The provider the answer counts for" }),
-        covers: Type.Array(Type.Union([Type.Literal("texts")]), { description: "What the answer is about" }),
+        covers: Type.Array(TrainingCover, { description: "What the answer is about" }),
         title: Type.String(),
         text: Type.String({ description: "What it gets and may do with it, shown as is" }),
       },

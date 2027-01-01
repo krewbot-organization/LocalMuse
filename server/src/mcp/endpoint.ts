@@ -302,6 +302,8 @@ export class McpEndpoint {
     if (!tool || tool.passOnly || (ctx.only && !ctx.only.includes(name)) || (ctx.krewbotTools && !ctx.krewbotTools.has(name))) return;
     const parsed = z.object(tool.input).safeParse(args);
     if (!parsed.success) return { text: invalidArgs(name, tool.input, args, parsed.error), isError: true };
+    const held = await this.hold?.(ctx, name);
+    if (held) return { text: held, isError: true };
     const r = await tool.handler({ ...ctx, quiet: true }, parsed.data);
     if (tool.untrusted && !r.isError) this.readUntrusted?.(ctx.chatId);
     return r;
@@ -816,6 +818,8 @@ export class McpEndpoint {
             if (this.reveals.revealed(callCtx.chatId).has(tool.name)) this.reveals.used(callCtx.chatId, tool.name);
             else this.reveals.reveal(callCtx.chatId, [tool.name]);
           }
+          const held = await this.hold?.(callCtx, name);
+          if (held) return result({ text: held, isError: true, wait: "card" });
           let r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           if (r.empty) r = { ...r, text: r.text + (await this.otherPlaces(callCtx, tool)) };
@@ -864,6 +868,9 @@ export class McpEndpoint {
     return names.length ? ` It could also be in: ${names.join(", ")}.` : "";
   }
 
+  /** Why what this tool reads isn't given to the model now, ours or an app's (runtime/training.ts). */
+  hold?: (ctx: McpCallContext, name: string) => Promise<string | undefined>;
+
   /** Why this run may not make this call to a connected app, whichever way it's called. */
   refuseApp?: (chatId: string, name: string, input: unknown) => string | undefined;
 
@@ -873,6 +880,8 @@ export class McpEndpoint {
     if (!ext) return { text: `Unknown tool ${name}`, isError: true };
     const refused = this.refuseApp?.(ctx.chatId, name, args);
     if (refused) return { text: refused, isError: true };
+    const held = await this.hold?.(ctx, name);
+    if (held) return { text: held, isError: true, wait: "card" };
     // Using a tool keeps it revealed in this chat; calling one by name reveals it there too.
     // Not on the stable context: its list never changes.
     if (ext.hidden && this.reveals && !ctx.stable) {

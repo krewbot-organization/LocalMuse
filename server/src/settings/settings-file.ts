@@ -191,10 +191,22 @@ export const SettingsSchema = Type.Object(
       ),
     ),
     training: Type.Optional(
-      Type.Record(Type.String({ maxLength: 60 }), Type.Object({ texts: Type.Optional(Type.Boolean()) }, { additionalProperties: false }), {
-        description:
-          'What may go to a provider that may train on what it gets, by provider: {"openrouter": {"texts": true}}. The owner is asked once in the chat for each; until there\'s a yes, nothing of it goes there. Only the owner sets a yes, never the assistant',
-      }),
+      Type.Record(
+        Type.String({ maxLength: 60 }),
+        Type.Object(
+          {
+            mail: Type.Optional(Type.Boolean()),
+            calendar: Type.Optional(Type.Boolean()),
+            drive: Type.Optional(Type.Boolean()),
+            texts: Type.Optional(Type.Boolean()),
+          },
+          { additionalProperties: false },
+        ),
+        {
+          description:
+            'What may go to a provider that may train on what it gets, by provider: {"openrouter": {"mail": true, "calendar": true, "drive": true, "texts": true}}: the mail, calendars and Google Drive files read for the user, and the texts looked through for promises. The owner is asked once in the chat for each provider; until there\'s a yes, nothing of it goes there. Only the owner sets a yes, never the assistant',
+        },
+      ),
     ),
     promises: Type.Optional(
       Type.Object(

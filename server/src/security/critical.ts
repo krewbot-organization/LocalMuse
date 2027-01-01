@@ -82,14 +82,16 @@ const FORBIDDEN: SettingsRule[] = [
   {
     what: "training (to true, or a false removed)",
     changes: (p, n) =>
-      [...new Set([...Object.keys(p.training ?? {}), ...Object.keys(n.training ?? {})])].flatMap((provider) => {
-        const was = p.training?.[provider]?.texts;
-        const is = n.training?.[provider]?.texts;
-        return when(
-          is !== was && (is === true || was === false),
-          () => `whether texts may go to ${provider}, which may train on them, set to ${is ?? "not answered"}`,
-        );
-      }),
+      [...new Set([...Object.keys(p.training ?? {}), ...Object.keys(n.training ?? {})])].flatMap((provider) =>
+        (["mail", "calendar", "drive", "texts"] as const).flatMap((what) => {
+          const was = p.training?.[provider]?.[what];
+          const is = n.training?.[provider]?.[what];
+          return when(
+            is !== was && (is === true || was === false),
+            () => `whether ${what} may go to ${provider}, which may train on it, set to ${is ?? "not answered"}`,
+          );
+        }),
+      ),
   },
   // The assistant may stop offering bug reports, never start again (only the user turns them back on).
   {

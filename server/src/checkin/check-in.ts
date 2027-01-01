@@ -15,6 +15,7 @@ import type { PromiseTexts } from "../promises/texts.ts";
 import type { Answered } from "./answered.ts";
 import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
+import type { Read } from "../runtime/training.ts";
 import { FIRST_HOUR, LAST_HOUR } from "../proactive/unasked.ts";
 import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
 import type { Feed } from "../feed/feed.ts";
@@ -74,12 +75,12 @@ export interface CheckInDeps {
   readableRoots: string[];
   /** Connected apps it may read for Tracking and the Feed: reads only, never approvals. */
   apps?: {
-    feedApps(): Array<{ slug: string; name: string; mailOrCalendar: boolean }>;
+    feedApps(held?: readonly Read[]): Array<{ slug: string; name: string; mailOrCalendar: boolean }>;
     backgroundRefusal(name: string, opts: { morning: boolean }): string | undefined;
     /** App calls in this pass, by name or through run_tool, are held to reads and the cap. */
     beginBackgroundPass?(turnId: string, opts: { morning: boolean; max: number }): () => void;
     /** Whether mail or calendar apps have anything new (the server's own check, before the model). */
-    mailOrCalendarChanged?(since: number): Promise<"changed" | "quiet" | "unknown">;
+    mailOrCalendarChanged?(since: number, held?: readonly Read[]): Promise<"changed" | "quiet" | "unknown">;
   };
   /**
    * How long after each slot this assistant's check-in runs (hosted: checkInOffsetMs; elsewhere 0). The
@@ -120,6 +121,10 @@ export interface CheckInDeps {
   promises?: Pick<PromiseFinder, "look">;
   /** The same in the person's texts (promises/texts.ts). */
   texts?: Pick<PromiseTexts, "look">;
+  /** What the model in use may not have now (runtime/training.ts): it's left out, and read once it may be. */
+  held?(): Promise<Read[]>;
+  /** What to say about that, once for each question. */
+  waiting?(): string | undefined;
   /** The mail the server can read by itself now: accounts, and Gmail as an app. */
   boxes?(): MailBox[];
   /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
@@ -364,16 +369,24 @@ export class CheckIn {
     const win = this.window();
     const accounts = this.d.accounts.list().filter((a) => a.status === "ok");
     // Before the list is shown to the model, and before today's urgent ones are said.
-    const boxes = this.d.boxes?.() ?? [];
-    await this.d.answered?.look(boxes);
-    // After it: what a To-do has already isn't noted as a promise too.
-    await this.d.promises?.look(boxes);
+    const held = (await this.d.held?.()) ?? [];
+    const waiting = this.d.waiting?.();
+    if (waiting) this.d.chats.addMessage(this.d.chats.mainChatId(), "agent", [{ type: "text", text: waiting }]);
+    if (!held.includes("mail")) {
+      const boxes = this.d.boxes?.() ?? [];
+      await this.d.answered?.look(boxes);
+      // After it: what a To-do has already isn't noted as a promise too.
+      await this.d.promises?.look(boxes);
+    }
+    const feedApps = this.d.apps?.feedApps(held) ?? [];
     await this.d.texts?.look();
-    const changes = (await Promise.all(accounts.map((a) => this.changesFor(a)))).filter((c): c is AccountChanges => !!c);
+    const changes = (await Promise.all(accounts.map((a) => this.changesFor(a, held)))).filter((c): c is AccountChanges => !!c);
     const changed = changes.filter((c) => c.mail === "unknown" || c.mail.length > 0 || c.calendar === "unknown" || c.calendar.length > 0);
     // Mail and calendars through Composio: the server asks them first, so a quiet slot stays cheap.
     const appsChanged =
-      !morning && !changed.length && this.d.apps?.mailOrCalendarChanged ? await this.d.apps.mailOrCalendarChanged(win.start) : "quiet";
+      !morning && !changed.length && this.d.apps?.mailOrCalendarChanged
+        ? await this.d.apps.mailOrCalendarChanged(win.start, held)
+        : "quiet";
     const today = dayOf(this.now(), tz);
     // Urgent since before this was kept: those had their alert.
     if (!kvGet(this.d.db, "checkIn.told")) {
@@ -389,7 +402,7 @@ export class CheckIn {
     }
 
     // Something came in (the morning pass runs without asking apps whether it did): a look has something to go on.
-    if (changed.length || appsChanged !== "quiet" || (morning && this.d.apps?.feedApps().some((a) => a.mailOrCalendar))) this.d.cameIn?.();
+    if (changed.length || appsChanged !== "quiet" || (morning && feedApps.some((a) => a.mailOrCalendar))) this.d.cameIn?.();
 
     const mainChatId = this.d.chats.mainChatId();
     // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
@@ -403,7 +416,11 @@ export class CheckIn {
     const passId = `check-in ${new Date(this.now()).toISOString()}`;
     const endPass = this.d.apps?.beginBackgroundPass?.(passId, { morning, max: MAX_APP_CALLS }) ?? (() => {});
     const started = this.now();
-    const news = newsIn(changes, changes.length < accounts.length, !!this.d.apps?.feedApps().some((a) => a.mailOrCalendar));
+    const news = newsIn(
+      changes,
+      changes.length < accounts.length,
+      feedApps.some((a) => a.mailOrCalendar),
+    );
     if (morning) this.told.prune();
     // The items as they are before the model runs: a date it moves to today itself doesn't make one due today.
     const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, startedAt: started };
@@ -445,7 +462,18 @@ export class CheckIn {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(passId, morning, accounts.length > 0, changes, tz, owners, first ? undefined : win, plans ?? undefined),
+        prompt: this.prompt(
+          passId,
+          morning,
+          accounts.length > 0,
+          changes,
+          tz,
+          owners,
+          feedApps,
+          held,
+          first ? undefined : win,
+          plans ?? undefined,
+        ),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -775,11 +803,12 @@ export class CheckIn {
     return `Not available in the background check-in: it can use KrewBot's tools and read the memory folder only${folder ? ` (${folder}/…, by whole path)` : ""}. MEMORY.md is already in your instructions.`;
   }
 
-  private async changesFor(account: Account): Promise<AccountChanges | undefined> {
+  private async changesFor(account: Account, held: readonly Read[]): Promise<AccountChanges | undefined> {
     const key = (k: string) => `checkIn.${k}.${account.id}`;
     try {
       const out: AccountChanges = { account, mail: "unknown", calendar: "unknown", cursors: {} };
-      if (hasMail(account)) {
+      // What's held is left where it is (its cursor too), for when it may be read.
+      if (hasMail(account) && !held.includes("mail")) {
         const historyId = kvGet(this.d.db, key("gmail"));
         const added = historyId ? await this.d.api.mailAddedSince(account.id, historyId) : "expired";
         if (added === "expired") out.cursors.gmail = await this.d.api.mailHistoryId(account.id);
@@ -791,7 +820,7 @@ export class CheckIn {
           );
         }
       } else out.mail = [];
-      if (!hasCalendar(account)) {
+      if (!hasCalendar(account) || held.includes("calendar")) {
         out.calendar = [];
         return out;
       }
@@ -859,6 +888,8 @@ export class CheckIn {
     changes: AccountChanges[],
     tz: string,
     coming: Coming[],
+    feedApps: Array<{ name: string; mailOrCalendar: boolean }>,
+    held: readonly Read[],
     win?: Window,
     plans?: PlanLinks,
   ): string {
@@ -889,7 +920,8 @@ export class CheckIn {
     );
     for (const c of changes) {
       const lines: string[] = [`Account ${c.account.email}:`];
-      if (c.mail === "unknown")
+      if (held.includes("mail")) lines.push("- Mail: left out.");
+      else if (c.mail === "unknown")
         lines.push(
           `- Mail: couldn't tell exactly what's new; search for \`newer_than:${Math.max(1, Math.ceil(sinceHours / 24))}d\` (IMAP searches by day).`,
         );
@@ -904,7 +936,9 @@ export class CheckIn {
           if (under) lines.push(under);
         }
       }
-      if (c.calendar === "unknown") lines.push("- Calendar: couldn't tell what changed; list today's and tomorrow's events if it matters.");
+      if (held.includes("calendar")) lines.push("- Calendar: left out.");
+      else if (c.calendar === "unknown")
+        lines.push("- Calendar: couldn't tell what changed; list today's and tomorrow's events if it matters.");
       else if (!c.calendar.length) lines.push("- Calendar: no changes.");
       else {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
@@ -916,11 +950,15 @@ export class CheckIn {
       }
       context.push(lines.join("\n"));
     }
-    const apps = (this.d.apps?.feedApps() ?? []).filter((a) => morning || a.mailOrCalendar);
+    if (held.length)
+      context.push(
+        `Left out of this check-in, because the user hasn't allowed it for this model: ${held.map((w) => ({ mail: "mail", calendar: "calendars", drive: "Drive files" })[w]).join(", ")}. Don't look for it another way, and don't say that nothing came in.`,
+      );
+    const apps = feedApps.filter((a) => morning || a.mailOrCalendar);
     // Mail and calendars through Composio count as connected: with only those, every check-in began "No mail or
     // calendar account is connected" and then read Gmail anyway (beta feedback 2026-11-26).
     const mailApps = apps.filter((a) => a.mailOrCalendar);
-    if (!hasAccounts && !mailApps.length) context.push("No mail or calendar account is connected.");
+    if (!hasAccounts && !mailApps.length && !held.length) context.push("No mail or calendar account is connected.");
     else if (!hasAccounts)
       context.push(
         `Mail and calendars come through ${mailApps.map((a) => a.name).join(", ")} (apps, not accounts): read them with those apps' tools, and link To-do items and posts with app:<the item's own link> (a Gmail thread's is https://mail.google.com/mail/#all/<threadId>), not gmail: or cal: ids.`,
