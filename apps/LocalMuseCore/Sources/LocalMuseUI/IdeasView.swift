@@ -109,7 +109,7 @@ struct IdeasView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .tapOnlyButton()
             .accessibilityHint("Shows what it includes")
             if idea.state == .started {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(MuseTheme.sage).accessibilityLabel("Started")

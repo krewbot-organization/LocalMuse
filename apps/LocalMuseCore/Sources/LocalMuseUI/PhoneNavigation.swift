@@ -179,7 +179,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                                             in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .tapOnlyButton()
                         .contextMenu { menu(chat) }
                     }
                     let archived = session.archivedChats.filter(matches)
@@ -189,7 +189,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                                 Button { openChat(chat.id) } label: {
                                     ChatRow(chat: chat).padding(.vertical, 6).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .tapOnlyButton()
                                 .contextMenu { menu(chat) }
                             }
                         }
@@ -200,6 +200,10 @@ struct PhoneDrawer<ChatMenu: View>: View {
                 .padding(.horizontal, 8).padding(.bottom, 12)
             }
             .clipped()
+            // Alongside the rows' own gestures: a swipe that starts on a row closes the drawer too.
+            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { v in
+                if v.translation.width < -60, abs(v.translation.height) < -v.translation.width { close() }
+            })
             // Settings, Search (the chats here; Return searches everything) and New chat (Muse's foot).
             HStack(spacing: 10) {
                 Button { open(.settings) } label: {
@@ -265,7 +269,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
             .background(on ? MuseTheme.wash : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .tapOnlyButton()
         .accessibilityIdentifier(id ?? "drawer.\(title.lowercased())")
     }
 }
