@@ -1562,6 +1562,39 @@ public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var closedAt: Int64?
+    /// "notices": the one question about account notices, "Were these you?". Its date is always today's (older apps
+    /// sort it on top by it): never shown. Done means all were theirs.
+    public var kind: String?
+    /// With kind "notices", newest first.
+    public var notices: [AccountNotice]?
+    /// "person" or "assistant"; absent from before it was kept.
+    public var addedBy: String?
+
+    public var isAccountQuestion: Bool { kind == "notices" }
+}
+
+/// Something a mail says happened on one of the person's accounts.
+public struct AccountNotice: Codable, Identifiable, Hashable, Sendable {
+    public enum Answer: String, Codable, Sendable, OpenEnum { case mine, notMine = "not_mine", unknown }
+    public var id: String
+    /// What happened, to show: "New passkey".
+    public var label: String
+    /// The account's service; absent when the sender doesn't have that name.
+    public var service: String?
+    /// The mail's From address, shown as text, never as a link; absent when it couldn't be checked.
+    public var sender: String?
+    public var at: Int64
+    /// Absent while open.
+    public var answer: Answer?
+}
+
+/// Old open items asked about in one go. Nothing is closed without an answer.
+public struct TrackingTidy: Codable, Hashable, Sendable {
+    /// weekly: the assistant added them. first: once, for those from before it was kept who added what.
+    public enum Kind: String, Codable, Sendable, OpenEnum { case first, weekly, unknown }
+    public var kind: Kind
+    public var itemIds: [String]
+    public init(kind: Kind, itemIds: [String]) { self.kind = kind; self.itemIds = itemIds }
 }
 
 /// One Feed card: something worth knowing, tied to one real source.

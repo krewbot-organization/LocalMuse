@@ -236,18 +236,25 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Anna needs it signed by 5pm")
         app.waitFor("Renew car insurance")
 
-        // Ticking an item done moves it to "Closed today"; unticking brings it back.
+        // Ticking an item done takes it off the list; it can be brought back from those closed.
         app.row("Renew car insurance").buttons["Mark done"].tap()
-        app.waitFor("Closed today")
-        XCTAssertTrue(app.row("Renew car insurance").buttons["Mark not done"].waitForExistence(timeout: 10))
-        app.row("Renew car insurance").buttons["Mark not done"].tap()
-        app.waitUntilGone("Closed today")
+        app.waitUntilGone("Renew car insurance")
+        app.buttons["tracking.closed"].tap()
+        app.waitFor("Renew car insurance")
+        app.buttons["Bring back"].firstMatch.tap()
+        app.waitFor("Nothing closed in the last 30 days.")
+        app.buttons["Done"].firstMatch.tap()
+        app.waitFor("Renew car insurance")
 
         // Snooze folds it away.
         app.element(containing: "Sign the Acme PO").press(forDuration: 1.2)
         app.buttons["Snooze"].tap()
         app.buttons["Next week"].tap()
-        app.waitFor("Snoozed (1)")
+        let later = app.buttons["tracking.later"]
+        XCTAssertTrue(later.waitForExistence(timeout: 10), "a snoozed item isn't under Later")
+        app.waitUntilGone("Sign the Acme PO")
+        later.tap()
+        app.waitFor("Sign the Acme PO")
     }
 
     /// Beta feedback, 2026-11-25: tapping a Tracking item opens it, with its details and actions.
