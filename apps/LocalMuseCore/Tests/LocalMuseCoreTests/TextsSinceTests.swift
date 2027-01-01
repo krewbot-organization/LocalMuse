@@ -46,7 +46,7 @@ final class TextsSinceTests: XCTestCase {
     /// A chat with these people; its first handle is who writes in it.
     private func chat(_ handles: [String], group: String? = nil) -> (chat: Int64, handle: Int64) {
         var first: Int64 = 0
-        let identifier = group.map { "chat-" + $0 } ?? handles[0]
+        let identifier = group.map { "chat-" + TextsSince.short($0, 10) } ?? handles[0]
         sql("INSERT INTO chat (style, service_name, chat_identifier, display_name) VALUES (\(group == nil ? 45 : 43), 'iMessage', \(quoted(identifier)), \(quoted(group ?? "")))")
         let c = sqlite3_last_insert_rowid(db)
         for h in handles {

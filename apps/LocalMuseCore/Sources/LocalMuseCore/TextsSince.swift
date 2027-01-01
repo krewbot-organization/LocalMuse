@@ -343,13 +343,17 @@ public enum TextsSince {
             // This thread's processor time: a busy or sleeping Mac doesn't count against a text.
             let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             var best: NSRange?
-            var long = false
+            var long = false, steps = 0
             for p in patterns {
                 p.enumerateMatches(in: text, options: [.reportProgress], range: whole) { match, flags, stop in
                     if let match {
                         if match.range.length > 0, match.range.location < best?.location ?? .max { best = match.range }
                         stop.pointee = true
-                    } else if flags.contains(.internalError) || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started > 250_000_000 {
+                        return
+                    }
+                    // Asking the clock costs more than a step: only now and then.
+                    steps += 1
+                    if flags.contains(.internalError) || steps % 256 == 0 && clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started > 1_000_000_000 {
                         long = true
                         stop.pointee = true
                     }
