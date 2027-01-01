@@ -179,9 +179,9 @@ public enum TextsSince {
             }
             last = m.row
             let watched = open.contains(chat.identifier)
-            if m.text.isEmpty && !watched || isCode(m.text) { return true }
+            if m.text.isEmpty && !watched { return true }
             let range = finder.first(in: m.text)
-            guard range != nil || watched else { return true }
+            guard range != nil || watched, !isCode(m.text) else { return true }
             if chats[chat.row] == nil { chats[chat.row] = .some(try known(chat, db: db, names: names)) }
             guard case .some(.some(let person)) = chats[chat.row] else { return true }
             if found.count == r.limit {
@@ -245,13 +245,13 @@ public enum TextsSince {
         return !handle.contains(where: \.isLetter) && handle.filter(\.isNumber).count >= 7
     }
 
-    private static let digits = #"(?<![A-Za-z\d])(?:[A-Z]{1,3}-)?(?:\d{4,8}|\d{3}[- ]\d{3})(?!\d)"#
-    private static let codeWords = #"code|c[oó]dig|codice|\bkode|\bkod\b|passwor|mot de passe|\botp\b|\bpin\b|\btan\b|to verify|verify your|验证码|驗證碼|校验码|認証|確認コード|인증"#
+    private static let digits = try? NSRegularExpression(pattern: #"(?<![A-Za-z\d])(?:[A-Z]{1,3}-)?(?:\d{4,8}|\d{3}[- ]\d{3})(?!\d)"#)
+    private static let codeWords = try? NSRegularExpression(pattern: #"code|c[oó]dig|codice|\bkode|\bkod\b|passwor|mot de passe|\botp\b|\bpin\b|\btan\b|to verify|verify your|验证码|驗證碼|校验码|認証|確認コード|인증"#, options: [.caseInsensitive])
 
     /// Looks like a one-time code (or another secret number): better a promise missed than a code sent.
     static func isCode(_ text: String) -> Bool {
-        text.range(of: digits, options: .regularExpression) != nil
-            && text.range(of: codeWords, options: [.regularExpression, .caseInsensitive]) != nil
+        let whole = NSRange(text.startIndex..., in: text)
+        return digits?.firstMatch(in: text, range: whole) != nil && codeWords?.firstMatch(in: text, range: whole) != nil
     }
 
     // MARK: Time words
@@ -506,7 +506,8 @@ public enum TextsSince {
             if body.isEmpty, let p = sqlite3_column_blob(s, 5) {
                 body = MessagesStore.attributedBodyText(Data(bytes: p, count: Int(sqlite3_column_bytes(s, 5)))) ?? ""
             }
-            body = body.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Composed letters (NFC), as the server compares mail: "ñ" can come as two characters.
+            body = body.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
             var chat: Chat?
             if sqlite3_column_type(s, 7) != SQLITE_NULL {
                 let group = sqlite3_column_int(s, 11) == 43

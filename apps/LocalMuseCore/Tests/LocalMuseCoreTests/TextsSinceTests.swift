@@ -128,6 +128,31 @@ final class TextsSinceTests: XCTestCase {
         XCTAssertEqual(texts(try look("a:0")), ["Te lo mando MAÑANA", "see you tonight"])
     }
 
+    /// The server's own pattern, and the sentences both sides are tested with (protocol/fixtures/texts/time-words.json).
+    private struct TimeWords: Decodable {
+        struct Sentence: Decodable { let sentence: String, language: String, hit: Bool }
+        let pattern: String
+        let sentences: [Sentence]
+    }
+
+    private func timeWords() throws -> TimeWords {
+        try JSONDecoder().decode(TimeWords.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("texts/time-words.json")))
+    }
+
+    func testTheServersPatternFindsTheSameHere() throws {
+        let shared = try timeWords()
+        let anna = chat(["+13125550101"])
+        let ids = shared.sentences.map { say(anna, $0.sentence) }
+        var hits = Set<Int64>(), cursor = "a:0", more = true
+        while more {
+            let a = try look(cursor, words: [shared.pattern])
+            XCTAssertNil(a.stopped)
+            hits.formUnion(a.hits.flatMap(\.messages).filter(\.hit).map(\.id))
+            (cursor, more) = (a.cursor, a.more)
+        }
+        for (id, s) in zip(ids, shared.sentences) { XCTAssertEqual(hits.contains(id), s.hit, "\(s.language): \(s.sentence)") }
+    }
+
     func testCodesAndBusinessesStayOut() throws {
         let anna = chat(["+13125550101"])
         say(anna, "Your code is 482913, valid until tomorrow")
@@ -373,11 +398,20 @@ final class TextsSinceTests: XCTestCase {
             print(String(format: "texts-since %@: %.1f ms, %.1f ms of processor, %d hits, more %@", what, took * 1000, used * 1000, texts(a).count, a.more ? "yes" : "no"))
             XCTAssertLessThan(took, limit, what)
         }
-        try time("nothing new", limit: 2) { try look("a:\(last)") }
-        try time("two hours (80 messages)", limit: 2) { try look("a:\(last - 80)") }
-        try time("a day (1,000)", limit: 5) { try look("a:\(last - 1_000)") }
+        let real = try [timeWords().pattern]
+        try time("nothing new", limit: 2) { try look("a:\(last)", words: real) }
+        try time("two hours (80 messages)", limit: 2) { try look("a:\(last - 80)", words: real) }
+        try time("a day (1,000)", limit: 5) { try look("a:\(last - 1_000)", words: real) }
+        try time("seven days (7,000)", limit: 10) { try look("a:\(last - 7_000)", words: real) }
         try time("seven days, no hit (7,000)", limit: 10) { try look("a:\(last - 7_000)", words: ["(?<!\\p{L})zzz(?!\\p{L})"]) }
-        try time("another store, by date (200,000)", limit: 10) { try look("b:1", since: Date().addingTimeInterval(-86_400)) }
+        try time("another store, by date (200,000)", limit: 10) { try look("b:1", since: Date().addingTimeInterval(-86_400), words: real) }
+        // The longest text that's searched whole, without a hit.
+        say(chats[0], String(repeating: "Some ordinary words ", count: 500))
+        try time("one text of 10,000 characters", limit: 2) {
+            let a = try look("a:\(last)", words: real)
+            XCTAssertNil(a.stopped)
+            return a
+        }
     }
 }
 #endif
