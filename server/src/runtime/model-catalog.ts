@@ -63,6 +63,15 @@ const OPENCODE_FREE_PRIVACY: Record<string, { keepsData: boolean; note?: string 
   "inkling-2-small-free": { keepsData: true, note: "Kept and may be used for training" },
 };
 const UNKNOWN_PRIVACY = { keepsData: true, note: "OpenCode hasn't said what it keeps" };
+/** Free ones whose provider keeps what it gets, but says it doesn't train on it. */
+const KEPT_NOT_TRAINED = new Set(["beam-free"]);
+
+/** Whether a model's provider may train on what it's sent: a free one, unless it says it doesn't. */
+export function mayTrain(provider: string | undefined, model: string | undefined): boolean {
+  if (provider === "openrouter") return !!model?.endsWith(":free");
+  if (provider !== "opencode-free") return false;
+  return !model || ((OPENCODE_FREE_PRIVACY[model] ?? UNKNOWN_PRIVACY).keepsData && !KEPT_NOT_TRAINED.has(model));
+}
 
 /** opencode.ai/docs/zen, "Privacy", checked 2026-11-13: "All our models are hosted in the US and EU", except these. */
 const OPENCODE_FREE_HOSTED_IN: Record<string, string[]> = { "longcat-2.5-free": ["CN"] };

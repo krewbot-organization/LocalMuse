@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  mayTrain,
   ModelCatalog,
   parseModelsDevProvider,
   parseOpenCodeFree,
@@ -244,4 +245,13 @@ describe("model catalog", () => {
     expect(await c.hosting("openai", "gpt-5")).toBeUndefined();
     expect(await c.hosting("openrouter", "../../etc")).toBeUndefined();
   });
+});
+
+test("who may train on what they get: free models, unless they say they don't", () => {
+  const free = (m?: string) => mayTrain("opencode-free", m);
+  expect(["deepseek-v4.1-flash-free", "longcat-2.5-free", "beam-free"].filter(free)).toEqual([]);
+  // One nobody knows yet counts as one that does.
+  expect([free("big-pickle"), free("new-one-free"), free(undefined)]).toEqual([true, true, true]);
+  expect([mayTrain("openrouter", "x/y:free"), mayTrain("openrouter", "x/y")]).toEqual([true, false]);
+  expect([mayTrain("anthropic", "m"), mayTrain("mac-local", "m"), mayTrain(undefined, undefined)]).toEqual([false, false, false]);
 });

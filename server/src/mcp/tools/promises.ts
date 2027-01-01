@@ -2,7 +2,7 @@ import { z } from "zod";
 import { namesDay } from "../../checkin/named-day.ts";
 import { mentions, numbersIn, onlyThanks } from "../../core/said.ts";
 import { ownWords, sharesWord } from "../../feed/topics.ts";
-import { plainWhat } from "../../promises/find.ts";
+import { plainWhat } from "../../promises/read.ts";
 import type { Promises } from "../../promises/promises.ts";
 import type { NotedPromise } from "../../protocol/models.ts";
 import { defineTool, type McpCallContext } from "../endpoint.ts";
