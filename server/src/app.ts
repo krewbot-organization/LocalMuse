@@ -175,6 +175,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
+import { findPlanLinks, keepingPlans, newsForEvents, newsForTask } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
@@ -2488,6 +2489,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour, timeZone: userTimeZone() }),
     () => process.platform === "darwin" && !settingsFile.value.gateway?.url && !settingsFile.value.power?.keepAwake,
   );
+  /** Mail accounts KrewBot may read without asking (as the check-in reads them). */
+  const readableMail = () =>
+    services.connections.permission("imap", "read_email") === "allow"
+      ? services.accountsApi.list().filter((a) => a.status === "ok" && hasMail(a))
+      : [];
+  // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first). Only the owner's
+  // tasks: a guest's task isn't shown the owner's mail.
+  services.schedules.newsFor = (s, since) =>
+    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === ""
+      ? newsForTask(
+          {
+            mailAccounts: readableMail,
+            searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
+            followsOf: (id) => services.follows?.ofSchedule(id) ?? [],
+            timeZone: () => userTimeZone(),
+            now: opts.clock ?? Date.now,
+            offer: !isLocal(settings.model.provider),
+          },
+          s,
+          since,
+        )
+      : Promise.resolve("");
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby && !hasMoved(db)) {
@@ -2793,15 +2816,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...scheduleTools(services.schedules, (id) => approvals.writesFromOutside(id)),
     ...followUpTools(services.follows, chats),
     ...workerTools(chats, () => services.turns),
-    ...withoutRefused(
-      trackingTools(
-        services.tracking,
-        (item) => services.feed.sourceTracked(item),
-        (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
-        // Also in a later turn: what it read since the question was asked is still before it.
-        (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
+    ...keepingPlans(
+      withoutRefused(
+        trackingTools(
+          services.tracking,
+          (item) => services.feed.sourceTracked(item),
+          (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
+          // Also in a later turn: what it read since the question was asked is still before it.
+          (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
+        ),
+        refusedMail,
       ),
-      refusedMail,
+      (turnId, ref, change) => services.checkIn?.keepsPlan(turnId, ref, change),
     ),
     ...spaceTools(services.spaces, paths.workspace),
     // Offered only in the ideas pass (passOnly).
@@ -2844,6 +2870,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ownNotes(services.db),
       () => events.publish({ type: "library.changed" }),
       () => connectors.mailAppFiles(),
+      // Only the owner's chats (hidden alpha): a guest isn't shown the owner's mail.
+      (chatId, read) =>
+        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === ""
+          ? newsForEvents(
+              {
+                mailAccounts: readableMail,
+                searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
+                timeZone: () => userTimeZone(),
+                now: opts.clock ?? Date.now,
+                offer: !isLocal(settings.model.provider),
+              },
+              read,
+            )
+          : Promise.resolve(""),
     ),
     ...bugReportTools(services.bugReports),
     ...promiseTools({
@@ -3168,6 +3208,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notices,
     refusedMail,
     calendarNews,
+    // The owner's own plans next to news about them (hidden alpha, Dough first).
+    planLinks: (news, passId) => {
+      if (!alphaOn(settingsFile.value, "proactive")) return Promise.resolve(undefined);
+      // The owner is "" (chat-store.ts askerOf); a chat's asker is whoever wrote last, so plans go by who made them.
+      const owner = "";
+      return findPlanLinks(
+        {
+          openItems: () => services.tracking.openItems(),
+          shownId: (id, turnId) => services.tracking.shownId(id, turnId),
+          schedules: () => services.schedules.list().filter((x) => chats.creatorOf(x.id) === owner && !services.schedules.isBrief(x.id)),
+          follows: () => services.follows.openOf(owner),
+          events: (accountId, from, to) =>
+            services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 500 }),
+          timeZone: () => userTimeZone(),
+          now: opts.clock ?? Date.now,
+        },
+        news,
+        passId,
+        // Local models only tell until a trial shows they offer without doing (owner, 2027-01-01).
+        !isLocal(settings.model.provider),
+      );
+    },
     weekAhead,
     answered,
     promises: finder,
