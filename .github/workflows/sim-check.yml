@@ -2,11 +2,11 @@
 name: Simulator check
 on:
   push:
-    branches: [check/long-press-2]
+    branches: [check/long-press-18]
 permissions:
   contents: read
 concurrency:
-  group: sim-check-long-press-2
+  group: sim-check-long-press-18
   cancel-in-progress: true
 jobs:
   phones:
@@ -14,11 +14,11 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: ["26"]
+        os: ["18"]
     env:
       OS: ${{ matrix.os }}
     runs-on: macos-15-intel
-    timeout-minutes: 170
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

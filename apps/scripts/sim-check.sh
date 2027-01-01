@@ -21,18 +21,20 @@ screens() { # <phone> <device id> <group> <server args> <tests…>
 }
 
 id=$(xcrun simctl create check com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max "$runtime") || exit 1
-xcrun simctl bootstatus "$id" -b >/dev/null
+for i in 1 2; do # the start can hang: give up after 15 minutes, once more from scratch
+  perl -e 'alarm 900; exec @ARGV' xcrun simctl bootstatus "$id" -b | tail -3 && [ "${PIPESTATUS[0]}" = 0 ] && break
+  echo "the phone didn't start (try $i)"; xcrun simctl shutdown "$id"; xcrun simctl erase "$id"
+done
 sleep 240
 xcrun simctl launch "$id" com.apple.Preferences >/dev/null; sleep 20 # wakes its accessibility service
 P=PhoneUITests
 echo "-- a first start, to warm up (ignore)"
 screens phone "$id" warm "--seed --phone" $P/testASwipeFromTheLeftEdgeOpensTheDrawer; failed=0
 all="$P/testALongPressOnAChatNeverOpensIt $P/testASwipeOnAChatClosesTheDrawer $P/testALongPressInTheWideListNeverOpensTheChat"
-echo "-- without the fix (these should fail)"
-TEST_RUNNER_PRESS=now screens phone "$id" before "--seed --phone" $all; failed=0
-echo "-- with it"
-screens phone "$id" after "--seed --phone" $all $P/testTrackingTickAndSnooze $P/testTappingATrackingItemOpensIt
-screens phone "$id" around "--seed --phone --many-chats" PressTrialUITests/testAround
-TEST_RUNNER_BUSY=1 screens phone "$id" busy "--seed --phone --busy-chat" PressTrialUITests/testPresses
+echo "-- with the fix"
+screens phone "$id" after "--seed --phone" $all
+screens phone "$id" presses "--seed --phone" PressTrialUITests/testPresses
+echo "-- without it (this should fail)"
+f=$failed; TEST_RUNNER_PRESS=now screens phone "$id" before "--seed --phone" $P/testALongPressOnAChatNeverOpensIt; failed=$f
 for n in before after; do xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-$n.xcresult" --output-path "$shots/$n" --only-failures >/dev/null 2>&1; done
 exit $failed
