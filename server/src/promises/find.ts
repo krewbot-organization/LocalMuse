@@ -77,7 +77,7 @@ export interface FinderDeps {
   enabled(): boolean;
   /** The setting itself (promises.mail): off, what was noted from mail goes. */
   wanted(): boolean;
-  promises: Pick<Promises, "open" | "add" | "move" | "maybeDone" | "setState" | "asked" | "forget" | "tidy">;
+  promises: Pick<Promises, "open" | "add" | "move" | "maybeDone" | "asking" | "setState" | "asked" | "forget" | "tidy">;
   /** An open To-do from the same thread has the person's own promise already. */
   openItems(): TrackingItem[];
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
@@ -96,6 +96,8 @@ export class PromiseFinder {
       if (!this.d.enabled()) return this.clear();
       this.d.promises.tidy();
       const started = this.d.now();
+      const asking = this.d.promises.asking();
+      if (asking) log.info("still asking if done", { of: "promise", open: asking });
       const { queue, whole } = await this.queue(boxes);
       const today = this.day(this.d.now());
       const [ranOn, ran] = (kvGet(this.d.db, RUNS) ?? "").split(" ");

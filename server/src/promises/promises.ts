@@ -2,6 +2,7 @@
 // list, which guests, the agent and the background runs read: what was promised in the owner's mail is the owner's only.
 // So whatever hands these out asks first who's asking.
 import { newId } from "../core/ids.ts";
+import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { addDays } from "../memory/facts.ts";
@@ -10,6 +11,7 @@ import { sharesWord } from "../feed/topics.ts";
 import type { NotedPromise } from "../protocol/models.ts";
 import { RpcError } from "../core/errors.ts";
 
+const log = logger("promises");
 /** Closed ones can be brought back this long. */
 const KEEP_DAYS = 30;
 /** An own promise is in Now from the day before its day until this many days after. */
@@ -75,6 +77,11 @@ export class Promises {
   /** Whether the owner has an app that shows them. */
   shown(): boolean {
     return !!kvGet(this.db, SHOWN);
+  }
+
+  /** How many ask "Is this done?". */
+  asking(): number {
+    return (this.db.query("SELECT COUNT(*) n FROM promises WHERE state = 'open' AND maybe_done = 1").get() as { n: number }).n;
   }
 
   /** Open ones by their day, then those closed lately, the newest first. */
@@ -143,6 +150,10 @@ export class Promises {
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {
+    const was = this.db.query("SELECT state, maybe_done, kept_quote FROM promises WHERE id = ?").get(id) as Row | null;
+    // Counts only, as for To-dos (tracking.ts).
+    if (was?.maybe_done && !keptQuote) log.info("asked if done", { of: "promise", then: state });
+    if (was?.kept_quote && state === "open") log.info("closed by itself", { of: "promise", then: "brought back" });
     const done = this.db
       .query("UPDATE promises SET state = ?, kept_quote = ?, closed_at = ?, maybe_done = 0 WHERE id = ?")
       .run(state, keptQuote ?? null, state === "open" ? null : this.now(), id);
