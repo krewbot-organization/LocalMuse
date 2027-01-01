@@ -14,24 +14,32 @@ final class VoiceCutInAudioTests: XCTestCase {
 
     /// A reply whose samples don't repeat, so a skipped or repeated stretch shows.
     static func reply(seconds: Double) -> [Float] {
-        (0..<Int(rate * seconds)).map { i in 0.3 * sin(Float(i) * 0.05) * (0.5 + 0.5 * Float(i % 2400) / 2400) }
+        (0..<Int(rate * seconds)).map { (i: Int) -> Float in
+            let wave: Float = sin(Float(i) * 0.05)
+            let ramp: Float = 0.5 + 0.5 * Float(i % 2400) / 2400
+            return 0.3 * wave * ramp
+        }
     }
 
     /// A voice: a low hum of harmonics that rises and falls a few times a second.
     static func voice(seconds: Double) -> [Float] {
-        (0..<Int(rate * seconds)).map { i in
-            let t = Float(i) / Float(rate)
-            let hum = sin(2 * .pi * 150 * t) + 0.6 * sin(2 * .pi * 300 * t) + 0.3 * sin(2 * .pi * 450 * t)
-            return 0.25 * hum * (0.75 + 0.25 * sin(2 * .pi * 4 * t))
+        (0..<Int(rate * seconds)).map { (i: Int) -> Float in
+            let w: Float = 2 * Float.pi * Float(i) / Float(rate)
+            let low: Float = sin(150 * w)
+            let mid: Float = 0.6 * sin(300 * w)
+            let high: Float = 0.3 * sin(450 * w)
+            let rise: Float = 0.75 + 0.25 * sin(4 * w)
+            return 0.25 * (low + mid + high) * rise
         }
     }
 
     /// A cough or a click: a burst of noise.
     static func noise(seconds: Double) -> [Float] {
         var x: UInt32 = 12345
-        return (0..<Int(rate * seconds)).map { _ in
+        return (0..<Int(rate * seconds)).map { (_: Int) -> Float in
             x = x &* 1_664_525 &+ 1_013_904_223
-            return 0.6 * (Float(x >> 8) / Float(1 << 24) - 0.5)
+            let unit: Float = Float(x >> 8) / Float(1 << 24)
+            return 0.6 * (unit - 0.5)
         }
     }
 
@@ -84,7 +92,8 @@ final class VoiceCutInAudioTests: XCTestCase {
             }
             // The microphone: the reply's echo, 40 ms late and much quieter, and the caller.
             echo.append(samples)
-            var mic = echo.count > 2 ? echo[echo.count - 3].map { $0 * 0.15 } : [Float](repeating: 0, count: Self.frame)
+            var mic = [Float](repeating: 0, count: Self.frame)
+            if echo.count > 2 { mic = echo[echo.count - 3].map { (x: Float) -> Float in x * 0.15 } }
             for c in caller {
                 let start = Int((t - c.at) * Self.rate)
                 for i in mic.indices where start + i >= 0 && start + i < c.sound.count { mic[i] += c.sound[start + i] }
@@ -121,13 +130,16 @@ final class VoiceCutInAudioTests: XCTestCase {
         return o
     }
 
-    static func rms(_ s: [Float]) -> Float { (s.reduce(0) { $0 + $1 * $1 } / Float(max(1, s.count))).squareRoot() }
+    static func rms(_ s: [Float]) -> Float {
+        let sum: Float = s.reduce(0) { $0 + $1 * $1 }
+        return (sum / Float(max(1, s.count))).squareRoot()
+    }
 
     /// What played is the reply from its start, sample for sample: nothing skipped or repeated.
     func assertPlayedInOrder(_ played: [Float], _ reply: [Float], file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertLessThanOrEqual(played.count, reply.count + Self.frame, file: file, line: line)
         let n = min(played.count, reply.count)
-        let worst = zip(played.prefix(n), reply.prefix(n)).map { abs($0 - $1) }.max() ?? 0
+        let worst: Float = zip(played.prefix(n), reply.prefix(n)).map { (a: Float, b: Float) -> Float in abs(a - b) }.max() ?? 0
         XCTAssertLessThan(worst, 1e-4, "the reply played out of order", file: file, line: line)
     }
 
