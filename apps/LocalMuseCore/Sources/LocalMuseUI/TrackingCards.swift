@@ -21,6 +21,8 @@ struct AccountQuestionCard: View {
     let allMine: () -> Void
     let answer: (_ notice: String, _ mine: Bool) -> Void
     @State private var each = false
+    /// Just opened one by one: an answer's button may be where the finger still is.
+    @State private var opening = false
 
     private var waiting: [AccountNotice] { (item.notices ?? []).filter { $0.answer == nil } }
 
@@ -51,15 +53,21 @@ struct AccountQuestionCard: View {
             if waiting.count > 1, !each {
                 CardButtons {
                     Button("Yes, all me", action: allMine).accessibilityIdentifier("tracking.notices.all")
-                    Button("Look at each") { tapOrPress { withAnimation(.snappy) { each = true } } }
+                    Button("Look at each") { tapOrPress(lookAtEach) }
                         .accessibilityIdentifier("tracking.notices.each")
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(!enabled)
+        .disabled(!enabled || opening)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tracking.question")
+    }
+
+    private func lookAtEach() {
+        opening = true
+        withAnimation(.snappy) { each = true }
+        Task { try? await Task.sleep(for: .milliseconds(600)); opening = false }
     }
 
     /// "Example Mail · no-reply@mail.example · Jan 4".
