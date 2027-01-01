@@ -21,7 +21,7 @@ export const resultSaid = (text: string) => RESULT.exec(text)?.[1]?.replace(/[*_
  */
 const RESULT_LINE = new RegExp(`(?:^[\\t >*_#\\x60]*result${SEP}.*$|${LEAD}(?:found|${COULD_LABEL})${SEP}(?:yes|no)\\b.*$)`, "gim");
 const NOT_REACHED_LABEL = String.raw`not\s+(?:yet\s+)?reached`;
-const NOT_REACHED = new RegExp(`${LEAD}${NOT_REACHED_LABEL}${SEP}(.*)$`, "im");
+const NOT_REACHED = new RegExp(`${LEAD}${NOT_REACHED_LABEL}${SEP}(.*)$`, "gim");
 const TELL_LINE = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "gim");
 
 export interface RunLines {
@@ -68,7 +68,8 @@ export function runLines(text: string): RunLines {
     .replace(RESULT_LINE, "")
     .replace(TELL_LINE, (_line, rest: string) => (/^(yes|no)\b/i.test(plain(rest)) ? "" : plain(rest)))
     .trim();
-  const notReached = notReachedItems(NOT_REACHED.exec(text)?.[1] ?? "");
+  // The last one: a run's text is all it said on the way (a note while working comes first), its report last.
+  const notReached = notReachedItems([...text.matchAll(NOT_REACHED)].at(-1)?.[1] ?? "");
   return {
     ...(tell ? { tell } : {}),
     found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes",

@@ -123,6 +123,7 @@ live(
     let toldAgain = 0;
     let toldClosed = 0;
     let last = "";
+    const notReachedLines: string[] = [];
     for (const m of messages)
       for (const p of m.parts) {
         if (p.type === "tool") {
@@ -131,7 +132,10 @@ live(
           if (j.includes("closed again in this task") || j.includes("closed a second time in this task")) toldAgain++;
           else if (j.includes("was closed: the machine ran low on memory")) toldClosed++;
         }
-        if (p.type === "text" && m.author === "agent") last = p.text;
+        if (p.type === "text" && m.author === "agent") {
+          last = p.text;
+          for (const l of p.text.split("\n")) if (/^\W*not (?:yet )?reached/i.test(l)) notReachedLines.push(l.trim().slice(0, 120));
+        }
       }
     const shown = messages.some((m) => m.author !== "agent" && JSON.stringify(m.parts).includes("didn't reach these items"));
     const reportLines = last
@@ -155,6 +159,7 @@ live(
         lastResult: t.app.services.schedules.get(s.id).lastResult ?? null,
         lines: reportLines,
         briefShowsLeft: shown,
+        notReachedLines,
         stored: (() => {
           try {
             return (t.app.services.db.query("SELECT not_reached FROM schedules WHERE id = ?").get(s.id) as { not_reached: string | null })
