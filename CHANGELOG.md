@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.7.40](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.39...v1.7.40) (2027-01-01)
+
+
+### Features
+
+* a scheduled task's command KrewBot can't read goes back to the agent instead of asking ([#464](https://github.com/krewbot-organization/LocalMuse/issues/464)) ([773c58c](https://github.com/krewbot-organization/LocalMuse/commit/773c58cf0d6b10ddeeda9d054293f5a161bd8dda))
+* the daily news run gets only what it needs ([#463](https://github.com/krewbot-organization/LocalMuse/issues/463)) ([3b94c76](https://github.com/krewbot-organization/LocalMuse/commit/3b94c761ea31ae41f2c3b542b898586b3c3d18f4))
+* three new ideas: birthdays, important documents, subscriptions ([#445](https://github.com/krewbot-organization/LocalMuse/issues/445)) ([820c70d](https://github.com/krewbot-organization/LocalMuse/commit/820c70dcf6e5d6bb306f497701a9683b37562fc0))
+* yearly renewals and price increases from mail go to To-do ([#460](https://github.com/krewbot-organization/LocalMuse/issues/460)) ([f9d3fca](https://github.com/krewbot-organization/LocalMuse/commit/f9d3fca87a98b083bd69fccc224cb311bbe646ad))
+
+
+### Bug Fixes
+
+* checks before a command that needs your yes work in more situations ([#467](https://github.com/krewbot-organization/LocalMuse/issues/467)) ([7f4fd1e](https://github.com/krewbot-organization/LocalMuse/commit/7f4fd1e35bf2e430e5ef6a7fa1d957ef2d2844fe))
+* the Feed's interests survive the nightly memory pass, an old feed.md counts, and a skipped daily news pass logs why ([#462](https://github.com/krewbot-organization/LocalMuse/issues/462)) ([2052607](https://github.com/krewbot-organization/LocalMuse/commit/20526070fc1334e72dfa049b3e27d20d5675fb56))
+
 ## [1.7.39](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.38...v1.7.39) (2026-12-31)
 
 
