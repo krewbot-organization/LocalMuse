@@ -23,6 +23,7 @@ const WHAT: Record<CardKind, string> = {
   notice: "a notice",
   stuck: "a stopped task",
   bug_report: "a bug report card",
+  training: "a question about what a model may get",
   free_limit: "a sign-in card",
   model_limit: "a card saying the model provider's limit was reached",
   schedule_changed: "a scheduled task card",

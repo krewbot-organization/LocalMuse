@@ -78,6 +78,17 @@ const FORBIDDEN: SettingsRule[] = [
         () => `usage metrics now go to ${JSON.stringify(n.telemetry?.metrics?.url || "nowhere")}`,
       ),
   },
+  // The owner's yes alone sends what others wrote to a provider that may train on it.
+  {
+    what: "training set to true",
+    changes: (p, n) =>
+      Object.entries(n.training ?? {}).flatMap(([provider, answers]) =>
+        when(
+          answers.texts === true && p.training?.[provider]?.texts !== true,
+          () => `texts may now go to ${provider}, which may train on them`,
+        ),
+      ),
+  },
   // The assistant may stop offering bug reports, never start again (only the user turns them back on).
   {
     what: "telemetry.bugReports turned back on",

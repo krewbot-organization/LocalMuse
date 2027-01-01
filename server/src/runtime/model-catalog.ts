@@ -54,6 +54,7 @@ const OPENCODE_FREE_PRIVACY: Record<string, { keepsData: boolean; note?: string 
   "minimax-m3.1-flash-free": { keepsData: false },
   "longcat-2.5-free": { keepsData: false, note: "Hosted in China; 100 requests a day" },
   "beam-free": { keepsData: true, note: "Kept 30 days for safety; not used for training" },
+  "muse-ember-1.1-free": { keepsData: true, note: "Kept 30 days; not used for training" },
   "flint-40b-free": { keepsData: true, note: "Kept 30 days and used to improve the model" },
   "big-pickle": { keepsData: true, note: "May be used to improve the model" },
   "mimo-v2.6-flash-free": { keepsData: true, note: "May be used to improve the model" },
@@ -64,7 +65,7 @@ const OPENCODE_FREE_PRIVACY: Record<string, { keepsData: boolean; note?: string 
 };
 const UNKNOWN_PRIVACY = { keepsData: true, note: "OpenCode hasn't said what it keeps" };
 /** Free ones whose provider keeps what it gets, but says it doesn't train on it. */
-const KEPT_NOT_TRAINED = new Set(["beam-free"]);
+const KEPT_NOT_TRAINED = new Set(["beam-free", "muse-ember-1.1-free"]);
 
 /**
  * Whether a model's provider may train on what it's sent: a free one, unless it says it doesn't. `listed`: the model in

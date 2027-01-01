@@ -190,6 +190,12 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    training: Type.Optional(
+      Type.Record(Type.String({ maxLength: 60 }), Type.Object({ texts: Type.Optional(Type.Boolean()) }, { additionalProperties: false }), {
+        description:
+          'What may go to a provider that may train on what it gets, by provider: {"openrouter": {"texts": true}}. The owner is asked once in the chat for each; until there\'s a yes, nothing of it goes there. Only the owner sets a yes, never the assistant',
+      }),
+    ),
     promises: Type.Optional(
       Type.Object(
         {
@@ -202,7 +208,7 @@ export const SettingsSchema = Type.Object(
           texts: Type.Optional(
             Type.Boolean({
               description:
-                "Alpha `proactive`. The same in texts, where Messages is on for the owner's Mac: the Mac looks through new ones itself, and only those that name a day or time, or are in a chat with an open promise, go to the model with two around each (default true). Not while guests use the assistant, and not to a model whose provider may train on them. Off: nothing is looked for, and the noted ones go",
+                "Alpha `proactive`. The same in texts, where Messages is on for the owner's Mac: the Mac looks through new ones itself, and only those that name a day or time, or are in a chat with an open promise, go to the model with two around each (default true). Not while guests use the assistant, and to a provider that may train on them only after a yes (training). Off: nothing is looked for, and the noted ones go",
             }),
           ),
         },

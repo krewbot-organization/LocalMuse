@@ -385,6 +385,8 @@ export const Methods = {
     params: Type.Object({ mail: Type.Optional(Type.Boolean()), texts: Type.Optional(Type.Boolean()) }),
     result: PromiseList,
   },
+  /** The answer to a training card, kept for its provider (settings.json training). The owner's only. */
+  "training.answer": { params: Type.Object({ messageId: Id, allow: Type.Boolean() }), result: one("message", Message) },
   /** `done` false brings a closed one back. */
   "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
   "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },

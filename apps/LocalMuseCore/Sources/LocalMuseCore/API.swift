@@ -536,6 +536,11 @@ public extension Connection {
     func declineCard(_ messageId: String) async throws -> Message {
         try await call("cards.decline", ["messageId": messageId], as: MessageResult.self).message
     }
+    /// A `training` card's answer, kept for its provider. The owner's only.
+    func answerTraining(_ messageId: String, allow: Bool) async throws -> Message {
+        struct Params: Encodable { let messageId: String; let allow: Bool }
+        return try await call("training.answer", Params(messageId: messageId, allow: allow), as: MessageResult.self).message
+    }
     /// A `stuck` card's Retry: the server runs the task again and answers the card, done.
     func retryCard(_ messageId: String) async throws -> Message {
         try await call("cards.retry", ["messageId": messageId], as: MessageResult.self).message

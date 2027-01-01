@@ -897,6 +897,7 @@ struct NeedsYou: Identifiable {
         case .browserAccess: ("Chrome needs you", "globe.badge.chevron.backward")
         case .siteLogin: c.siteLogin.map { ($0.borrow == true ? "Use your browsers' cookies for sites with bot checks?" : $0.profiles == nil ? "Check where you're signed in?" : "Sign in to \($0.site)?", "person.badge.key.fill") }
         case .bugReport: ("Send a bug report?", "ladybug")
+        case .training: c.training.map { ($0.title, "hand.raised.fill") }
         default: nil
         }
     }
@@ -1589,7 +1590,7 @@ struct PartView: View {
         case .card(let card):
             // Moved on from, or put off with Not now: one quiet line, whatever the card (its own done line says
             // it was used: "Logged in"). Mac access and cookie import cards say their own Not now.
-            if card.done == true, card.skipped == true || (card.declined == true && card.card != .macAccess && card.card != .cookieImport),
+            if card.done == true, card.skipped == true || (card.declined == true && card.card != .macAccess && card.card != .cookieImport && card.card != .training),
                let title = NeedsYou.cardTitle(card) {
                 MuseChatCard(title: title.0, symbol: title.1, done: true, receipt: card.skipped == true ? "Skipped" : (card.card == .siteLogin && card.siteLogin?.profiles == nil ? "Profile checks off" : "Not now"),
                              receiptSymbol: "minus.circle") { EmptyView() }
@@ -1614,6 +1615,7 @@ struct PartView: View {
             case .notice: NoticeCard(session: session, card: card)
             case .stuck: StuckCard(session: session, messageId: messageId, card: card)
             case .bugReport: BugReportCard(session: session, messageId: messageId, card: card)
+            case .training: TrainingCard(session: session, messageId: messageId, card: card)
             case .freeLimit: FreeLimitCard(session: session, messageId: messageId, card: card)
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
@@ -2599,6 +2601,39 @@ struct ModelLimitCard: View {
                 }
             }
         }
+    }
+}
+
+/// The model's provider may train on what it gets: may it have this? Asked once; until a yes it gets none of it.
+struct TrainingCard: View {
+    let session: Session
+    let messageId: String
+    let card: CardPart
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
+    @State private var error: String?
+
+    var body: some View {
+        if let about = card.training {
+            MuseChatCard(title: about.title, symbol: "hand.raised.fill", done: card.done == true,
+                         receipt: card.declined == true ? "Kept off" : "Allowed",
+                         receiptSymbol: card.declined == true ? "minus.circle" : "checkmark.circle.fill") {
+                // The server's words, shown as they are (never as Markdown).
+                Text(verbatim: about.text).fixedSize(horizontal: false, vertical: true)
+                if card.done != true {
+                    HStack {
+                        Button("Allow") { answer(true) }.buttonStyle(MusePrimaryButtonStyle())
+                        Button("Keep off") { answer(false) }.buttonStyle(MuseSecondaryButtonStyle())
+                        if busy { ProgressView().controlSize(.small) }
+                    }
+                    .disabled(busy || !session.isConnected)
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            }
+        }
+    }
+
+    private func answer(_ allow: Bool) {
+        session.requests.run(.card(messageId), error: $error) { try await session.answerTraining(messageId, allow: allow) }
     }
 }
 

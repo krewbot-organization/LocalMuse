@@ -304,6 +304,8 @@ export const CardPart = Type.Object({
     Type.Literal("notice"),
     Type.Literal("stuck"),
     Type.Literal("bug_report"),
+    // The model's provider may train on what it gets: may it have the owner's texts (training.answer)? Asked once.
+    Type.Literal("training"),
     // OpenCode's free models refused a turn (Zen's free usage limit). The reply says they're busy; the card
     // offers Sign in with Claude / Sign in with ChatGPT (settings.signIn.*). It carries nothing else.
     Type.Literal("free_limit"),
@@ -666,10 +668,24 @@ export const CardPart = Type.Object({
       },
     ),
   ),
+  training: Type.Optional(
+    Type.Object(
+      {
+        provider: Type.String({ description: "The provider the answer counts for" }),
+        covers: Type.Array(Type.Union([Type.Literal("texts")]), { description: "What the answer is about" }),
+        title: Type.String(),
+        text: Type.String({ description: "What it gets and may do with it, shown as is" }),
+      },
+      {
+        description:
+          "training: whether this may go to a provider that may train on it; Allow or Keep off (training.answer). Until then none does. Done and declined: kept off; done and skipped: no longer needed",
+      },
+    ),
+  ),
   done: Type.Optional(
     Type.Boolean({
       description:
-        "bug_report (sent or not now) / vault_request / connector_request / browser_login / mac_access / cookie_import / browser_profile / secret_request / stuck (retried): finished; browser: the user handed the browser back",
+        "training (answered) / bug_report (sent or not now) / vault_request / connector_request / browser_login / mac_access / cookie_import / browser_profile / secret_request / stuck (retried): finished; browser: the user handed the browser back",
     }),
   ),
   declined: Type.Optional(Type.Boolean({ description: 'With done: the user said "Not now" (cards.decline)' })),

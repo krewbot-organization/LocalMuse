@@ -71,6 +71,8 @@ export interface TextsDeps extends ReaderDeps {
   prepare(): Promise<void>;
   /** The model that reads them may have them. */
   mayRead(): boolean;
+  /** Asks the person whether it may, where that's still open; `needed` false: a question still there is over. */
+  ask(needed: boolean): void;
   ownName(): string | undefined;
   promises: ReaderDeps["promises"] & Pick<Promises, "forget">;
 }
@@ -100,7 +102,10 @@ export class PromiseTexts {
       if (!this.d.enabled()) return this.clear();
       await this.d.prepare();
       if (!this.d.enabled()) return this.clear();
-      if (!this.d.mayRead()) return;
+      // Only where there are texts to read: the Mac is here and Messages is on.
+      const may = this.d.mayRead();
+      if (may || this.d.mac.has(TEXTS_TOOL)) this.d.ask(!may);
+      if (!may) return;
       const s = this.state();
       if (!this.d.mac.has(TEXTS_TOOL)) return this.save({ ...s, missed: true });
       if (s.missed) this.save({ ...s, missed: false });
@@ -114,6 +119,7 @@ export class PromiseTexts {
   /** Nothing waits, and turned on again it starts from then; the day's runs still count. What was noted goes when it's off or there are guests. */
   clear(): void {
     this.cleared++;
+    this.d.ask(false);
     if (!this.d.wanted()) this.d.promises.forget("text");
     const { day, runs, seen } = this.state();
     this.save({ day, runs, seen });

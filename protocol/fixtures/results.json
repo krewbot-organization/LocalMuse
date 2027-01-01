@@ -1930,6 +1930,30 @@
     "mail": false,
     "texts": true
   },
+  "training.answer": {
+    "message": {
+      "id": "0mh8x2k1c0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "training",
+          "training": {
+            "provider": "opencode-free",
+            "covers": [
+              "texts"
+            ],
+            "title": "Find promises in your texts?",
+            "text": "You're using a free model. Its provider may use what it gets to train its models. That would include your texts that name a day or time, and what other people wrote in them."
+          },
+          "done": true
+        }
+      ]
+    }
+  },
   "promises.setDone": {
     "promise": {
       "id": "0mh8x2k1p0abcdefghijkl",

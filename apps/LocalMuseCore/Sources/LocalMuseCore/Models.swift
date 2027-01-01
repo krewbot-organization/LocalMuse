@@ -185,6 +185,8 @@ public enum CardKind: String, Codable, Sendable {
     case stuck
     /// The user agreed to send a bug report: Send (`bugReport.send`) or Not now (`cards.decline`).
     case bugReport = "bug_report"
+    /// The model's provider may train on what it gets: may it have this (`training`)? Allow or Keep off (`training.answer`).
+    case training
     /// OpenCode's free models refused a turn (their free usage limit): Sign in with Claude / ChatGPT.
     case freeLimit = "free_limit"
     /// The model provider refused for a limit (`limit` says who and until when).
@@ -267,6 +269,14 @@ public struct BugReportInfo: Codable, Hashable, Sendable {
     public var problem: String
     public var summary: String
     public var reference: String?
+}
+
+/// `training` card: whose answer it is, what it covers, and the question as the server words it.
+public struct TrainingInfo: Codable, Hashable, Sendable {
+    public var provider: String
+    public var covers: [String]
+    public var title: String
+    public var text: String
 }
 
 /// "See what's sent" on a bug report card (`bugReport.preview`): the chat's last messages and the log, masked.
@@ -719,6 +729,7 @@ public struct CardPart: Codable, Hashable, Sendable {
     public var notice: NoticeInfo?
     public var stuck: StuckInfo?
     public var bugReport: BugReportInfo?
+    public var training: TrainingInfo?
     public var limit: ModelLimitInfo?
     public var schedule: ScheduleCardInfo?
     public var done: Bool?

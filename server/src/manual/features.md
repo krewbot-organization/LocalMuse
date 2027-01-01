@@ -112,7 +112,9 @@ timeout).
 - **Promises:** who promised what by when, the user to others and others to the user, noted from mail that names a day. Only for the
   owner, and only once one of their apps shows them. With the tool promises you list them, note one they tell you about, mark one
   done, remove it or bring it back, when they ask; not while the assistant has guests, and not in a reply that has read mail or pages.
-  `promises.mail` turns finding them in mail off, `promises.texts` in texts (only with Messages on for their Mac, never while others use the assistant, and not with a model whose provider may train on them). When the day of somebody's promise from a mail has passed and nothing about it came, KrewBot
+  `promises.mail` turns finding them in mail off, `promises.texts` in texts (only with Messages on for their Mac, never while others use the assistant, and to a model whose provider may train on them only once the user
+  has said yes on the card that asks; `training` has the answers, and you can't set a yes). Both switches: Settings, under Background
+  check-in. When the day of somebody's promise from a mail has passed and nothing about it came, KrewBot
   asks the user once whether it should ask them; after a yes, draft the mail for them to approve.
 
 - **To-dos from mail close by themselves** once the user has answered that mail from their own mail app and the answer

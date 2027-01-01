@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
+import { forbiddenChanges } from "../../src/security/critical.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -491,3 +492,112 @@ test("the apps' switch: each is set alone, and it isn't there while others use t
     interests.shared = shared;
   }
 }, 60_000);
+
+const withModel = async (provider: string, model: string, run: () => Promise<void>) => {
+  const { settings, modelCatalog } = s();
+  const { model: now } = settings;
+  const { list: models } = modelCatalog;
+  modelCatalog.list = () => Promise.resolve([]);
+  Object.defineProperty(settings, "model", { configurable: true, get: () => ({ ...now, provider, model, fastModel: model }) });
+  try {
+    await run();
+  } finally {
+    delete (settings as unknown as Record<string, unknown>).model;
+    modelCatalog.list = models;
+  }
+};
+const questions = () =>
+  s()
+    .chats.listMessages(s().chats.mainChatId(), { limit: 200 })
+    .messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "card" && p.card === "training" ? [{ id: m.id, ...p }] : [])));
+const openQuestions = () => questions().filter((q) => !q.done);
+
+test("a provider that may train on texts: asked once, and only a yes sends any there", async () => {
+  const { file } = s().settings;
+  const before = questions().length;
+  await withModel("opencode-free", "big-pickle", async () => {
+    await look();
+    await look();
+    expect(questions()).toHaveLength(before + 1);
+    const [q] = openQuestions();
+    expect(q).toMatchObject({ training: { provider: "opencode-free", covers: ["texts"], title: "Find promises in your texts?" } });
+    expect(q!.training!.text).toContain("You're using a free model.");
+    expect(calls).toEqual([]);
+    // Kept off: not asked again, and none go.
+    await t.host.call("training.answer", { messageId: q!.id, allow: false });
+    expect(questions().at(-1)).toMatchObject({ done: true, declined: true });
+    await look();
+    expect(questions()).toHaveLength(before + 1);
+    expect(calls).toEqual([]);
+    expect(file.value.training).toEqual({ "opencode-free": { texts: false } });
+    // An answered one can't be answered again.
+    await expect(t.host.call("training.answer", { messageId: q!.id, allow: true })).rejects.toThrow("already done");
+    // Turned on again by hand: asked again, and a yes starts at once.
+    await t.host.call("promises.setFinding", { texts: true });
+    await Bun.sleep(100);
+    const again = openQuestions();
+    expect(again).toHaveLength(1);
+    expect(calls).toEqual([]);
+    await t.host.call("training.answer", { messageId: again[0]!.id, allow: true });
+    await Bun.sleep(100);
+    expect(calls).toHaveLength(1);
+    expect(questions().at(-1)!.declined).toBeUndefined();
+    await look();
+    expect(openQuestions()).toEqual([]);
+  });
+  // The yes is for that provider only.
+  calls = [];
+  await withModel("google", "gemini", async () => {
+    await look();
+    expect(calls).toEqual([]);
+    expect(openQuestions()).toMatchObject([{ training: { provider: "google" } }]);
+    expect(openQuestions()[0]!.training!.text).toContain("free tier");
+  });
+  await file.update((d) => void delete d.training);
+}, 60_000);
+
+test("the question goes when it's over: another model, texts off, a guest; without Messages it isn't asked", async () => {
+  const { mac, interests, settings } = s();
+  const asked = () => withModel("google", "gemini", () => look());
+  await asked();
+  expect(openQuestions()).toHaveLength(1);
+  await look();
+  expect(openQuestions()).toEqual([]);
+  expect(questions().at(-1)).toMatchObject({ done: true, skipped: true });
+  await asked();
+  await settings.file.update((d) => void (d.promises = { ...d.promises, texts: false }));
+  expect(openQuestions()).toEqual([]);
+  await asked();
+  expect(openQuestions()).toEqual([]);
+  await settings.file.update((d) => void (d.promises = { ...d.promises, texts: true }));
+  await asked();
+  expect(openQuestions()).toHaveLength(1);
+  // Another such provider: its own question, and the old one goes.
+  await withModel("opencode-free", "big-pickle", () => look());
+  expect(openQuestions()).toMatchObject([{ training: { provider: "opencode-free" } }]);
+  const { shared } = interests;
+  interests.shared = () => true;
+  await asked();
+  interests.shared = shared;
+  expect(openQuestions()).toEqual([]);
+  mac.register("fake", [], sendToMac);
+  await asked();
+  expect(openQuestions()).toEqual([]);
+  mac.register("fake", ["mac_messages_since"], sendToMac);
+}, 60_000);
+
+test("free models that say they don't train, and paid ones, are read without a question", async () => {
+  const before = questions().length;
+  for (const model of ["beam-free", "deepseek-v4.1-flash-free"]) await withModel("opencode-free", model, () => look());
+  await withModel("anthropic", "claude", () => look());
+  expect(calls).toHaveLength(3);
+  expect(questions()).toHaveLength(before);
+}, 60_000);
+
+test("the assistant can't say yes itself, only no", () => {
+  const was = { training: { google: { texts: false } } };
+  expect(forbiddenChanges(was, { training: { google: { texts: true } } })).toHaveLength(1);
+  expect(forbiddenChanges({}, { training: { openrouter: { texts: true } } })).toHaveLength(1);
+  expect(forbiddenChanges({ training: { google: { texts: true } } }, was)).toEqual([]);
+  expect(forbiddenChanges(was, { ...was, promises: { texts: true } })).toEqual([]);
+});

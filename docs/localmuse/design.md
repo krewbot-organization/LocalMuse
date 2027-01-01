@@ -1870,8 +1870,12 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   person; the person's own to a group do. Each one in a group is somebody of their own: nobody settles or moves another's. A text with
   a file or link that names what was promised closes it; words alone only ask "Is this done?". The Mac's cursor moves once all it gave was
   read. After runs that failed it halves what goes until the text that spoils the answer is alone; that one is passed over. Texts read before aren't read again when the person changes Macs. A Mac that was away at the check-in is asked once when it
-  connects. Nothing is asked of the Mac while others use the assistant, and what was noted from texts goes. Nor with a model whose
-  provider may train on what it gets (`mayTrain` in `runtime/model-catalog.ts`), or with a Gemini key, which doesn't say whether it's a free one.
+  connects. Nothing is asked of the Mac while others use the assistant, and what was noted from texts goes.
+- **A provider that may train on what it gets is asked about once** (`runtime/training.ts`): a free model that doesn't say it isn't
+  trained on (`mayTrain` in `runtime/model-catalog.ts`), or a Gemini key, which doesn't say whether it's on the free tier. A `training`
+  card in the main chat asks the owner, `training.answer` keeps the answer by provider in settings.json (`training`), and only a yes
+  sends texts there. The agent can't set one. The card goes when it's no longer needed: another model, texts turned off, a guest.
+  Texts turned on again by hand ask again after a "Keep off".
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are

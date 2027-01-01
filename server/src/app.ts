@@ -81,6 +81,7 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { mayTrain, ModelCatalog } from "./runtime/model-catalog.ts";
+import { Training } from "./runtime/training.ts";
 import { keyRefused } from "./runtime/key-check.ts";
 import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
@@ -565,6 +566,7 @@ export interface Services {
   /** Who promised what by when: the owner's only. */
   promises: Promises;
   promiseTexts: PromiseTexts;
+  training: Training;
   feed: Feed;
   /** "What I look for": what the daily news searches for. */
   interests: Interests;
@@ -1849,6 +1851,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     checkIn: undefined as unknown as CheckIn,
     look: undefined as unknown as Look,
     promiseTexts: undefined as unknown as PromiseTexts,
+    training: undefined as unknown as Training,
     unasked,
     macSleep: undefined as unknown as MacSleep,
     newsPass: undefined as unknown as NewsPass,
@@ -3175,22 +3178,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock ?? Date.now,
   });
   const textsWanted = () => (settingsFile.value.promises?.texts ?? true) && !interests.shared();
-  const texts = (services.promiseTexts = new PromiseTexts({
-    db,
-    mac,
-    // Alpha until it has been tried.
-    enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted() && services.promises.shown(),
-    wanted: textsWanted,
-    // Not to a provider that may train on them. Gemini doesn't say whether a key is on its free tier, where it may.
-    mayRead: () => {
+  const training = (services.training = new Training({
+    chats,
+    file: settingsFile,
+    provider: () => {
       // "x/y:nitro" is x/y by another route.
       const entryOf = (p: ProviderId, id: string) =>
         services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
       const { provider } = settings.model;
       const model = fastModel();
       const listed = provider && model ? entryOf(provider, model) : undefined;
-      return provider !== "google" && !mayTrain(provider, model, listed);
+      // Gemini doesn't say whether a key is on its free tier, where it may.
+      return provider === "google" || mayTrain(provider, model, listed) ? provider : undefined;
     },
+  }));
+  const texts = (services.promiseTexts = new PromiseTexts({
+    db,
+    mac,
+    // Alpha until it has been tried.
+    enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted() && services.promises.shown(),
+    wanted: textsWanted,
+    // To a provider that may train on them only after the owner's yes.
+    mayRead: () => training.allowed("texts"),
+    ask: (needed) => training.ask("texts", needed),
     prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),
     ownName: userName,
     promises: services.promises,
