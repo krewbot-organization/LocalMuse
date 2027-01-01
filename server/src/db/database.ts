@@ -815,6 +815,7 @@ export const MIGRATIONS: string[] = [
     mail_id TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'open',
     kept_quote TEXT,
+    maybe_done INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     closed_at INTEGER
   );

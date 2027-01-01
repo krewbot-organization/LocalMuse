@@ -32,9 +32,9 @@ export function promisesToAsk(d: AskDeps): Question[] {
   const more = late.length - named.length;
   const text =
     late.length === 1
-      ? `${who(named[0]!)} promised you this by ${weekDay(named[0]!.day)}: “${named[0]!.what}”. I haven't seen anything about it since. Should I ask?`
+      ? `${who(named[0]!)} said you'd have this by ${weekDay(named[0]!.day)}: “${named[0]!.what}”. I haven't seen it yet. Should I ask?`
       : [
-          "People promised you these, and I haven't seen anything about them since:",
+          "I haven't seen these yet:",
           ...named.map((p) => `- ${who(p)}, by ${weekDay(p.day)}: “${p.what}”`),
           ...(more ? [`- and ${more} more, in To-do under Promises`] : []),
           "",
@@ -48,7 +48,7 @@ export function promisesToAsk(d: AskDeps): Question[] {
       prepared: named
         .map(
           (p) =>
-            `If they say yes: a mail to ${p.address} in the thread ${p.sourceRef}, asking in a friendly way about "${p.what}" (promise ${p.id}).`,
+            `If they say yes: a reply to ${p.address}, threadId "${threadOf(p.sourceRef)}", asking in a friendly way about "${p.what}" (promise ${p.id}).`,
         )
         .join(" ")
         .concat(" It asks before it's sent. If they say it's done, mark the promise done; if no, leave it."),
@@ -58,6 +58,8 @@ export function promisesToAsk(d: AskDeps): Question[] {
   ];
 }
 
+/** The thread as the mail tools know it: a mailbox's own, or the last part of a link into an app's. */
+const threadOf = (ref: string) => (ref.startsWith("app:") ? ref.slice(ref.lastIndexOf("/") + 1) : ref.slice(ref.indexOf(":") + 1));
 /** A name somebody chose themselves: with a number in it, the address is said instead. */
 const who = (p: OpenPromise) => (/\d{4,}/.test(p.who.replace(/\s/g, "")) ? p.address : p.who);
 const weekDay = (day: string) =>

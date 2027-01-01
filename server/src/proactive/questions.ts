@@ -2,7 +2,7 @@
 // Wednesday. Should I ask?" They're unasked messages like a look's and go by the same rules (unasked.ts). A yes is the go
 // to prepare the step; sending it still asks.
 import type { ChatStore } from "../chats/chat-store.ts";
-import type { Unasked } from "./unasked.ts";
+import { QUESTION, type Unasked } from "./unasked.ts";
 
 export interface Question {
   /** What it's about (todo:<id>, promise:<id>): each is asked about once. */
@@ -62,7 +62,7 @@ export class Questions {
     const q = this.next();
     if (!q) return false;
     const [source, ...others] = q.sources;
-    const m = { source: source!, passId: `question ${this.d.now()}`, text: q.text, prepared: q.prepared };
+    const m = { source: source!, passId: `${QUESTION}${this.d.now()}`, text: q.text, prepared: q.prepared };
     if (this.d.unasked.refusal(m, this.d.perDay())) return false;
     const { id } = this.d.unasked.put(m);
     this.d.unasked.briefSaid(id, "", [...others, ...(q.also ?? [])]);

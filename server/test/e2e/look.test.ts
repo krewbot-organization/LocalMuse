@@ -134,7 +134,7 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       );
       now = at("2026-11-10T17:00");
       await t.ask(t.mainChatId, "Yes please");
-      expect(t.app.services.unasked.takeAgentNotes()).toEqual({ sent: [], prepared: [] });
+      expect(t.app.services.unasked.takeAgentNotes()).toMatchObject({ sent: [], prepared: [] });
     }, 60_000);
 
     test("a To-do made from a mail it told about is the same thing; the switch stops it", async () => {

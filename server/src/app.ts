@@ -2295,8 +2295,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const looked =
         alphaOn(settingsFile.value, "proactive") && chatId === chats.mainChatId() && !asker
           ? unasked.takeAgentNotes()
-          : { sent: [], prepared: [] };
-      if (fromFriends.length || looked.sent.length) approvals.readUntrusted(chatId); // others' words: from outside
+          : { sent: [], prepared: [], questions: false };
+      // Others' words: from outside.
+      if (fromFriends.length || looked.sent.length)
+        approvals.readUntrusted(chatId, looked.questions && !fromFriends.length ? "question" : undefined);
       return [
         // Local models see the tool catalog before the conversation. Remind them where the hidden Mac tools live.
         ...(local() && !asker && chats.askerOf(chatId) === "" && cuaStatus() === "ready"
@@ -2897,7 +2899,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
         return last && { text: last.text, after: chats.replyBefore(chatId, last.id), earlier: chats.lastSaid(chatId, last.id)?.text ?? "" };
       },
-      readOutside: (chatId) => approvals.writesFromOutside(chatId),
+      readOutside: (chatId) => approvals.writesFromMore(chatId),
       everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
       today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
       now: opts.clock ?? Date.now,
@@ -3163,6 +3165,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive"),
     tracking: services.tracking,
+    promisedTo: (address) => services.promises.open().some((p) => p.by === "person" && p.address.split(" ").includes(address)),
     runHidden: (t) => services.turns.runHidden(t),
     model: fastModel,
     mainChatId: () => chats.mainChatId(),

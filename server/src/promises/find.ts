@@ -11,7 +11,7 @@ import { namesDay } from "../checkin/named-day.ts";
 import { namesTime } from "../checkin/time-words.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { mentions, numbersIn, onlyThanks, sameSubject } from "../core/said.ts";
+import { mentions, numbersIn, onlyThanks, sameSubject, saysNothing } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
 import { type MailBox, type NewMail, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
@@ -63,6 +63,8 @@ interface Mail {
   link: boolean;
   /** What the other side wrote in the thread before it. */
   before: Array<{ at: number; words: string }>;
+  /** Both names, as the mail has them. */
+  names: string;
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
@@ -79,7 +81,7 @@ export interface FinderDeps {
   enabled(): boolean;
   /** The setting itself (promises.mail): off, what was noted from mail goes. */
   wanted(): boolean;
-  promises: Pick<Promises, "open" | "add" | "move" | "setState" | "asked" | "forget" | "tidy">;
+  promises: Pick<Promises, "open" | "add" | "move" | "maybeDone" | "setState" | "asked" | "forget" | "tidy">;
   /** An open To-do from the same thread has the person's own promise already. */
   openItems(): TrackingItem[];
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
@@ -263,6 +265,7 @@ export class PromiseFinder {
       loose,
       files: own.files,
       link: linksIn(text).some((l) => !rest.some((m) => m.sent === own.sent && m.body.includes(l))),
+      names: [own.from, own.to].join(" "),
       before: rest
         .filter((m) => m.sent !== own.sent && m.at < own.at)
         .map((m) => {
@@ -297,7 +300,7 @@ export class PromiseFinder {
     if (!found) return false;
     // Turned off while the model read.
     if (!this.d.enabled()) return true;
-    const counts = { noted: 0, moved: 0, kept: 0, refused: 0 };
+    const counts = { noted: 0, moved: 0, kept: 0, maybe: 0, refused: 0 };
     const index = (id: string) => Number(/^M(\d+)$/.exec(id)?.[1]) - 1;
     /** What this run noted, by its mail. */
     const noted = new Map<number, string[]>();
@@ -336,10 +339,12 @@ export class PromiseFinder {
   }
 
   /** A mail of whoever promised, to the one it was promised to: kept, or put off. */
-  private change(h: Hit, f: Reading, promise: OpenPromise): "moved" | "kept" | "refused" {
+  private change(h: Hit, f: Reading, promise: OpenPromise): "moved" | "kept" | "maybe" | "refused" {
     if (!stands(f, h)) return "refused";
     if (f.kept) {
-      if (!this.maybeKept(h, promise)) return "refused";
+      const kept = this.keeps(h, promise);
+      if (kept === "maybe") this.d.promises.maybeDone(promise.id);
+      if (kept !== "kept") return kept;
       this.d.promises.setState(promise.id, "done", f.quote);
       return "kept";
     }
@@ -348,17 +353,20 @@ export class PromiseFinder {
     return "moved";
   }
 
-  /** The model sees only this mail, not what it answers: "Yes, done" may be about something else. */
-  private maybeKept(h: Hit, { what, by, writtenAt, sourceRef }: OpenPromise): boolean {
+  /**
+   * The model sees only this mail, not what it answers. So it keeps a promise only when it names it, or when nothing else is
+   * open: it's the only promise to that person, and the other side has written nothing since but thanks.
+   */
+  private keeps(h: Hit, promise: OpenPromise): "kept" | "maybe" | "refused" {
     // "Here's the quote", with nothing in it: forgotten, as happens.
-    if (!bringsSomething(h) && HERE.test(h.words)) return false;
-    if (mentions([h.words, ...h.files].join("\n"), what)) return true;
-    // It doesn't name it: only when the other side has written of nothing else since.
-    const since = h.before.filter((m) => m.at > writtenAt).flatMap((m) => m.words.split(/[.!?\n]+/));
-    if (since.some((s) => !onlyThanks(s) && !mentions(s, what))) return false;
-    if (bringsSomething(h)) return true;
-    // "Just sent it over": in the promise's thread, when it's the only one there.
-    return h.isFrom(sourceRef) && this.d.promises.open().filter((p) => p.by === by && h.isFrom(p.sourceRef)).length === 1;
+    if (!bringsSomething(h) && HERE.test(h.words)) return "refused";
+    if (mentions([h.words, ...h.files].join("\n"), promise.what)) return "kept";
+    if (!bringsSomething(h) && !h.isFrom(promise.sourceRef)) return "refused";
+    const only =
+      h.before.every((m) => m.at <= promise.writtenAt || saysNothing(m.words, h.names)) &&
+      this.d.promises.open().filter((p) => p.by === h.by && isBetween(p, h)).length === 1 &&
+      !this.d.openItems().some((i) => !!i.sourceRef && h.isFrom(i.sourceRef));
+    return only ? "kept" : "maybe";
   }
 
   private note(h: Hit, f: Reading): string | undefined {

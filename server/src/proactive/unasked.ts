@@ -186,17 +186,24 @@ export class Unasked {
     return this.db.query("SELECT * FROM unasked_messages WHERE kind != 'brief' ORDER BY sent_at DESC, id DESC LIMIT ?").all(limit) as Row[];
   }
 
-  /** What the main chat's agent hasn't been told about its own unasked messages: what it had prepared for each. Once. */
-  takeAgentNotes(): { sent: string[]; prepared: string[] } {
+  /**
+   * What the main chat's agent hasn't been told about its own unasked messages: what it had prepared for each. Once.
+   * `questions`: all of them are the server's own (questions.ts).
+   */
+  takeAgentNotes(): { sent: string[]; prepared: string[]; questions: boolean } {
     const rows = this.db
       .query("UPDATE unasked_messages SET agent_told = 1 WHERE kind = 'look' AND agent_told = 0 RETURNING *")
       .all() as Row[];
     return {
       sent: rows.map((r) => `You sent this without being asked: “${r.text.replace(/\s+/g, " ").slice(0, 200)}”`),
       prepared: rows.flatMap((r) => (r.prepared ? [r.prepared] : [])),
+      questions: rows.every((r) => !!r.pass_id?.startsWith(QUESTION)),
     };
   }
 }
+
+/** The pass of a question the server asked itself. */
+export const QUESTION = "question ";
 
 export function dayOf(ms: number, tz: string): string {
   const t = localTime(ms, tz);

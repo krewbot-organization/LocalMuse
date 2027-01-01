@@ -31,6 +31,18 @@ export const sameSubject = (a: string, b: string) => {
 };
 /** "Great, thanks!": neither a question nor anything to answer, and no go for anything. */
 export const onlyThanks = (text: string) => wordsOf(text).every((w) => THANKS.has(w));
+const GREETING = new Set(
+  "hi hello hey dear best regards kind warm greetings yours sincerely hallo liebe lieber beste viele grüße grüsse gruß herzliche freundliche freundlichen mit lg vg mfg bonjour salut bonne journée cordialement bien à vous toi hola saludos un saludo abrazo ciao saluti cordiali un caro olá abraço beijos hoi groetjes groeten met vriendelijke cześć pozdrawiam hej hälsningar mvh".split(
+    " ",
+  ),
+);
+/** Thanks, a greeting and names only. */
+export const saysNothing = (text: string, names: string) => {
+  const known = new Set(wordsOf(names));
+  return wordsOf(text).every((w) => THANKS.has(w) || GREETING.has(w) || known.has(w));
+};
+/** How many questions a text has; the one in a link is none. */
+export const questionsIn = (text: string) => text.replace(/https?:\/\/\S+/g, "").match(/[?？؟]+/g)?.length ?? 0;
 /** Every number in `what` stands in `text` too. */
 export const numbersIn = (what: string, text: string) => {
   const has = new Set<string>(text.match(/\d+/g) ?? []);

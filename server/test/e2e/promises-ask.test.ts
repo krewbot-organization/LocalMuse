@@ -88,7 +88,7 @@ test("the morning after the day it asks, once, and the chat's agent knows what a
   const alert = t.host.waitFor((e) => e.type === "alert", 10_000);
   const text = await asked();
   expect(text).toBe(
-    `Anna Smith promised you this by ${new Date(`${day(2)}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: “Send the quote”. I haven't seen anything about it since. Should I ask?`,
+    `Anna Smith said you'd have this by ${new Date(`${day(2)}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: “Send the quote”. I haven't seen it yet. Should I ask?`,
   );
   expect((await alert) as unknown).toMatchObject({ body: text });
   const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
@@ -96,13 +96,50 @@ test("the morning after the day it asks, once, and the chat's agent knows what a
   let seen = "";
   t.fake.enqueue((req) => ((seen = JSON.stringify(req.body)), { text: "Here's a draft." }));
   await t.ask(t.mainChatId, "yes");
-  expect(seen).toContain(`a mail to anna@acme.com in the thread gmail:${threadId}`);
+  expect(seen).toContain(JSON.stringify(`a reply to anna@acme.com, threadId "${threadId}"`).slice(1, -1));
   now = on(3, "15:00");
   noLook();
   expect(await asked()).toBeUndefined();
   await go(4, "09:05");
   noLook();
   expect(await asked()).toBeUndefined();
+}, 60_000);
+
+test('the answer "I have it" closes it; not in a reply that has read a mail', async () => {
+  const thread = await promised();
+  await go(2, "13:05");
+  await go(3, "09:05");
+  noLook();
+  expect(await asked()).toContain("Send the quote");
+  const { id } = s().promises.open()[0]!;
+  const results: string[] = [];
+  const done = { name: "mcp__krewbot__promises", input: { action: "done", id } };
+  const keep = (req: { toolResults: Array<{ text: string }> }) => void results.push(...req.toolResults.map((r) => r.text));
+  t.fake.enqueue(
+    { tools: [{ name: "mcp__krewbot__mail_read", input: { threadId: thread } }] },
+    { tools: [done] },
+    (req) => (keep(req), { text: "Ok." }),
+  );
+  await t.ask(t.mainChatId, "I have it already");
+  expect(results.join()).toContain("Not in a reply that has read mail");
+  expect(s().promises.open()).toHaveLength(1);
+
+  // The next week's, with nothing read.
+  s().promises.forget("mail");
+  week++;
+  results.length = 0;
+  await promised();
+  await go(2, "13:05");
+  await go(3, "09:05");
+  noLook();
+  expect(await asked()).toContain("Send the quote");
+  const input = { ...done.input, id: s().promises.open()[0]!.id };
+  t.fake.enqueue({ tools: [{ ...done, input }] }, (req) => (keep(req), { text: "Ok." }));
+  await t.ask(t.mainChatId, "I have it already");
+  expect(results.join()).toContain("Done.");
+  expect(s().promises.list()).toMatchObject([{ state: "done" }]);
+  // Still from outside for whatever else the turn does.
+  expect(s().approvals.writesFromOutside(t.mainChatId)).toBe(true);
 }, 60_000);
 
 test("nothing is asked once there's been something about it", async () => {

@@ -1046,6 +1046,7 @@ export const NotedPromise = Type.Object({
   sourceUrl: Type.Optional(Type.String({ description: "Opens the mail, where it has a link" })),
   state: Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("removed")]),
   keptQuote: Type.Optional(Type.String({ description: "Closed by KrewBot: the sentence that settled it" })),
+  maybeDone: Type.Optional(Type.Boolean({ description: 'Open, but a later mail may have settled it: "Is this done?"' })),
   closedAt: Type.Optional(Type.Integer()),
 });
 export type NotedPromise = Static<typeof NotedPromise>;

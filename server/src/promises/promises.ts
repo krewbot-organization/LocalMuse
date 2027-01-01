@@ -31,6 +31,7 @@ interface Row {
   mail_id: string;
   state: NotedPromise["state"];
   kept_quote: string | null;
+  maybe_done: number;
   created_at: number;
   closed_at: number | null;
   quiet_at: number | null;
@@ -128,7 +129,9 @@ export class Promises {
   /** The one who promised named another day. */
   move(id: string, to: Pick<NewPromise, "day" | "quote" | "writtenAt" | "mailId">): void {
     this.db
-      .query("UPDATE promises SET day = ?, quote = ?, written_at = ?, mail_id = ?, quiet_at = NULL WHERE id = ? AND state = 'open'")
+      .query(
+        "UPDATE promises SET day = ?, quote = ?, written_at = ?, mail_id = ?, maybe_done = 0, quiet_at = NULL WHERE id = ? AND state = 'open'",
+      )
       .run(to.day, to.quote, to.writtenAt, to.mailId, id);
     this.events.publish({ type: "promises.changed" });
   }
@@ -141,11 +144,17 @@ export class Promises {
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {
     const done = this.db
-      .query("UPDATE promises SET state = ?, kept_quote = ?, closed_at = ? WHERE id = ?")
+      .query("UPDATE promises SET state = ?, kept_quote = ?, closed_at = ?, maybe_done = 0 WHERE id = ?")
       .run(state, keptQuote ?? null, state === "open" ? null : this.now(), id);
     if (!done.changes) throw RpcError.notFound("Promise");
     this.events.publish({ type: "promises.changed" });
     return this.given(this.db.query("SELECT * FROM promises WHERE id = ?").get(id) as Row);
+  }
+
+  /** A later mail may have settled it, but doesn't say so itself: it stays open, and the person is asked there. */
+  maybeDone(id: string): void {
+    this.db.query("UPDATE promises SET maybe_done = 1 WHERE id = ? AND state = 'open'").run(id);
+    this.events.publish({ type: "promises.changed" });
   }
 
   /** Looking in mail was turned off: what came from there goes. */
@@ -175,6 +184,7 @@ export class Promises {
       ...(r.source_ref.startsWith("app:") ? { sourceUrl: r.source_ref.slice("app:".length) } : {}),
       state: r.state,
       ...(r.kept_quote ? { keptQuote: r.kept_quote } : {}),
+      ...(r.maybe_done ? { maybeDone: true } : {}),
       ...(r.closed_at ? { closedAt: r.closed_at } : {}),
     };
   }

@@ -218,14 +218,17 @@ export class Tracking {
 
   /**
    * The person's own mail of `at` was looked at, and what it changes, if anything: written on day `on`, it settles the
-   * item, or says it comes by another day. What the item says stays, with that added.
+   * item, says it comes by another day, or may have settled it (`maybe`: it stays open, with the question in its line). What the item says stays, with that added.
    */
-  noteAnswer(id: string, at: number, change?: { on: string; by?: string }): TrackingItem {
+  noteAnswer(id: string, at: number, change?: { on: string; by?: string; maybe?: boolean }): TrackingItem {
     this.db.query("UPDATE tracking_items SET answered_at = ? WHERE id = ?").run(at, id);
     const cur = this.row(id);
     if (!change) return this.item(cur);
-    const { on, by } = change;
-    const status = `${withoutAnswer(cur.status)}${ANSWER}${weekDay(on)}${by ? `: by ${weekDay(by)}` : ""}`;
+    const { on, by, maybe } = change;
+    const said = withoutAnswer(cur.status);
+    // First in the line: a list cuts off a long one's end.
+    if (maybe) return this.update(id, { status: `${MAYBE}${weekDay(on)}${said && ` · ${said}`}` });
+    const status = `${said}${ANSWER}${weekDay(on)}${by ? `: by ${weekDay(by)}` : ""}`;
     if (!by) return this.update(id, { status, state: "done" });
     // Put off by the person: no longer urgent, unless it's for today or tomorrow.
     return this.update(id, { status, dueDate: by, ...(by > addDays(this.dayAt(this.now()), 1) ? { urgent: false } : {}) });
@@ -719,7 +722,8 @@ export const TAPPED = "tapped";
 
 /** What an answer of the person's own adds to an item's line; gone when the item is brought back. */
 const ANSWER = " · You answered on ";
-const withoutAnswer = (status: string) => status.split(ANSWER)[0]!;
+const MAYBE = "Is this done? You answered on ";
+const withoutAnswer = (status: string) => (status.startsWith(MAYBE) ? status.split(" · ").slice(1).join(" · ") : status.split(ANSWER)[0]!);
 /** "Thu, Jan 7". */
 const weekDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
