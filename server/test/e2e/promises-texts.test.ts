@@ -8,9 +8,12 @@ import { startTestServer, type TestServer } from "../support/harness.ts";
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const MON = localToInstant("2027-01-04T07:05", tz);
 let now = MON;
+let mornings = 0;
 let t: TestServer;
 const s = () => t.app.services;
 const ANNA = "iMessage;-;+15550100";
+/** As the Mac is asked about it: whatever service a text comes over. */
+const ANNA_ID = "+15550100";
 const GROUP = "iMessage;+;chat12";
 
 interface Text {
@@ -18,17 +21,21 @@ interface Text {
   text: string;
   fromMe: boolean;
   name?: string;
+  from?: string;
   hit: boolean;
   at: string;
+  attachments?: Array<{ name: string }>;
 }
 let n = 0;
-const text = (body: string, o: Partial<Text> = {}): Text => ({ guid: `g${++n}`, text: body, fromMe: false, name: "Anna", hit: true, at: new Date(now - 60_000).toISOString(), ...o }); // prettier-ignore
-const mine = (body: string, o: Partial<Text> = {}) => text(body, { fromMe: true, name: undefined, ...o });
+const text = (body: string, o: Partial<Text> = {}): Text => ({ guid: `g${++n}`, text: body, fromMe: false, name: "Anna", from: "+15550100", hit: true, at: new Date(now - 60_000).toISOString(), ...o }); // prettier-ignore
+const mine = (body: string, o: Partial<Text> = {}) => text(body, { fromMe: true, name: undefined, from: undefined, ...o });
 const chat = (messages: Text[], o: Record<string, unknown> = {}) => ({ chat: ANNA, group: false, name: "Anna Smith", members: 1, written: true, messages, ...o }); // prettier-ignore
 /** What the Mac has next; each call takes one, then there's nothing new. */
 let waiting: Array<{ hits: unknown[]; more?: boolean } | "fails" | "nonsense"> = [];
 let calls: Array<Record<string, unknown>> = [];
 let cursor = 0;
+/** Runs while the Mac looks. */
+let meanwhile: (() => void) | undefined;
 
 /** The Mac's side of a call. */
 const sendToMac: Parameters<MacBridge["register"]>[2] = (e) => {
@@ -36,6 +43,7 @@ const sendToMac: Parameters<MacBridge["register"]>[2] = (e) => {
   if (event.type !== "mac.call") return;
   calls.push(event.args);
   const next = waiting.shift() ?? { hits: [] };
+  meanwhile?.();
   const answer = next === "fails" ? { text: "busy", isError: true } : { text: next === "nonsense" ? "{" : JSON.stringify({ cursor: `c${++cursor}`, more: false, contacts: true, ...next }) }; // prettier-ignore
   queueMicrotask(() => s().mac.result("fake", event.callId, answer));
 };
@@ -43,6 +51,7 @@ const sendToMac: Parameters<MacBridge["register"]>[2] = (e) => {
 beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   await s().settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
+  await s().settings.file.update((d) => void (d.user = { ...d.user, name: "Max Weber" }));
   await t.host.call("promises.list", {});
   const { mac } = s();
   mac.register("fake", ["mac_messages_since"], sendToMac);
@@ -51,11 +60,13 @@ afterAll(async () => {
   await t?.stop();
 }, 30_000);
 beforeEach(async () => {
-  now += 86_400_000;
+  // Each test has a morning of its own, or one would run past midnight.
+  now = MON + ++mornings * 86_400_000;
   t.fake.reset();
   s().promises.forget("text");
   s().db.query("DELETE FROM kv WHERE key = 'promises.texts'").run();
   waiting = [];
+  meanwhile = undefined;
   // The first call only says where to start.
   await look();
   calls = [];
@@ -77,7 +88,17 @@ test("what the person and the other one promise is noted; the first look only sa
     { mail: "M1", what: "Send the photos", day: day(2), quote: theirs },
     { mail: "M2", what: "Bring the ladder", day: day(3), quote: own },
   );
-  await look({ hits: [chat([text("how was it?", { hit: false }), text(theirs), mine(own)])] });
+  await look({
+    hits: [
+      chat([
+        text("the third before", { hit: false }),
+        text("hi", { hit: false }),
+        text("how was it?", { hit: false }),
+        text(theirs),
+        mine(own),
+      ]),
+    ],
+  });
   expect(list()).toMatchObject([
     { by: "other", who: "Anna", what: "Send the photos", day: day(2), from: "text", state: "open" },
     { by: "person", who: "Anna Smith", what: "Bring the ladder", day: day(3), from: "text" },
@@ -85,11 +106,13 @@ test("what the person and the other one promise is noted; the first look only sa
   const request = JSON.stringify(t.fake.promisingRequests.at(-1)!.body);
   expect(request).toContain("These text messages may have promises in them");
   expect(request).toContain("Anna: how was it?");
+  // Two before and after, not the whole piece.
+  expect(request).not.toContain("the third before");
   expect(calls[0]).toMatchObject({ cursor: expect.any(String), since: expect.any(String), limit: 30 });
   // The next one goes on from there, and names the chats with an open promise.
   await look();
   expect(calls[1]!.cursor).not.toBe(calls[0]!.cursor);
-  expect(calls[1]!.chats).toEqual([ANNA]);
+  expect(calls[1]!.chats).toEqual([ANNA_ID]);
 }, 60_000);
 
 test("nothing of the neighbours, a stranger, or a group that doesn't name the person", async () => {
@@ -107,16 +130,67 @@ test("nothing of the neighbours, a stranger, or a group that doesn't name the pe
   expect(list()).toMatchObject([{ by: "person", who: "Trip" }]);
 }, 60_000);
 
-test("a later text that names it keeps it; one that doesn't leaves it open", async () => {
-  const line = `I'll send you the photos on ${day(2)}`;
-  finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
+test("words alone only ask whether it's done; a file with them closes it, a question does nothing", async () => {
+  const line = `I'll send you the photos on ${day(3)}`;
+  finds({ mail: "M1", what: "Send the photos", day: day(3), quote: line });
   await look({ hits: [chat([text(line)])] });
-  finds({ mail: "M1", what: "Send the photos", quote: "all done", promise: "P1", kept: true });
-  await look({ hits: [chat([text("all done")])] });
-  expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
-  finds({ mail: "M1", what: "Send the photos", quote: "the photos are in your inbox", promise: "P1", kept: true });
+  const says = (quote: string) => finds({ mail: "M1", what: "Send the photos", quote, promise: "P1", kept: true });
+  says("do you still want the photos?");
+  await look({ hits: [chat([text("do you still want the photos?")])] });
+  expect(list()[0]).not.toHaveProperty("maybeDone");
+  says("the photos are in your inbox");
   await look({ hits: [chat([text("the photos are in your inbox")])] });
-  expect(list()).toMatchObject([{ state: "done", keptQuote: "the photos are in your inbox" }]);
+  expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
+  // Put off: no question any more. Then over SMS, which is the same person, with the pictures.
+  const later = `the photos come on ${day(3)}`;
+  finds({ mail: "M1", what: "Send the photos", day: day(3), quote: later, promise: "P1" });
+  await look({ hits: [chat([text(later)])] });
+  expect(list()[0]).not.toHaveProperty("maybeDone");
+  says("");
+  await look({ hits: [chat([text("", { attachments: [{ name: "IMG_1.heic" }] })], { chat: "SMS;-;+15550100" })] });
+  expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
+  says("the photos!");
+  await look({ hits: [chat([text("the photos!", { attachments: [{ name: "IMG_1.heic" }] })])] });
+  expect(list()).toMatchObject([{ state: "done", keptQuote: "the photos!" }]);
+}, 60_000);
+
+test("in a group each one is somebody of their own, and the group's name is nobody's", async () => {
+  const group = (m: Text, name = "Trip") => ({ hits: [chat([m], { chat: GROUP, group: true, name })] });
+  const bob = { name: "Bob", from: "+15550101" };
+  const carl = { name: "Carl", from: "+15550102", attachments: [{ name: "cake.jpg" }] };
+  const line = `Max, I'll bring the cake on ${day(3)}`;
+  finds({ mail: "M1", what: "bring the cake", day: day(3), quote: line });
+  // A word, not the name.
+  await look(group(text(line.replace("Max", "the max"), bob)));
+  expect(t.fake.promisingRequests).toHaveLength(0);
+  await look(group(text(line, bob)));
+  expect(list()).toMatchObject([{ by: "other", who: "Bob", what: "bring the cake", day: day(3) }]);
+  await look();
+  expect(calls.at(-1)!.chats).toEqual(["chat12"]);
+  // Carl neither closes it nor moves it, not even in a group he named after Bob.
+  const done = "Max, the cake is here";
+  finds({ mail: "M1", what: "bring the cake", quote: done, promise: "P1", kept: true });
+  await look(group(text(done, carl), "Bob"));
+  const his = `Max, I'll bring the cake on ${day(5)}`;
+  finds({ mail: "M1", what: "bring the cake", day: day(5), quote: his });
+  const [was] = list();
+  await look(group(text(his, carl), "Bob"));
+  expect(list().find((p) => p.who === "Bob")).toEqual(was!);
+  expect(list().map((p) => p.who).sort()).toEqual(["Bob", "Carl"]); // prettier-ignore
+  // Bob does.
+  finds({ mail: "M1", what: "bring the cake", quote: done, promise: "P1", kept: true });
+  await look(group(text(done, { ...carl, ...bob })));
+  expect(list().find((p) => p.who === "Bob")).toMatchObject({ state: "done" });
+}, 60_000);
+
+test("a group called like somebody doesn't move what was told in a chat about them", async () => {
+  const { promises } = s();
+  promises.add({ by: "person", who: "Anna", address: "", what: "bring the ladder", day: day(2), quote: "", writtenAt: now, from: "chat", sourceRef: "", mailId: "" }); // prettier-ignore
+  const line = `I'll bring the ladder on ${day(4)}`;
+  finds({ mail: "M1", what: "bring the ladder", day: day(4), quote: line });
+  await look({ hits: [chat([mine(line)], { chat: GROUP, group: true, name: "Anna" })] });
+  expect(list().find((p) => p.from === "chat")).toMatchObject({ day: day(2) });
+  promises.forget("chat");
 }, 60_000);
 
 test("the same texts are read again after a run that failed, three times at most, and never twice after one that worked", async () => {
@@ -143,15 +217,103 @@ test("the same texts are read again after a run that failed, three times at most
   }
 }, 60_000);
 
-test("eight runs a day at most", async () => {
-  const start = now;
-  for (let i = 0; i < 10; i++) {
-    waiting.push({ hits: [chat([text("see you tomorrow")])] });
-    await s().promiseTexts.look();
+test("one text that spoils the answer doesn't take the others along, and nothing is passed over", async () => {
+  const said = Array.from({ length: 5 }, (_, i) => text(`I'll send you part ${i} on ${day(2)}`)).map((m, i) =>
+    chat([m], { chat: `iMessage;-;+1555020${i}` }),
+  );
+  // The second one: no run with it gives an answer.
+  t.fake.promising = (body: unknown) => ({ text: JSON.stringify(body).includes("part 1 on") ? "Sorry?" : "[]" });
+  const asked = () => JSON.stringify(t.fake.promisingRequests.at(-1)!.body).match(/part \d on/g)?.map((x) => x[5]).join(""); // prettier-ignore
+  const order: Array<string | undefined> = [];
+  for (let i = 0; i < 7; i++) {
+    await look({ hits: said });
+    order.push(asked());
   }
+  expect(order).toEqual(["01234", "012", "0", "1234", "12", "1", "234"]);
+  expect(new Set(calls.map((c) => c.cursor)).size).toBe(1);
+  await look();
+  expect(calls.at(-1)!.cursor).not.toBe(calls[0]!.cursor);
+}, 60_000);
+
+test("more than one call when there's more, and the time of the last full look stays until there isn't", async () => {
+  finds();
+  await look({ hits: [], more: true }, { hits: [], more: true }, { hits: [], more: true });
+  expect(calls).toHaveLength(3);
+  expect(new Set(calls.map((c) => c.cursor)).size).toBe(3);
+  expect(new Set(calls.map((c) => c.since)).size).toBe(1);
+  await look();
+  await look();
+  expect(calls[3]!.since).toBe(calls[0]!.since);
+  expect(calls[4]!.since).not.toBe(calls[0]!.since);
+}, 60_000);
+
+test("turned off and on while the Mac looks or the model reads: nothing of it is used, and it starts from then", async () => {
+  const line = `I'll send you the photos on ${day(2)}`;
+  const { promiseTexts, interests, settings } = s();
+  finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
+  meanwhile = () => promiseTexts.clear();
+  await look({ hits: [chat([text(line)])] });
+  expect(t.fake.promisingRequests).toHaveLength(0);
+  meanwhile = undefined;
+  await look();
+  expect(calls.at(-1)).not.toHaveProperty("cursor");
+  // A guest joins, or the model is another one, while the Mac looks.
+  const { shared } = interests;
+  meanwhile = () => (interests.shared = () => true);
+  await look({ hits: [chat([text(line)])] });
+  interests.shared = shared;
+  const { model } = settings;
+  meanwhile = () => Object.defineProperty(settings, "model", { configurable: true, get: () => ({ ...model, provider: "google" }) });
+  await look({ hits: [chat([text(line)])] });
+  delete (settings as unknown as Record<string, unknown>).model;
+  meanwhile = undefined;
+  expect(t.fake.promisingRequests).toHaveLength(0);
+  // And while the model reads.
+  const before = calls.length;
+  t.fake.promising = () => {
+    interests.shared = () => true;
+    return { text: JSON.stringify([{ mail: "M1", what: "Send the photos", day: day(2), quote: line }]) };
+  };
+  await look({ hits: [chat([text(line)])] });
+  interests.shared = shared;
+  expect(t.fake.promisingRequests).toHaveLength(1);
+  expect(list()).toEqual([]);
+  finds();
+  await look();
+  expect(calls[before + 1]).not.toHaveProperty("cursor");
+}, 60_000);
+
+test("eight runs a day at most, also when it's turned off and on, and one that was cut off counts", async () => {
+  const start = now;
+  const { promises, promiseTexts } = s();
+  finds();
+  const one = async () => {
+    waiting.push({ hits: [chat([text(`I'll send it on ${day(2)}`)])] });
+    await promiseTexts.look();
+  };
+  // Something breaks after the model has read: the run counts.
+  const { add } = promises;
+  promises.add = () => {
+    throw new Error("broken");
+  };
+  const line = `I'll send you the photos on ${day(2)}`;
+  finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
+  const same = { hits: [chat([text(line)])] };
+  for (let i = 0; i < 3; i++) {
+    waiting.push(same);
+    await promiseTexts.look();
+  }
+  promises.add = add;
+  const { failed, runs } = JSON.parse((s().db.query("SELECT value FROM kv WHERE key = 'promises.texts'").get() as { value: string }).value); // prettier-ignore
+  expect({ failed, runs }).toEqual({ failed: 3, runs: 3 });
+  finds();
+  for (let i = 0; i < 2; i++) await one();
+  promiseTexts.clear();
+  // Where to start from, then the rest of the day's runs.
+  await promiseTexts.look();
+  for (let i = 0; i < 6; i++) await one();
   expect(now).toBe(start);
   expect(t.fake.promisingRequests).toHaveLength(8);
-  expect(calls).toHaveLength(8);
 }, 60_000);
 
 test("with guests, turned off, or with a model that may train on them, the Mac isn't even asked", async () => {
@@ -183,9 +345,15 @@ test("with guests, turned off, or with a model that may train on them, the Mac i
   await settings.file.update((d) => void (d.promises = { ...d.promises, texts: true }));
 
   const { model } = settings;
+  const { modelCatalog } = s();
+  const { list: models, fetchedEntry } = modelCatalog;
+  modelCatalog.list = () => Promise.resolve([]);
+  modelCatalog.fetchedEntry = (_, id) => (id === "x/preview" ? { id, name: id, free: true } : undefined);
   for (const [provider, name] of [
     ["opencode-free", "big-pickle"],
     ["openrouter", "x/y:free"],
+    ["openrouter", "x/preview"],
+    ["openrouter", "x/unknown"],
     ["google", "gemini"],
   ] as const) {
     // prettier-ignore
@@ -197,6 +365,7 @@ test("with guests, turned off, or with a model that may train on them, the Mac i
       delete (settings as unknown as Record<string, unknown>).model;
     }
   }
+  Object.assign(modelCatalog, { list: models, fetchedEntry });
   await look();
   expect(calls).toHaveLength(1);
 }, 60_000);

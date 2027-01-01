@@ -3181,7 +3181,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted() && services.promises.shown(),
     wanted: textsWanted,
     // Not to a provider that may train on them. Gemini doesn't say whether a key is on its free tier, where it may.
-    mayRead: () => settings.model.provider !== "google" && !mayTrain(settings.model.provider, fastModel()),
+    mayRead: () => {
+      const { provider } = settings.model;
+      const model = fastModel();
+      const listed = provider && model ? services.modelCatalog.fetchedEntry(provider, model) : undefined;
+      return provider !== "google" && !mayTrain(provider, model, listed);
+    },
+    prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),
     ownName: userName,
     promises: services.promises,
     openItems: () => services.tracking.openItems(),

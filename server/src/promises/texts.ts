@@ -15,6 +15,8 @@ const log = logger("promises");
 
 export const TEXTS_TOOL = "mac_messages_since";
 const STATE = "promises.texts";
+/** A promise's source: this and its chat, without the service ("iMessage;-;"): a person's texts come over more than one. */
+const REF = "text:";
 const MAX_AGE_MS = 7 * 86_400_000;
 const MAX_HITS = 30;
 const MAX_RUNS_PER_DAY = 8;
@@ -22,6 +24,8 @@ const MAX_FAILED = 3;
 /** Calls in one look, when the Mac has more but nothing of it is for a model. */
 const MAX_CALLS = 3;
 const MAX_SEEN = 500;
+/** What goes along before and after a text. */
+const AROUND = 2;
 const CALL_MS = 30_000;
 
 interface State {
@@ -61,6 +65,8 @@ export interface TextsDeps extends ReaderDeps {
   mac: Pick<MacBridge, "has" | "call">;
   /** The setting (promises.texts) is on and nobody else uses the assistant: otherwise what was noted from texts goes. */
   wanted(): boolean;
+  /** What mayRead() goes by is there. */
+  prepare(): Promise<void>;
   /** The model that reads them may have them. */
   mayRead(): boolean;
   ownName(): string | undefined;
@@ -70,6 +76,8 @@ export interface TextsDeps extends ReaderDeps {
 export class PromiseTexts {
   private readonly reader: PromiseReader;
   private running?: Promise<void>;
+  /** Each clear() ends what was under way. */
+  private cleared = 0;
 
   constructor(private readonly d: TextsDeps) {
     this.reader = new PromiseReader(d, "text");
@@ -88,6 +96,7 @@ export class PromiseTexts {
   private async lookNow(): Promise<void> {
     try {
       if (!this.d.enabled()) return this.clear();
+      await this.d.prepare();
       if (!this.d.mayRead()) return;
       const s = this.state();
       if (!this.d.mac.has(TEXTS_TOOL)) return this.save({ ...s, missed: true });
@@ -99,15 +108,18 @@ export class PromiseTexts {
     }
   }
 
-  /** Nothing waits, and turned on again it starts from then. What was noted goes when it's off or there are guests. */
+  /** Nothing waits, and turned on again it starts from then; the day's runs still count. What was noted goes when it's off or there are guests. */
   clear(): void {
+    this.cleared++;
     if (!this.d.wanted()) this.d.promises.forget("text");
-    this.d.db.query("DELETE FROM kv WHERE key = ?").run(STATE);
+    const { day, runs, seen } = this.state();
+    this.save({ day, runs, seen });
   }
 
   /** One answer of the Mac's. True: there's more, and no model was needed for this. */
   private async next(): Promise<boolean> {
     const s = this.state();
+    const { cleared } = this;
     const now = this.d.now();
     const today = withOffset(now, this.d.timeZone()).slice(0, 10);
     const runs = s.day === today ? (s.runs ?? 0) : 0;
@@ -119,7 +131,7 @@ export class PromiseTexts {
         ...(s.since ? { since: new Date(s.since).toISOString() } : {}),
         notBefore: new Date(now - MAX_AGE_MS).toISOString(),
         words: [TIME_WORDS],
-        chats: [...new Set(this.texts().map((p) => p.address))],
+        chats: [...new Set(this.texts().map((p) => p.sourceRef.slice(REF.length)))],
         limit: MAX_HITS,
       },
       false,
@@ -131,21 +143,32 @@ export class PromiseTexts {
       return false;
     }
     // Turned off, a guest, or another model meanwhile.
-    if (!this.d.enabled() || !this.d.mayRead()) return false;
-    const looked: State = { ...s, cursor: answer.cursor, since: now, day: today, runs, failed: 0 };
+    if (cleared !== this.cleared || !this.d.enabled() || !this.d.mayRead()) return false;
+    // `since`: the last look that saw everything.
+    const looked: State = { ...s, cursor: answer.cursor, since: answer.more ? s.since : now, day: today, runs, failed: 0 };
     const hits = s.cursor ? this.take(answer, new Set(s.seen)) : [];
     if (!hits.length) {
       this.save(looked);
       return answer.more;
     }
-    // Counted before it runs: a stop in between doesn't make it free.
-    this.save({ ...s, day: today, runs: runs + 1 });
-    const read = await this.reader.read(hits);
+    // After a run that failed, half of them, then one alone: the one that spoils it doesn't take the others along.
+    const failed = s.failed ?? 0;
+    if (failed >= MAX_FAILED) {
+      // The third one was cut off before it could be passed over.
+      this.save({ ...s, failed: 0, seen: [...(s.seen ?? []), hits[0]!.key].slice(-MAX_SEEN) });
+      return true;
+    }
+    const batch = hits.slice(0, failed > 1 ? 1 : failed ? Math.ceil(hits.length / 2) : MAX_HITS);
+    // Counted before it runs, as one that failed: a stop in between doesn't make it free.
+    const ran: State = { ...s, day: today, runs: runs + 1, failed: failed + 1 };
+    this.save(ran);
+    const read = await this.reader.read(batch);
+    if (cleared !== this.cleared) return false;
     if (!this.d.enabled()) return (this.clear(), false);
-    const failed = (s.failed ?? 0) + 1;
-    // The same texts come again after a run that failed, but not for ever.
-    if (!read && failed < MAX_FAILED) this.save({ ...s, day: today, runs: runs + 1, failed });
-    else this.save({ ...looked, runs: runs + 1, seen: [...(s.seen ?? []), ...hits.map((h) => h.key)].slice(-MAX_SEEN) });
+    if (!read && failed + 1 < MAX_FAILED) return false;
+    const seen = [...(s.seen ?? []), ...batch.map((h) => h.key)].slice(-MAX_SEEN);
+    // The cursor moves once all of them were read; until then the Mac gives them again.
+    this.save(batch.length < hits.length ? { ...ran, failed: 0, seen } : { ...looked, runs: runs + 1, seen });
     return false;
   }
 
@@ -161,25 +184,35 @@ export class PromiseTexts {
       .flatMap((c) => c.messages.filter((m) => m.hit).map((m) => ({ c, m, at: Date.parse(m.at) })))
       .sort((a, b) => a.at - b.at);
     for (const { c, m, at } of all) {
-      if (!(at > oldest) || seen.has(m.guid) || hits.length >= MAX_HITS) continue;
+      if (!(at > oldest) || seen.has(m.guid)) continue;
       const by = m.fromMe ? "person" : "other";
       // Not a stranger's. In a group, "I'll bring it Friday" is for everybody: only one that names the person.
       if (!m.fromMe && (!c.written || (c.group && !this.namesPerson(m.text)))) continue;
+      const chat = c.chat.split(";").at(-1)!;
+      // In a group each one is somebody of their own, or another's text could settle a promise.
+      const sender = c.group && !m.fromMe ? m.from?.replace(/\s/g, "") : "";
+      if (sender === undefined) continue;
+      const address = REF + chat + (sender && `#${sender}`);
       const files = (m.attachments ?? []).map((a) => a.name);
       if (!m.text.trim() && !files.length) continue;
-      const mine = open.filter((p) => p.by === by && p.address === c.chat && p.writtenAt < at);
-      const earlier = !onlyThanks(m.text) && hits.some((h) => h.by === by && h.address === c.chat);
+      const mine = open.filter((p) => p.by === by && p.address === address && p.writtenAt < at);
+      const earlier = !onlyThanks(m.text) && hits.some((h) => h.by === by && h.address === address);
       if (!namesTime(m.text) && !mine.length && !earlier) continue;
-      const near = c.messages.filter((x) => x !== m);
-      const ref = `text:${c.chat}`;
+      const others = c.messages.filter((x) => x !== m);
+      const place = c.messages.indexOf(m);
+      const near = c.messages.slice(Math.max(0, place - AROUND), place + AROUND + 1).filter((x) => x !== m);
+      const ref = REF + chat;
       hits.push({
         key: m.guid,
         by,
-        who: plainName((c.group ? c.name : m.fromMe ? c.name : (m.name ?? c.name)) ?? (c.group ? "a group" : c.chat.split(";").at(-1)!)),
-        address: c.chat,
+        who: plainName(
+          (c.group && !m.fromMe ? (m.name ?? m.from) : m.fromMe ? c.name : (m.name ?? c.name)) ?? (c.group ? "a group" : chat),
+        ),
+        address,
+        group: c.group,
         words: m.text,
         files,
-        link: linksIn(m.text).some((l) => !near.some((x) => x.fromMe === m.fromMe && x.text.includes(l))),
+        link: linksIn(m.text).some((l) => !others.some((x) => x.fromMe === m.fromMe && x.text.includes(l))),
         at,
         ref,
         isFrom: (r) => r === ref,
@@ -190,15 +223,10 @@ export class PromiseTexts {
     return hits;
   }
 
+  /** Written as a name: "will" isn't Will. */
   private namesPerson(text: string): boolean {
-    const first = this.d.ownName()?.trim().split(/\s+/)[0]?.toLowerCase();
-    return (
-      !!first &&
-      !!text
-        .toLowerCase()
-        .match(/[\p{L}\p{M}]+/gu)
-        ?.some((w) => w === first)
-    );
+    const first = this.d.ownName()?.normalize("NFC").trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{M}'’-]/gu, ""); // prettier-ignore
+    return !!first && new RegExp(`(?<![\\p{L}\\p{M}-])${first}(?![\\p{L}\\p{M}-])`, "u").test(text.normalize("NFC"));
   }
 
   private state(): State {

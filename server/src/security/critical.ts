@@ -164,7 +164,7 @@ const OWNER_ONLY: SettingsRule[] = [
   { what: "appLock", changes: (p, n) => when(!same(p.appLock, n.appLock), () => "the app lock changed") },
   {
     what: "promises",
-    changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail turned on or off"),
+    changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail or texts turned on or off"),
   },
   { what: "push", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];

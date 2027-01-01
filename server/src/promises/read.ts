@@ -30,6 +30,8 @@ export interface Said {
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
+  /** Written in a group chat, whose name anybody in it can choose. */
+  group?: boolean;
   /** A text's neighbours in its chat, to understand it by. */
   near?: string[];
 }
@@ -118,6 +120,11 @@ export class PromiseReader {
 
   /** A mail of whoever promised, to the one it was promised to: kept, or put off. */
   private change(h: ReadHit, f: Reading, promise: OpenPromise): "moved" | "kept" | "maybe" | "refused" {
+    // The pictures themselves, without a word.
+    if (this.from === "text" && f.kept && !h.words.trim() && h.files.length) {
+      this.d.promises.maybeDone(promise.id);
+      return "maybe";
+    }
     if (!stands(f, h)) return "refused";
     if (f.kept) {
       const kept = this.keeps(h, promise);
@@ -135,6 +142,8 @@ export class PromiseReader {
   private keeps(h: ReadHit, promise: OpenPromise): "kept" | "maybe" | "refused" {
     // "Here's the quote", with nothing in it: forgotten, as happens.
     if (!bringsSomething(h) && HERE.test(h.words)) return "refused";
+    // A text is short and read among those of other chats: words alone only make it a question ("Is this done?").
+    if (this.from === "text" && !bringsSomething(h)) return h.words.includes("?") ? "refused" : "maybe";
     if (mentions([h.words, ...h.files].join("\n"), promise.what)) return "kept";
     return bringsSomething(h) || h.isFrom(promise.sourceRef) ? "maybe" : "refused";
   }
@@ -187,7 +196,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
 /** The sentence is in the writer's own words. */
 const stands = (f: Reading, h: ReadHit) => !!f.quote && flat(h.words).includes(flat(f.quote));
 /** A promise told in a chat has only a name. */
-export const isBetween = (p: OpenPromise, m: Said) => (p.address ? shares(p.address, m.address) : sharesWord(p.who, m.who));
+export const isBetween = (p: OpenPromise, m: Said) => (p.address ? shares(p.address, m.address) : !m.group && sharesWord(p.who, m.who));
 /** Whether a promise is between the person and whoever a From line names. */
 export const isWith = (p: OpenPromise, from: string) =>
   p.address ? p.address.split(" ").includes(addressOf(from)) : sharesWord(p.who, from);

@@ -66,9 +66,12 @@ const UNKNOWN_PRIVACY = { keepsData: true, note: "OpenCode hasn't said what it k
 /** Free ones whose provider keeps what it gets, but says it doesn't train on it. */
 const KEPT_NOT_TRAINED = new Set(["beam-free"]);
 
-/** Whether a model's provider may train on what it's sent: a free one, unless it says it doesn't. */
-export function mayTrain(provider: string | undefined, model: string | undefined): boolean {
-  if (provider === "openrouter") return !!model?.endsWith(":free");
+/**
+ * Whether a model's provider may train on what it's sent: a free one, unless it says it doesn't. `listed`: the model in
+ * OpenRouter's list, where not every free one says so in its id; one that isn't known counts as free.
+ */
+export function mayTrain(provider: string | undefined, model: string | undefined, listed?: Pick<CatalogModel, "free">): boolean {
+  if (provider === "openrouter") return !!model?.endsWith(":free") || (listed?.free ?? true);
   if (provider !== "opencode-free") return false;
   return !model || ((OPENCODE_FREE_PRIVACY[model] ?? UNKNOWN_PRIVACY).keepsData && !KEPT_NOT_TRAINED.has(model));
 }

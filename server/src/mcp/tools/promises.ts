@@ -35,7 +35,7 @@ export function promiseTools(d: PromiseTalk) {
       title: "Promises",
       findAs: "promises promised commitments",
       description:
-        'Who promised what by when: the user to others, and others to the user, noted from mail or told in a chat. Use it for "What did I promise Marco?", "I already sent that", "I promised Anna the photos by Friday". Without an action it lists them with their ids. Call it before reading mail, messages or pages: after those it doesn\'t answer in the same reply. These aren\'t To-dos.',
+        'Who promised what by when: the user to others, and others to the user, noted from mail or texts, or told in a chat. Use it for "What did I promise Marco?", "I already sent that", "I promised Anna the photos by Friday". Without an action it lists them with their ids. Call it before reading mail, messages or pages: after those it doesn\'t answer in the same reply. These aren\'t To-dos.',
       input: {
         action: z
           .enum(["list", "add", "done", "remove", "reopen"])
