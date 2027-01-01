@@ -1781,6 +1781,15 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   that may take an address isn't used, but in mail and calendar apps (`Connectors.takesAddress`).
   It types, chooses and presses buttons only on a host the person named, or one its own web search found on a site no
   mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
+- **Questions the server has itself** (`questions.ts`): in its own words, without a model, by the same rules as a look's message, and
+  before a look. First of them (`promises/ask.ts`): what somebody promised in a mail and whose day has passed. It's asked about once, from
+  the morning after until two days after the day, several in one message. Right before it asks, the server looks in the mail
+  (`promises/arrived.ts`): every mailbox, all folders, for what was written since: by them, also from another address under their full
+  name, to them from that day on, and by colleagues (the same mail domain, unless it's a public one) with the matter in a subject; and the promise's own thread, where a colleague may have
+  answered. It doesn't ask if anything about it came (in its words or subject, a file, a
+  link), if there were more than 8 such mails, or if something can't be read; then it looks again after two hours. Nothing is asked while
+  guests are on the assistant. The chat's agent learns what a yes means: a mail to draft, which asks before it's sent. In the answer it may
+  close only the promises the question was about.
 - **Links in a message:** only to a page the run opened on such a site; no site or email address from a mail stands in
   its text. The "(From …)" line has the sender's address, as code, so no app makes it a link.
 - **For the apps:** `server.info` has `proactive` where it's on, `settings.setProactive` switches it, `messages.tapped`
@@ -1823,7 +1832,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **An item from a mail the person has answered themselves closes by itself** (`checkin/answered.ts`, off unless the alpha
   setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSince`). Gmail connected as an app is read too (`mail/boxes.ts`, `connectors/gmail-threads.ts`), one mail at a time and only when it comes whole; Outlook as an app isn't. An answer in an open
   item's thread, to the one other person who wrote in it, goes to the fast model in a run of its own without tools, and only in
-  the person's own words (`ownWords`): what's quoted has to stand in the thread's mails in that order, and nothing may be left over; otherwise, and after two answers in a row, the item is left alone. An item closes only when the answer names what it's about, or when nothing else is open with them in the thread: one sentence in all they wrote, thanks and greetings aside, no other item, no promise to them. Otherwise it stays open and its line asks "Is this done?". The model always gets what they wrote with it, in a run for each of them. No
+  the person's own words (`ownWords`): what's quoted has to stand in the thread's mails in that order, and nothing may be left over; otherwise, and after two answers in a row, the item is left alone. An item closes only when the answer names what it's about, or when nothing else is open with them in the thread: one sentence in all they wrote, thanks and greetings aside, no other item, no promise to them. Otherwise it stays open and its line asks "Is this done?". The logs count, without content, how many were closed, asked about, closed after that and brought back. The model always gets what they wrote with it, in a run for each of them. No
   such answer, no model call. The model says whether it settles the item and names the sentence; the server keeps that only if
   the sentence stands in those words. A day in it becomes the item's due date (`checkin/named-day.ts` checks that the words fit the
   day) and the item stays open. Nothing about money is touched. Each mail counts once per item, a mail that can't be read is given up after

@@ -27,22 +27,37 @@ export interface NewMail {
   starts?: boolean;
 }
 
+/** What a search shows of a mail. */
+export interface FoundMail {
+  id: string;
+  threadId: string;
+  at: number;
+  subject: string;
+}
+
 export interface MailBox {
   id: string;
   /** Whether a To-do item or post with this source is from that thread here. */
   isFrom(sourceRef: string, threadId: string): boolean;
   /** What was sent, or came into the inbox, since the cursor; without one, nothing yet, and where to go on from. */
   since(folder: "sent" | "inbox", cursor?: string): Promise<{ messages: NewMail[]; cursor: string }>;
-  /** The whole thread; `mailId` is one of its mails. Throws when not all of it can be read. */
-  thread(threadId: string, mailId: string): Promise<ThreadMail[]>;
+  /**
+   * The whole thread; `mailId` is one of its mails. Throws when not all of it can be read. `anywhere`: that mail may be archived,
+   * and who sent the others isn't always known then (`sent` is false).
+   */
+  thread(threadId: string, mailId: string, anywhere?: boolean): Promise<ThreadMail[]>;
   /** The thread as a To-do item's source. */
   ref(threadId: string): string;
+  /** All mail that matches, in every folder but Spam and Trash. Throws when that isn't all, or not every folder was searched. */
+  search(query: string): Promise<FoundMail[]>;
 }
+/** More than this is too much to go through. */
+export const MAX_FOUND = 50;
 
 /** An IMAP id is its folder's and the mail's number. */
 const folderOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 
-export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "sentFolder">, id: string): MailBox {
+export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "searchMail" | "sentFolder">, id: string): MailBox {
   return {
     id,
     isFrom: (ref, threadId) => ref === `gmail:${threadId}`,
@@ -53,6 +68,11 @@ export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "
         cursor: r.cursor,
         messages: r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.at) || Date.now(), starts: !!m.starts })),
       };
+    },
+    search: async (query) => {
+      const r = await api.searchMail(id, query, MAX_FOUND);
+      if (r.unsearched.length || r.more || r.messages.length >= MAX_FOUND) throw new Unread("not all mail could be searched");
+      return r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.arrived ?? m.date) || 0, subject: m.subject }));
     },
     thread: async (threadId) => {
       const [r, sent] = await Promise.all([api.readThread(id, threadId), api.sentFolder(id)]);

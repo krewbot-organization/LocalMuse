@@ -221,7 +221,7 @@ test("a database from before: its watches stay as they were, with no end", async
     for (const i of ["messages_at", "messages_chat_at"]) old.db.run(`DROP INDEX ${i}`);
     old.db.run("ALTER TABLE feed_posts DROP COLUMN owner_only");
     for (const x of ["feed_topic_mentions", "feed_topics"]) old.db.run(`DROP TABLE ${x}`);
-    old.db.run(`PRAGMA user_version = ${SCHEMA - 15}`);
+    old.db.run(`PRAGMA user_version = ${SCHEMA - 16}`);
     old.db.close();
     const now = server(clock, openDatabase(path));
     expect(now.schedules.list()).toEqual(before);

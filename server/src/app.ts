@@ -165,6 +165,9 @@ import { noticeTools } from "./mcp/tools/notices.ts";
 import { renewalTools, withoutRefused } from "./mcp/tools/renewals.ts";
 import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
+import { Questions } from "./proactive/questions.ts";
+import { arrived } from "./promises/arrived.ts";
+import { promisesToAsk } from "./promises/ask.ts";
 import { dayOf, Unasked } from "./proactive/unasked.ts";
 import { unaskedTools } from "./mcp/tools/unasked.ts";
 import { Feed } from "./feed/feed.ts";
@@ -230,7 +233,7 @@ import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
-import { accountBox } from "./mail/boxes.ts";
+import { accountBox, type MailBox, Unread } from "./mail/boxes.ts";
 import { promiseTools } from "./mcp/tools/promises.ts";
 import { isWith, PromiseFinder } from "./promises/find.ts";
 import { Promises } from "./promises/promises.ts";
@@ -2293,8 +2296,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const looked =
         alphaOn(settingsFile.value, "proactive") && chatId === chats.mainChatId() && !asker
           ? unasked.takeAgentNotes()
-          : { sent: [], prepared: [] };
-      if (fromFriends.length || looked.sent.length) approvals.readUntrusted(chatId); // others' words: from outside
+          : { sent: [], prepared: [], questions: false };
+      // Others' words: from outside.
+      if (fromFriends.length || looked.sent.length)
+        approvals.readUntrusted(chatId, looked.questions && !fromFriends.length ? "question" : undefined);
       return [
         // Local models see the tool catalog before the conversation. Remind them where the hidden Mac tools live.
         ...(local() && !asker && chats.askerOf(chatId) === "" && cuaStatus() === "ready"
@@ -2896,6 +2901,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         return last && { text: last.text, after: chats.replyBefore(chatId, last.id), earlier: chats.lastSaid(chatId, last.id)?.text ?? "" };
       },
       readOutside: (chatId) => approvals.writesFromOutside(chatId),
+      answersQuestion: (chatId) => approvals.answersQuestion(chatId),
       everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
       today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
       now: opts.clock ?? Date.now,
@@ -3140,6 +3146,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     openItems: () => services.tracking.openItems(),
     post: (input, source, passId) => services.feed.post(input, source, passId),
   });
+  /** The mail the server can read by itself now: accounts, and Gmail as an app. */
+  const mailBoxes = (): MailBox[] => [
+    ...(services.connections.permission("imap", "read_email") === "allow"
+      ? services.accountsApi
+          .list()
+          .filter((a) => a.status === "ok" && hasMail(a))
+          .map((a) => accountBox(services.accountsApi, a.id))
+      : []),
+    ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
+  ];
   const finder = new PromiseFinder({
     db,
     // Alpha until it has been tried.
@@ -3234,15 +3250,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     weekAhead,
     answered,
     promises: finder,
-    boxes: () => [
-      ...(services.connections.permission("imap", "read_email") === "allow"
-        ? services.accountsApi
-            .list()
-            .filter((a) => a.status === "ok" && hasMail(a))
-            .map((a) => accountBox(services.accountsApi, a.id))
-        : []),
-      ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
-    ],
+    boxes: mailBoxes,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
@@ -3252,6 +3260,42 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (alphaOn(settingsFile.value, "proactive")) unasked.dateTold(messageId, text, sources);
     },
   });
+  const questions = new Questions(
+    {
+      unasked,
+      enabled: () => alphaOn(settingsFile.value, "proactive") && settings.checkIn.enabled && settings.proactive.enabled,
+      perDay: () => settings.proactive.perDay,
+      busy: () => services.turns.busyCount() > 0 || services.look.busy,
+      chats,
+      alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
+      now: opts.clock ?? Date.now,
+    },
+    [
+      // The main chat is everybody's: with a guest on the assistant nothing of the owner's mail is said there.
+      () =>
+        interests.shared() || settingsFile.value.promises?.mail === false
+          ? []
+          : promisesToAsk({
+              promises: services.promises,
+              raised: (source) => (source.startsWith("promise:") ? unasked.used(source) : unasked.raised(source)),
+              arrived: async (p) => {
+                const boxes = mailBoxes();
+                const readable = new Set(boxes.map((b) => b.id));
+                // It may have come to one that can't be read here: Outlook as an app, one that needs the person, or is off for the Feed.
+                const apps = connectors.mailAppSources(chats.mainChatId());
+                if (
+                  services.accountsApi.list().some((a) => hasMail(a) && !readable.has(a.id)) ||
+                  apps.some((s) => !s.box || !readable.has(s.box.id))
+                )
+                  throw new Unread("not every mailbox can be read");
+                const now = (opts.clock ?? Date.now)();
+                return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
+              },
+              today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
+              timeZone: () => userTimeZone(),
+            }),
+    ],
+  );
   services.look = new Look({
     db,
     enabled: () => alphaOn(settingsFile.value, "proactive") && settings.checkIn.enabled,
@@ -3277,6 +3321,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     closeBrowsers: async (chatId) => void (await Promise.all(browsers.list(chatId).map((b) => browsers.close(b.id, "its job ended")))),
     alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
     afterRun: () => clock.scheduledRunDone(),
+    questions,
     now: opts.clock,
   });
   services.checkIn.onRun(() => publishInfo());

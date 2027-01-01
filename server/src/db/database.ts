@@ -821,6 +821,7 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX promises_state ON promises(state, day);
   `,
+  `ALTER TABLE promises ADD COLUMN quiet_at INTEGER;`,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

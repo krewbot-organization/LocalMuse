@@ -4,12 +4,14 @@ import { amounts, facts } from "../checkin/told.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
 import { RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
+import { logger } from "../core/log.ts";
 import { newId } from "../core/ids.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { addDays } from "../memory/facts.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { AccountNotice, TrackingItem, TrackingTidy } from "../protocol/models.ts";
 
+const log = logger("tracking");
 /** Closed items are kept this long (for history and source dedupe), then removed. */
 const CLOSED_RETENTION_MS = 30 * 86_400_000;
 /** Old: added this long ago, its date this long past, and never put off or kept since. */
@@ -348,6 +350,7 @@ export class Tracking {
     const putOff = !isNew && soon && (over || (!!cur.due_date && cur.due_date <= today && due > cur.due_date));
     const dueDate = putOff ? cur.due_date : due;
     const state = change.state ?? cur.state;
+    if (state !== cur.state && !change.status?.includes(ANSWER)) logAnswer(cur, state);
     const urgent = (change.urgent ?? wasUrgent) && !(over && !isNew && !(dueDate && dueDate >= today));
     // While it's urgent, only a new date or something new moves the day it ends.
     const tookBack = !urgent && wasUrgent && !!from?.turnId && this.marked.get(id) === from.turnId;
@@ -623,6 +626,7 @@ export class Tracking {
       throw new RpcError(ErrorCodes.InvalidParams, "There's a newer question about your accounts already.");
     if (state === "open" && cur.source_ref && this.openBySource(cur.source_ref))
       throw new RpcError(ErrorCodes.InvalidParams, "This item is already being tracked again.");
+    logAnswer(cur, state);
     this.db
       .query("UPDATE tracking_items SET state = ?, status = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
       .run(
@@ -729,8 +733,16 @@ export const TAPPED = "tapped";
 /** What an answer of the person's own adds to an item's line; gone when the item is brought back. */
 const ANSWER = " · You answered on ";
 const MAYBE = "Is this done? You answered on ";
+/** Counts only, no content: whether closing by itself is too strict (asked, then closed) or wrong (closed, then brought back). */
+const logAnswer = (cur: Pick<Row, "state" | "status">, state: TrackingItem["state"]) => {
+  if (cur.state === "open" && asksIfDone(cur.status)) log.info("asked if done", { of: "to-do", then: state });
+  else if (cur.state !== "open" && /^[^:]+$/.test(cur.status.split(ANSWER)[1] ?? ""))
+    log.info("closed by itself", { of: "to-do", then: "brought back" });
+};
+/** Its line asks "Is this done?". */
+export const asksIfDone = (status: string) => status.startsWith(MAYBE);
 /** A closed item asks nothing any more. */
-const closedLine = (status: string) => (status.startsWith(MAYBE) ? withoutAnswer(status) : status);
+const closedLine = (status: string) => (asksIfDone(status) ? withoutAnswer(status) : status);
 const withoutAnswer = (status: string) => (status.startsWith(MAYBE) ? status.split(" · ").slice(1).join(" · ") : status.split(ANSWER)[0]!);
 /** "Thu, Jan 7". */
 const weekDay = (day: string) =>

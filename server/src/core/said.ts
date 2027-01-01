@@ -48,8 +48,14 @@ export const sentencesIn = (text: string, names: string) => {
     .replace(/https?:\/\/\S+/g, "link")
     .replace(/([^\n]{50})\r?\n(?=\p{Ll})/gu, "$1 ") // a line the mail app wrapped
     .replace(/(\d)\.(?=\d| \p{Ll})/gu, "$1") // "am 12. um 10", "3.50"
-    .split(/[.!?？؟。！;\n]+/)
-    .filter((s) => !isGreeting(s))
+    .split(/[.!?？؟。！;…\n]+/)
+    .filter(
+      (s) =>
+        !isGreeting(s) &&
+        !/^\s*(?:sent from my|von meinem) (?:\S+ )?(?:iphone|ipad|android|samsung|galaxy|pixel|phone|mobile|handy|smartphone|huawei|xiaomi)\b[^,:]{0,20}$/i.test(
+          s,
+        ),
+    )
     .filter((s) => wordsOf(s).some((w) => !THANKS.has(w) && !GREETING.has(w) && !known.has(w))).length;
 };
 /** Every number in `what` stands in `text` too. */

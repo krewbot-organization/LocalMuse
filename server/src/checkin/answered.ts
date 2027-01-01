@@ -15,7 +15,7 @@ import { mentions, sentencesIn } from "../core/said.ts";
 import { type MailBox, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
-import { isBill, type Tracking } from "../tracking/tracking.ts";
+import { asksIfDone, isBill, type Tracking } from "../tracking/tracking.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 import { namesDay } from "./named-day.ts";
 
@@ -108,6 +108,8 @@ export class Answered {
       const until = Date.now() + RUNS_MS;
       for (const asker of new Set(found.map((f) => f.asker)))
         if (Date.now() > until || !(await this.read(found.filter((f) => f.asker === asker)))) break;
+      const asking = this.d.tracking.openItems().filter((i) => asksIfDone(i.status)).length;
+      if (asking) log.info("still asking if done", { of: "to-do", open: asking });
       const all = JSON.parse(kvGet(this.d.db, SENT) ?? "[]") as Sent[];
       const tries = new Map(sent.map((m) => [key(m), m.tries]));
       kvSet(this.d.db, SENT, JSON.stringify(all.map((m) => ({ ...m, tries: tries.get(key(m)) ?? m.tries }))));

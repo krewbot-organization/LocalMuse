@@ -397,6 +397,8 @@ export class Approvals {
     string,
     {
       untrusted: boolean;
+      /** All it has from outside is the few words quoted in a question the server itself asked (proactive/questions.ts). */
+      onlyQuestion?: boolean;
       named: string[];
       requestId?: string;
       seen?: Set<string>;
@@ -443,8 +445,10 @@ export class Approvals {
     return this.turns.get(chatId)?.requestId;
   }
 
-  readUntrusted(chatId: string): void {
-    this.turns.set(chatId, { named: [], ...this.turns.get(chatId), untrusted: true });
+  readUntrusted(chatId: string, what?: "question"): void {
+    const turn = this.turns.get(chatId);
+    const onlyQuestion = what === "question" && (!turn?.untrusted || !!turn.onlyQuestion);
+    this.turns.set(chatId, { named: [], ...turn, untrusted: true, onlyQuestion });
     kvSet(this.db, `outsideRead.${chatId}`, String(this.now()));
   }
 
@@ -641,6 +645,12 @@ export class Approvals {
   writesFromOutside(chatId: string): boolean {
     const turn = this.turns.get(chatId);
     return !!turn && (turn.untrusted || !!turn.afterNotes);
+  }
+
+  /** All this turn has from outside is the server's own question the person is answering. */
+  answersQuestion(chatId: string): boolean {
+    const turn = this.turns.get(chatId);
+    return !!turn?.onlyQuestion && !turn.afterNotes;
   }
 
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */

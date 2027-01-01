@@ -27,7 +27,7 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
   };
   const read = async (messageId: string) =>
     parseMail(whole(await run("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", { message_id: messageId, format: "full" })), messageId);
-  const readThread = async (threadId: string, mailId: string): Promise<ThreadMail[]> => {
+  const readThread = async (threadId: string, mailId: string, anywhere = false): Promise<ThreadMail[]> => {
     const first = await read(mailId);
     // Its words only: quotes, colons and brackets mean something in a search.
     const subject = first.subject.replace(/^(?:\s*\p{L}{1,4}\s?:)+/u, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim(); // prettier-ignore
@@ -44,7 +44,7 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
     const here = new Set([...mails.map((m) => m.messageId), ...mails.filter((m) => m.id === threadId).flatMap((m) => m.answers)]);
     if (mails.some((m) => m.answers.some((a) => !here.has(a)))) throw new Unread("a mail of the thread is missing");
     // An archived mail may have no labels. This one was sent or is in the inbox, so it has: otherwise they'd be elsewhere.
-    if (!first.labelled) throw new Unread("the mails have no labels");
+    if (!first.labelled && !anywhere) throw new Unread("the mails have no labels");
     return mails.filter((m) => !m.skip).map(({ id, from, to, at, body, files, sent }) => ({ id, from, to, at, body, files, sent }));
   };
   return {
@@ -71,9 +71,18 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
       }
       return { messages: [...all.values()], cursor: next };
     },
-    thread: async (threadId, mailId) => {
+    search: async (query) => {
+      const found = await list(query);
+      if (found.length >= MAX_LIST) throw new Unread("not all mail could be searched");
+      return found.map((m) => {
+        const at = Date.parse(m.arrived ?? m.date);
+        if (!m.id || !m.threadId || !at) throw new Unread("Gmail's answer isn't complete");
+        return { id: m.id, threadId: m.threadId, at, subject: m.subject };
+      });
+    },
+    thread: async (threadId, mailId, anywhere) => {
       try {
-        const mails = await readThread(threadId, mailId);
+        const mails = await readThread(threadId, mailId, anywhere);
         log.info("read a thread", { whole: true, mails: mails.length });
         return mails;
       } catch (err) {

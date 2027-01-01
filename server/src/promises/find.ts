@@ -73,7 +73,7 @@ export interface FinderDeps {
   enabled(): boolean;
   /** The setting itself (promises.mail): off, what was noted from mail goes. */
   wanted(): boolean;
-  promises: Pick<Promises, "open" | "add" | "move" | "maybeDone" | "setState" | "forget" | "tidy">;
+  promises: Pick<Promises, "open" | "add" | "move" | "maybeDone" | "asking" | "setState" | "forget" | "tidy">;
   /** An open To-do from the same thread has the person's own promise already. */
   openItems(): TrackingItem[];
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
@@ -91,6 +91,8 @@ export class PromiseFinder {
     try {
       if (!this.d.enabled()) return this.clear();
       this.d.promises.tidy();
+      const asking = this.d.promises.asking();
+      if (asking) log.info("still asking if done", { of: "promise", open: asking });
       const queue = await this.queue(boxes);
       const today = this.day(this.d.now());
       const [ranOn, ran] = (kvGet(this.d.db, RUNS) ?? "").split(" ");
@@ -360,7 +362,7 @@ const HERE =
 
 const bringsSomething = (m: Mail) => m.files.length > 0 || m.link;
 /** Links to something, not a site's front page as in a signature. */
-const linksIn = (text: string) => (text.match(/https?:\/\/[^\s<>()"]+/gi) ?? []).filter((l) => /^https?:\/\/[^/]+\/./i.test(l));
+export const linksIn = (text: string) => (text.match(/https?:\/\/[^\s<>()"]+/gi) ?? []).filter((l) => /^https?:\/\/[^/]+\/./i.test(l));
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
 /** The sentence is in the writer's own words. */
 const stands = (f: Reading, h: Hit) => !!f.quote && flat(h.words).includes(flat(f.quote));
