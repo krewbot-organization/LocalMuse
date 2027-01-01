@@ -231,9 +231,7 @@ export class CalDavCalendar {
         const ahead = before.at === undefined ? undefined : before.at + WINDOW_AHEAD_MS;
         const [first] = event.recurring ? toEvents(o, selves, window) : [event];
         const shown = { ...event, ...(first ? timesOf(first) : {}) };
-        if (isInvitation(event, true)) events.push({ ...shown, change: "new" });
-        else if (ahead === undefined) events.push(shown);
-        else if (ms(shown.start) < ahead) events.push({ ...shown, change: "new" });
+        if (isInvitation(event, true) || ahead === undefined || ms(shown.start) < ahead) events.push({ ...shown, change: "new" });
       }
     }
     const missing = Object.keys(before?.etags ?? {}).filter((url) => !(url in etags));
@@ -519,6 +517,7 @@ export function toEvents(
     ...(master.organizer ? { organizer: String(master.organizer).replace(/^mailto:/i, "") } : {}),
     ...(master.organizer && selves.has(person(master.component.getFirstProperty("organizer"))) ? { organizerIsSelf: true } : {}),
     status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
+    ...(String(master.component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT" ? { free: true } : {}),
     ...(master.isRecurring() ? { recurring: true } : {}),
   };
   if (!master.isRecurring() || !range)

@@ -1,7 +1,7 @@
 import { domainToUnicode } from "node:url";
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
 import { askerOf } from "../chats/chat-store.ts";
-import type { Db } from "../db/database.ts";
+import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
@@ -445,6 +445,12 @@ export class Approvals {
 
   readUntrusted(chatId: string): void {
     this.turns.set(chatId, { named: [], ...this.turns.get(chatId), untrusted: true });
+    kvSet(this.db, `outsideRead.${chatId}`, String(this.now()));
+  }
+
+  /** When the chat last read something from outside (0: never): its words stay in the chat's later turns. */
+  outsideReadAt(chatId: string): number {
+    return Number(kvGet(this.db, `outsideRead.${chatId}`) ?? 0);
   }
 
   /** A tool's result this turn: the links it shows may be opened without a card (seenLink). */

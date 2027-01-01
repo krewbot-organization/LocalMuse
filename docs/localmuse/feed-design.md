@@ -44,6 +44,9 @@ The rubric, in order:
 - **What changed** comes from the cursor: each event's version and how it stood at the last look. Of a series it's the
   single time that moved or was taken out, or the next one when all of it moved. One that's over or came into the 90 days
   looked at isn't a change, except an invitation still to be answered. One that can't be read is left out.
+- **A clash is named by the server:** what a new or moved event now overlaps is in the check-in's list of changes, once
+  for a pair until one of them moves, and such an event may be posted. Left out: all-day events, those marked as free,
+  declined or cancelled, the same event in a second calendar, and events that only touch.
 - **Zero posts is a normal result.** Personal posts are capped at 3 per check-in, and news posts at 5 per
   day, the person's own (prompt rule plus a server cap).
 

@@ -12,7 +12,7 @@ test("five news posts on a day, and five again on the next, 23 hours later", () 
   const feed = new Feed(
     db,
     new EventHub(db),
-    { openBySource: () => undefined } as never,
+    { openBySource: () => undefined, noticedThread: () => false } as never,
     {} as never,
     () => now,
     () => tz,

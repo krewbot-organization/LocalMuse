@@ -267,6 +267,7 @@ describe("feed", () => {
     box.addEvent({ id: "market", summary: "Design market", start: `${day}T10:30:00-05:00`, end: `${day}T12:00:00-05:00` });
     box.addEvent({ id: "vet", summary: "Vet", start: `${day}T15:00:00-05:00`, end: `${day}T15:30:00-05:00` });
     box.touchEvent({ id: "vet", summary: "Vet", start: `${day}T16:00:00-05:00`, end: `${day}T16:30:00-05:00` });
+    box.addEvent({ id: "call", summary: "Call with Ben", start: `${day}T16:15:00-05:00`, end: `${day}T17:00:00-05:00` });
     box.addEvent({ id: "piano", summary: "Piano", start: `${day}T17:00:00-05:00`, end: `${day}T18:00:00-05:00` });
     box.deleteEvent("piano");
     let prompt = "";
@@ -289,6 +290,7 @@ describe("feed", () => {
     );
     expect(await tick(`${day}T07:00`)).toMatchObject({ ran: true, ok: true });
     expect(prompt).toContain("event vet: “Vet”");
+    expect(prompt).toContain("OVERLAPS “Call with Ben”");
     expect((await posts()).some((p) => p.sourceRef === "cal:vet")).toBe(true);
     expect((await posts()).some((p) => p.sourceRef === "cal:market")).toBe(false);
   }, 60_000);

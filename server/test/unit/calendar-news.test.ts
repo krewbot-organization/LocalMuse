@@ -225,3 +225,39 @@ test("an app's calendar: times it can't read, a shorter second answer, whose eve
   links.record(RUN, gmail, JSON.stringify({ messages: [after, before].map((t) => ({ threadId: "t1", messageTimestamp: t })) }));
   expect(links.found(RUN, "https://mail.google.com/mail/#all/t1")?.at).toBe(Date.parse(after));
 });
+
+test("what a new or moved event overlaps is named: once for a pair, and nothing that takes no time", async () => {
+  const at = (id: string, start: string, end: string, more: Partial<CalendarEvent> = {}) => ({
+    ...event(id, start, more),
+    end: `2026-11-10T${end}:00Z`,
+  });
+  const dinner = at("dinner", "19:00", "21:00");
+  const school = at("school", "18:00", "19:30");
+  const others = [
+    at("touches", "21:00", "22:00"),
+    at("free", "19:00", "20:00", { free: true }),
+    at("declined", "19:00", "20:00", { attendees: [{ email: "me@example.com", self: true, responseStatus: "declined" }] }),
+    at("off", "19:00", "20:00", { status: "cancelled" }),
+    { ...dinner, id: "https://dav.example/me/home/copy.ics" },
+    event("trip", "00:00", { start: "2026-11-10", end: "2026-11-11", allDay: true }),
+  ];
+  const { news, post } = setUp([dinner, school, ...others]);
+  const names = (e: ChangedEvent) => (e.overlaps ?? []).map((o) => o.summary);
+  const find = async (...changed: ChangedEvent[]) => {
+    await news.findOverlaps(changed, [ACCOUNT]);
+    return changed.map(names);
+  };
+  expect(await find({ ...dinner, change: "new" })).toEqual([["school"]]);
+  expect(await find({ ...dinner, change: "moved" }, { ...school, change: "new" })).toEqual([["school"], []]);
+  // Neither new nor moved, cancelled, or taking no time itself.
+  expect(await find(dinner, { ...dinner, change: "cancelled", status: "cancelled" }, { ...dinner, change: "new", free: true })).toEqual([
+    [],
+    [],
+    [],
+  ]);
+  // The person's own new event is news when it overlaps.
+  expect(await post(`cal:${dinner.id}`)).not.toBe("posted");
+  const own: ChangedEvent = { ...dinner, change: "new" };
+  await news.findOverlaps([own], [ACCOUNT]);
+  expect(await setUp([dinner, school], [own]).post(`cal:${dinner.id}`)).toBe("posted");
+});

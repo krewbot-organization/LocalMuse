@@ -38,7 +38,7 @@ function setup(turns: Turn[], db: Db = openDatabase(":memory:")) {
     accounts: { list: () => [] },
     api: {},
     tracking,
-    feed: { recent: () => [], activeBySources: () => [], signals: () => [] },
+    feed: { recent: () => [], activeBySources: () => [], signals: () => [], countForPass: () => 0 },
     systemPrompt: () => "",
     commitMemory: async () => {},
     chats,

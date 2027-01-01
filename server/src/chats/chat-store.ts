@@ -398,7 +398,10 @@ export class ChatStore {
     // Its workers' chats go with it (the rows by ON DELETE CASCADE).
     const workers = this.workerIds(chatId);
     this.db.transaction(() => {
-      for (const id of [chatId, ...workers]) this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
+      for (const id of [chatId, ...workers]) {
+        this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
+        this.db.query("DELETE FROM kv WHERE key = ?").run(`outsideRead.${id}`);
+      }
       this.db.query("DELETE FROM chats WHERE id = ?").run(chatId);
     })();
     for (const id of [chatId, ...workers]) this.questions.delete(id);

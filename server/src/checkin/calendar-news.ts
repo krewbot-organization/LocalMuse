@@ -11,6 +11,8 @@ import { localToInstant } from "../schedules/recurrence.ts";
 /** Less than this between two events and one affects the other. */
 const CLOSE_MS = 3600_000;
 const DAY_MS = 86_400_000;
+/** At most this many are named for one event. */
+const MAX_OVERLAPS = 3;
 
 export interface CalendarNewsDeps {
   /** A source as the server finds it, or why there's none. */
@@ -50,6 +52,10 @@ interface Span {
 /** An event as both kinds of calendar give it. */
 type Found = { account: Account; event: CalendarEvent } | { app: AppEvent };
 
+/** At its time the person is busy. */
+const takesTime = (e: CalendarEvent) =>
+  !e.allDay && !e.free && e.status !== "cancelled" && !e.attendees.some((a) => a.self && a.responseStatus === "declined");
+
 export class CalendarNews {
   private readonly runs = new Map<string, Run>();
 
@@ -63,6 +69,34 @@ export class CalendarNews {
       this.runs.delete(turnId);
       return refused;
     };
+  }
+
+  /**
+   * Names what each new or moved event now overlaps, in `overlaps`: a model looks at today and misses it (trial
+   * 2027-01-01). Said once for a pair, and again only when one of them moves: nothing else is listed as changed.
+   */
+  async findOverlaps(changed: ChangedEvent[], accounts: Account[]): Promise<void> {
+    const tz = this.d.timeZone();
+    const moved = changed
+      .filter((e) => (e.change === "new" || e.change === "moved") && takesTime(e))
+      .map((e) => ({ e, at: span(e, tz) }))
+      .filter((x) => x.at.end > this.d.now());
+    if (!moved.length) return;
+    const [from, to] = [Math.min(...moved.map((x) => x.at.start)) - DAY_MS, Math.max(...moved.map((x) => x.at.end)) + DAY_MS];
+    const read = await Promise.all(accounts.map((a) => this.d.events(a.id, from, to).catch(() => [])));
+    const others = read.flat().filter(takesTime);
+    const said = new Set<string>();
+    for (const { e, at } of moved)
+      for (const o of others) {
+        const its = span(o, tz);
+        if (o.id === e.id || at.start >= its.end || its.start >= at.end) continue;
+        if (at.start === its.start && nameOf({ event: e }) === nameOf({ event: o })) continue; // the same one in two calendars
+        // By name and time: either may be in two calendars.
+        const pair = [`${at.start} ${nameOf({ event: e })}`, `${its.start} ${nameOf({ event: o })}`].sort().join("\n");
+        if (said.has(pair) || (e.overlaps?.length ?? 0) >= MAX_OVERLAPS) continue;
+        said.add(pair);
+        (e.overlaps ??= []).push(o);
+      }
   }
 
   /** An event deleted since the last check-in: the calendar doesn't have it any more, the check-in was told of it. */
@@ -128,7 +162,7 @@ export class CalendarNews {
     if (other.sourceRef === source.sourceRef) return "Not posted: `affects` must name something else than the event itself.";
     const second = this.event(turnId, other);
     if (second) {
-      if (cancelled(second)) return "Not posted: the other event is cancelled.";
+      if (cancelled(second)) return "Not posted: the other event is cancelled, declined or marked as free.";
       const from = Math.min(...times.map((t) => t.start)) - DAY_MS;
       const others = await this.times(second, from, Math.max(...times.map((t) => t.end)) + DAY_MS);
       // The same event in a second calendar, as invitations and shared calendars give.
@@ -148,15 +182,18 @@ export class CalendarNews {
 function changed(run: Run, f: Found): boolean {
   if ("event" in f)
     return run.events.some(
-      (x) => x.id === f.event.id && (x.change === "moved" || x.change === "cancelled" || (x.change === "new" && isInvitation(x))),
+      (x) =>
+        x.id === f.event.id &&
+        (x.change === "moved" || x.change === "cancelled" || (x.change === "new" && isInvitation(x)) || !!x.overlaps),
     );
   const e = f.app;
   if (e.updated === undefined || e.updated < run.since) return false;
   return (e.created !== undefined && e.created < run.since) || !!e.invited;
 }
 
-const cancelled = (f: Found) => ("app" in f ? !!f.app.cancelled : f.event.status === "cancelled");
-const nameOf = (f: Found) => ("app" in f ? (f.app.name ?? "") : f.event.summary).trim().toLowerCase();
+const cancelled = (f: Found) => ("app" in f ? !!f.app.cancelled : !f.event.allDay && !takesTime(f.event));
+const nameOf = (f: { event: CalendarEvent } | { app: AppEvent }) =>
+  ("app" in f ? (f.app.name ?? "") : f.event.summary).trim().toLowerCase();
 
 const near = (a: Span, b: Span) => !a.allDay && !b.allDay && a.start < b.end + CLOSE_MS && b.start < a.end + CLOSE_MS;
 

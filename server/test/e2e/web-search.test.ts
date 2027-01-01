@@ -317,11 +317,11 @@ describe("daily news pass", () => {
     t.fake.enqueue(
       { tools: [search("humanoid robots")] },
       { tools: many.slice(0, 4).map((r) => post(r.title, r.url)) },
-      // Yesterday 09:00's news post is within the last 24 hours, so 4 more fit today.
+      // Yesterday's post doesn't count, though it's under 24 hours old: one more fits (the run's own limit is five too).
       { tools: many.slice(4, 8).map((r) => post(r.title, r.url)) },
       (req) => {
-        const refused = req.toolResults.filter((r) => r.text.includes("most news posts for today"));
-        expect(refused.length).toBeGreaterThan(0);
+        const refused = req.toolResults.filter((r) => r.text.includes("the most posts for one pass (5)"));
+        expect(refused).toHaveLength(3);
         return {
           tools: Array.from({ length: 6 }, (_, i) => ({ name: "mcp__krewbot__feed_remove", input: { id: `none-${i}`, reason: "old" } })),
         };
@@ -333,7 +333,7 @@ describe("daily news pass", () => {
       },
     );
     expect(await news("2026-11-10T07:30")).toMatchObject({ ran: true, ok: true });
-    const web = (await t.host.call("feed.list", {})).posts.filter((p) => p.sourceType === "web" && p.createdAt >= at("2026-11-09T07:30"));
+    const web = (await t.host.call("feed.list", {})).posts.filter((p) => p.sourceType === "web" && p.createdAt >= at("2026-11-10T00:00"));
     expect(web.length).toBe(5);
   }, 60_000);
 });

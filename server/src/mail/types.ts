@@ -100,6 +100,8 @@ export interface CalendarEvent {
   /** The organizer is this account (under any of its addresses). */
   organizerIsSelf?: boolean;
   status: string;
+  /** Marked as free: it takes no time. */
+  free?: boolean;
   /** Repeats: an answer to it covers every occurrence. */
   recurring?: boolean;
   htmlLink?: string;
@@ -110,6 +112,8 @@ export interface ChangedEvent extends CalendarEvent {
   /** "moved": another time, place or standing (also when how it was isn't known). Left out: something else in it changed. */
   change?: "new" | "moved" | "cancelled";
   was?: Pick<CalendarEvent, "start" | "end" | "wall" | "location">;
+  /** New or moved onto these (checkin/calendar-news.ts). */
+  overlaps?: CalendarEvent[];
 }
 
 /** An answer to a calendar invite. */
