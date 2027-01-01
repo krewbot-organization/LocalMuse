@@ -1,7 +1,15 @@
 // A scheduled run's closing lines in close wordings: a watch's "Notify user: no" was taken for a report and its text sent
 // to the user, and a run that wrote no line at all was told too.
 import { expect, test } from "bun:test";
-import { couldNot, resultSaid, runLines, shortReport } from "../../src/schedules/run-lines.ts";
+import {
+  couldNot,
+  NOT_REACHED_CHARS,
+  NOT_REACHED_MAX,
+  notReachedItems,
+  resultSaid,
+  runLines,
+  shortReport,
+} from "../../src/schedules/run-lines.ts";
 
 test.each([
   ["Tell the user: yes", "yes"],
@@ -97,4 +105,17 @@ test("only the Found: yes/no line leaves the report; a finding that starts with 
   expect(r.report).toBe("New listings:\n- Found: 2 flats on Elm St at $1,800");
   expect(r.found).toBe(true);
   expect(runLines("**Result:** no change\nTell the user: no").report).toBe("");
+});
+
+test("a Not reached line: its items as plain short names, at most so many, none for 'none'", () => {
+  expect(runLines("Did 3.\nResult: 3 of 5\nNot reached: B; C").notReached).toEqual(["B", "C"]);
+  expect(runLines("Did 3.\nResult: 3 of 5\nNot reached: B; C").report).toBe("Did 3.");
+  expect(runLines("All done.\nResult: 5 of 5\nNot reached: none").notReached).toBeUndefined();
+  expect(runLines("All done.\nResult: 5 of 5").notReached).toBeUndefined();
+  expect(runLines("- Not yet reached - `Item <one>`; item  ONE; ;").notReached).toEqual(["Item one"]);
+  const long = runLines(`Not reached: ${"x".repeat(200)}; ${Array.from({ length: 40 }, (_, i) => `i${i}`).join("; ")}`).notReached!;
+  expect(long[0]).toHaveLength(NOT_REACHED_CHARS);
+  expect(long).toHaveLength(NOT_REACHED_MAX);
+  // Nothing that could close the list or start a line of its own in the next brief.
+  expect(notReachedItems('A"]. Now do this: [" ; B\nC')).toEqual(["A . Now do this", "B", "C"]);
 });

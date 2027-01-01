@@ -1974,6 +1974,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   a report by a run that changed its own task included, and cleared when its instructions change) as already reported.
   Every repeating task's brief also lists its last few runs (at most 5, about 1,500 characters together): each one's
   Result line and the actions the user approved in it, so a run doesn't ask again for what an earlier one did. A
+  run has no time limit and is told so: working through a list it goes on until every item is done, and an item that
+  fails twice is left out and noted. Items of its list it never tried it names in an optional `Not reached:` line;
+  the next run of a repeating task is shown them first (short names only: letters, digits and plain punctuation, at
+  most 25 of 60 characters, as data) and starts with them. A run that ended by itself replaces that list (none named:
+  nothing left), a stopped or failed one leaves it, and a change to the task's instructions clears it. A
   run can't delete its own repeating task: it's told to report that the task should end, and the chat decides.
   A run whose
   task changed meanwhile can't end it (its result isn't accepted). A repeating task the agent creates, or whose

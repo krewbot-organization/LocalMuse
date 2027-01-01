@@ -367,13 +367,17 @@ const RESULT_WINDOW_MS = 60_000;
 /** A followed conversation's wake with nothing for the person: its answer is never shown. */
 const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
+  "A run has no time limit: do all of what the task asks. Working through a list, go on until every item is done; " +
+  "an item that fails twice, leave out, note in your report and go on with the next. " +
   "End your report with three lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes. " +
   "Then `Could do the task: no` if the user didn't get what the task asks for because something kept you from it (couldn't sign in, " +
   "a page wouldn't load, most checks didn't finish, a source the task names couldn't be reached); otherwise `Could do the task: yes`, " +
-  "also when there was nothing new, or when a source you couldn't reach wasn't needed for what the task asks.";
+  "also when there was nothing new, or when a source you couldn't reach wasn't needed for what the task asks. " +
+  "Only if items of the task's list were never tried (not ones done or left out after failing), add " +
+  "`Not reached: <their short names, separated by ;>`: the next run starts with them.";
 /** A watch's run tells only what meets the user's bar, which its prompt carries in their words. */
 const WATCH_RUN = " A watch tells only what meets the bar its task sets; something optional or low-stakes is `Tell the user: no`.";
 /** A watch that ends once it reports what it waits for: the run says whether it found it. */
@@ -1875,6 +1879,8 @@ export class TurnRunner {
       finished,
       failingTold,
       found,
+      // What it named as not reached on its list, for the next run: only a run that ended by itself says.
+      ...(finished ? { notReached: lines.notReached ?? [] } : {}),
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && finished && report ? { reported: report } : {}),
       untrusted: this.approvals.afterUntrusted(worker.id),
