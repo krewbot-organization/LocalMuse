@@ -238,3 +238,86 @@ test("one that can't be read is left alone until it changes, and the rest is tol
   data["/odd.ics"] = ics("Readable", START + DAY);
   expect((await look(second.syncToken)).events.map((e) => e.summary)).toEqual(["Readable"]);
 });
+
+/** What the server lists, whatever its time; the others are only found by their address. */
+const only = (...urls: string[]) =>
+  Object.assign(cal, {
+    objects: async () =>
+      Object.entries(data)
+        .filter(([url]) => urls.includes(url))
+        .map(([url, d]) => ({ url, data: d, etag: String(Bun.hash(d)) })),
+  });
+
+test("a series with long gaps isn't cancelled by an edit between its times; one ended today is", async () => {
+  data["/b.ics"] = ics("Birthday", START - 367 * DAY, "RRULE:FREQ=YEARLY\r\n");
+  data["/s.ics"] = ics("Standup", START - 100 * DAY - 3 * 3600_000, "RRULE:FREQ=DAILY\r\n");
+  const first = await look();
+  data["/b.ics"] = ics("Birthday", START - 367 * DAY, "RRULE:FREQ=YEARLY\r\nDESCRIPTION:cake\r\n");
+  data["/s.ics"] = ics("Standup", START - 100 * DAY - 3 * 3600_000, `RRULE:FREQ=DAILY;UNTIL=${stamp(START)}\r\n`);
+  only("/s.ics");
+  const second = await look(first.syncToken);
+  expect(short(second)).toEqual(["cancelled Standup"]);
+  expect((await look(second.syncToken)).events).toEqual([]);
+});
+
+test("another day added to a series: how it was isn't made up; a moved time after the series' new end is cancelled", async () => {
+  data["/y.ics"] = ics("Yoga", START + DAY, "RRULE:FREQ=WEEKLY;BYDAY=TU\r\n");
+  const week5 = START + 29 * DAY;
+  const at = (ms: number) => `DTSTART:${stamp(ms)}\r\nDTEND:${stamp(ms + 3600_000)}\r\n`;
+  data["/w.ics"] = inSeries(
+    ics("Class", START + DAY, "RRULE:FREQ=WEEKLY\r\n"),
+    `UID:Class\r\nSUMMARY:Class\r\nRECURRENCE-ID:${stamp(week5)}\r\n${at(week5 + 7200_000)}`,
+  );
+  const first = await look();
+  data["/y.ics"] = ics("Yoga", START + DAY, "RRULE:FREQ=WEEKLY;BYDAY=TU,TH\r\n");
+  data["/w.ics"] = ics("Class", START + DAY, `RRULE:FREQ=WEEKLY;UNTIL=${stamp(START + 16 * DAY)}\r\n`);
+  const { events } = await look(first.syncToken);
+  expect(events.find((e) => e.summary === "Yoga")).toMatchObject({ change: "moved" });
+  expect(events.find((e) => e.summary === "Yoga")!.was).toBeUndefined();
+  expect(events.filter((e) => e.summary === "Class")).toMatchObject([
+    { change: "cancelled", was: { start: new Date(week5 + 7200_000).toISOString() } },
+  ]);
+});
+
+test("the same event in two calendars: taking one away, or seeing both while it's moved, is no news", async () => {
+  data["/a/x.ics"] = data["/b/x.ics"] = ics("Dinner", START + DAY);
+  data["/a/y.ics"] = ics("Film", START + DAY);
+  const first = await look();
+  delete data["/a/x.ics"];
+  data["/b/y.ics"] = data["/a/y.ics"]!;
+  const second = await look(first.syncToken);
+  expect(second.events).toEqual([]);
+  delete data["/a/y.ics"];
+  const third = await look(second.syncToken);
+  expect(third.events).toEqual([]);
+  delete data["/b/y.ics"];
+  delete data["/b/x.ics"];
+  expect(short(await look(third.syncToken))).toEqual(["cancelled Dinner", "cancelled Film"]);
+});
+
+test("one that can't be read anymore and then goes is cancelled with how it last stood; one never read isn't", async () => {
+  const broken = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nnot an event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  data["/a.ics"] = ics("Dentist", START + DAY);
+  data["/b.ics"] = broken;
+  const first = await look();
+  data["/a.ics"] = broken;
+  const second = await look(first.syncToken);
+  expect(second.events).toEqual([]);
+  data = {};
+  const { events } = await look(second.syncToken);
+  expect(events).toMatchObject([{ summary: "Dentist", change: "cancelled", was: { start: new Date(START + DAY).toISOString() } }]);
+});
+
+test("an invitation told as moved far ahead isn't new when it comes near", async () => {
+  const ask = "ORGANIZER:mailto:anna@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@example.com\r\n";
+  data["/i.ics"] = ics("Party", START + DAY, ask);
+  const first = await look();
+  data["/i.ics"] = ics("Party", START + 120 * DAY, ask);
+  let r = await look(first.syncToken);
+  expect(short(r)).toEqual(["moved Party"]);
+  for (const day of [10, 40, 60]) {
+    setSystemTime(new Date(START + day * DAY));
+    r = await look(r.syncToken);
+    expect(r.events, `day ${day}`).toEqual([]);
+  }
+});

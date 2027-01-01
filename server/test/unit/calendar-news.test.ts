@@ -262,6 +262,8 @@ test("what a new or moved event overlaps is named: once for a pair, and nothing 
   ]);
   // Only its place changed: the pair was named before.
   expect(await find({ ...dinner, change: "moved", was: dinner })).toEqual([[]]);
+  // It was off, and is on again.
+  expect((await find({ ...dinner, change: "moved", was: { ...dinner, status: "cancelled" } }))[0]).not.toEqual([]);
   // The person's own new event is news when it overlaps.
   expect(await post(`cal:${dinner.id}`)).not.toBe("posted");
   const own: ChangedEvent = { ...dinner, change: "new" };

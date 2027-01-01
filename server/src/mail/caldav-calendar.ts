@@ -223,7 +223,9 @@ export class CalDavCalendar {
     const etags = Object.fromEntries(objects.map((o) => [o.url, o.etag ?? hash(o.data)]));
     const seen: Record<string, Seen> = {};
     const missing = new Set(Object.keys(before?.etags ?? {}).filter((url) => !(url in etags)));
-    const byUid = new Map([...missing].flatMap((url) => (before?.seen?.[url]?.uid ? [[before.seen[url].uid, url] as const] : [])));
+    // Where each event was, by its id in every calendar: first the ones that aren't there anymore.
+    const was = Object.entries(before?.seen ?? {}).sort(([a], [b]) => Number(missing.has(a)) - Number(missing.has(b)));
+    const byUid = new Map(was.flatMap(([url, e]) => (e.uid ? [[e.uid, url] as const] : [])));
     // One that couldn't be read has no `seen`; a cursor from before that was kept has none at all.
     const known = (o: DAVCalendarObject) => before?.etags[o.url] === etags[o.url] && !!before?.seen;
     for (const o of objects) {
@@ -239,7 +241,7 @@ export class CalDavCalendar {
         const { event } = r;
         const one = { url: o.url, seen: r.seen, from: undefined as string | undefined, events: [] as ChangedEvent[] };
         if (!before || before.etags[o.url] === etags[o.url]) return [one];
-        // Put into another calendar: told only when something else about it is new.
+        // Put into another calendar, or in two: told only when something else about it is new.
         const from = r.seen.uid && byUid.get(r.seen.uid);
         if (o.url in before.etags) one.events = differences(r, before.seen?.[o.url], selves, o, window);
         else if (from) {
@@ -259,27 +261,53 @@ export class CalDavCalendar {
       seen[r.url] = r.seen;
       if (r.from) missing.delete(r.from);
     }
-    // Not got to: still a change the next time.
-    for (const { url } of before ? read.waiting : []) {
-      if (url in before!.etags) etags[url] = before!.etags[url]!;
-      else delete etags[url];
+    const keep = (url: string) => {
+      etags[url] = before!.etags[url]!;
       if (before!.seen?.[url]) seen[url] = before!.seen[url];
+    };
+    // Not got to: still a change the next time.
+    let newWaiting = false;
+    for (const { url } of before ? read.waiting : []) {
+      if (url in before!.etags) keep(url);
+      else {
+        delete etags[url];
+        newWaiting = true;
+      }
+    }
+    // One that can't be read anymore: how it last stood.
+    for (const o of objects) {
+      const old = before?.seen?.[o.url];
+      if (old) seen[o.url] ??= old;
     }
     const elsewhere = missing.size ? await this.byUrl(c, [...missing]) : new Map<string, DAVCalendarObject>();
-    // Still there, so at another time than the months looked at: over, or moved far ahead.
+    // Still there, so at another time than the months looked at: over, far ahead, or a series with long gaps.
     const still = await eachEvent([...elsewhere], ([url, o]) => {
       const old = before!.seen?.[url];
-      const r = (o.etag ?? hash(o.data)) === before!.etags[url] ? undefined : readObject(o, selves);
-      if (r && ms(r.event.start) >= window.to) return differences(r, old, selves, o, window);
+      const etag = o.etag ?? hash(o.data);
+      const r = etag === before!.etags[url] ? undefined : readObject(o, selves);
+      const far = ms((r?.seen ?? old)?.start ?? "") >= window.to;
+      const one = { url, etag, seen: far ? (r?.seen ?? old) : undefined, events: [] as ChangedEvent[] };
       // "This and all future ones" taken out: what's left of the series is over.
-      if (r && old?.repeats && !(old.last && ms(old.last) <= now))
-        return [{ ...r.event, status: "cancelled", change: "cancelled" } satisfies ChangedEvent];
-      return [];
+      if (r && (far || endedNow(r.seen, old))) one.events = differences(r, old, selves, o, window);
+      return [one];
     });
-    events.push(...still.events);
+    for (const r of still.events) {
+      events.push(...r.events);
+      // Told as moved far ahead, it isn't new when it comes near.
+      if (r.seen) [etags[r.url], seen[r.url]] = [r.etag, r.seen];
+    }
+    for (const [url] of still.waiting) keep(url);
+    const uids = new Set(Object.values(seen).map((e) => e.uid));
     for (const url of missing) {
       const old = before!.seen?.[url];
-      if (elsewhere.has(url)) continue;
+      if (elsewhere.has(url) || (old?.uid && uids.has(old.uid))) continue;
+      // It may be one of the new ones.
+      if (newWaiting) {
+        keep(url);
+        continue;
+      }
+      // Never read, so nothing to say about it.
+      if (!old && before!.seen) continue;
       if (old?.last && ms(old.last) <= now) continue;
       const gone = { id: url, summary: old?.summary ?? "", start: old?.start ?? "", end: old?.end ?? "", allDay: false, attendees: [] };
       // A series' first date says nothing about what's cancelled.
@@ -416,6 +444,10 @@ function lastTime(master: ICAL.Event): string | undefined {
   }
 }
 
+/** A series that was going on and now is over: its rest was taken out. */
+const endedNow = (now: Seen, old: Seen | undefined) =>
+  !!old?.repeats && !!now.last && ms(now.last) <= Date.now() && !(old.last && ms(old.last) <= Date.now());
+
 /** What's different about an event with another version. Of a series: the times it's about, not its first date. */
 function differences(
   now: ReadObject,
@@ -430,12 +462,13 @@ function differences(
   const shown: CalendarEvent = { ...event, ...(next ? timesOf(next) : {}) };
   // From before how it stood was kept: something changed, and that may be it.
   if (!old) return [{ ...shown, change: kind(event.status) }];
+  if (endedNow(seen, old)) return [{ ...event, status: "cancelled", change: "cancelled" }];
   if (standing(seen) !== standing(old) || (seen.repeats && old.repeats && seen.repeats.rule !== old.repeats.rule)) {
     const by = ms(seen.start) - ms(old.start);
     const was =
       !event.recurring && !old.repeats
         ? wasOf(old)
-        : next && old.repeats && Math.abs(by) < 7 * 86_400_000
+        : next && old.repeats && Math.abs(by) < 7 * 86_400_000 && (by || seen.repeats?.rule === old.repeats.rule)
           ? shifted(next, old, by)
           : undefined;
     return [{ ...shown, change: kind(event.status), ...(was ? { was } : {}) }];
@@ -444,15 +477,16 @@ function differences(
   const [a, b] = [old.repeats, seen.repeats];
   const singles: ChangedEvent[] = [];
   for (const key of new Set([...Object.keys(a.moved), ...Object.keys(b.moved), ...b.out])) {
-    if (a.out.includes(key)) {
+    if (a.out.includes(key) && !a.moved[key]) {
       // Taken out before and back at another time: how it was before that isn't kept.
-      const back = a.moved[key] ? undefined : b.moved[key];
+      const back = b.moved[key];
       if (back && ms(back.end) >= window.from) singles.push({ ...single(event, back), change: kind(back.status) });
       continue;
     }
     const before = a.moved[key] ?? now.plain(key);
     // A time moved by an exception isn't taken out, also where the server lists it as both.
-    const after = b.moved[key] ?? (b.out.includes(key) ? { ...before, status: "cancelled" } : now.plain(key));
+    const gone = b.out.includes(key) || (!!seen.last && ms(key) > ms(seen.last));
+    const after = b.moved[key] ?? (gone ? { ...before, status: "cancelled" } : now.plain(key));
     if (standing(before) === standing(after) || Math.max(ms(before.end), ms(after.end)) < window.from) continue;
     singles.push({ ...single(event, after), change: kind(after.status), was: wasOf(before) });
   }

@@ -82,7 +82,12 @@ export class CalendarNews {
   async findOverlaps(changed: ChangedEvent[], accounts: Account[]): Promise<void> {
     const tz = this.d.timeZone();
     const moved = changed
-      .filter((e) => (e.change === "new" || (e.change === "moved" && !(e.was?.start === e.start && e.was.end === e.end))) && takesTime(e))
+      .filter(
+        (e) =>
+          (e.change === "new" ||
+            (e.change === "moved" && !(e.was?.start === e.start && e.was.end === e.end && e.was.status !== "cancelled"))) &&
+          takesTime(e),
+      )
       .map((e) => ({ e, at: span(e, tz) }))
       .filter((x) => x.at.end > this.d.now());
     if (!moved.length) return;
