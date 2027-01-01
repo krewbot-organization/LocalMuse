@@ -2048,6 +2048,18 @@ Messages and container behaviour:
     The queued message carries its skipped-card notices, browser handoffs and idea instructions.
     Starting fresh discards those notes along with the queued message.
     A skipped or "Not now" card shows as one line with its title ("Skipped" / "Not now").
+- **Texts in the background** (`mac_messages_since`, `TextsSince.swift`): with Messages on, the server can ask the Mac for
+  the texts since its last look that name a day or time. Not an agent tool; only the server calls it.
+  - The server sends the time words (ICU patterns) and a cursor. The Mac checks without a model and answers with the
+    hits and up to two messages before and after each. Everything else stays on the Mac.
+  - At most 30 hits and 60,000 characters a call (`more`: ask again), 500 characters a message, cut around the time
+    word; attachments by name and kind only. Nothing older than 7 days.
+  - Left out on the Mac: one-time codes, short numbers, named senders and business chats, people who aren't in
+    Contacts and were never written to, groups of more than 20, reactions and unsent messages.
+  - The first call only returns where to start. A cursor belongs to one Mac's Messages store: on another Mac, or after
+    a reset, the Mac looks by date instead and says `restarted`.
+  - The Mac does nothing by itself: no timer, no waking from sleep, no macOS prompt (without Contacts access there are no
+    names). Texts and names are never logged.
 - **Container setups** get these tools only while the Mac is connected. Otherwise the tools say "your Mac is
   offline".
 

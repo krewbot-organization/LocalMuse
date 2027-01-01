@@ -40,7 +40,9 @@ public protocol MacHost: AnyObject {
 /// other, one you're a guest on too, needs "Let <name> use this Mac". Messages is per assistant: the old one switch
 /// for every assistant carries over as on only for the ones you own.
 public struct MacUse {
-    public static let messagesTools = ["mac_messages_search", "mac_messages_chats", "mac_messages_read", "mac_messages_attachment", "mac_message_send"]
+    /// mac_messages_since isn't an agent tool: the server's own look for new texts that name a day or time (TextsSince).
+    public static let messagesTools = ["mac_messages_search", "mac_messages_chats", "mac_messages_read", "mac_messages_attachment", "mac_message_send",
+                                       "mac_messages_since"]
     static let legacyMessagesKey = "macMessages"
     let serverId: String
     /// You own the assistant: its tools are on until you turn them off.

@@ -168,6 +168,8 @@ final class MacToolsHost: MacHost {
     }
 
     func run(tool: String, args: [String: JSONValue]) async -> MacToolResult {
+        // Told apart from "nothing new" and from an app without it.
+        if tool == "mac_messages_since", !messagesReadable { return .needs("full-disk-access") }
         guard availableTools.contains(tool) else { return .error("This Mac can't run \(tool) right now.") }
         if let kind = Self.needs[tool], !(await MacPermissions.granted(kind)) { return .needs(kind) }
         // Finding a contact's messages by name reads Contacts.
@@ -176,7 +178,7 @@ final class MacToolsHost: MacHost {
         do {
             var result = try await dispatch(tool, Args(args))
             // Keep answers to a size the agent can use (and the socket takes).
-            if result.text.count > Self.maxText, tool != "mac_cookies_read", tool != "mac_cookie_profiles", tool != "mac_find_names" {
+            if result.text.count > Self.maxText, tool != "mac_cookies_read", tool != "mac_cookie_profiles", tool != "mac_find_names", tool != "mac_messages_since" {
                 result.text = String(result.text.prefix(Self.maxText)) + "\n… (cut: \(result.text.count) characters in all)"
             }
             return result
@@ -281,6 +283,7 @@ final class MacToolsHost: MacHost {
             return MacToolResult(text: "Copied to the clipboard.")
         case "mac_messages_search":
             return MacToolResult(text: try await Messages.search(contact: a.optional("contact"), query: a.optional("query"), limit: a.int("limit") ?? 30, contacts: contactHandles, names: contactNames()))
+        case "mac_messages_since": return MacToolResult(text: try await textsSince(a))
         case "mac_messages_chats":
             let names = contactNames()
             let found = try Messages.chats(limit: a.int("limit") ?? 30, query: a.optional("query"), chat: a.optional("chat"), names: names)
@@ -668,15 +671,41 @@ final class MacToolsHost: MacHost {
     /// handle → a contact's name, for every phone and email in Contacts (when KrewBot may read it).
     private func contactNames() -> Messages.Names {
         guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return { _ in nil } }
+        let map = Self.contactsByHandle()
+        return { map[Messages.normalize($0)] }
+    }
+
+    /// The server's look for new texts that name a day or time (TextsSince). Off the main thread; Contacts is read only
+    /// once something is found, and only when already allowed: this never asks for it.
+    private func textsSince(_ a: Args) async throws -> String {
+        func when(_ key: String) throws -> Date? { try a.optional(key) == nil ? nil : a.date(key) }
+        let request = TextsSince.Request(cursor: a.optional("cursor"), since: try when("since"), notBefore: try when("notBefore"),
+                                         words: Self.strings(a.values["words"]), chats: Self.strings(a.values["chats"]), limit: a.int("limit"))
+        let allowed = CNContactStore.authorizationStatus(for: .contacts) == .authorized
+        return try await Task.detached(priority: .utility) {
+            var people: [String: String]?
+            func name(_ handle: String) -> String? {
+                let key = Messages.normalize(handle)
+                guard allowed, !key.isEmpty else { return nil }
+                if people == nil { people = Self.contactsByHandle() }
+                return people?[key]
+            }
+            let path = Messages.dbPath
+            return try TextsSince.json(TextsSince.look(request, path: path, store: MessagesStore.mark(path: path), contacts: allowed, names: name))
+        }.value
+    }
+
+    /// Every phone and email in Contacts (normalized) → the contact's name.
+    private nonisolated static func contactsByHandle() -> [String: String] {
         var map: [String: String] = [:]
-        let request = CNContactFetchRequest(keysToFetch: Self.contactKeys)
-        try? contacts.enumerateContacts(with: request) { c, _ in
+        let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey, CNContactEmailAddressesKey, CNContactPhoneNumbersKey]
+        try? CNContactStore().enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys.map { $0 as CNKeyDescriptor })) { c, _ in
             let full = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
             let name = full.isEmpty ? c.organizationName : full
             guard !name.isEmpty else { return }
             for h in c.emailAddresses.map({ "\($0.value)" }) + c.phoneNumbers.map({ $0.value.stringValue }) { map[Messages.normalize(h)] = name }
         }
-        return { map[Messages.normalize($0)] }
+        return map
     }
 
     private func contactHandles(_ name: String) async -> [String] {
@@ -845,10 +874,8 @@ enum Messages {
 
     struct Chat { let rowid: Int64; let id: String; let name: String; let group: Bool; let members: [String]; let last: Date?; let unread: Int }
 
-    /// The id Messages' scripting uses: service, `;+;` for a group or `;-;` for a 1:1, then the chat identifier.
-    static func chatId(service: String, group: Bool, identifier: String) -> String { "\(service);\(group ? "+" : "-");\(identifier)" }
-    /// The chat identifier inside an id ("iMessage;+;chat123" → "chat123").
-    static func identifier(of id: String) -> String { id.split(separator: ";", maxSplits: 2).dropFirst(2).first.map(String.init) ?? id }
+    static func chatId(service: String, group: Bool, identifier: String) -> String { MessagesStore.chatId(service: service, group: group, identifier: identifier) }
+    static func identifier(of id: String) -> String { MessagesStore.identifier(of: id) }
 
     static func chats(limit: Int, query: String?, chat: String?, names: Names) throws -> [Chat] {
         try withDb { db in
@@ -1083,36 +1110,14 @@ enum Messages {
         return t.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// chat.db dates: nanoseconds since 2001 on recent macOS, seconds before.
-    static func date(_ raw: Int64) -> Date {
-        let d = Double(raw)
-        return Date(timeIntervalSinceReferenceDate: d > 1e12 ? d / 1e9 : d)
-    }
+    static func date(_ raw: Int64) -> Date { MessagesStore.date(raw) }
 
     /// A phone number or email, rather than a name to look up in Contacts.
     static func isHandle(_ s: String) -> Bool { s.contains("@") || s.filter(\.isNumber).count >= 5 }
 
-    /// Phone numbers compare by their last 10 digits; emails case-insensitively.
-    static func normalize(_ handle: String) -> String {
-        if handle.contains("@") { return handle.lowercased() }
-        return String(handle.filter(\.isNumber).suffix(10))
-    }
+    static func normalize(_ handle: String) -> String { MessagesStore.normalize(handle) }
 
-    /// The text inside a message's attributedBody (an NSArchiver typedstream): the bytes after NSString.
-    static func attributedBodyText(_ data: Data) -> String? {
-        let b = [UInt8](data)
-        guard let r = data.range(of: Data("NSString".utf8)) else { return nil }
-        var i = r.upperBound + 5
-        guard i < b.count else { return nil }
-        var length = Int(b[i])
-        i += 1
-        if length == 0x81, i + 2 <= b.count {
-            length = Int(b[i]) | Int(b[i + 1]) << 8
-            i += 2
-        }
-        guard i + length <= b.count else { return nil }
-        return String(bytes: b[i..<(i + length)], encoding: .utf8)
-    }
+    static func attributedBodyText(_ data: Data) -> String? { MessagesStore.attributedBodyText(data) }
 }
 
 // MARK: - Screenshot of a window
