@@ -11,7 +11,7 @@ import { namesDay } from "../checkin/named-day.ts";
 import { namesTime } from "../checkin/time-words.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { mentions, numbersIn } from "../core/said.ts";
+import { mentions, numbersIn, onlyThanks, sameSubject } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
 import { type MailBox, type NewMail, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
@@ -56,6 +56,8 @@ interface Mail {
   address: string;
   words: string;
   files: string[];
+  /** It has a link that none of the writer's other mails in the thread has. */
+  link: boolean;
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
@@ -115,14 +117,17 @@ export class PromiseFinder {
       }
       // The oldest first, across both folders: what was promised is there before the mail that keeps it.
       const open = this.d.promises.open();
-      const hits: Hit[] = [];
+      let hits: Hit[] = [];
       for (const m of mails.sort((a, b) => a.at - b.at)) {
         const hit = { ...m, open: open.filter((p) => p.by === m.by && p.writtenAt < m.at && isBetween(p, m)) };
-        // What an earlier mail of these promises, it may bring.
-        const earlier = bringsSomething(m) && hits.some((h) => h.by === m.by && shares(h.address, m.address));
+        // What an earlier mail of these promises, it may keep.
+        const earlier = !onlyThanks(m.words) && hits.some((h) => h.by === m.by && shares(h.address, m.address));
         if (!m.loose && (namesTime(m.words) || hit.open.length || earlier)) hits.push(hit);
         else done.add(m.mail);
       }
+      // After a run that failed, one writer at a time: a mail that spoils it takes no others with it.
+      const again = hits.find((h) => h.mail.tries);
+      if (again) hits = hits.filter((h) => h.by === again.by && h.address === again.address);
       if (hits.length) {
         kvSet(this.d.db, RUNS, `${today} ${runs + 1}`);
         const read = await this.read(hits);
@@ -149,7 +154,7 @@ export class PromiseFinder {
    */
   private heard(m: Mail): void {
     const about = this.d.promises.open().filter((p) => {
-      if (p.by !== "other" || p.writtenAt >= m.at || !shares(p.address, m.address)) return false;
+      if (p.by !== "other" || p.writtenAt >= m.at || !isBetween(p, m)) return false;
       if (m.isFrom(p.sourceRef) || mentions(m.words, p.what)) return m.by === "other" || this.day(m.at) >= p.day;
       return m.by === "other" && bringsSomething(m);
     });
@@ -241,15 +246,17 @@ export class PromiseFinder {
         )
       : undefined;
     const loose = !words || words.length > MAX_WORDS;
+    const text = loose ? own.body.slice(0, MAX_WORDS) : words;
     const address = own.sent ? to.map(addressOf).sort().join(" ") : from;
     return {
       mail,
       by,
       who: own.sent ? to.map(nameOf).join(", ").slice(0, 80) : nameOf(own.from),
       address,
-      words: loose ? own.body.slice(0, MAX_WORDS) : words,
+      words: text,
       loose,
       files: own.files,
+      link: linksIn(text).some((l) => !rest.some((m) => m.sent === own.sent && m.body.includes(l))),
       at: own.at,
       ref: box.ref(mail.threadId),
       isFrom: (ref) => box.isFrom(ref, mail.threadId),
@@ -294,7 +301,7 @@ export class PromiseFinder {
         // The same thing for another day, though the model didn't say it knew it: put off, not a second one.
         const same = this.d.promises
           .open()
-          .find((p) => p.by === hit.by && p.writtenAt < hit.at && isBetween(p, hit) && mentions(f.what, p.what));
+          .find((p) => p.by === hit.by && p.writtenAt < hit.at && isBetween(p, hit) && sameSubject(f.what, p.what));
         if (same) {
           counts[this.change(hit, { ...f, kept: false }, same)]++;
           continue;
@@ -321,7 +328,8 @@ export class PromiseFinder {
     if (!stands(f, h)) return "refused";
     if (f.kept) {
       // "Here's the quote", with nothing in it: forgotten, as happens. And a mail that has nothing to do with it keeps nothing.
-      if (!bringsSomething(h) && (HERE.test(h.words) || !mentions(h.words, promise.what))) return "refused";
+      if (!bringsSomething(h) && (HERE.test(h.words) || !(h.isFrom(promise.sourceRef) || mentions(h.words, promise.what))))
+        return "refused";
       this.d.promises.setState(promise.id, "done", f.quote);
       return "kept";
     }
@@ -371,8 +379,9 @@ export function plainWhat(text: string): string | undefined {
 const HERE =
   /(?<!\p{L})(?:here(?:['’]s| is| are| you go)|attached|enclosed|anbei|hier (?:ist|sind|kommt|kommen)|(?:im|in der) anhang|angehängt|voici|ci-joint\p{L}*|en pièce jointe|aquí (?:está|están|tienes|va|van)|adjunt\p{L}*|ecco\p{L}*|allegat\p{L}*|in allegato|segue|seguem|em anexo|aqui (?:está|estão|vai)|hierbij|bijgevoegd|bijlage|hier is|w załączniku|załączam|oto|bifoga\p{L}*|här (?:är|kommer))(?!\p{L})/iu;
 
-/** A file or a link. */
-const bringsSomething = (m: Mail) => m.files.length > 0 || /https?:\/\//i.test(m.words);
+const bringsSomething = (m: Mail) => m.files.length > 0 || m.link;
+/** Links to something, not a site's front page as in a signature. */
+const linksIn = (text: string) => (text.match(/https?:\/\/[^\s<>()"]+/gi) ?? []).filter((l) => /^https?:\/\/[^/]+\/./i.test(l));
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
 /** The sentence is in the writer's own words. */
 const stands = (f: Reading, h: Hit) => !!f.quote && flat(h.words).includes(flat(f.quote));

@@ -13,8 +13,8 @@ export interface PromiseTalk {
   on(): boolean;
   /** Someone else can read the chats. */
   shared(): boolean;
-  /** The owner's message this reply is to, and the reply it came after; undefined in a chat that isn't theirs. */
-  said(chatId: string): { text: string; after: string } | undefined;
+  /** The owner's message this reply is to, the reply it came after, and their message before; undefined in a chat that isn't theirs. */
+  said(chatId: string): { text: string; after: string; earlier: string } | undefined;
   /** This reply has read something a stranger wrote (a mail, a page). */
   readOutside(chatId: string): boolean;
   /** The chat has, at some time: those words are still before the model. */
@@ -71,7 +71,9 @@ export function promiseTools(d: PromiseTalk) {
           if (!quote || !flat(own).includes(quote) || !namesDay(a.quote, a.day, d.today()))
             return no("quote has to be the user's own words from their last message, and name that day. Otherwise ask them by when.");
           if (a.day < d.today()) return no("That day has passed.");
-          if (!trusted && !(mentions(own, what) && numbersIn(what, own)))
+          // Also in the message before: "I promised Anna the photos", "By when?", "Friday".
+          const both = `${ownWords(said.earlier)}\n${own}`;
+          if (!trusted && !(mentions(both, what) && numbersIn(what, both)))
             return no("Ask the user what was promised to whom: it has to be in their own words.");
           const added = d.promises.add({
             by: a.by === "user" ? "person" : "other",
