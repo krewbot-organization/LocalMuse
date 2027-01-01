@@ -3217,7 +3217,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
     if (next.promises?.texts === false && prev.promises?.texts !== false) texts.clear();
     // Turned on again, in an app or in settings.json: a "Keep off" is asked about again.
-    if (prev.promises?.texts === false && next.promises?.texts !== false) void training.askAgain("texts").then(() => texts.look());
+    if (prev.promises?.texts === false && next.promises?.texts !== false)
+      void training
+        .askAgain("texts")
+        .then(() => texts.look())
+        .catch((err: unknown) => log.warn("couldn't ask again about texts", { error: err instanceof Error ? err.name : "failed" }));
   });
   mac.onRegistered(() => void texts.arrived());
   const answered = new Answered({

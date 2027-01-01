@@ -140,6 +140,12 @@ const CRITICAL: SettingsRule[] = [
     what: "appLock.afterMinutes made longer",
     changes: (p, n) => when(lockAfter(n) > lockAfter(p), () => `the app lock now waits ${lockAfter(n)} minutes`),
   },
+  // The owner turned it off, or is asked again about a provider that may train on texts (app.ts): theirs to turn on.
+  {
+    what: "promises.texts turned back on",
+    changes: (p, n) =>
+      when(p.promises?.texts === false && n.promises?.texts !== false, () => "texts are looked through for promises again"),
+  },
   // Whose APNs key alerts go out with: set by the host (`krewbot push set-key`), never the agent's to change.
   { what: "push (the APNs key's IDs)", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];

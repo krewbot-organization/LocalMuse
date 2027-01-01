@@ -114,7 +114,7 @@ timeout).
   done, remove it or bring it back, when they ask; not while the assistant has guests, and not in a reply that has read mail or pages.
   `promises.mail` turns finding them in mail off, `promises.texts` in texts (only with Messages on for their Mac, never while others use the assistant, and to a model whose provider may train on them only once the user
   has said yes on the card that asks; `training` has the answers; you can't set a yes or take back a no, but turning
-  `promises.texts` off and on asks again). The app's switches, where it has them, are in Settings, under Background check-in. When the day of somebody's promise from a mail has passed and nothing about it came, KrewBot
+  `promises.texts` off and on, which needs their OK, asks again). The app's switches, where it has them, are in Settings, under Background check-in. When the day of somebody's promise from a mail has passed and nothing about it came, KrewBot
   asks the user once whether it should ask them; after a yes, draft the mail for them to approve.
 
 - **To-dos from mail close by themselves** once the user has answered that mail from their own mail app and the answer

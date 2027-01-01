@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
-import { forbiddenChanges } from "../../src/security/critical.ts";
+import { criticalChanges, forbiddenChanges } from "../../src/security/critical.ts";
 import { applyChange, undoChange } from "../../src/settings/agent-settings.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
@@ -611,7 +611,11 @@ test("the assistant can't say yes itself or take back a no; a guest's Undo can't
   expect(forbiddenChanges(no, { training: { google: {} } })).toHaveLength(1);
   expect(forbiddenChanges(yes, no)).toEqual([]);
   expect(forbiddenChanges({}, no)).toEqual([]);
-  expect(forbiddenChanges(no, { ...no, promises: { texts: true } })).toEqual([]);
+  // Turning texts off and on asks again: on is the owner's to allow.
+  expect(criticalChanges({ promises: { texts: false } }, { promises: { texts: true } })).toHaveLength(1);
+  expect(criticalChanges({ promises: { texts: false } }, {})).toHaveLength(1);
+  expect(criticalChanges({}, { promises: { texts: false } })).toEqual([]);
+  expect(criticalChanges({}, { promises: { texts: true } })).toEqual([]);
 
   const { settings, account } = s();
   await settings.file.update((d) => void (d.training = yes.training));
