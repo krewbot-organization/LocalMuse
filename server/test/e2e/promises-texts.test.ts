@@ -158,6 +158,16 @@ test("words alone only ask whether it's done; a file with them closes it, a ques
   expect(list()).toMatchObject([{ state: "done", keptQuote: "the photos!" }]);
 }, 60_000);
 
+test("a question mark in a link is no question", async () => {
+  const line = `I'll send you the photos on ${day(2)}`;
+  finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
+  await look({ hits: [chat([text(line)])] });
+  const link = "the photos: https://photos.example.com/a/b?usp=sharing";
+  finds({ mail: "M1", what: "Send the photos", quote: link, promise: "P1", kept: true });
+  await look({ hits: [chat([text(link)])] });
+  expect(list()).toMatchObject([{ state: "done" }]);
+}, 60_000);
+
 test("in a group each one is somebody of their own, and the group's name is nobody's", async () => {
   const group = (m: Text, name = "Trip") => ({ hits: [chat([m], { chat: GROUP, group: true, name })] });
   const bob = { name: "Bob", from: "+15550101" };
@@ -237,9 +247,25 @@ test("one text that spoils the answer is found in a few runs and passed over, an
       const asked = [...JSON.stringify(t.fake.promisingRequests.at(-1)!.body).matchAll(/part (\d+) on/g)].map((x) => Number(x[1]));
       if (!asked.includes(bad)) for (const a of asked) read.add(a);
     }
-    expect(t.fake.promisingRequests.length, `${bad}`).toBeLessThanOrEqual(12);
+    expect(t.fake.promisingRequests.length, `${bad}`).toBeLessThanOrEqual(13);
     expect(read.size, `${bad}`).toBe(29);
   }
+}, 60_000);
+
+test("after a model that was away for five runs, all are read within two days at four looks a day", async () => {
+  const said = Array.from({ length: 30 }, (_, i) => chat([text(`I'll send you part ${i} on ${day(4)}`)], { chat: `iMessage;-;+1555020${i}` })); // prettier-ignore
+  const read = new Set<number>();
+  let runs = 0;
+  // Away for five runs, then once more a little later: no text has anything to do with it.
+  t.fake.promising = () => ({ text: ++runs <= 5 || runs === 9 ? "Sorry?" : "[]" });
+  while (new Set(calls.map((c) => c.cursor)).size < 2) {
+    if (calls.length % 4 === 3) now += 16 * 3_600_000;
+    await look({ hits: said });
+    if (runs > 5 && runs !== 9)
+      for (const x of JSON.stringify(t.fake.promisingRequests.at(-1)!.body).matchAll(/part (\d+) on/g)) read.add(Number(x[1]));
+    expect(runs).toBeLessThan(20);
+  }
+  expect(read.size).toBe(30);
 }, 60_000);
 
 test("only the text whose run was cut off is passed over, though an older one has come in between", async () => {

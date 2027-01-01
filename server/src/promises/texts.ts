@@ -183,9 +183,9 @@ export class PromiseTexts {
       s.seen,
       batch.map((h) => h.key),
     );
-    // The cursor moves once all of them were read; until then the Mac gives them again. What's left after a half that
-    // worked has the one that spoils it, so it stays small; once that's passed over, all go again.
-    if (batch.length < hits.length) this.save({ ...ran, failed: passed ? 0 : failed, alone: undefined, seen });
+    // The cursor moves once all of them were read; until then the Mac gives them again. Each half that worked lets the next
+    // be bigger: after a model that was away for a while nothing is wrong with them.
+    if (batch.length < hits.length) this.save({ ...ran, failed: passed ? 0 : Math.max(0, failed - 1), alone: undefined, seen });
     else this.save({ ...looked, runs: runs + 1, seen });
     return false;
   }
