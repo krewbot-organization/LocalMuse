@@ -16,7 +16,7 @@ const month = `(?:${[...new Set(months.map(bent)), "jan|feb|mar|apr|jun|jul|aug|
 
 const TIMES = [
   ...new Set(weekdays.map(bent)),
-  "tues?|wed|thurs?|fri",
+  "tues?|wed|thu(?:rs?)?|fri",
   // "mon" is French for "my", "sat" and "sun" are words.
   "(?:on|by|til|till|until|next|this) (?:mon|sat|sun)",
   TODAY,

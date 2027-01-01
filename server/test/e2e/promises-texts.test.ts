@@ -66,7 +66,7 @@ beforeEach(async () => {
   now = MON + ++mornings * 86_400_000;
   t.fake.reset();
   s().promises.forget("text");
-  s().db.query("DELETE FROM kv WHERE key = 'promises.texts'").run();
+  s().db.query("DELETE FROM kv WHERE key IN ('promises.texts', 'training.askedAt')").run();
   waiting = [];
   meanwhile = undefined;
   // The first call only says where to start.
@@ -567,12 +567,19 @@ test("a provider that may train on texts: asked once, and only a yes sends any t
 test("the question goes when it's over: another model, texts off, a guest; without Messages it isn't asked", async () => {
   const { mac, interests, settings } = s();
   const asked = () => withModel("google", "gemini", () => look());
+  const aWeek = () => (now += 7 * 86_400_000);
   await asked();
   expect(openQuestions()).toHaveLength(1);
   await look();
   expect(openQuestions()).toEqual([]);
   expect(questions().at(-1)).toMatchObject({ done: true, skipped: true });
+  // Nobody answered: back again at most once a week, whichever provider.
   await asked();
+  await withModel("opencode-free", "big-pickle", () => look());
+  expect(openQuestions()).toEqual([]);
+  aWeek();
+  await asked();
+  expect(openQuestions()).toHaveLength(1);
   await settings.file.update((d) => void (d.promises = { ...d.promises, texts: false }));
   expect(openQuestions()).toEqual([]);
   await asked();
@@ -581,6 +588,7 @@ test("the question goes when it's over: another model, texts off, a guest; witho
   await asked();
   expect(openQuestions()).toHaveLength(1);
   // Another such provider: its own question, and the old one goes.
+  aWeek();
   await withModel("opencode-free", "big-pickle", () => look());
   expect(openQuestions()).toMatchObject([{ training: { provider: "opencode-free" } }]);
   const { shared } = interests;
@@ -589,6 +597,7 @@ test("the question goes when it's over: another model, texts off, a guest; witho
   interests.shared = shared;
   expect(openQuestions()).toEqual([]);
   mac.register("fake", [], sendToMac);
+  aWeek();
   await asked();
   expect(openQuestions()).toEqual([]);
   mac.register("fake", ["mac_messages_since"], sendToMac);

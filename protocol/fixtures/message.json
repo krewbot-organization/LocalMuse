@@ -242,7 +242,7 @@
           "texts"
         ],
         "title": "Find promises in your texts?",
-        "text": "You're using a free model. Its provider may use what it gets to train its models. That would include your texts that name a day or time, and what other people wrote in them."
+        "text": "You're using a free model. Its provider may use what it gets to train its models. That would include your texts that name a day or time, a few around them, and what other people wrote."
       }
     }
   ]

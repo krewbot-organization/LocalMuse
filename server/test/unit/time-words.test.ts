@@ -42,3 +42,17 @@ test("a weekday that changes inside when bent", () => {
   expect(namesDay("Będzie do piątku", "2027-01-08", "2027-01-05")).toBe(true);
   expect(namesDay("Do wtorku", "2027-01-12", "2027-01-05")).toBe(true);
 });
+
+test("days as they're written in texts", () => {
+  for (const [s, day] of [
+    ["ill drop the keys off tmrw", "2027-01-06"],
+    ["you'll have it 2moro", "2027-01-06"],
+    ["will call u tonite", "2027-01-05"],
+    ["bringing it thurs", "2027-01-07"],
+    ["bringing it thu", "2027-01-07"],
+    ["back to you by tues", "2027-01-12"],
+  ] as const) {
+    expect(namesDay(s, day, "2027-01-05"), s).toBe(true);
+    expect(namesDay(s, "2027-01-09", "2027-01-05"), s).toBe(false);
+  }
+});

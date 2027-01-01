@@ -3,6 +3,7 @@
 // (training), by provider and by what the answer covers.
 import { actOnCard, type CardPart, completeCard, findCard } from "../chats/cards.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
+import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { Message } from "../protocol/models.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import type { ProviderId } from "./providers.ts";
@@ -11,16 +12,22 @@ import type { ProviderId } from "./providers.ts";
 export type Covered = NonNullable<CardPart["training"]>["covers"][number];
 
 const CARD = "training";
+/** When the question nobody has answered was last put. */
+const ASKED = "training.askedAt";
+/** Gone unanswered (another model, a guest), it comes back at most this often. */
+const AGAIN_MS = 7 * 86_400_000;
 const TITLE = "Find promises in your texts?";
-const INCLUDED = "That would include your texts that name a day or time, and what other people wrote in them.";
+const INCLUDED = "That would include your texts that name a day or time, a few around them, and what other people wrote.";
 const FREE = `You're using a free model. Its provider may use what it gets to train its models. ${INCLUDED}`;
 const GEMINI = `You're using Google Gemini with your own key. If the key is on Google's free tier, Google may use what it gets to improve its products, and people there may read it. ${INCLUDED}`;
 
 export interface TrainingDeps {
+  db: Db;
   chats: ChatStore;
   file: Pick<SettingsFile, "value" | "update">;
   /** The provider of the model that would get it, unless it doesn't train on it. `known` false: nobody could say. */
   provider(): { id: ProviderId; known: boolean } | undefined;
+  now(): number;
 }
 
 export class Training {
@@ -46,7 +53,8 @@ export class Training {
       if (open && !there && found.card.training?.provider === open) there = true;
       else completeCard(this.d.chats, found, (c) => void (c.skipped = true));
     }
-    if (!open || there) return;
+    if (!open || there || this.d.now() - Number(kvGet(this.d.db, ASKED) ?? 0) < AGAIN_MS) return;
+    kvSet(this.d.db, ASKED, String(this.d.now()));
     const text = open === "google" ? GEMINI : FREE;
     this.d.chats.addMessage(this.d.chats.mainChatId(), "system", [
       { type: "card", card: CARD, training: { provider: open, covers: [what], title: TITLE, text } },
@@ -59,12 +67,14 @@ export class Training {
       const { provider, covers } = found.card.training!;
       const answers = Object.fromEntries(covers.map((what) => [what, allow]));
       await this.d.file.update((d) => void (d.training = { ...d.training, [provider]: { ...d.training?.[provider], ...answers } }));
+      kvSet(this.d.db, ASKED, "0");
       return completeCard(this.d.chats, found, (c) => void (allow || (c.declined = true)));
     });
   }
 
   /** Turned on again by hand: a "Keep off" is asked about again. */
   async askAgain(what: Covered): Promise<void> {
+    kvSet(this.d.db, ASKED, "0");
     if (!Object.values(this.d.file.value.training ?? {}).some((a) => a[what] === false)) return;
     await this.d.file.update((d) => {
       for (const answers of Object.values(d.training ?? {})) if (answers[what] === false) delete answers[what];

@@ -1874,7 +1874,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **A provider that may train on what it gets is asked about once** (`runtime/training.ts`): a free model that doesn't say it isn't
   trained on (`mayTrain` in `runtime/model-catalog.ts`), or a Gemini key, which doesn't say whether it's on the free tier. A `training`
   card in the main chat asks the owner, `training.answer` keeps the answer by provider in settings.json (`training`), and only a yes
-  sends texts there. The agent can't set one. The card goes when it's no longer needed: another model, texts turned off, a guest.
+  sends texts there. The agent can't set one. The card goes when it's no longer needed: another model, texts turned off, a guest. Gone unanswered,
+  it comes back at most once a week.
   Texts turned off and on again ask again after a "Keep off". An OpenRouter model that isn't in its list, or while the list can't be
   had, isn't asked about: nobody can say that it's a free one. It gets no texts.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,

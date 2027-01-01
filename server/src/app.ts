@@ -3179,7 +3179,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const textsWanted = () => (settingsFile.value.promises?.texts ?? true) && !interests.shared();
   const training = (services.training = new Training({
+    db,
     chats,
+    now: opts.clock ?? Date.now,
     file: settingsFile,
     provider: () => {
       // "x/y:nitro" is x/y by another route.
