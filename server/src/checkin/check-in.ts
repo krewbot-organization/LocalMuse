@@ -4,6 +4,7 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
+import { type AccountNews, type PlanLinks, plansLine } from "./plan-links.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
@@ -111,6 +112,8 @@ export interface CheckInDeps {
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** To-dos from mails the person has answered themselves since (answered.ts). */
   answered?: Pick<Answered, "look">;
+  /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
+  planLinks?(news: AccountNews[], passId: string): Promise<PlanLinks | undefined>;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** Mails about the person's own accounts (notices.ts): what has to be said at once. */
@@ -160,6 +163,8 @@ export class CheckIn {
   private interrupted = false;
   /** The running check-in, for `tells`. */
   private pass: Pass | undefined;
+  /** The To-dos listed as plans under this pass's news: id → found by its own thread or event. With the pass: see keepsPlan. */
+  private kept: { passId: string; ids: Map<string, boolean> } | undefined;
   private runListeners = new Set<() => void>();
   private readonly now: () => number;
   private readonly told: Told;
@@ -395,6 +400,20 @@ export class CheckIn {
       changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar : [])),
       accounts.filter((a) => hasCalendar(a)),
     );
+    const plans = await this.d
+      .planLinks?.(
+        changes.map((c) => ({ account: c.account, mail: c.mail, calendar: c.calendar, hasCalendar: hasCalendar(c.account) })),
+        passId,
+      )
+      .catch((err) => void log.warn("couldn't look for plans", { error: String(err) }));
+    if (plans)
+      this.kept = {
+        passId,
+        ids: [...plans.mail.values(), ...plans.events.values()]
+          .flat()
+          .filter((p) => p.key.startsWith("todo:"))
+          .reduce((m, p) => m.set(p.key.slice(5), !!m.get(p.key.slice(5)) || !!p.thread), new Map<string, boolean>()),
+      };
     const endCalendar = this.d.calendarNews?.begin(passId, {
       events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
       threads: new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
@@ -412,7 +431,7 @@ export class CheckIn {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(passId, morning, accounts.length > 0, changes, tz, owners, first ? undefined : win),
+        prompt: this.prompt(passId, morning, accounts.length > 0, changes, tz, owners, first ? undefined : win, plans ?? undefined),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -438,6 +457,7 @@ export class CheckIn {
     }
     const noticed = this.sayNotices();
     this.pass = undefined;
+    this.kept = undefined;
     endNumbers();
     endNews();
     endRefused();
@@ -537,6 +557,35 @@ export class CheckIn {
     const own = this.d.tracking.chatOf(i.id);
     const chatId = this.d.chats.parentOf(own) ?? own;
     return this.d.chats.get(chatId).archived ? this.d.chats.mainChatId() : chatId;
+  }
+
+  /**
+   * In this pass, a To-do listed as a plan under a piece of news keeps its date: the news may be about something else,
+   * or someone else's word, and the user decides. Only one found by the very thread or event it came from may be closed by that
+   * news ("got it, thanks"); one found by address or name stays open. Its status can still say what came in. Moving an
+   * overdue date to today or tomorrow (put off, as anywhere) isn't news moving it. (A To-do the person has answered
+   * themselves is closed by the check-in's own code, not by these calls.) Why not, or undefined.
+   */
+  keepsPlan(
+    turnId: string,
+    ref: { id: string } | { sourceRef: string },
+    change: { dueDate?: string | null; state?: string },
+  ): string | undefined {
+    if (this.kept?.passId !== turnId) return undefined;
+    const item =
+      "id" in ref
+        ? this.d.tracking.openItems().find((i) => i.id === this.d.tracking.meantId(ref.id, turnId))
+        : this.d.tracking.openBySource(ref.sourceRef);
+    if (!item || !this.kept.ids.has(item.id)) return undefined;
+    const today = this.pass?.today ?? dayOf(this.now(), this.d.timeZone());
+    const putOff = !!item.dueDate && item.dueDate <= today && (change.dueDate === today || change.dueDate === nextDay(today));
+    const moved = change.dueDate !== undefined && change.dueDate !== (item.dueDate ?? null) && !putOff;
+    const closed = (change.state === "done" || change.state === "dismissed") && !this.kept.ids.get(item.id);
+    if (moved)
+      return "Not changed: this To-do is a plan the news may be about, and news doesn't move a plan's date; the user decides. Put what came in and the question for the user in its status instead.";
+    if (closed)
+      return "Not closed: this To-do is a plan found only by who wrote or what it's called, not by its own thread or event, so this news may not settle it; the user decides. Put what came in in its status instead.";
+    return undefined;
   }
 
   /**
@@ -760,6 +809,7 @@ export class CheckIn {
     tz: string,
     coming: Coming[],
     win?: Window,
+    plans?: PlanLinks,
   ): string {
     const now = this.now();
     const sinceHours = win ? Math.max(1, Math.ceil((now - win.start) / HOUR)) : this.d.settings().everyHours;
@@ -795,10 +845,13 @@ export class CheckIn {
       else if (!c.mail.length) lines.push("- Mail: nothing new in the inbox.");
       else {
         lines.push(`- New in the inbox (${c.mail.length}):`);
-        for (const m of c.mail)
+        for (const m of c.mail) {
           lines.push(
             `  - thread ${m.threadId}: ${withOffset(m.date, tz) || "no date"} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`,
           );
+          const under = plansLine(plans?.mail.get(m));
+          if (under) lines.push(under);
+        }
       }
       if (c.calendar === "unknown") lines.push("- Calendar: couldn't tell what changed; list today's and tomorrow's events if it matters.");
       else if (!c.calendar.length) lines.push("- Calendar: no changes.");
@@ -806,6 +859,8 @@ export class CheckIn {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
         for (const e of c.calendar.slice(0, MAX_LISTED)) {
           lines.push(`  - event ${e.id}: ${eventChange(e, tz)}`);
+          const under = plansLine(plans?.events.get(e));
+          if (under) lines.push(under);
         }
       }
       context.push(lines.join("\n"));
@@ -830,7 +885,8 @@ export class CheckIn {
           "If one is already on their calendar, in a reminder or a scheduled task, end your message with a line `Covered: <ids>`.",
       );
     const morningText = hasAccounts || mailApps.length ? MORNING : MORNING_TRACKING_ONLY;
-    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}`;
+    const planned = !!plans && (plans.mail.size > 0 || plans.events.size > 0);
+    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}${planned ? plansText(plans.offer) : ""}`;
   }
 }
 
@@ -885,6 +941,15 @@ const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own,
 - Don't send email or change the calendar unless the user's instructions ask for that; anything that needs approval is queued as usual.
 
 Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: ") and what you'd say to the user about it: one or two plain sentences, the way you'd talk to them, with who or what it's about, by when, and the next step. Keep each line to its own item. KrewBot leaves out what they've been told before and sends the rest. If nothing is urgent, finish with: Nothing urgent.`;
+
+/** Only when some news has plans listed under it. */
+/**
+ * With `offer`, the To-do also says the next step as a question the user can answer yes to (owner, 2027-01-01: "also
+ * prepare the change"); without it (local models until a trial says otherwise), it only tells.
+ */
+const plansText = (offer: boolean) => `
+
+"plans it may be about" under a piece of news lists the user's own plans found by its thread or the sender's address; "maybe:" marks one found only by a name or an event's title or guests, which others choose. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both (a new one, or the status of the plan's own To-do, whose date stays), such as "Ana's train gets in at 8 on Friday; dinner is at 7"${offer ? `, and in its status the next step as a question, such as "Ask the restaurant to move it to 8:30?"` : ""}. Never change the plan itself${offer ? " or take that step: the user says yes first" : ": the user decides"}.`;
 
 /** What changed on an event, with how it was before where that's known. */
 function eventChange(e: ChangedEvent, tz: string): string {

@@ -1712,6 +1712,46 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   once with the dates from 9:00: a renewal or a trial's end 7 days ahead, a price increase the same or the next morning; not when its
   To-do is closed, a reminder names it or a message was already about that mail. It counts toward the day's 3, and waits for
   the next morning when they're used up.
+- **Plans next to the news (2027-01-01, `src/checkin/plan-links.ts`; alpha `proactive`):** under each new mail and each
+  changed event the check-in is shown the person's open plans it may be about, found by the server without a model:
+  - **Certain:** the same mail thread or event as an open To-do (`gmail:`, `cal:` or the Gmail app's thread link).
+  - **By address:** the sender is a guest of an event in the next 30 days (one calendar read per account, only when
+    there's mail from someone), or someone a wait for an answer (a follow) is for.
+  - **`maybe:`, by name alone:** the sender's name (whole, or its first part of 3 letters or more) in a To-do, a
+    reminder, a scheduled task, a follow or an upcoming event's title. It comes from the sender, so anyone can give
+    themselves a name; it's listed after the rest.
+  - **For a changed event:** a To-do from it, and To-dos, reminders and tasks that name its title (4 letters or more)
+    whole.
+
+  At most three for a piece of news: the ones by thread or address first, then the nearest. Mail from the person's own
+  addresses and from automated senders (no-reply, notifications…) isn't matched. Only the owner's reminders, tasks and
+  follows are used, never a guest's, and not the morning brief. When news is listed with a plan, the instructions say a
+  clash is a conflict to resolve (a To-do naming both) and that the plan itself isn't changed; the check-in can't change
+  events, reminders or tasks anyway (its allow-list). About 30 to 100 tokens for each match, plus about 90 for that
+  instruction, only when there's a match. Off: nothing is looked for.
+
+  **Before a scheduled task runs** (not the morning brief, which reads the mail anyway), its brief gets the mail that
+  came in since it was set up or last ran (at most 30 days back) from the people it's about: an address in its words or
+  someone it waits to hear back from, or `maybe:`, a sender whose name its words give (the whole name, or a first name
+  written with a capital that isn't a common word like "The"; automated senders never). Only the owner's tasks, and only
+  mail accounts KrewBot may read without asking. Per mail account: the newest 50 inbox mails, and up to 10 from each of
+  up to 3 known addresses, within 10 seconds; at most 5 mails shown, about 100 to 500 tokens when something matches. The run then counts as having read others' words
+  (what it sends or changes afterwards asks first), and it's told to change nothing because of them without the user's
+  yes. An event's changes and texts aren't included yet.
+
+  **When a chat reads the calendar** (`calendar_list`, in the owner's chats only: a guest isn't shown the owner's mail),
+  the result gets the last 14 days' mail from the guests of the upcoming events it listed, or `maybe:`, from a sender an
+  event's title names. Only when an upcoming event has someone else in it, not in background passes or quiet reads.
+  Same limits. The result already counts as others' words. Mail and calendars connected as apps aren't searched yet.
+
+  **Tell, then offer** (owner, 2027-01-01, "also prepare the change"): news that doesn't fit becomes a To-do naming
+  both, whose status asks the next step ("Ask the restaurant to move it to 8:30?"); the run takes no step and changes
+  nothing until the user says yes, and the step then asks as usual. With a local model it only tells, until a trial
+  shows it offers without acting. In the check-in this is held in code too: news doesn't move the date of a To-do
+  listed as a plan under it (by update_tracking or track; carrying an overdue date to today or tomorrow is still
+  putting it off), and only news in the To-do's own thread or event may close it ("got it, thanks"); one found by who
+  wrote or what it's called stays open. Its status can say what came in. A To-do the person answered themselves is
+  still closed by the check-in's own code.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):
