@@ -3285,11 +3285,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
                   return undefined;
                 }
               },
-              event: async (account, id, at) =>
+              event: async (account, id, from, to) =>
                 (
                   await services.accountsApi.listEvents(account, {
-                    from: new Date(at - 60_000).toISOString(),
-                    to: new Date(at + 60_000).toISOString(),
+                    from: new Date(from).toISOString(),
+                    to: new Date(to).toISOString(),
                     max: 50,
                   })
                 ).find((e) => e.id === id),

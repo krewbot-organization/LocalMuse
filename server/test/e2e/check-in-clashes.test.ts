@@ -216,9 +216,21 @@ test("not when a look already told about that mail, nor with a number or a site 
 
 test("only a To-do that names the plan; an all-day plan is its own day, in the person's time zone", async () => {
   dinner();
-  // From the same friend, about something else: not a clash with her dinner.
+  // From the same friend, about something else: not a clash with her dinner, even when the status names it, nor with a
+  // plan that has her name and a day in it.
+  box.addEvent({
+    id: "bday",
+    summary: "Lima's Tuesday party",
+    start: iso("2026-11-10T16:00"),
+    end: iso("2026-11-10T18:00"),
+    attendees: [{ email: "me@example.com", self: true }, { email: "ana@friends.example" }],
+  });
   mail("m1", "hike", "Ana Lima <ana@friends.example>", "Photos from the hike attached.");
-  writesTodo({ title: "Look at Ana's photos from the hike", status: "She sent them today.", sourceRef: "gmail:hike" });
+  writesTodo({
+    title: "Look at Lima’s photos from the hike on Tuesday",
+    status: "She sent them today; nothing to do with the dinner.",
+    sourceRef: "gmail:hike",
+  });
   await tick("2026-11-09T09:05");
   expect(s().checkIn.clashes()).toEqual([]);
 

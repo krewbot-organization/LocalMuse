@@ -7,7 +7,7 @@ import type { CalendarEvent } from "../mail/types.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import type { Question } from "../proactive/questions.ts";
 import { localToInstant } from "../schedules/recurrence.ts";
-import { hasWord } from "./plan-links.ts";
+import { GMAIL_THREAD, hasWord } from "./plan-links.ts";
 import type { Plan } from "./plan-links.ts";
 
 /** Only a plan this close is worth a message; a later one stays a To-do entry. */
@@ -38,8 +38,8 @@ export interface Clash {
 export interface ClashDeps {
   noted(): Clash[];
   item(id: string): TrackingItem | undefined;
-  /** An event as the calendar has it now; undefined: gone, or it can't be read. */
-  event(account: string, id: string, at: number): Promise<CalendarEvent | undefined>;
+  /** An event as the calendar has it now, looked for between `from` and `to`; undefined: gone, or it can't be read. */
+  event(account: string, id: string, from: number, to: number): Promise<CalendarEvent | undefined>;
   /** A look told the person about it already (its source: the mail or event the To-do is from). */
   raised(source: string): boolean;
   now(): number;
@@ -55,12 +55,14 @@ export function clashesOf(
   pass: { start: Map<string, TrackingItem>; now: number; timeZone: string },
   items: TrackingItem[],
   bySource: Map<string, Plan[]>,
+  /** Who the news is from, by source: their name says who, not which plan. */
+  senders: Map<string, string> = new Map(),
 ): Clash[] {
   const out: Clash[] = [];
   for (const item of items) {
     if (item.kind || item.urgent || item.state !== "open" || pass.start.has(item.id) || !item.sourceRef) continue;
     const plan = (bySource.get(item.sourceRef) ?? [])
-      .filter((p) => names(`${item.title}\n${item.status}`, p.title))
+      .filter((p) => names(item.title, p.title, senders.get(item.sourceRef!) ?? ""))
       .map((p) => soon(p, pass))
       .find((p) => p !== undefined);
     if (plan)
@@ -76,10 +78,20 @@ export function clashesOf(
   return out;
 }
 
-/** Words of a plan's title (4 letters or more, not a common one) that a To-do's text has. */
-const COMMON = new Set(["with", "from", "about", "that", "this", "your", "their", "there", "call", "meeting", "event", "plan"]);
-function names(text: string, title: string): boolean {
-  return (title.match(/[\p{L}\p{N}']{4,}/gu) ?? []).some((w) => !COMMON.has(w.toLowerCase()) && hasWord(text, w));
+/**
+ * A word of a plan's title (4 letters or more, not a common one, a day's or the sender's name) in the To-do's title.
+ * Only its title: a status often names a plan to say it isn't about it. A plan named only by short or common words ("Gym",
+ * "Call with Bo") isn't matched: a To-do entry only, as before.
+ */
+const COMMON = new Set(
+  (
+    "with from about that this your their there call meeting event plan today tomorrow tonight week weekend next " +
+    "monday tuesday wednesday thursday friday saturday sunday january february march april june july august " +
+    "september october november december morning afternoon evening"
+  ).split(" "),
+);
+function names(text: string, title: string, sender: string): boolean {
+  return (title.match(/[\p{L}\p{N}]{4,}/gu) ?? []).some((w) => !COMMON.has(w.toLowerCase()) && !hasWord(sender, w) && hasWord(text, w));
 }
 
 /** A certain plan (not "maybe") with a time in the next 48 hours: a To-do's day or an event (an all-day one's local day). */
@@ -115,7 +127,9 @@ export function clashesToAsk(d: ClashDeps): Question[] {
 function holds(d: ClashDeps, c: Clash): boolean {
   const now = d.now();
   if (c.until <= now || c.plan.at > now + CLASH_AHEAD_MS) return false;
-  if (c.source && d.raised(c.source)) return false;
+  // A look names a Gmail thread as gmail:<thread>, whichever way the To-do names it.
+  const thread = c.source?.startsWith(`app:${GMAIL_THREAD}`) ? `gmail:${c.source.slice(GMAIL_THREAD.length + 4)}` : undefined;
+  if (c.source && (d.raised(c.source) || (thread && d.raised(thread)))) return false;
   const item = d.item(c.todo);
   if (!item || item.state !== "open" || item.urgent || item.title !== c.title || item.status !== c.status) return false;
   if ((item.snoozedUntil ?? 0) > now) return false;
@@ -131,7 +145,10 @@ async function check(d: ClashDeps, c: Clash): Promise<Question | undefined> {
   if (!holds(d, c)) return undefined;
   if (c.plan.kind === "event") {
     if (!c.plan.ref) return undefined;
-    const e = await d.event(c.plan.ref.account, c.plan.ref.event, c.plan.at);
+    // An all-day event's date is read the calendar's way (UTC), so around its whole day.
+    const e = c.plan.ref.allDay
+      ? await d.event(c.plan.ref.account, c.plan.ref.event, c.plan.at - DAY_MS, c.until + DAY_MS)
+      : await d.event(c.plan.ref.account, c.plan.ref.event, c.plan.at - 60_000, c.plan.at + 60_000);
     if (!e || e.status === "cancelled" || e.start !== c.plan.ref.start || e.summary !== c.plan.title) return undefined;
   }
   return question(d, c);
@@ -141,14 +158,19 @@ async function check(d: ClashDeps, c: Clash): Promise<Question | undefined> {
  * Links, addresses, domains and long numbers (a phone, an account, an amount's reference) aren't said: they'd be a
  * stranger's, from the mail behind it.
  */
-const OUTSIDE = /https?:|www\.|@|\]\(|<[a-z/]|\b[a-z0-9-]+\.(?:[a-z]{2,}\.)*[a-z]{2,}\b|\d(?:[\s./-]?\d){4,}/i;
+const OUTSIDE = /https?:|www\.|@|\]\(|<[a-z/]|\d(?:[\s./_()+-]{0,2}\d){4,}|\bdot\s+(?:com|net|org)\b/i;
+/** A domain is written in small letters ("late.Dinner" is a missing space). */
+const DOMAIN = /\b[a-z0-9-]+\.(?:[a-z]{2,}\.)*[a-z]{2,}\b/;
 const oneLine = (s: string, max: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 };
 
 /** A date (2026-11-10) isn't a number to call. */
-const outside = (s: string) => OUTSIDE.test(s.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ""));
+const outside = (s: string) => {
+  const t = s.normalize("NFKC").replace(/\b\d{4}-\d{2}-\d{2}\b/g, "");
+  return OUTSIDE.test(t) || DOMAIN.test(t);
+};
 
 function question(d: ClashDeps, c: Clash): Question | undefined {
   // An invitation's title is its sender's; a To-do's words were written after reading the mail: both filtered, and the

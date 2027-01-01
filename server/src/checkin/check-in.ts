@@ -579,10 +579,15 @@ export class CheckIn {
       // A thread's mails together; a To-do names its thread as a mailbox's or as the Gmail app's.
       const bySource = new Map<string, Plan[]>();
       const add = (ref: string, ps: Plan[]) => bySource.set(ref, [...(bySource.get(ref) ?? []), ...ps]);
-      for (const [m, ps] of plans.mail) for (const ref of [`gmail:${m.threadId}`, `app:${GMAIL_THREAD}${m.threadId}`]) add(ref, ps);
+      const senders = new Map<string, string>();
+      for (const [m, ps] of plans.mail)
+        for (const ref of [`gmail:${m.threadId}`, `app:${GMAIL_THREAD}${m.threadId}`]) {
+          add(ref, ps);
+          senders.set(ref, `${senders.get(ref) ?? ""} ${m.from}`);
+        }
       for (const [e, ps] of plans.events) add(`cal:${e.id}`, ps);
       const now = this.now();
-      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource);
+      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource, senders);
       const kept = keepClashes(this.clashes(), found, now);
       kvSet(this.d.db, "checkIn.clashes", JSON.stringify(kept));
       if (found.length) log.info("news about plans soon", { clashes: found.length });

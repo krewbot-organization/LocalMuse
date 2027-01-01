@@ -1732,8 +1732,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 
   **A clash within 48 hours comes as one message** (`src/checkin/clashes.ts`), not only a To-do entry. After a pass the
   server notes, without a model, each new To-do from a piece of news listed with a certain plan (not `maybe:`) whose
-  title or status names that plan (a word of its title, 4 letters or more): a To-do from the same friend about
-  something else isn't one. The plan is a To-do due within two days or an event in the next 48 hours (an all-day one
+  title names that plan: a word of the plan's title, 4 letters or more, that isn't a common word, a day or month, or
+  the sender's name. A To-do from the same friend about something else isn't one; a plan named only by short or
+  common words ("Gym", "Call with Bo") stays a To-do entry. The plan is a To-do due within two days or an event in the next 48 hours (an all-day one
   is its day in the person's time zone); urgent To-dos are left out (they alert by themselves), and so is a To-do a
   look already told the person about. Each goes to the server's own questions (`src/proactive/questions.ts`) ahead of
   promises, under the same limits, once, and only while no guest is on the assistant. The message is the server's:
