@@ -131,10 +131,21 @@ public enum TextsSince {
     static let maxMessage = 500
     static let maxAnswer = 60_000
     static let around = 2
+    /// A text can reach the store hours after it was sent: a look by date goes back this much further.
+    static let late: TimeInterval = 6 * 3_600
+    static let maxWaiting = 50
 
-    /// `store`: which store this is (MessagesStore.mark). `names`: handle → a contact's name, asked only once something
+    /// Who a handle is in Contacts.
+    public struct Contact: Sendable, Equatable {
+        public var name: String
+        /// A card with a company's name only: no reason to read its texts.
+        public var company: Bool
+        public init(name: String, company: Bool) { self.name = name; self.company = company }
+    }
+
+    /// `store`: which store this is (MessagesStore.mark). `names`: handle → its contact, asked only once something
     /// is found; `contacts`: whether KrewBot may read Contacts at all. `budget`: seconds before it stops with `more`.
-    public static func look(_ r: Request, path: String, store: String, contacts: Bool, names: (String) -> String?,
+    public static func look(_ r: Request, path: String, store: String, contacts: Bool, names: (String) throws -> Contact?,
                             budget: TimeInterval = 15, zone: TimeZone = .current) throws -> Answer {
         let patterns = try r.words.map { word in
             do { return try NSRegularExpression(pattern: word, options: [.caseInsensitive]) } catch { throw Failure(text: "A time word's pattern isn't valid.") }
@@ -148,64 +159,92 @@ public enum TextsSince {
         var restarted = false
         if let c = Cursor(given), c.store == store, c.row <= newest { from = c } else {
             restarted = true
-            from.floor = r.since
+            from.floor = r.since?.addingTimeInterval(-late)
         }
         let floor = max(r.notBefore, from.floor ?? .distantPast)
 
-        let deadline = Date().addingTimeInterval(budget)
+        let now = Date()
+        let deadline = now.addingTimeInterval(budget)
         let open = Set(r.chats.map(MessagesStore.identifier(of:)))
         var finder = Finder(patterns: patterns)
         var found: [Found] = []
         var chats: [Int64: Chat?] = [:]
+        // Messages that aren't ready to be read (no chat yet, or dated ahead): the next look asks for them again.
+        var waiting: [Int64] = []
         var covered = newest
         var more = false
-        var last: Int64 = 0
 
-        try db.messages(after: from.row, floor: floor) { m in
+        /// The message as a hit, or nil when it isn't one.
+        func hit(_ m: Row, in chat: Chat) throws -> Found? {
+            let watched = open.contains(chat.identifier)
+            if m.text.isEmpty && !watched { return nil }
+            let range = finder.first(in: m.text)
+            guard range != nil || watched, mayLeave(m.text) else { return nil }
+            if chats[chat.row] == nil { chats[chat.row] = .some(try known(chat, db: db, names: names)) }
+            guard case .some(.some(let person)) = chats[chat.row] else { return nil }
+            var near = try db.neighbours(of: m.row, chat: chat.row, floor: r.notBefore, before: now.addingTimeInterval(60), count: around)
+            // "What's the code?" next to it: then numbers in any of these may be the code.
+            if near.contains(where: { asksForCode($0.text) }) || asksForCode(m.text) {
+                if hasCode(m.text) { return nil }
+                near.removeAll { hasCode($0.text) }
+            }
+            near.removeAll { !mayLeave($0.text) }
+            return Found(message: m, range: range, chat: person, pieces: try (near + [m]).map { Piece(message: $0, files: try db.files($0.row)) })
+        }
+        func ready(_ m: Row) -> Bool { m.chat != nil && m.date < now.addingTimeInterval(60) }
+
+        var last: Int64 = 0
+        try db.messages(only: from.waiting, floor: floor) { m in
             if m.row == last { return true } // in two chats
+            last = m.row
+            guard let chat = m.chat, ready(m), found.count < r.limit else {
+                waiting.append(m.row)
+                more = more || ready(m)
+                return true
+            }
+            if let h = try hit(m, in: chat) { found.append(h) }
+            return true
+        }
+        last = 0
+        try db.messages(after: from.row, floor: floor) { m in
+            if m.row == last { return true }
             if last != 0, Date() > deadline {
                 covered = last
                 more = true
                 return false
             }
-            guard let chat = m.chat else {
-                // Just being written: its chat comes in a moment, so the next look takes it.
-                if m.date > Date().addingTimeInterval(-60) {
-                    covered = m.row - 1
-                    return false
-                }
+            guard let chat = m.chat, ready(m) else {
                 last = m.row
+                waiting.append(m.row)
                 return true
             }
-            last = m.row
-            let watched = open.contains(chat.identifier)
-            if m.text.isEmpty && !watched { return true }
-            let range = finder.first(in: m.text)
-            guard range != nil || watched, !isCode(m.text) else { return true }
-            if chats[chat.row] == nil { chats[chat.row] = .some(try known(chat, db: db, names: names)) }
-            guard case .some(.some(let person)) = chats[chat.row] else { return true }
-            if found.count == r.limit {
-                covered = m.row - 1
-                more = true
-                return false
+            if let h = try hit(m, in: chat) {
+                if found.count == r.limit {
+                    covered = m.row - 1
+                    more = true
+                    return false
+                }
+                found.append(h)
             }
-            found.append(Found(message: m, range: range, chat: person))
+            last = m.row
             return true
         }
 
-        var pieces: [[Piece]] = try found.map { try piece($0, db: db, floor: r.notBefore) }
-        func answer() -> Answer {
-            let cursor = Cursor(store: store, row: covered, floor: more ? from.floor : nil)
+        func answer() throws -> Answer {
+            let cursor = Cursor(store: store, row: covered, floor: more ? from.floor : nil, waiting: Array(waiting.filter { $0 <= covered }.suffix(maxWaiting)))
             return Answer(cursor: cursor.text, more: more, restarted: restarted ? true : nil, contacts: contacts,
-                          stopped: finder.stopped > 0 ? finder.stopped : nil, hits: hits(found, pieces, names: names, zone: zone))
+                          stopped: finder.stopped > 0 ? finder.stopped : nil, hits: try hits(found, names: names, zone: zone))
         }
-        var out = answer()
+        var out = try answer()
         // Too long for one answer: the last ones come with the next call.
-        while found.count > 1, try json(out).count > maxAnswer {
-            covered = found.removeLast().message.row - 1
-            pieces.removeLast()
+        while found.count > 1, try json(out).unicodeScalars.count > maxAnswer {
+            let row = found.removeLast().message.row
+            if row > from.row { covered = row - 1 } else {
+                covered = from.row
+                waiting.insert(row, at: 0)
+            }
             more = true
-            out = answer()
+            out = try answer()
         }
         return out
     }
@@ -230,29 +269,64 @@ public enum TextsSince {
 
     /// The chat with its people, or nil when it's left out: a shop, a bank or a code's sender, a stranger the person
     /// never wrote to, a large group.
-    private static func known(_ c: Chat, db: Store, names: (String) -> String?) throws -> Chat? {
+    private static func known(_ c: Chat, db: Store, names: (String) throws -> Contact?) throws -> Chat? {
         var chat = c
         chat.members = try db.members(c.row)
         if !c.group && chat.members.isEmpty { chat.members = [c.identifier] }
         if c.group ? chat.members.count > maxMembers : !chat.members.allSatisfy(isPerson) { return nil }
         chat.written = try db.written(c.identifier)
-        return chat.written || chat.members.contains { names($0) != nil } ? chat : nil
+        if chat.written { return chat }
+        for m in chat.members { if let contact = try names(m), !contact.company { return chat } }
+        return nil
     }
 
-    /// An email address or a full phone number: not a short number, a sender's name ("MyBank") or a business chat.
+    private static let tollFree: Set<String> = ["800", "833", "844", "855", "866", "877", "888"]
+
+    /// An email address or a full phone number: not a short number, a toll-free one, a sender's name ("MyBank") or a
+    /// business chat.
     static func isPerson(_ handle: String) -> Bool {
-        if handle.contains("@") { return true }
-        return !handle.contains(where: \.isLetter) && handle.filter(\.isNumber).count >= 7
+        if handle.contains("@") { return !handle.lowercased().hasSuffix("rbm.goog") }
+        let digits = handle.filter(\.isNumber)
+        if handle.contains(where: \.isLetter) || digits.count < 7 { return false }
+        return !(digits.count == 11 && digits.hasPrefix("1") && tollFree.contains(String(digits.dropFirst().prefix(3))))
     }
 
-    private static let digits = try? NSRegularExpression(pattern: #"(?<![A-Za-z\d])(?:[A-Z]{1,3}-)?(?:\d{4,8}|\d{3}[- ]\d{3})(?!\d)"#)
-    private static let codeWords = try? NSRegularExpression(pattern: #"code|c[oó]dig|codice|\bkode|\bkod\b|passwor|mot de passe|\botp\b|\bpin\b|\btan\b|to verify|verify your|验证码|驗證碼|校验码|認証|確認コード|인증"#, options: [.caseInsensitive])
+    /// What people send a business to answer it: no sign that they know each other.
+    private static let replies: Set<String> = ["stop", "stopp", "stop all", "stopall", "arret", "arrêt", "alto", "start", "unstop", "help", "info", "cancel",
+                                               "end", "quit", "unsubscribe", "yes", "y", "no", "n", "confirm", "c", "r", "sí", "si", "ja", "oui", "sim", "tak"]
+    static func isReply(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return t.isEmpty || replies.contains(t) || t.allSatisfy(\.isNumber)
+    }
+
+    private static func expression(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        do { return try NSRegularExpression(pattern: pattern, options: options) } catch { preconditionFailure("TextsSince: \(pattern)") }
+    }
+
+    /// "482913", "482-913", "G-482913", "AB12CD".
+    private static let codes = expression(#"(?<![A-Za-z\d])(?:(?:[A-Z]{1,3}-)?(?:\d{4,8}|\d{3}[-\s\x{A0}\x{2009}\x{202F}]\d{3})|(?=[A-Z\d]*\d)(?=[A-Z\d]*[A-Z])[A-Z\d]{5,10})(?![A-Za-z\d])"#)
+    private static let codeWords = expression(
+        #"code|kod|c[oó]dig|codice|passwor|kennwort|mot de passe|contraseña|clave|senha|hasł|wachtwoord|lösenord|\botp\b|\bpin\b|\btan\b|log ?in|sign ?in|verif|einmal|验证码|驗證碼|校验码|認証|確認コード|パスワード|密码|密碼|인증|비밀번호"#,
+        [.caseInsensitive])
+    /// Nothing but a number or a code.
+    private static let bare = expression(
+        #"^[\s\x{A0}#:.]*(?:(?:[A-Z]{1,3}-)?\d{3,8}|\d{3}(?:[-\s\x{A0}\x{2009}\x{202F}]\d{3}){1,2}|(?=[A-Z\d]*\d)[A-Z\d]{5,10})[\s\x{A0}.!]*$"#)
+
+    private static func matches(_ e: NSRegularExpression, _ text: String) -> Bool {
+        e.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    static func hasCode(_ text: String) -> Bool { matches(codes, text) }
+    static func asksForCode(_ text: String) -> Bool { matches(codeWords, text) }
 
     /// Looks like a one-time code (or another secret number): better a promise missed than a code sent.
-    static func isCode(_ text: String) -> Bool {
-        let whole = NSRange(text.startIndex..., in: text)
-        return digits?.firstMatch(in: text, range: whole) != nil && codeWords?.firstMatch(in: text, range: whole) != nil
-    }
+    static func isCode(_ text: String) -> Bool { matches(bare, text) || hasCode(text) && asksForCode(text) }
+
+    /// Not a code, and not a text made to be huge (thousands of marks on one letter count as one character).
+    static func mayLeave(_ text: String) -> Bool { text.unicodeScalars.count <= 4 * text.count + 1_000 && !isCode(text) }
+
+    /// A name others can choose, kept short whatever it's made of.
+    static func short(_ text: String, _ max: Int = 100) -> String { String(String.UnicodeScalarView(text.unicodeScalars.prefix(max))) }
 
     // MARK: Time words
 
@@ -266,7 +340,8 @@ public enum TextsSince {
         mutating func first(in text: String) -> Range<String.Index>? {
             // shortcut: only the first 10,000 characters are searched.
             let whole = NSRange(location: 0, length: min((text as NSString).length, 10_000))
-            let deadline = Date().addingTimeInterval(0.25)
+            // This thread's processor time: a busy or sleeping Mac doesn't count against a text.
+            let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             var best: NSRange?
             var long = false
             for p in patterns {
@@ -274,7 +349,7 @@ public enum TextsSince {
                     if let match {
                         if match.range.length > 0, match.range.location < best?.location ?? .max { best = match.range }
                         stop.pointee = true
-                    } else if flags.contains(.internalError) || Date() > deadline {
+                    } else if flags.contains(.internalError) || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started > 250_000_000 {
                         long = true
                         stop.pointee = true
                     }
@@ -317,6 +392,8 @@ public enum TextsSince {
         let message: Row
         let range: Range<String.Index>?
         let chat: Chat
+        /// The hit with up to two messages before and after it.
+        let pieces: [Piece]
     }
 
     private struct Piece {
@@ -324,65 +401,68 @@ public enum TextsSince {
         let files: [Attachment]
     }
 
-    /// The hit with up to two messages before and after it.
-    private static func piece(_ f: Found, db: Store, floor: Date) throws -> [Piece] {
-        let near = try db.neighbours(of: f.message.row, chat: f.chat.row, floor: floor, count: around)
-        return try (near + [f.message]).map { Piece(message: $0, files: try db.files($0.row)) }
-    }
-
     /// Hits that share a message are one piece, so none is sent twice.
-    private static func hits(_ found: [Found], _ pieces: [[Piece]], names: (String) -> String?, zone: TimeZone) -> [Hit] {
+    private static func hits(_ found: [Found], names: (String) throws -> Contact?, zone: TimeZone) throws -> [Hit] {
         let iso = ISO8601DateFormatter()
         iso.timeZone = zone
         let ranges = Dictionary(found.map { ($0.message.row, $0.range) }, uniquingKeysWith: { a, _ in a })
         var groups: [(chat: Chat, pieces: [Int64: Piece])] = []
-        for (f, near) in zip(found, pieces) {
-            let mine = Dictionary(near.map { ($0.message.row, $0) }, uniquingKeysWith: { a, _ in a })
+        for f in found {
+            let mine = Dictionary(f.pieces.map { ($0.message.row, $0) }, uniquingKeysWith: { a, _ in a })
             if let i = groups.lastIndex(where: { $0.chat.row == f.chat.row }), groups[i].pieces.keys.contains(where: { mine[$0] != nil }) {
                 groups[i].pieces.merge(mine) { a, _ in a }
             } else {
                 groups.append((f.chat, mine))
             }
         }
-        return groups.map { chat, pieces in
+        return try groups.map { chat, pieces in
             let sorted = pieces.values.sorted { ($0.message.date, $0.message.row) < ($1.message.date, $1.message.row) }
-            return Hit(chat: chat.id, group: chat.group, name: title(chat, names: names), members: chat.members.count, written: chat.written,
-                       messages: sorted.map { p in
+            return Hit(chat: chat.id, group: chat.group, name: try title(chat, names: names), members: chat.members.count, written: chat.written,
+                       messages: try sorted.map { p in
                            let m = p.message
                            let short = cut(m.text, around: ranges[m.row] ?? nil)
                            return Message(id: m.row, guid: m.guid, at: iso.string(from: m.date), fromMe: m.fromMe,
-                                          from: m.fromMe || m.handle.isEmpty ? nil : m.handle, name: m.fromMe ? nil : names(m.handle).map { String($0.prefix(100)) },
+                                          from: m.fromMe || m.handle.isEmpty ? nil : m.handle, name: m.fromMe ? nil : try names(m.handle).map { short($0.name) },
                                           text: short.text, cut: short.cut ? true : nil, hit: ranges.keys.contains(m.row), attachments: p.files.isEmpty ? nil : p.files)
                        })
         }
     }
 
-    private static func title(_ c: Chat, names: (String) -> String?) -> String? {
-        if !c.title.isEmpty { return String(c.title.prefix(100)) }
-        guard c.group else { return c.members.first.flatMap(names).map { String($0.prefix(100)) } }
-        let first = c.members.prefix(2).map { names($0) ?? $0 }.joined(separator: ", ")
-        return String(c.members.count > 2 ? "\(first) and \(c.members.count - 2) more" : first)
+    private static func title(_ c: Chat, names: (String) throws -> Contact?) throws -> String? {
+        if !c.title.isEmpty { return short(c.title) }
+        guard c.group else { return try c.members.first.flatMap { try names($0) }.map { short($0.name) } }
+        let first = try c.members.prefix(2).map { short(try names($0)?.name ?? $0) }.joined(separator: ", ")
+        return c.members.count > 2 ? "\(first) and \(c.members.count - 2) more" : first
     }
 
-    /// "<store>:<row>", and ":<seconds>" while a look by date isn't finished.
+    /// "<store>:<row>:<seconds>:<row>,<row>": the seconds while a look by date isn't finished, the last rows when some
+    /// have to be asked for again.
     struct Cursor: Equatable {
         var store: String
         var row: Int64
         var floor: Date?
+        var waiting: [Int64] = []
 
-        init(store: String, row: Int64, floor: Date? = nil) {
+        init(store: String, row: Int64, floor: Date? = nil, waiting: [Int64] = []) {
             self.store = store
             self.row = row
             self.floor = floor
+            self.waiting = waiting
         }
 
         init?(_ text: String) {
-            let parts = text.split(separator: ":")
-            guard parts.count == 2 || parts.count == 3, let row = Int64(parts[1]) else { return nil }
-            self.init(store: String(parts[0]), row: row, floor: parts.count == 3 ? Double(parts[2]).map(Date.init(timeIntervalSince1970:)) : nil)
+            let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+            guard (2...4).contains(parts.count), let row = Int64(parts[1]) else { return nil }
+            self.init(store: String(parts[0]), row: row, floor: parts.count > 2 ? Double(parts[2]).map(Date.init(timeIntervalSince1970:)) : nil,
+                      waiting: parts.count > 3 ? parts[3].split(separator: ",").compactMap { Int64($0) } : [])
         }
 
-        var text: String { "\(store):\(row)" + (floor.map { ":\(Int($0.timeIntervalSince1970))" } ?? "") }
+        var text: String {
+            var t = "\(store):\(row)"
+            if floor != nil || !waiting.isEmpty { t += ":" + (floor.map { "\(Int($0.timeIntervalSince1970))" } ?? "") }
+            if !waiting.isEmpty { t += ":" + waiting.map(String.init).joined(separator: ",") }
+            return t
+        }
     }
 
     // MARK: The store
@@ -421,6 +501,11 @@ public enum TextsSince {
         func newest() throws -> Int64 {
             var n: Int64 = 0
             try query("SELECT COALESCE(MAX(ROWID),0) FROM message") { n = sqlite3_column_int64($0, 0); return false }
+            // The highest number ever given: deleting the newest message isn't a new store.
+            try query("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'") { _ in
+                try query("SELECT seq FROM sqlite_sequence WHERE name = 'message'") { n = max(n, sqlite3_column_int64($0, 0)); return false }
+                return false
+            }
             return n
         }
 
@@ -436,17 +521,24 @@ public enum TextsSince {
         }
 
         /// New messages in the order they came into the store.
-        func messages(after row: Int64, floor: Date, _ each: (Row) throws -> Bool) throws {
+        func messages(after row: Int64, floor: Date, _ each: (Row) throws -> Bool) throws { try messages("m.ROWID > \(row)", floor, each) }
+
+        /// These messages, as far as they're still there.
+        func messages(only rows: [Int64], floor: Date, _ each: (Row) throws -> Bool) throws {
+            if !rows.isEmpty { try messages("m.ROWID IN (\(rows.map(String.init).joined(separator: ",")))", floor, each) }
+        }
+
+        private func messages(_ which: String, _ floor: Date, _ each: (Row) throws -> Bool) throws {
             try query("""
             SELECT \(Self.columns) FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id
             LEFT JOIN chat_message_join j ON j.message_id = m.ROWID LEFT JOIN chat c ON c.ROWID = j.chat_id
-            WHERE m.ROWID > \(row)\(Self.since(floor))\(ordinary) ORDER BY m.ROWID
+            WHERE \(which)\(Self.since(floor))\(ordinary) ORDER BY m.ROWID
             """) { try each(Self.row($0)) }
         }
 
         /// Up to `count` messages each side in the same chat, by number: the chat's own index finds them without
         /// reading a long chat.
-        func neighbours(of row: Int64, chat: Int64, floor: Date, count: Int) throws -> [Row] {
+        func neighbours(of row: Int64, chat: Int64, floor: Date, before: Date, count: Int) throws -> [Row] {
             var out: [Row] = []
             for (side, order) in [("<", "DESC"), (">", "ASC")] {
                 var n = 0
@@ -456,7 +548,7 @@ public enum TextsSince {
                 WHERE 1\(Self.since(floor))\(ordinary) ORDER BY m.ROWID \(order)
                 """) {
                     let m = Self.row($0)
-                    if try TextsSince.isCode(m.text) || (m.text.isEmpty && files(m.row).isEmpty) { return true }
+                    if try m.date >= before || (m.text.isEmpty && files(m.row).isEmpty) { return true }
                     out.append(m)
                     n += 1
                     return n < count
@@ -474,16 +566,20 @@ public enum TextsSince {
             return out
         }
 
-        /// The person wrote to it, over any service; stops at the first.
+        /// The person wrote to it, over any service, and not only "STOP" or "YES"; stops at the first.
         func written(_ identifier: String) throws -> Bool {
             var yes = false
             var rows: [Int64] = []
             try query("SELECT ROWID FROM chat WHERE chat_identifier = ?1", [identifier]) { rows.append(sqlite3_column_int64($0, 0)); return true }
             for chat in rows where !yes {
                 try query("""
-                SELECT 1 FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
-                WHERE j.chat_id = \(chat) AND m.is_from_me = 1 ORDER BY j.message_id DESC LIMIT 1
-                """) { _ in yes = true; return false }
+                SELECT \(Self.columns) FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+                JOIN chat c ON c.ROWID = j.chat_id LEFT JOIN handle h ON h.ROWID = m.handle_id
+                WHERE j.chat_id = \(chat) AND m.is_from_me = 1\(ordinary) ORDER BY j.message_id DESC LIMIT 50
+                """) {
+                    yes = !TextsSince.isReply(Self.row($0).text)
+                    return !yes
+                }
             }
             return yes
         }
@@ -495,7 +591,7 @@ public enum TextsSince {
             SELECT COALESCE(a.transfer_name,''), COALESCE(a.mime_type,'') FROM message_attachment_join x
             JOIN attachment a ON a.ROWID = x.attachment_id WHERE x.message_id = \(message) LIMIT 10
             """) {
-                out.append(Attachment(name: String(Self.text($0, 0).prefix(100)), kind: String(Self.text($0, 1).prefix(50))))
+                out.append(Attachment(name: TextsSince.short(Self.text($0, 0)), kind: TextsSince.short(Self.text($0, 1), 50)))
                 return true
             }
             return out

@@ -671,8 +671,8 @@ final class MacToolsHost: MacHost {
     /// handle → a contact's name, for every phone and email in Contacts (when KrewBot may read it).
     private func contactNames() -> Messages.Names {
         guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return { _ in nil } }
-        let map = Self.contactsByHandle()
-        return { map[Messages.normalize($0)] }
+        let map = (try? Self.contactsByHandle()) ?? [:]
+        return { map[Messages.normalize($0)]?.name }
     }
 
     /// The server's look for new texts that name a day or time (TextsSince). Off the main thread; Contacts is read only
@@ -683,11 +683,12 @@ final class MacToolsHost: MacHost {
                                          words: Self.strings(a.values["words"]), chats: Self.strings(a.values["chats"]), limit: a.int("limit"))
         let allowed = CNContactStore.authorizationStatus(for: .contacts) == .authorized
         return try await Task.detached(priority: .utility) {
-            var people: [String: String]?
-            func name(_ handle: String) -> String? {
+            var people: [String: TextsSince.Contact]?
+            func name(_ handle: String) throws -> TextsSince.Contact? {
                 let key = Messages.normalize(handle)
                 guard allowed, !key.isEmpty else { return nil }
-                if people == nil { people = Self.contactsByHandle() }
+                // A failed read fails the look, or people in Contacts would count as strangers and be passed over.
+                if people == nil { people = try Self.contactsByHandle() }
                 return people?[key]
             }
             let path = Messages.dbPath
@@ -695,15 +696,16 @@ final class MacToolsHost: MacHost {
         }.value
     }
 
-    /// Every phone and email in Contacts (normalized) → the contact's name.
-    private nonisolated static func contactsByHandle() -> [String: String] {
-        var map: [String: String] = [:]
+    /// Every phone and email in Contacts (normalized) → the contact.
+    private nonisolated static func contactsByHandle() throws -> [String: TextsSince.Contact] {
+        var map: [String: TextsSince.Contact] = [:]
         let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey, CNContactEmailAddressesKey, CNContactPhoneNumbersKey]
-        try? CNContactStore().enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys.map { $0 as CNKeyDescriptor })) { c, _ in
+        try CNContactStore().enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys.map { $0 as CNKeyDescriptor })) { c, _ in
             let full = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
             let name = full.isEmpty ? c.organizationName : full
             guard !name.isEmpty else { return }
-            for h in c.emailAddresses.map({ "\($0.value)" }) + c.phoneNumbers.map({ $0.value.stringValue }) { map[Messages.normalize(h)] = name }
+            let contact = TextsSince.Contact(name: name, company: full.isEmpty)
+            for h in c.emailAddresses.map({ "\($0.value)" }) + c.phoneNumbers.map({ $0.value.stringValue }) { map[Messages.normalize(h)] = contact }
         }
         return map
     }

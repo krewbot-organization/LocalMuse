@@ -2054,10 +2054,12 @@ Messages and container behaviour:
     hits and up to two messages before and after each. Everything else stays on the Mac.
   - At most 30 hits and 60,000 characters a call (`more`: ask again), 500 characters a message, cut around the time
     word; attachments by name and kind only. Nothing older than 7 days.
-  - Left out on the Mac: one-time codes, short numbers, named senders and business chats, people who aren't in
-    Contacts and were never written to, groups of more than 20, reactions and unsent messages.
+  - Left out on the Mac: one-time codes (also a number next to a message about a code), short and toll-free numbers, named
+    senders and business chats, people who aren't in Contacts and were never written to (a company's card, or an answer
+    like "STOP", doesn't count), groups of more than 20, reactions and unsent messages.
   - The first call only returns where to start. A cursor belongs to one Mac's Messages store: on another Mac, or after
-    a reset, the Mac looks by date instead and says `restarted`.
+    a reset, the Mac looks by date instead, six hours further back, and says `restarted`. It also names messages that
+    weren't ready (no chat yet, or dated ahead), so the next look asks for them again.
   - The Mac does nothing by itself: no timer, no waking from sleep, no macOS prompt (without Contacts access there are no
     names). Texts and names are never logged.
 - **Container setups** get these tools only while the Mac is connected. Otherwise the tools say "your Mac is

@@ -9,7 +9,10 @@ final class TextsSinceTests: XCTestCase {
     private var db: OpaquePointer?
     private var path: String { dir.appendingPathComponent("chat.db").path }
     private let words = [#"(?<!\p{L})(?:friday|tomorrow|tonight)(?!\p{L})"#, #"(?<!\p{L})(?:mañana|até)(?!\p{L})"#]
-    private let people = ["3125550101": "Anna Rossi", "3125550102": "Marco Bianchi"]
+    private let people: [String: TextsSince.Contact] = [
+        "3125550101": .init(name: "Anna Rossi", company: false), "3125550102": .init(name: "Marco Bianchi", company: false),
+        "3125550700": .init(name: "Corner Garage", company: true),
+    ]
 
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("texts-tests-\(UUID().uuidString)")
@@ -166,7 +169,62 @@ final class TextsSinceTests: XCTestCase {
         let a = try look("a:0")
         XCTAssertEqual(a.hits.flatMap(\.messages).map(\.text), ["Friday then"])
         XCTAssertFalse(TextsSince.isCode("I'll send the 1200 euros on Friday"))
-        XCTAssertTrue(TextsSince.isCode("您的验证码是482913"))
+        for t in ["您的验证码是482913", "482913", "482 913", "482\u{A0}913.", "G-482913", "AB12CD", "Din verifieringskod är 482913", "Tu clave es 482913, vence mañana",
+                  "Sua senha é 482913", "Twoje hasło: 482913", "Ihr Kennwort: 482913", "Your code is AB12CD", "Your login code is G482913",
+                  "Your code is 482\u{A0}913", "Use 482913 to log in, valid until tomorrow"] {
+            XCTAssertTrue(TextsSince.isCode(t), t)
+        }
+        for t in ["Friday", "10:30", "See you at 10am", "2027-01-15", "Friday 1030", "I'll call +1 312 555 0101 tomorrow", "OK"] { XCTAssertFalse(TextsSince.isCode(t), t) }
+    }
+
+    /// Review finding: a code answered without the word "code" went out as a neighbour.
+    func testACodeNextToAHitStaysOnTheMac() throws {
+        let anna = chat(["+13125550101"])
+        say(anna, "what's the code?")
+        say(anna, "it's 482913 I think", me: true)
+        say(anna, "thanks, see you tonight")
+        XCTAssertEqual(try look("a:0").hits.flatMap(\.messages).map(\.text), ["what's the code?", "thanks, see you tonight"])
+        // The code is in the hit itself.
+        let marco = chat(["+13125550102"])
+        let before = say(marco, "the door code please")
+        say(marco, "4829, works until tomorrow", me: true)
+        XCTAssertTrue(try look("a:\(before - 1)").hits.isEmpty)
+    }
+
+    func testBusinessesWithAFullNumberStayOut() throws {
+        for (h, mine) in [("+18005550100", "I need help with my order"), ("+13125550800", "STOP"), ("+13125550801", "Yes!"), ("shop@rbm.goog", "hello there")] {
+            let shop = chat([h])
+            say(shop, "Your appointment is Friday")
+            say(shop, mine, me: true)
+        }
+        let garage = chat(["+13125550700"]) // a company's card in Contacts
+        say(garage, "Your car is ready Friday")
+        XCTAssertTrue(try look("a:0").hits.isEmpty)
+        say(garage, "Can I come at noon instead?", me: true)
+        XCTAssertEqual(try look("a:0").hits.map(\.name), ["Corner Garage"])
+    }
+
+    /// Review finding: leaving a group or a tapback isn't writing to it.
+    func testOnlyRealMessagesCountAsWritten() throws {
+        let spam = chat(["+13125550901", "+13125550902"], group: "Win big")
+        say(spam, "Last chance Friday")
+        say(spam, "left", me: true, extra: "item_type = 3")
+        say(spam, "Liked “Last chance Friday”", me: true, extra: "associated_message_type = 2001")
+        XCTAssertTrue(try look("a:0").hits.isEmpty)
+    }
+
+    /// Thousands of marks on one letter count as one character: no such text, name or title may fill the answer.
+    func testATextMadeToBeHugeStaysOut() throws {
+        let huge = "a" + String(repeating: "\u{0301}", count: 100_000)
+        let anna = chat(["+13125550101"])
+        say(anna, "Friday " + huge)
+        say(anna, huge)
+        say(anna, "Friday")
+        let trip = chat(["+13125550101"], group: "Trip " + huge)
+        say(trip, "tomorrow")
+        let a = try look("a:0")
+        XCTAssertEqual(a.hits.flatMap(\.messages).map(\.text), ["Friday", "tomorrow"])
+        XCTAssertLessThan(try TextsSince.json(a).utf8.count, 250_000)
     }
 
     func testAStrangerCountsOnlyOnceWrittenTo() throws {
@@ -280,14 +338,77 @@ final class TextsSinceTests: XCTestCase {
         XCTAssertEqual(try look("nonsense").restarted, true)
     }
 
-    func testAMessageStillBeingWrittenWaits() throws {
+    /// Review finding: one that was sent hours ago and has no chat yet was passed over for good.
+    func testAMessageWithoutItsChatIsAskedForAgain() throws {
         let anna = chat(["+13125550101"])
-        say(anna, "hello")
-        let id = say(anna, "Friday", ago: 1, joined: false)
-        let a = try look("a:0")
-        XCTAssertEqual(a.cursor, "a:1")
+        let id = say(anna, "Friday, from the plane", ago: 5 * 3_600, joined: false)
+        say(anna, "Friday 1")
+        var a = try look("a:0")
+        XCTAssertEqual(texts(a), ["Friday 1"])
+        XCTAssertEqual(a.cursor, "a:2::1")
+        XCTAssertFalse(a.more)
+        a = try look(a.cursor)
+        XCTAssertEqual(a.cursor, "a:2::1", "still waiting")
         sql("INSERT INTO chat_message_join VALUES (\(anna.chat), \(id))")
-        XCTAssertEqual(texts(try look(a.cursor)), ["Friday"])
+        a = try look(a.cursor)
+        XCTAssertEqual(texts(a), ["Friday, from the plane"])
+        XCTAssertEqual(a.cursor, "a:2")
+    }
+
+    /// Dated ahead (a text to be sent later, a wrong clock): not read yet, and nothing behind it waits.
+    func testAMessageDatedAheadDoesntHoldUpTheRest() throws {
+        let anna = chat(["+13125550101"])
+        let later = say(anna, "I'll bring it Friday", me: true, ago: -86_400)
+        say(anna, "tomorrow")
+        var a = try look("a:0")
+        XCTAssertEqual(a.hits.flatMap(\.messages).map(\.text), ["tomorrow"])
+        sql("UPDATE message SET date = \(date(10)) WHERE ROWID = \(later)")
+        a = try look(a.cursor)
+        XCTAssertEqual(texts(a), ["I'll bring it Friday"])
+        XCTAssertEqual(a.cursor, "a:2")
+    }
+
+    func testWaitingOnesCountTowardsTheLimitAndNoneIsLost() throws {
+        let anna = chat(["+13125550101"])
+        let ids = (0..<5).map { say(anna, "Friday \($0)", joined: false) }
+        var cursor = try look("a:0").cursor
+        for id in ids { sql("INSERT INTO chat_message_join VALUES (\(anna.chat), \(id))") }
+        say(anna, "Friday 5")
+        var seen: [String] = [], calls = 0, more = true
+        while more, calls < 9 {
+            let a = try look(cursor, limit: 2)
+            seen += texts(a)
+            (cursor, more, calls) = (a.cursor, a.more, calls + 1)
+        }
+        XCTAssertEqual(seen.sorted(), (0..<6).map { "Friday \($0)" })
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(cursor, "a:6")
+    }
+
+    func testDeletingTheNewestMessageIsntANewStore() throws {
+        let anna = chat(["+13125550101"])
+        say(anna, "Friday")
+        let id = say(anna, "tomorrow")
+        let cursor = try look("a:0").cursor
+        sql("DELETE FROM message WHERE ROWID = \(id)")
+        let a = try look(cursor)
+        XCTAssertNil(a.restarted)
+        XCTAssertTrue(a.hits.isEmpty)
+    }
+
+    /// A text that reached the store after the other Mac's look, but was sent before it.
+    func testALookByDateGoesBackAFewHoursMore() throws {
+        let anna = chat(["+13125550101"])
+        say(anna, "Friday", ago: 2 * 3_600)
+        XCTAssertEqual(texts(try look("b:5", since: Date().addingTimeInterval(-3_600))), ["Friday"])
+    }
+
+    /// Contacts that can't be read would make friends look like strangers: the look fails and is made again.
+    func testAFailedContactsReadFailsTheLook() throws {
+        struct Broken: Error {}
+        say(chat(["+13125550101"]), "Friday")
+        XCTAssertThrowsError(try TextsSince.look(.init(cursor: "a:0", since: nil, notBefore: nil, words: words, chats: [], limit: nil),
+                                                 path: path, store: "a", contacts: true, names: { _ in throw Broken() }))
     }
 
     func testALongTextKeepsTheSentenceOfTheHit() {
