@@ -40,14 +40,21 @@ export class Unasked {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Whether the day's number is used up. */
+  full(perDay: number): boolean {
+    const tz = this.timeZone();
+    const day = dayOf(this.now(), tz);
+    const cap = Math.min(perDay, MAX_PER_DAY, this.ignored() ? 1 : MAX_PER_DAY);
+    return this.latest(MAX_PER_DAY).filter((r) => dayOf(r.sent_at, tz) === day).length >= cap;
+  }
+
   /** When the next may go, from now on; undefined: not today. */
   nextAt(perDay: number): number | undefined {
     const now = this.now();
     const tz = this.timeZone();
     const day = dayOf(now, tz);
+    if (this.full(perDay)) return undefined;
     const rows = this.latest(MAX_PER_DAY);
-    const cap = Math.min(perDay, MAX_PER_DAY, this.ignored() ? 1 : MAX_PER_DAY);
-    if (rows.filter((r) => dayOf(r.sent_at, tz) === day).length >= cap) return undefined;
     const spoke = this.db
       .query("SELECT MAX(created_at) at FROM messages WHERE chat_id = ? AND hidden = 0")
       .get(this.chats.mainChatId()) as {
@@ -139,8 +146,10 @@ export class Unasked {
   }
 
   /** A remembered date the check-in told the person about: it counts toward the day's number. */
-  dateTold(messageId: string, text: string): void {
+  dateTold(messageId: string, text: string, sources: string[] = []): void {
     this.record({ id: messageId, source: `dates:${messageId}`, kind: "date", text, at: this.now() });
+    // The mails it was about: no look brings one up again.
+    this.briefSaid(messageId, "", sources);
   }
 
   /** The person opened its notification: a reaction, as an answer is. Any other message's id does nothing. */

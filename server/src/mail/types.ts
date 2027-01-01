@@ -3,6 +3,9 @@
 // come through Composio as apps (2026-11-15).
 import type { FileText } from "../files/file-text.ts";
 
+/** What stands for a mail's text that the server didn't send in time. */
+export const LATE_TEXT = "[This message's text didn't come in time: read it with its messageId.]";
+
 export interface MailSummary {
   id: string;
   /** The folder it's in ("Inbox", "Sent", "Archive"…), as the person's mail app shows it. */
@@ -11,7 +14,10 @@ export interface MailSummary {
   from: string;
   to: string;
   subject: string;
+  /** The mail's own Date header: the sender's word. */
   date: string;
+  /** When the server took it. */
+  arrived?: string;
   snippet: string;
   unread: boolean;
 }

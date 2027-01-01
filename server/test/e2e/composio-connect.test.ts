@@ -472,6 +472,21 @@ describe("Composio by sign-in", () => {
       ["Focus", "free"],
     ]);
     expect(hub.executed.slice(before)).toEqual(["GOOGLECALENDAR_EVENTS_LIST"]);
+    // On its own (birthdays): read while it needs no asking, not once it's set to ask.
+    const background = async () =>
+      (await connectors.readCalendarApps("2026-11-19T00:00:00Z", "2026-11-20T00:00:00Z", { background: true, only: "googlecalendar" }))[0]
+        ?.state;
+    expect(await background()).toBe("read");
+    const app = (t.app.services.db.query("SELECT slug FROM connectors WHERE url = 'composio:googlecalendar'").get() as { slug: string })
+      .slug;
+    const level = (value?: "ask") =>
+      t.app.services.settings.file.update((d) => {
+        const { [app]: _, ...rest } = d.connectors?.permissions ?? {};
+        d.connectors = { ...d.connectors, permissions: { ...rest, ...(value ? { [app]: { "*": value } } : {}) } };
+      });
+    await level("ask");
+    expect(await background()).toBe("off");
+    await level();
     // Nothing reached the model and no card was made.
     expect(
       (await t.host.call("approvals.list", {})).approvals.filter((a) => a.status === "pending" && a.tool.includes("calendar")),

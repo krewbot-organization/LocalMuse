@@ -26,7 +26,17 @@ import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { asData, CALENDAR_READS, type AppCalendarRead } from "./calendar-events.ts";
-import { appFileOf, fetchCapped, notTheFile, type AppMail, MAIL_ATTACHMENTS, MAIL_SEARCHES, resultData, toolOf } from "./mail-apps.ts";
+import {
+  appFileOf,
+  fetchCapped,
+  notTheFile,
+  type AppMail,
+  MAIL_ATTACHMENTS,
+  MAIL_SEARCHES,
+  mailText,
+  resultData,
+  toolOf,
+} from "./mail-apps.ts";
 import { COMPOSIO_CALLBACK, ComposioError, needsSignIn, type ComposioClient, type ComposioField } from "../apps/composio.ts";
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../apps/logos.ts";
 import type { AppOfResult } from "../feed/app-links.ts";
@@ -63,6 +73,8 @@ export interface MailAppSource {
   why?: string;
   search?: (query: string, max: number) => Promise<AppMail[] | undefined>;
   newest?: (days: number, max: number) => Promise<AppMail[] | undefined>;
+  /** One mail's whole text, where the app has an action for it that runs without asking. */
+  readText?: (messageId: string) => Promise<string>;
 }
 
 /**
@@ -970,14 +982,14 @@ export class Connectors {
    * shown for it) or how to search it and list its newest inbox mail. Read-only actions run by the server; what they
    * return marks the chat as having read outside content, as an app call does.
    */
-  mailAppSources(chatId: string): MailAppSource[] {
+  mailAppSources(chatId: string, opts: { background?: boolean } = {}): MailAppSource[] {
     const apps = (
       this.db
         .query(
           "SELECT * FROM connectors WHERE enabled = 1 AND parent_id IS NULL AND kind != 'composio_hub' AND COALESCE(mac_account, '') = '' ORDER BY created_at",
         )
         .all() as Row[]
-    ).filter((r) => r.toolkit && MAIL_SEARCHES[r.toolkit]);
+    ).filter((r) => r.toolkit && MAIL_SEARCHES[r.toolkit] && (!opts.background || this.feedApps().some((a) => a.slug === r.slug)));
     return apps.flatMap((app) => {
       const how = MAIL_SEARCHES[app.toolkit!]!;
       const all = this.accountsOf(app);
@@ -1008,6 +1020,14 @@ export class Connectors {
           label,
           search: (query, max) => read(how.search(query, max)),
           ...(allowed(newest(1, 1).slug) === "allow" ? { newest: (days: number, max: number) => read(newest(days, max)) } : {}),
+          ...(how.one && allowed(how.one("").slug) === "allow"
+            ? {
+                readText: async (id: string) => {
+                  const r = how.one!(id);
+                  return mailText(resultData(await this.rawCall(app, row, r.slug, r.args)));
+                },
+              }
+            : {}),
         };
       });
     });

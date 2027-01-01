@@ -1135,7 +1135,7 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     (`told_for`) and whether the person asked not to hear about it again (`quiet`); a reworded line keeps them. The
     morning check-in (§11) mentions each once, 14 days ahead.
   - **Said from 9:00, and birthdays from calendars (2026-12-30):** what the morning check-in finds is said from 9:00
-    local time, never earlier; only the facts' ids wait, so one hushed meanwhile isn't said. The server also reads
+    local time (hosted: spread over the hour after), never earlier, and after 21:00 only what is on that same day; only the facts' ids wait, so one hushed meanwhile isn't said. The server also reads
     the birthdays the person's calendars mark as such (Google Calendar's birthday and anniversary events, the Mac's
     Birthdays calendar; Outlook marks none) and says those of people the person has told the assistant about, once,
     in the same message. A calendar set to ask before reading, or an app not on for check-ins, isn't read; the model
@@ -1698,6 +1698,18 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Tools: an allow-list** (2026-11-08). It reads mail, calendars, Tracking, the Feed, past chats and
   schedules, saves drafts, and edits Tracking, the Feed and feed.md. Nothing that sends, schedules,
   installs, browses, searches the web or changes settings, so email content can't leave or run later.
+- **Renewals and price increases (2026-12-30, `src/checkin/renewals.ts`):** a yearly plan renewing, a trial ending or a
+  price going up goes to To-do through the check-in's own tool, `note_renewal`, with the amount, the day and the
+  sender's address. The server checks it first, since fake renewal mails are common: the mail is there, from that one
+  address, whose name or domain is the service; its text says that price and that day; and the same address sent a receipt
+  or a welcome mail earlier (two weeks for a renewal or a price; three days for a trial, and then both mails speak of a
+  trial; by when the mail server took them or what the mailbox calls old, not by their own date). A mailbox that doesn't answer is asked again the next mornings. The service is a plain name and the price an amount, so no link or phone number gets
+  through. What it refuses stays out of To-do, the Feed and what's said for the rest of that check-in
+  (`src/checkin/refused-mail.ts`): what the run's own calls already made of that mail is put back, never what the person
+  did meanwhile, and after it a new entry needs a source that exists. Monthly renewals: nothing. Mail through an Outlook app isn't covered yet. Where looks are on, it's also said
+  once with the dates from 9:00: a renewal or a trial's end 7 days ahead, a price increase the same or the next morning; not when its
+  To-do is closed, a reminder names it or a message was already about that mail. It counts toward the day's 3, and waits for
+  the next morning when they're used up.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):

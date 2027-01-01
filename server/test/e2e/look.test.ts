@@ -39,7 +39,7 @@ for (const provider of ["claude-subscription", "anthropic"] as const)
       expect(t.app.services.look.nextDueAt()).toBeUndefined();
       expect(t.fake.mainRequests.length).toBe(0);
       const info = await t.host.call("server.info", {});
-      t.app.services.checkIn["d"].datesTold!("m", "Coming up");
+      t.app.services.checkIn["d"].datesTold!("m", "Coming up", []);
       expect(t.app.services.unasked.latest(9)).toEqual([]);
       expect(JSON.stringify(info.alpha)).not.toContain("proactive");
     }, 60_000);
