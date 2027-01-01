@@ -15,7 +15,7 @@ import { sensitiveKinds } from "../../telemetry/mask.ts";
 import { localToInstant, withSeconds } from "../../schedules/recurrence.ts";
 import { defineTool, type McpCallContext, type McpTool, type ToolResult } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
-import { SeenIds } from "../seen-ids.ts";
+import { chatIdOf, chatPart, SeenIds } from "../seen-ids.ts";
 
 const iso = z.string().max(40).describe("Local date-time in the user's time zone, like 2026-11-07T15:00");
 
@@ -377,6 +377,8 @@ export function macTools(
       };
     if (tool === "mac_note_edit" && (args.append === undefined) === (args.body === undefined))
       return { text: "Give exactly one of `append` (added at the end) or `body` (replaces the text).", isError: true };
+    // No folder named (an empty or blank one) means the default folder; the Mac app would look for a folder called "".
+    if (tool === "mac_note_create" && typeof args.folder === "string" && !args.folder.trim()) delete args.folder;
     const missing = await first(ctx, tool, title);
     if (missing) return missing;
     const apple = APPLE[tool];
@@ -767,14 +769,26 @@ export function macTools(
         // A chat's card names it and every member; Always covers that chat with those members only.
         let recipient = args.to ?? "";
         if (args.chat) {
-          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 1 }, false, undefined, account);
-          const line = found.isError ? "" : found.text.split("\n")[0]!;
-          if (!line.includes(`[${args.chat}]`))
+          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 3 }, false, undefined, account);
+          const lines = found.isError ? [] : found.text.split("\n");
+          const line = lines.find((l) => chatIdOf(l) === args.chat) ?? "";
+          if (!line) {
+            // The Mac looks a chat up by the part after the service ("chat123" for "iMessage;+;chat123"), as reading
+            // does, but sends only to a whole id: still refused (nothing goes to a chat the model didn't name whole),
+            // naming the whole ids the Mac has for that part.
+            const whole = lines
+              .map((l) => ({ id: chatIdOf(l), l }))
+              .filter((c): c is { id: string; l: string } => !!c.id && chatPart(c.id) === chatPart(args.chat!));
             return {
-              text: seen.hint(ctx.chatId, account, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
+              text: whole.length
+                ? `${args.chat} isn't a whole chat id. Send again with \`chat\` as one of these, exactly as written: ${whole
+                    .map((c) => `${c.id} (${c.l.slice(0, c.l.lastIndexOf(` [${c.id}]`))})`)
+                    .join("; ")}.`
+                : seen.hint(ctx.chatId, account, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
               isError: true,
             };
-          recipient = line.slice(0, line.indexOf(` [${args.chat}]`));
+          }
+          recipient = line.slice(0, line.lastIndexOf(` [${args.chat}]`));
         }
         const body = [args.text, args.file && `File: ${args.file}`].filter(Boolean).join("\n");
         return withApproval(

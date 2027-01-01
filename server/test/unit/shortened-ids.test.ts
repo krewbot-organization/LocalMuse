@@ -8,7 +8,7 @@ import type { Connections } from "../../src/connections/connections.ts";
 import type { MacAccess } from "../../src/mac/mac-access.ts";
 import type { MacBridge } from "../../src/mac/mac-bridge.ts";
 import type { McpCallContext } from "../../src/mcp/endpoint.ts";
-import { SeenIds } from "../../src/mcp/seen-ids.ts";
+import { chatPart, SeenIds } from "../../src/mcp/seen-ids.ts";
 import { macTools } from "../../src/mcp/tools/mac.ts";
 
 const GROUP = "iMessage;+;chat187650934412";
@@ -90,6 +90,8 @@ function setup(answer: (tool: string, args: Record<string, unknown>) => { text: 
   } as unknown as MacBridge;
   const approvals = {
     isAlways: () => false,
+    neverAsks: () => false,
+    scheduled: () => false,
     hasApproved: () => false,
     queue: (_c: string, _t: string, _k: string, action: string) => (queued.push(action), { id: 1 }),
   } as unknown as Approvals;
@@ -142,4 +144,38 @@ test("changing an event by a shortened id: refused with the exact id", async () 
     expect(r.isError).toBe(true);
     expect(r.text).toContain(`did you mean ${EVENT}?`);
   }
+});
+
+test("sending to a chat by the part the Mac reads it by: refused, naming the whole ids it has for that part", async () => {
+  const BOB_SMS = "SMS;-;+15551234999";
+  // The Mac finds chats by the part after the service, as reading does; none of it was listed in this chat.
+  const { calls, queued, run } = setup((tool, args) =>
+    tool === "mac_messages_chats" && chatPart(String(args.chat)) === "chat187650934412"
+      ? { text: `Family (group: Ana, Ben) [${GROUP}], last 2027-01-04 18:00` }
+      : tool === "mac_messages_chats" && chatPart(String(args.chat)) === "+15551234999"
+        ? { text: `Bob <+15551234999> [${BOB}], last 2027-01-04 18:00\nBob <+15551234999> [${BOB_SMS}], last 2027-01-02 09:00` }
+        : { text: "No chats found." },
+  );
+  const group = await run("mac_message_send", { chat: "chat187650934412", text: "On my way" });
+  expect(group.isError).toBe(true);
+  expect(group.text).toContain(`${GROUP} (Family (group: Ana, Ben))`);
+  const person = await run("mac_message_send", { chat: "+15551234999", text: "On my way" });
+  expect(person.text).toContain(BOB);
+  expect(person.text).toContain(BOB_SMS);
+  // Nothing sent, no card; an id the Mac has no chat for is still plainly not found.
+  expect(queued).toEqual([]);
+  expect(calls.some((c) => c.tool === "mac_message_send")).toBe(false);
+  expect((await run("mac_message_send", { chat: "chat999999999999", text: "Hi" })).text).toContain("No chat chat999999999999 on the Mac");
+  // The whole id goes on to the card, which names the chat.
+  await run("mac_message_send", { chat: BOB_SMS, text: "On my way" });
+  expect(queued).toEqual(["Send a message to Bob <+15551234999>:\nOn my way"]);
+});
+
+test("a note with an empty folder name goes to the default folder", async () => {
+  const { calls, run } = setup((_tool, args) => ({ text: `Created the note “${String(args.title)}” (id x-coredata://N1).` }));
+  await run("mac_note_create", { title: "Packing list", body: "socks", folder: "" });
+  await run("mac_note_create", { title: "Errands", body: "bank", folder: "  " });
+  await run("mac_note_create", { title: "Work", body: "plan", folder: "Projects" });
+  const made = calls.filter((c) => c.tool === "mac_note_create").map((c) => c.args.folder);
+  expect(made).toEqual([undefined, undefined, "Projects"]);
 });

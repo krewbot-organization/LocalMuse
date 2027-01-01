@@ -22,6 +22,10 @@ const PER_CHAT = 500;
 const CHATS = 200;
 /** A Messages chat's service part: "iMessage;-;" (one person: a phone number or email follows), "iMessage;+;" (a group). */
 const SERVICE = /^[A-Za-z]+;[-+];/;
+/** A chats-listing line's chat id (it ends the line), or undefined. */
+export const chatIdOf = (line: string): string | undefined => ID_OF.mac_messages_chats!.exec(line.trimEnd())?.[1];
+/** A Messages chat id without its service part: what the Mac looks a chat up by. */
+export const chatPart = (id: string): string => id.trim().replace(SERVICE, "");
 const separator = (c: string | undefined) => c === undefined || /[;:-]/.test(c);
 
 export class SeenIds {
