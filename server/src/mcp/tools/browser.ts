@@ -145,6 +145,8 @@ export function browserTools(
   const look = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId, true);
   /** A card and a notification: the agent needs the user in this browser. */
   const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
+    // A step begun before the pages were reopened posts no card for a page that changed under it.
+    browsers.notStale();
     log.info("asked the user to look at a browser", { id, chatId: ctx.chatId });
     const m = chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "browser", browser: { id, reason, ...more } }]);
     browsers.hold(id, m.id, !more.botCheck && !more.signup);
@@ -227,11 +229,22 @@ export function browserTools(
     // A quick answer uses this call. Otherwise the worker owns the wait and its deadline.
     const a = approvals.get(Number(queued[1]));
     if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
-    // The page's other steps go on while the user decides (tab-queue.ts).
+    // The page's other steps go on while the user decides (tab-queue.ts); the wait holds no move of the pages.
+    const moves = browsers.moveCount;
+    browsers.stepWaits();
     const now = await tabs.outside(
       (left) => approvals.waitFor(a.id, Math.min(CHECKOUT_WAIT_MS, left)),
       (now) => now.status === "approved",
     );
+    browsers.stepBegins();
+    // Reopened meanwhile: nothing is clicked on a page the agent hasn't seen since.
+    if (now.status === "approved" && browsers.moveCount !== moves) {
+      browsers.reopenedNote(chatId); // this answer tells it
+      const page = await snapshot(browsers.forAgent(id, chatId, true), ACTION_SNAPSHOT_MAX).catch(() => undefined);
+      return {
+        text: `#${a.id} was approved, but the browser was reopened while it waited: make the same click on the page as it is now.${page ? `\n\n${id}:\n${page}` : ""}`,
+      };
+    }
     if (now.status === "approved") return fn();
     if (now.status !== "pending")
       return {
@@ -277,12 +290,28 @@ export function browserTools(
     return guarded(ctx, async () => {
       // Its pages were reopened on the browser machine: told so, with the page, instead of this step.
       const moved = browsers.reopenedNote(ctx.chatId);
-      if (!moved) return id ? tabs.run(id, fn, ctx.desktopSignal ?? stopSignal(ctx.chatId)) : fn();
-      // The page as it is now, when it can be read (the user may have it, or it's still loading): the note either way.
-      const now =
-        id && browsers.get(id) ? await (async () => snapshot(look(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
-      return { text: now ? `${moved}\n\n${id}:\n${now}` : moved };
+      if (!moved) {
+        if (!id) return fn();
+        browsers.stepWaits();
+        return tabs.run(
+          id,
+          async () => {
+            browsers.stepBegins();
+            // Reopened while it waited for its turn: told so first, like a step that comes after.
+            const note = browsers.reopenedNote(ctx.chatId);
+            return note ? reopened(ctx, id, note) : fn();
+          },
+          ctx.desktopSignal ?? stopSignal(ctx.chatId),
+        );
+      }
+      return reopened(ctx, id, moved);
     });
+  };
+  /** The note that the pages were reopened, with the page as it is now when it can be read (the note either way). */
+  const reopened = async (ctx: McpCallContext, id: string | undefined, note: string): Promise<ToolResult> => {
+    const now =
+      id && browsers.get(id) ? await (async () => snapshot(look(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
+    return { text: now ? `${note}\n\n${id}:\n${now}` : note };
   };
   const visit = (
     ctx: McpCallContext,
@@ -902,7 +931,7 @@ export function browserTools(
       handler: (ctx, args) =>
         guarded(ctx, async () => {
           page(ctx, args.browser);
-          await browsers.close(args.browser);
+          await browsers.close(args.browser, "the agent closed it");
           return { text: `Closed ${args.browser}.` };
         }),
     }),

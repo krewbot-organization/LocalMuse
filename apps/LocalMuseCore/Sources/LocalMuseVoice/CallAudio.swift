@@ -161,6 +161,8 @@ public final class CallAudio: @unchecked Sendable {
     private var _far: [(at: TimeInterval, rms: Float)] = []
     private var doubleTalk = DoubleTalk()
     private var lastVoiceOver: TimeInterval = 0
+    /// When the player paused (hold): its playback loudness waits with it.
+    private var _heldAt: TimeInterval?
     private var _peakRatio: Float?
     /// The next sentence, synthesized while the one before it plays.
     @MainActor private var next: (sentence: String, audio: Task<[AVAudioPCMBuffer], Error>)?
@@ -288,7 +290,7 @@ public final class CallAudio: @unchecked Sendable {
         speakingTask = nil
         player.stop()
         player.volume = 1
-        lock.withLock { _far = [] }
+        lock.withLock { _far = []; _heldAt = nil }
         player.play()
     }
 
@@ -299,10 +301,29 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     public func duck(_ on: Bool) { player.volume = on ? 0.25 : 1 }
 
+    /// Pause the assistant's voice while the caller may be cutting in, or go on where it paused. Paused, nothing plays
+    /// that a voice could be louder than.
+    @MainActor
+    public func hold(_ on: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if on {
+            player.pause()
+            lock.withLock { if _heldAt == nil { _heldAt = now } }
+        } else if let at = lock.withLock({ _heldAt }) {
+            // What was still to play plays later by the pause.
+            lock.withLock {
+                _far = _far.map { $0.at >= at ? (at: $0.at + now - at, rms: $0.rms) : $0 }
+                _heldAt = nil
+            }
+            player.play()
+        }
+    }
+
     /// The tap's check: a voice over the playback, said at most every quarter second while it lasts.
     private func voiceOver(near: Float) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         return lock.withLock {
+            guard _heldAt == nil else { doubleTalk = DoubleTalk(); return false } // paused: nothing plays
             _far.removeAll { $0.at < now - 2 }
             let far = _far.lazy.filter { $0.at >= now - DoubleTalk.window && $0.at <= now }.map { $0.rms }.max()
             guard let far else { doubleTalk = DoubleTalk(); return false } // nothing playing
@@ -372,7 +393,8 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     private func play(_ buffer: AVAudioPCMBuffer) async {
         let b = buffer.format == playFormat ? buffer : (Self.convert(buffer, to: playFormat) ?? buffer)
-        let start = ProcessInfo.processInfo.systemUptime
+        // Scheduled while paused, it plays from the pause's end: stamped as if at its start, then moved with the rest.
+        let start = lock.withLock { _heldAt } ?? ProcessInfo.processInfo.systemUptime
         let frames = Self.frameRMS(b, every: 0.02)
         lock.withLock { _far += frames.enumerated().map { (start + Double($0.offset) * 0.02, $0.element) } }
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

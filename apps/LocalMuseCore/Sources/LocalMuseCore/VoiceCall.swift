@@ -125,47 +125,205 @@ public enum CheckIn {
 // MARK: - Cutting in
 
 public enum BargeIn {
-    /// Whether words heard while the assistant speaks are the user cutting in: an explicit stop or two or more words, and
-    /// not mostly the words it's saying. At a call's start, before echo cancellation has adapted, the microphone
-    /// hears the assistant's own voice and it cut itself off (TestFlight 2026-12-02).
+    /// Whether words heard while the assistant speaks are the user cutting in: an explicit stop or two or more of the
+    /// user's own words. At a call's start, before echo cancellation has adapted, the microphone hears the assistant's
+    /// own voice and it cut itself off (TestFlight 2026-12-02). Its echo is whole words of what it's saying, in order: a
+    /// short word of the user's ("no", "on") isn't its echo for being inside one of its words.
     public static func isUser(_ heard: String, saying: [String]) -> Bool {
-        let words = Self.words(heard)
-        let sentences = saying.map(Self.words)
-        let said = Set(sentences.joined())
+        let h = Heard(heard, saying: saying)
         // A short stop command can follow a fragment of our own playback.
-        if words.last == "stop", !said.contains("stop") { return true }
-        guard words.count >= 2 else { return false }
-        let echoed = words.filter { Self.echoes($0, said: said, saying: sentences) }.count
-        if echoed * 2 < words.count { return true }
+        if h.tokens.last == "stop", !h.said.contains("stop") { return true }
+        guard h.tokens.count >= 2, h.novel >= 2 else { return false }
+        if h.echoed * 2 < h.tokens.count { return true }
+        // A microphone can catch the start of playback and then the user's words in the same partial ("we can" +
+        // "change the subject"): what follows a run of its own words counts on its own.
+        return h.lead >= 2 && h.novel * 2 > h.tokens.count - h.lead
+    }
 
-        // A microphone can catch the start of playback and then the user's words in
-        // the same partial ("we can" + "change the subject"). Ignore an exact run of
-        // playback words only when the remainder has at least two new words.
-        let novel = words.count - echoed
-        guard novel >= 2 else { return false }
-        let prefix = words.prefix(while: said.contains)
-        guard prefix.count >= 2, novel * 2 > words.count - prefix.count else { return false }
-        return sentences.contains { sentence in
-            sentence.indices.contains { sentence[$0...].starts(with: prefix) }
+    /// Whether what's heard is the assistant's own words (its echo), not something the user said over it: all of it,
+    /// or all but one misheard word among three or more of its own.
+    public static func isEcho(_ heard: String, saying: [String]) -> Bool {
+        let h = Heard(heard, saying: saying)
+        return h.novel == 0 || (h.novel == 1 && h.echoed >= 3)
+    }
+
+    /// What the user said: the heard text without the run of the assistant's own words it starts with, three or more
+    /// (two can be the user's own: "book it for Friday" over "Should I book it?").
+    public static func withoutEcho(_ heard: String, saying: [String]) -> String {
+        let h = Heard(heard, saying: saying)
+        guard h.leadWords > 0, h.leadWords < h.raw.count else { return heard }
+        return String(heard[h.raw[h.leadWords].startIndex...])
+    }
+
+    /// The heard words, with a word of the assistant's split by recognition joined again ("to morrow"), each marked
+    /// its echo or not.
+    private struct Heard {
+        let raw: [Substring]
+        let said: Set<String>
+        var tokens: [String] = []
+        /// How many heard words each token is.
+        var spans: [Int] = []
+        var echo: [Bool] = []
+        /// Tokens at the start that are a run of one of its sentences, in order.
+        var lead = 0
+
+        init(_ heard: String, saying: [String]) {
+            raw = heard.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+            let sentences = saying.map { BargeIn.numbers(BargeIn.words($0)).map { $0.word } }
+            said = Set(sentences.joined())
+            // Numbers as digits, whether heard as words or digits ("eighty nine", "89").
+            let heardWords = BargeIn.numbers(raw.map { $0.lowercased() })
+            let words = heardWords.map { $0.word }
+            var i = 0
+            while i < words.count {
+                var n = 1
+                for m in [3, 2] where i + m <= words.count && said.contains(words[i..<(i + m)].joined()) { n = m; break }
+                tokens.append(words[i..<(i + n)].joined())
+                spans.append(heardWords[i..<(i + n)].reduce(0) { $0 + $1.span })
+                i += n
+            }
+            echo = tokens.map { $0.count >= 4 && said.contains($0) }
+            for k in tokens.indices.dropLast() where sentences.contains(where: { Self.follows(tokens[k], tokens[k + 1], in: $0) }) {
+                echo[k] = true
+                echo[k + 1] = true
+            }
+            lead = sentences.map { Self.run(tokens, in: $0) }.max() ?? 0
+        }
+
+        var echoed: Int { echo.filter { $0 }.count }
+        var novel: Int { tokens.count - echoed }
+        /// Heard words in the leading run.
+        var leadWords: Int { lead >= 3 ? spans.prefix(lead).reduce(0, +) : 0 }
+
+        static func follows(_ a: String, _ b: String, in s: [String]) -> Bool {
+            s.indices.dropLast().contains { s[$0] == a && s[$0 + 1] == b }
+        }
+
+        /// How many of `t` from the start are a run of `s`.
+        static func run(_ t: [String], in s: [String]) -> Int {
+            s.indices.map { j in zip(t, s[j...]).prefix(while: { $0 == $1 }).count }.max() ?? 0
         }
     }
 
-    /// Whether what's heard is mostly the assistant's own words (its echo), not something the user said over it.
-    public static func isEcho(_ heard: String, saying: [String]) -> Bool {
-        let words = Self.words(heard)
-        let sentences = saying.map(Self.words)
-        let said = Set(sentences.joined())
-        return words.filter { Self.echoes($0, said: said, saying: sentences) }.count * 2 >= words.count
+    /// Number words as digits, a tens word and a ones word together ("eighty nine" is "89"), with how many words each
+    /// is. "One" stays a word: it's more often "a later one" than a number.
+    static func numbers(_ words: [String]) -> [(word: String, span: Int)] {
+        var out: [(word: String, span: Int)] = []
+        var i = 0
+        while i < words.count {
+            if let tens = tensWords[words[i]], i + 1 < words.count, let ones = onesWords[words[i + 1]], ones > 0 {
+                out.append((word: String(tens + ones), span: 2))
+                i += 2
+            } else {
+                let w = words[i]
+                let value: Int? = tensWords[w] ?? onesWords[w]
+                out.append((word: value.map { String($0) } ?? w, span: 1))
+                i += 1
+            }
+        }
+        return out
     }
 
-    /// A word of the assistant's own, or a piece of one: recognition can split its echo ("tomorrow" heard as "to
-    /// morrow"), and the pieces mustn't count as the user's words.
-    private static func echoes(_ word: String, said: Set<String>, saying: [[String]]) -> Bool {
-        said.contains(word) || saying.contains { $0.joined().contains(word) }
-    }
+    private static let onesWords: [String: Int] = [
+        "zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+        "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+        "eighteen": 18, "nineteen": 19,
+    ]
+    private static let tensWords: [String: Int] = [
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    ]
 
-    private static func words(_ s: String) -> [String] {
+    static func words(_ s: String) -> [String] {
         s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+    }
+}
+
+// MARK: - Someone talking over the reply
+
+/// What the call does when someone may be talking over the assistant: a voice pauses the reply (the first time in a
+/// reply; after that it only lowers it, so a TV doesn't keep stopping it), the caller's words stop it, and without words
+/// it goes on where it paused. Words said over it that don't stop it are sent once it's done, never dropped.
+public struct CutIn: Sendable {
+    public enum Action: Equatable, Sendable { case pause, duck, resume, stop }
+
+    /// How long a voice pauses the reply, or lowers it, before it goes on without words.
+    public static let pauseFor: TimeInterval = 1.5
+    public static let duckFor: TimeInterval = 1
+
+    /// Paused or lowered until then.
+    public private(set) var until: Date?
+    private var pausedThisReply = false
+    /// What it was saying when it was cut: the caller's words are sent without its echo in front.
+    private var cutOver: [String] = []
+    /// Said over the reply, not enough to stop it: sent once it's done.
+    public private(set) var saidOver: String?
+
+    public init() {}
+
+    /// A voice over the reply (DoubleTalk). Not pushed back by more voice: a TV mustn't keep it paused or low.
+    public mutating func voice(at t: Date) -> Action? {
+        guard until == nil else { return nil }
+        if pausedThisReply {
+            until = t + Self.duckFor
+            return .duck
+        }
+        pausedThisReply = true
+        until = t + Self.pauseFor
+        return .pause
+    }
+
+    /// The time passing: a voice without words, and the reply goes on.
+    public mutating func tick(at t: Date) -> Action? {
+        guard let until, t > until else { return nil }
+        self.until = nil
+        return .resume
+    }
+
+    /// Words heard while it speaks, as they come.
+    public mutating func partial(_ text: String, saying: [String]) -> Action? {
+        BargeIn.isUser(text, saying: saying) ? cut(saying) : nil
+    }
+
+    /// Words heard to the end. `speaking`: the reply still plays. What to do, and the words to send now.
+    public mutating func turn(_ text: String, speaking: Bool, saying: [String]) -> (action: Action?, send: String?) {
+        var action: Action?
+        if speaking {
+            guard BargeIn.isUser(text, saying: saying) else {
+                // Too short to cut in ("yes"), and not its own echo: sent once it's done.
+                if !BargeIn.isEcho(text, saying: saying) {
+                    let said = BargeIn.withoutEcho(text, saying: saying)
+                    saidOver = saidOver.map { $0 + " " + said } ?? said
+                }
+                return (nil, nil)
+            }
+            action = cut(saying)
+        }
+        let said = BargeIn.withoutEcho(text, saying: cutOver)
+        let send = saidOver.map { $0 + " " + said } ?? said
+        cutOver = []
+        saidOver = nil
+        return (action, send)
+    }
+
+    /// The reply is over: whether to bring its voice back, and what was said over it to send.
+    public mutating func done() -> (resume: Bool, send: String?) {
+        let out = (until != nil, saidOver)
+        self = CutIn()
+        return out
+    }
+
+    /// The microphone was muted: what was heard and kept isn't sent.
+    public mutating func forgetWords() {
+        saidOver = nil
+        cutOver = []
+    }
+
+    /// The caller's words stop the reply; what they said over it before is sent with them.
+    private mutating func cut(_ saying: [String]) -> Action {
+        cutOver = saying
+        until = nil
+        pausedThisReply = false
+        return .stop
     }
 }
 
@@ -290,6 +448,9 @@ public struct CallTimings: Equatable, Sendable {
     private var replyMs: Int?
     private var gaps: [Int] = []
     private var voiceAt: Date?
+    private var voices = 0
+    private var pausedAt: Date?
+    private var resumedMs: Int?
     private var stopMs: Int?
     private var ratio: Float?
 
@@ -307,7 +468,13 @@ public struct CallTimings: Equatable, Sendable {
         if let gap { gaps.append(Int((gap * 1000).rounded())) }
     }
     /// The caller's voice heard over the reply (the first time this turn).
-    public mutating func voice(at t: Date) { if voiceAt == nil { voiceAt = t } }
+    public mutating func voice(at t: Date) {
+        voices += 1
+        if voiceAt == nil { voiceAt = t }
+    }
+    /// The reply paused for the voice, and when it went on without words.
+    public mutating func paused(at t: Date) { if pausedAt == nil { pausedAt = t } }
+    public mutating func resumed(at t: Date) { if resumedMs == nil, let pausedAt { resumedMs = Self.ms(t, since: pausedAt) } }
     public mutating func stopped(at t: Date) { if stopMs == nil { stopMs = voiceAt.map { Self.ms(t, since: $0) } } }
     /// The loudest the microphone was against the assistant's playback while it spoke (DoubleTalk's measure), to
     /// tune its threshold on real devices.
@@ -321,6 +488,8 @@ public struct CallTimings: Equatable, Sendable {
         if let finalMs { parts.append("final=\(finalMs)ms") }
         if let replyMs { parts.append("reply=\(replyMs)ms") }
         if let max = gaps.max() { parts.append("gaps=\(gaps.count) maxGap=\(max)ms") }
+        if voices > 0 { parts.append("voices=\(voices)") }
+        if pausedAt != nil { parts.append(resumedMs.map { "paused resumedAfter=\($0)ms" } ?? "paused") }
         if let stopMs { parts.append("voiceToStop=\(stopMs)ms") }
         if let ratio { parts.append(String(format: "micOverPlayback=%.2f", ratio)) }
         self = CallTimings(lastPartial: lastPartial) // the next words may already be coming in

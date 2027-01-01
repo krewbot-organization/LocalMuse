@@ -1145,7 +1145,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const, ...r };
   });
   r.on("browser.close", async ({ id }) => {
-    await s.browsers.close(id);
+    await s.browsers.close(id, "the person closed it");
     return { ok: true as const };
   });
   // Notes for the agent only (the card itself shows the user what happened).

@@ -42,7 +42,7 @@ export async function runDiagnostics(s: Services): Promise<Check[]> {
     await check("Browser", async () => {
       try {
         const { id } = await s.browsers.openPage(s.chats.mainChatId(), "about:blank");
-        await s.browsers.close(id);
+        await s.browsers.close(id, "a setup check");
         return "started";
       } catch (err) {
         // A refusal seen only now and then on a cloud move's target: the next one says who was refused, and what the

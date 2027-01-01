@@ -386,6 +386,10 @@ final class FixtureTests: XCTestCase {
             "tracking.setDone": decode(TrackingItemResult.self),
             "tracking.snooze": decode(TrackingItemResult.self),
             "tracking.dismiss": decode(TrackingItemResult.self),
+            "promises.list": decode(PromisesResult.self),
+            "promises.setFinding": decode(PromisesResult.self),
+            "promises.setDone": decode(PromiseResult.self),
+            "promises.remove": decode(PromiseResult.self),
             "feed.list": decode(FeedResult.self),
             "feed.markSeen": decode(FeedSeenResult.self),
             "feed.hide": decode(FeedPostResult.self),
@@ -646,6 +650,7 @@ final class FixtureTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(openings, [1762534700000])
+        guard case .promisesChanged = frames[44].params.event else { return XCTFail() }
         // A quiet live view paused: the apps offer to resume it.
         guard case .browserPaused("b1") = frames[43].params.event else { return XCTFail() }
         XCTAssertNil(frames[43].params.seq)

@@ -88,7 +88,7 @@ public final class VoiceCallController {
             audio?.muted = muted
             guard muted != oldValue else { return }
             // What was heard before muting and is still being recognized is never sent.
-            if muted { audio?.resetListening(); heard = "" }
+            if muted { audio?.resetListening(); heard = ""; cutIn.forgetWords() }
             #if os(iOS)
             callKit.setMuted(muted)
             #endif
@@ -110,10 +110,8 @@ public final class VoiceCallController {
     private var waitingForReply = false
     /// This call, among all calls this run: a result of an earlier one (a late send, a slow start) changes nothing.
     private var callNumber = 0
-    /// The assistant's voice is lowered for the caller's (DoubleTalk) until then, unless words stop it first.
-    private var duckedUntil: Date?
-    /// Said while the assistant spoke, too short to cut in ("yes"): sent once it's done.
-    private var saidOver: String?
+    /// Someone talking over the assistant: its voice paused or lowered, their words stopping it or sent after it.
+    private var cutIn = CutIn()
     private var timings = CallTimings()
     /// Only sentences that reached the player can come back through the microphone.
     private var saying: [String] = []
@@ -132,8 +130,7 @@ public final class VoiceCallController {
         approvalOnScreen = nil
         answering = nil
         waitingForReply = false
-        duckedUntil = nil
-        saidOver = nil
+        cutIn = CutIn()
         timings = CallTimings()
         muted = false
         callNumber += 1
@@ -246,8 +243,7 @@ public final class VoiceCallController {
         follower = nil
         heard = ""
         saying = []
-        saidOver = nil
-        duckedUntil = nil
+        cutIn = CutIn()
         levels = Array(repeating: 0, count: levels.count)
         phase = message.map { .ended($0) } ?? .idle
     }
@@ -309,7 +305,7 @@ public final class VoiceCallController {
             case .retry:
                 Logger(subsystem: "com.krewbot", category: "voice").error("mic silent (\(audio.health.buffers, privacy: .public) buffers); restarting it")
                 retried = true
-                duckedUntil = nil
+                cutIn = CutIn()
                 do { try audio.restart() } catch {
                     return finishCall("The microphone couldn't start: \(error.localizedDescription)")
                 }
@@ -337,46 +333,43 @@ public final class VoiceCallController {
             saying = Array((saying + [sentence]).suffix(3))
             timings.playbackStarted(gap: gap, at: Date())
         case .voiceOver:
-            // Maybe the caller cutting in: the assistant gets quieter at once, so its words are heard, and stops only
-            // on them (a cough or the TV just dips it for a second).
-            guard phase == .speaking, !muted, duckedUntil == nil else { return }
-            audio?.duck(true)
-            duckedUntil = Date().addingTimeInterval(1) // not pushed back by more voice: a TV mustn't keep it low
+            // Maybe the caller cutting in: the reply pauses, so their words are heard without its echo (CutIn).
+            guard phase == .speaking, !muted, let action = cutIn.voice(at: Date()) else { return }
             timings.voice(at: Date())
+            if action == .pause {
+                audio?.hold(true)
+                timings.paused(at: Date())
+            } else {
+                audio?.duck(true)
+            }
         case .partial(let text):
             guard !muted else { return }
             heard = text
             if phase != .speaking { timings.partial(at: Date()) } // over the reply it may be the echo
             // Talking over the assistant stops it; its own voice coming back doesn't.
-            if phase == .speaking, BargeIn.isUser(text, saying: saying) { bargeIn() }
+            if phase == .speaking, cutIn.partial(text, saying: saying) == .stop { bargeIn() }
         case .turn(let text):
             guard !muted else { return }
             heard = ""
             // A final can arrive without a usable partial.
-            if phase == .speaking {
-                guard BargeIn.isUser(text, saying: saying) else {
-                    // Too short to cut in ("yes"), and not its own echo: said once it's done speaking.
-                    if !BargeIn.isEcho(text, saying: saying) { saidOver = text }
-                    return
-                }
-                bargeIn()
-            }
-            saidOver = nil
+            let (action, send) = cutIn.turn(text, speaking: phase == .speaking, saying: saying)
+            if action == .stop { bargeIn() }
+            guard let send else { return }
             logTimings() // the turn before: its reply and how it ended
             timings.turn(at: Date())
-            userSaid(text)
+            userSaid(send)
         case .doneSpeaking:
             // A new sentence may already have started while this completion was queued.
             guard phase == .speaking, audio?.speaking == false else { return }
             saying = []
-            undock()
+            let (resume, send) = cutIn.done()
+            if resume { goOn() }
             audio?.resetListening()
             phase = waitingForReply ? .thinking : .listening
             if waitingForReply { audio?.setWorking(true) }
-            if let text = saidOver {
-                saidOver = nil
+            if let send {
                 logTimings()
-                userSaid(text)
+                userSaid(send)
             }
         case .failed:
             break
@@ -390,18 +383,16 @@ public final class VoiceCallController {
     private func bargeIn() {
         audio?.stopSpeaking()
         timings.stopped(at: Date())
-        duckedUntil = nil
-        saidOver = nil
         saying = []
         if let session, let chatId { follower?.interrupted(session.messages[chatId] ?? []) }
         phase = .listening
     }
 
-    /// The assistant's voice back to normal: the voice over it wasn't words.
-    private func undock() {
-        guard duckedUntil != nil else { return }
-        duckedUntil = nil
+    /// The assistant's voice back to normal where it paused: the voice over it wasn't words.
+    private func goOn() {
         audio?.duck(false)
+        audio?.hold(false)
+        timings.resumed(at: Date())
         timings.voiceIgnored()
     }
 
@@ -435,7 +426,7 @@ public final class VoiceCallController {
         guard let session, let chatId, var follower, let audio else { return }
         let cues = follower.update(messages: session.messages[chatId] ?? [], approvals: session.approvals, now: Date(), speaking: audio.speaking)
         self.follower = follower
-        if let until = duckedUntil, Date() > until { undock() }
+        if cutIn.tick(at: Date()) == .resume { goOn() }
         let next = CallFollower.onScreen(session.approvals, chatId: chatId)
         if next != approvalOnScreen, answering == nil || next?.id == approvalOnScreen?.id { approvalOnScreen = next }
         for cue in cues {
