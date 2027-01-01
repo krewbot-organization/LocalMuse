@@ -177,6 +177,63 @@ test("what the person put on the list after they had answered isn't closed by th
   t.app.services.tracking.dismiss(own.item.id);
 }, 60_000);
 
+test("no model is asked where it isn't certain who was answered, or when it's about an amount", async () => {
+  const bob = (threadId: string, at: number) =>
+    box.add({
+      id: `INBOX:${++n}`,
+      threadId,
+      from: "Bob <bob@home.com>",
+      to: box.email,
+      subject: "Lunch",
+      date: new Date(at).toISOString(),
+      body: "Lunch?",
+    });
+  // To Bob, with Anna only in cc.
+  const all = asked("Confirm the venue");
+  bob(all.threadId, now + 1000);
+  answer(all.threadId, "Yes, that works for me.", "Bob <bob@home.com>");
+  box.mail.at(-1)!.cc = "anna@acme.com";
+  // Bob wrote last before the item was made, and the answer is his.
+  const first = asked("Confirm the hall");
+  bob(first.threadId, now - 1000);
+  answer(first.threadId, "Yes, that works for me.", "Bob <bob@home.com>");
+  const cc = asked("Confirm the room");
+  answer(cc.threadId, "Yes, that works for me.", "Carla <carla@home.com>");
+  box.mail.at(-1)!.cc = "anna@acme.com";
+  // To Anna, but the item may be Bob's.
+  const two = asked("Confirm the table");
+  bob(two.threadId, now - 1000);
+  answer(two.threadId, "Yes, that works for me.");
+  const amount = asked("Reply to the caterer", "$120 by Friday");
+  answer(amount.threadId, "Thanks, all fine.");
+  await tick();
+  expect(t.fake.answeringRequests.length).toBe(0);
+  for (const { id } of [all, first, cc, two, amount]) {
+    expect(item(id).state).toBe("open");
+    t.app.services.tracking.dismiss(id);
+  }
+}, 60_000);
+
+test("a run that throws counts as a try too", async () => {
+  const { threadId, id } = asked();
+  answer(threadId, "Yes, the venue is fine.");
+  const turns = t.app.services.turns;
+  const run = turns.runHidden;
+  let runs = 0;
+  turns.runHidden = async (h) => {
+    if (h.passId?.startsWith("answered")) {
+      runs++;
+      throw new Error("down");
+    }
+    return run.call(turns, h);
+  };
+  for (let i = 0; i < 5; i++) await tick();
+  turns.runHidden = run;
+  expect(runs).toBe(3);
+  expect(item(id).state).toBe("open");
+  t.app.services.tracking.dismiss(id);
+}, 90_000);
+
 test("a thread that can't be read is tried three times, and the check-in goes on", async () => {
   const { threadId, id } = asked();
   answer(threadId, "Yes, the venue is fine.");

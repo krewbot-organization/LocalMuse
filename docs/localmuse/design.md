@@ -1782,11 +1782,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   of, and only when the chat has read nothing from outside since they were asked; otherwise they answer in To-do.
 - **An item from a mail the person has answered themselves closes by itself** (`checkin/answered.ts`, off unless the alpha
   setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSentSince`). An answer in an open
-  item's thread, to whoever wrote the mail the item is from, goes to the fast model in a run of its own without tools, and only in
-  the person's own words (`ownWords`): every line has to be theirs for sure or quoted for sure, otherwise the item is left alone. No
+  item's thread, to the one other person who wrote in it, goes to the fast model in a run of its own without tools, and only in
+  the person's own words (`ownWords`): a quote has to be marked or begin with a known heading, and nothing may be left over; otherwise the item is left alone. No
   such answer, no model call. The model says whether it settles the item and names the sentence; the server keeps that only if
   the sentence stands in those words. A day in it becomes the item's due date (`checkin/named-day.ts` checks that the words fit the
-  day) and the item stays open. Bills are never touched. Each mail counts once per item, a mail that can't be read is given up after
+  day) and the item stays open. Nothing about money is touched. Each mail counts once per item, a mail that can't be read is given up after
   three tries, and nothing is said. The item's line gets "You answered on Tue, Jan 5" added, which goes when it's brought back.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due

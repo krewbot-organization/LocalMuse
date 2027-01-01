@@ -79,8 +79,8 @@ export interface From {
   auto?: boolean;
 }
 
-/** A bill by its words, also without an amount: never offered for closing, and an answer doesn't close or move it. */
-export const BILL = new RegExp(
+/** A bill by its words, also without an amount: never offered for closing. */
+const BILL = new RegExp(
   String.raw`(?<!\p{L})(?:${[
     "bills?|invoices?|pay(?:ing|ments?)?|rent|tax(?:es)?|fees?|fines?|transfers?|deposits?|mortgage|loans?|debts?|owes?|owed|instal?lments?|balance|overdue|premiums?|refunds?|insurance",
     String.raw`\p{L}*rechnung(?:en)?|be?zahlen|\p{L}*zahlung(?:en)?|überweis\p{L}*|miete|kaution|\p{L}*steuern?|mahnung\p{L}*|gebühr(?:en)?|\p{L}*rate|kredit\p{L}*|\p{L}*beitrag|\p{L}*versicherung`,
@@ -93,6 +93,8 @@ export const BILL = new RegExp(
   ].join("|")})(?!\p{L})`,
   "iu",
 );
+/** About money, by an amount or its words: an answer doesn't close or move it either (checkin/answered.ts). */
+export const isBill = (text: string) => amounts(text).size > 0 || BILL.test(text);
 /** A deadline that's only in its words: a word for one, or "by", "until" and the like before a day. */
 const DEADLINE =
   /(?<!\p{L})(?:deadlines?|due|expir\p{L}*|\p{L}*frist|fällig|spätestens|échéance|date limite|au plus tard|plazo|vence\p{L}*|caduca\p{L}*|scade\p{L}*|scadenza|prazo|uiterlijk|termin\p{L}*|senast)(?!\p{L})|(?<!\p{L})(?:by|until|till|before|bis|vor|avant|jusqu\p{L}*|d['’]ici|hasta|antes|entro|prima|até|tot|vóór|do|przed|innan)(?!\p{L}).{0,14}\d/iu;
@@ -569,7 +571,7 @@ export class Tracking {
       )
       .filter((r) => {
         const text = `${r.title} ${r.status}`;
-        return !amounts(text).size && !BILL.test(text) && !DEADLINE.test(text);
+        return !isBill(text) && !DEADLINE.test(text);
       });
     return old.filter((r) => r.added_by === (kind === "first" ? null : "assistant")).map((r) => r.id);
   }

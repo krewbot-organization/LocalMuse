@@ -109,7 +109,7 @@ timeout).
   the Feed ("What I look for").
 
 - **To-dos from mail close by themselves** once the user has answered that mail from their own mail app and the answer
-  settles it; one that names a later day moves the item there. Bills stay. Closed ones can be brought back for 30 days
+  settles it; one that names a later day moves the item there. Anything about money stays. Closed ones can be brought back for 30 days
   ("Show closed"). Only for mail accounts added to KrewBot, not for mail apps (Gmail or Outlook as an app).
 
 <!-- /alpha:proactive -->

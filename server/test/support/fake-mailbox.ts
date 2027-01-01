@@ -19,6 +19,7 @@ export interface FakeMail {
   threadId: string;
   from: string;
   to: string;
+  cc?: string;
   subject: string;
   date: string;
   body: string;
@@ -100,7 +101,7 @@ export class FakeMailbox {
   private thread(id: string): MailMessage[] {
     const t = [...this.mail, ...this.own].filter((m) => m.threadId === id);
     if (!t.length) throw new AccountApiError(404, `No thread ${id}`);
-    return t.map((m) => ({ ...this.summary(m), cc: "", messageIdHeader: `<${m.id}@test>`, body: m.body }));
+    return t.map((m) => ({ ...this.summary(m), cc: m.cc ?? "", messageIdHeader: `<${m.id}@test>`, body: m.body }));
   }
   private event(id: string): CalendarEvent {
     const e = this.events.find((x) => x.id === id);

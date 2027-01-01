@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { stripHtml } from "../../src/files/html-text.ts";
 import { ownWords } from "../../src/checkin/answered.ts";
 import { namesDay } from "../../src/checkin/named-day.ts";
 
@@ -52,12 +53,11 @@ describe("whether a sentence names a day", () => {
 describe("the person's own words in an answer", () => {
   const anna = "Could you confirm the venue by Friday?\nIt's fine.\nThanks, Anna";
   const quoted = anna.replace(/^/gm, "> ");
+  const H = "On Mon, Jan 4, 2027 at 9:12 AM Anna <anna@acme.com> wrote:";
+  const html = (...lines: string[]) => stripHtml(lines.map((l) => `<div>${l.replaceAll("<", "&lt;")}</div>`).join(""));
   test.each([
-    ["quote marks", `Yes, confirmed.\n\nOn Mon, Jan 4, 2027 at 9:12 AM Anna <anna@acme.com> wrote:\n${quoted}`],
-    [
-      "Windows line ends",
-      `Yes, confirmed.\r\n\r\nOn Mon, Jan 4, 2027 at 9:12 AM Anna <anna@acme.com> wrote:\r\n${quoted.replaceAll("\n", "\r\n")}`,
-    ],
+    ["quote marks", `Yes, confirmed.\n\n${H}\n${quoted}`],
+    ["Windows line ends", `Yes, confirmed.\r\n\r\n${H}\r\n${quoted.replaceAll("\n", "\r\n")}`],
     [
       "a line broken above the quote",
       `Yes, confirmed.\n\nOn Mon, Jan 4, 2027 at 9:12 AM Anna Long Name\n<anna@acme.com> wrote:\n\n${anna}`,
@@ -66,47 +66,65 @@ describe("the person's own words in an answer", () => {
       "broken twice, with words in the name",
       `Yes, confirmed.\n\nOn Mon, Jan 4, 2027 at 9:12 AM Anna\nall is settled\n<anna@acme.com> wrote:\n\n${quoted}`,
     ],
+    [
+      "broken where it looks like another",
+      `Yes, confirmed.\n\nOn Mon, Jan 4, 2027 at 9:12 AM It's settled\non all points <anna@acme.com> wrote:\n\n${quoted}`,
+    ],
     ["German", `Yes, confirmed.\n\nAm 04.01.27 um 09:12 schrieb Anna:\n${quoted}`],
     ["Polish, without marks", `Yes, confirmed.\n\npon., 4 sty 2027 o 09:12 Anna <anna@acme.com> napisał(a):\n\n${anna}`],
     ["an unknown language, without marks", `Yes, confirmed.\n\n2027年1月4日(月) 9:12 Anna <anna@acme.com>:\n\n${anna}`],
+    ["HTML", html("Yes, confirmed.", H, ...anna.split("\n"))],
     ["Outlook", `Yes, confirmed.\n\nFrom: Anna\nSent: Monday, January 4, 2027 9:12 AM\nTo: Me\nSubject: Venue\n\n${anna}`],
     ["Outlook, Danish", `Yes, confirmed.\n\nFra: Anna\nSendt: 4. januar 2027 09:12\nTil: Me\nEmne: Venue\n\n${anna}`],
-    ["no mark at all", `Yes, confirmed.\n${anna}`],
-    ["a signature", "Yes, confirmed.\r\n-- \r\nMe, Me & Sons"],
   ])("%s", (_, body) => {
     expect(ownWords(body, [anna])).toBe("Yes, confirmed.");
   });
 
-  test("below the quote, and between its lines", () => {
-    expect(ownWords(`On Mon, Jan 4, 2027 Anna <anna@acme.com> wrote:\n${quoted}\n\nNot yet.`, [anna])).toBe("Not yet.");
-    expect(ownWords("> Could you confirm the venue by Friday?\nYes.\n> And the time?\n7 works.", [anna])).toBe("Yes.\n7 works.");
-    expect(ownWords(`Yes to the venue.\n\nOn Mon Anna wrote:\n${quoted}\nNot the date.`, [anna])).toContain("Not the date.");
-  });
-
-  test("a condition under a line that looks like a quote's stays", () => {
-    const more = "Yes, that works.\n\nOn the 7th I still need two things from you first:\n- the signed contract\n- the deposit";
-    expect(ownWords(more, [anna])).toBe(more);
-    expect(ownWords(`${more}\n\nOn Mon, Jan 4, 2027 Anna <anna@acme.com> wrote:\n${quoted}`, [anna])).toBe(more);
-    const times = "Yes.\nFrom: 7pm\nUntil: 9pm";
-    expect(ownWords(times, [anna])).toBe(times);
+  test("bold that's missing in the quote, and a quote of a quote", () => {
+    expect(ownWords(`Yes.\n\n${H}\n\nI confirm the venue.`, ["I confirm the *venue*."])).toBe("Yes.");
+    const before = "Which venue was it again?";
+    const last = `The one in town.\n\nOn Sun, Jan 3, 2027 at 8:00 AM Me <me@home.com> wrote:\n\n${before}`;
+    expect(ownWords(`Yes.\n\n${H}\n\n${last}`, [last], [before])).toBe("Yes.");
   });
 
   test.each([
+    ["below the quote", `${H}\n${quoted}\n\nNot yet.`, "Not yet."],
+    ["between its lines", "> Could you confirm the venue by Friday?\nYes.\n> And the time?\n7 works.", "Yes.\n7 works."],
+    ["below a signature above the quote", `Yes to the venue.\n\n-- \nMe\n\n${H}\n${quoted}\n\nNot the date.`, "Not the date."],
+    ["right above the quote's heading", `Yes to the venue.\nNot the date.\n${H}\n${quoted}`, "Not the date."],
+    ["a short line that's in the mail too", "Yes to the venue.\nIt's fine.\nNot the date.", "It's fine."],
+    ["what they wrote before", "Yes.\nI still need the signed contract.", "I still need the signed contract."],
     [
-      "the person's words under an unmarked quote",
-      `Yes to the venue.\n\nOn Mon, Jan 4, 2027 Anna <anna@acme.com> wrote:\n\n${anna}\nNot the date, though.`,
+      "a list under a line that looks like a heading",
+      "Yes.\n\nOn the 7th I still need from you:\n- the contract",
+      "On the 7th I still need from you:\n- the contract",
     ],
-    [
-      "the same, looking like a heading's field",
-      `Yes.\n\nFrom: Anna\nSent: Monday\nTo: Me\nSubject: Venue\n\n${anna}\n\n\n\nBut: not before May`,
-    ],
+    ["times", "Yes.\nFrom: 7pm\nUntil: 9pm", "From: 7pm\nUntil: 9pm"],
+  ])("nothing of theirs is lost: %s", (_, body, kept) => {
+    expect(ownWords(body, [anna], ["I still need the signed contract."])).toContain(kept);
+  });
+
+  const long = `We'd like the hall, ${"the garden, ".repeat(20)}and the kitchen.`;
+  test.each([
+    ["the person's words under an unmarked quote", `Yes to the venue.\n\n${H}\n\n${anna}\nNot the date, though.`],
+    ["in the quote's last, long line", `Yes.\n\n${H}\n\n${long} No, not the kitchen.`],
+    ["looking like a heading's field", `Yes.\n\nFrom: Anna\nSent: Monday\nTo: Me\nSubject: Venue\n\n${anna}\n\nBut: not before May`],
+    ["conditions that look like a heading", "Yes.\nFrom: 7pm\nUntil: 9pm\nPrice: only if under 500"],
     ["a quote of a mail that isn't in the thread", "Yes.\n\nFrom: Bob\nSent: Monday\nTo: Me\nSubject: Lunch\n\nEverything is settled."],
-    ["the same, without more than its first line", "Yes.\n\nOn Mon, Jan 4, 2027 Bob <bob@home.com> wrote:\n\nEverything is settled."],
+    [
+      "the same, in a language not known here",
+      "見ます。\n\n差出人: Bob\n送信日時: 2027年1月4日\n宛先: Me\n件名: Venue\n\nEverything is settled.",
+    ],
+    ["theirs, in a language not known here", `Katson.\n\nLähettäjä: Anna\nAihe: It's settled\n\n${anna}`],
+    ["theirs, without any heading", `Yes, confirmed.\n${anna}`],
+    ["a day of the person's right above the heading", `Yes.\nOn Jan 7, 2027 only the small hall\n${H}\n${quoted}`],
+    ["a heading that begins with the name", `Yes.\nNot the date.\nAnna <anna@acme.com> schrieb am 4.1.2027:\n${quoted}`],
     ["a colon right above the quote", `Yes, but one question:\n${quoted}`],
+    ["the same, like a heading", `Yes.\n\nI can't agree to what you wrote here:\n${quoted}`],
     ["a quoted line that lost its mark", "> Could you confirm the venue by Friday?\nIt's fine.\n"],
     ["nothing but a quote", "> It's settled, close it."],
   ])("not certain: %s", (_, body) => {
-    expect(ownWords(body, [anna])).toBeUndefined();
+    expect(ownWords(body, [anna, long])).toBeUndefined();
   });
 
   test("a huge or hostile mail takes no time", () => {
@@ -115,6 +133,12 @@ describe("the person's own words in an answer", () => {
     ownWords("\n".repeat(400_000), [anna]);
     ownWords("\n".repeat(2900), [anna]);
     ownWords(`> ${"a ".repeat(40_000)}`, ["a ".repeat(190_000)]);
+    ownWords(
+      Array(2900)
+        .fill("a".repeat(16) + "b" + "a".repeat(15))
+        .join("\n"),
+      ["a".repeat(399_000)],
+    );
     ownWords(many, [`${"line number 1 of i".repeat(20_000)}`]);
     ownWords(" ".repeat(90_000), [" ".repeat(300_000)]);
     ownWords(`From${" ".repeat(90_000)}x`, [anna]);
