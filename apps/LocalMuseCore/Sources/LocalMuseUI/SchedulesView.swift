@@ -130,7 +130,7 @@ struct ScheduleRow<MenuContent: View, RunsView: View>: View {
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 if let line = lastRunText {
                     PanelLink(destination: runs) { summary(line) }
-                        .buttonStyle(.plain)
+                        .tapOnlyButton()
                         .accessibilityHint("Opens its past runs")
                         .accessibilityIdentifier("schedule.runs")
                 } else {
@@ -142,7 +142,7 @@ struct ScheduleRow<MenuContent: View, RunsView: View>: View {
                         .frame(width: 28, height: 28).background(MuseTheme.wash, in: Circle())
                         .foregroundStyle(MuseTheme.accent)
                 }
-                .buttonStyle(.plain)
+                .tapOnlyButton()
                 .help(schedule.paused ? "Resume" : "Pause")
                 .accessibilityLabel(schedule.paused ? "Resume" : "Pause")
                 Menu { menu() } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
@@ -160,7 +160,7 @@ struct ScheduleRow<MenuContent: View, RunsView: View>: View {
                 RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.accent, lineWidth: 2)
             }
         }
-        .simultaneousGesture(TapGesture().onEnded { if schedule.agentChange != nil { opened() } })
+        .simultaneousGesture(TapGesture().onEnded { if schedule.agentChange != nil { onlyTap(opened) } })
         .opacity(schedule.paused ? 0.7 : 1)
     }
 

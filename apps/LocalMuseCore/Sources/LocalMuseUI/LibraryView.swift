@@ -255,7 +255,7 @@ struct LibraryView: View {
 
     private func tile<C: View>(_ item: LocalMuseCore.LibraryItem, @ViewBuilder label: () -> C) -> some View {
         Button { open(item) } label: { label() }
-            .buttonStyle(MuseTileButtonStyle())
+            .tapOnlyButton(tile: true)
             .contextMenu { menu(item) }
             .accessibilityLabel(item.name)
     }
@@ -482,7 +482,7 @@ struct LibraryView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MuseTheme.line))
                 }
-                .buttonStyle(MuseTileButtonStyle())
+                .tapOnlyButton(tile: true)
                 .contextMenu {
                     Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
                         act { try await session.setSpacePinned(space.name, pinned: !space.pinned) }
@@ -547,7 +547,7 @@ struct LibraryView: View {
                     }
                     .museCard(padding: 14)
                 }
-                .buttonStyle(MuseTileButtonStyle())
+                .tapOnlyButton(tile: true)
                 .contextMenu {
                     Button(s.pinned ? "Unpin" : "Pin", systemImage: s.pinned ? "pin.slash" : "pin") {
                         act { try await session.setSpacePinned(s.name, pinned: !s.pinned) }

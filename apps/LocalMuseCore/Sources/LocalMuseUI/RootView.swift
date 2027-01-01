@@ -170,6 +170,7 @@ public struct RootView: View {
         Group {
             chatSplit
         }
+            .watchesPresses()
             // A dozing assistant (hosted, asleep) is woken by the person; coming to the foreground reconnects
             // too (the app's scene phase). Each time it comes to the front, the assistant hears one
             // `devices.opened`.
@@ -973,7 +974,8 @@ public struct RootView: View {
 
     #if os(iOS)
     private var sidebarList: some View {
-        List(selection: $selection) {
+        // A long press on a chat is for its options: it doesn't select it.
+        List(selection: .init(get: { selection }, set: { to in onlyTap { selection = to } })) {
             if let main = session.mainChat {
                 MainChatRow(chat: main, assistantName: session.info?.assistantName)
                     .tag(Destination.chat(main.id))

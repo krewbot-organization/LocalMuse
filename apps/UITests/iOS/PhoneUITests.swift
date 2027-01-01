@@ -610,6 +610,61 @@ final class PhoneUITests: XCTestCase {
         }
     }
 
+    /// A press held longer than a tap never opens the chat, also one let go just before its options come (owner,
+    /// 2027-01-01: "Long presses in the chat selector sometimes opens the chat instead of the options").
+    func testALongPressOnAChatNeverOpensIt() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        let drawer = app.descendants(matching: .any)["drawer"]
+        let row = app.phoneDrawerRow("Vendors")
+        for seconds in [0.4, 0.4, 0.4, 1] {
+            row.press(forDuration: seconds)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(drawer.exists, "a press of \(seconds) s opened the chat")
+            let menu = app.buttons["Rename…"].exists
+            if seconds == 1 { XCTAssertTrue(menu, "no options after a second") }
+            if menu {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap()
+                XCTAssertTrue(app.buttons["Rename…"].waitForNonExistence(timeout: 5))
+            }
+        }
+        // And a tap opens it as before, right after a press too.
+        row.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "a tap didn't open the chat")
+    }
+
+    /// The same in the list a large iPhone shows on its side instead of the drawer.
+    func testALongPressInTheWideListNeverOpensTheChat() throws {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        guard app.buttons["toolbar.drawer"].waitForNonExistence(timeout: 10) else { throw XCTSkip("Needs a large iPhone") }
+        let row = app.cells.containing(NSPredicate(format: "label CONTAINS[c] 'Vendors'")).firstMatch
+        if !row.waitForExistence(timeout: 5) || !row.isHittable { app.navigationBars.buttons.firstMatch.tap() }
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.cells.firstMatch.swipeUp() }
+        let open = app.navigationBars["Vendors"]
+        for _ in 0..<3 {
+            row.press(forDuration: 0.4)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertFalse(open.exists, "a press of 0.4 s opened the chat")
+            if app.buttons["Rename…"].exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap()
+                XCTAssertTrue(app.buttons["Rename…"].waitForNonExistence(timeout: 5))
+            }
+        }
+        row.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "a tap didn't open the chat")
+    }
+
+    /// A swipe to the left closes the drawer, also one that starts on a chat: it opened that chat.
+    func testASwipeOnAChatClosesTheDrawer() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        let drawer = app.descendants(matching: .any)["drawer"]
+        let from = app.phoneDrawerRow("Mac requests").coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -200, dy: 0)))
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "the drawer stayed")
+        XCTAssertFalse(app.element(containing: "Turn on Messages?").waitForExistence(timeout: 3), "the swipe opened the chat")
+    }
+
     /// The menu puts the keyboard away as it opens (owner, 2026-12-03: it stayed up over the drawer).
     func testTheMenuPutsTheKeyboardAway() {
         let field = app.composer
