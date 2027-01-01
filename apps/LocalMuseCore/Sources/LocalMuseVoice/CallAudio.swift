@@ -38,6 +38,41 @@ public enum CallAudioEvent: Sendable, Equatable {
     /// Everything queued has been said.
     case doneSpeaking
     case failed(String)
+    /// The audio stopped (its route changed) and couldn't start again: the call can't go on.
+    case audioLost(String)
+}
+
+/// The call's audio off for a while: its route changed (AirPods in or out, the Mac's output switched) or something else
+/// took it (a phone call, put on hold). What was being said is kept and said again when it's back, from the start of the
+/// sentence it cut; a reply paused when it stopped stays paused.
+public struct AudioBreak: Sendable, Equatable {
+    public private(set) var off = false
+    public private(set) var toSay: [String] = []
+    public private(set) var held = false
+
+    public init() {}
+
+    /// The audio goes off while `current` plays (if any) and `waiting` wait. False when it already was.
+    public mutating func stop(saying current: String?, waiting: [String], held: Bool) -> Bool {
+        guard !off else { return false }
+        off = true
+        toSay = (current.map { [$0] } ?? []) + waiting
+        self.held = held
+        return true
+    }
+
+    /// The caller cut the reply while the audio was off: nothing is said again.
+    public mutating func forget() {
+        toSay = []
+        held = false
+    }
+
+    /// The audio is back: what to say again, in order, and whether it stays paused. Nil when it wasn't off.
+    public mutating func resume() -> (say: [String], held: Bool)? {
+        guard off else { return nil }
+        defer { self = AudioBreak() }
+        return (toSay, held)
+    }
 }
 
 /// What the microphone has sent since it started: a call that hears nothing at all is broken, not quiet (TestFlight
@@ -168,6 +203,11 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor private var next: (sentence: String, audio: Task<[AVAudioPCMBuffer], Error>)?
     /// When the assistant last finished saying everything: what's heard just after is its own voice's tail (EchoTail).
     private var _doneSpeakingAt: Date?
+    /// The sentence playing now (a break says it again).
+    @MainActor private var current: String?
+    @MainActor private var audioBreak = AudioBreak()
+    /// The engine's "its configuration changed" notice (it stopped: a new route, a new device).
+    private var routeObserver: NSObjectProtocol?
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
     public init(listener: CallListener, speaker: CallSpeaker) {
@@ -219,6 +259,46 @@ public final class CallAudio: @unchecked Sendable {
         engine.prepare()
         try engine.start()
         player.play()
+        // After the start: turning voice processing on can post it too.
+        let started = engine
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: started, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // The engine goes on through some changes: only a stopped one is started again.
+                guard let self, self.engine === started, !started.isRunning else { return }
+                self.suspend("its route changed")
+                do { try self.resume("the new route") } catch {
+                    self.continuation.yield(.audioLost("The microphone couldn't start again: \(error.localizedDescription)"))
+                }
+            }
+        }
+    }
+
+    /// Whether the audio is off for now (suspend).
+    @MainActor public var suspended: Bool { audioBreak.off }
+
+    /// The audio off for a while (a phone call, a new route): the microphone and player stop, what was being said waits.
+    @MainActor
+    public func suspend(_ why: String) {
+        let waiting = (next.map { [$0.sentence] } ?? []) + queue
+        guard audioBreak.stop(saying: current, waiting: waiting, held: lock.withLock { _heldAt != nil }) else { return }
+        voiceLog.notice("audio off: \(why, privacy: .public)")
+        flush() // the working bubble goes on waiting: it plays again once the audio is back
+        teardown()
+    }
+
+    /// The audio back on a new engine (the route may have changed): the cut sentence again, then the rest.
+    @MainActor
+    public func resume(_ why: String) throws {
+        guard let back = audioBreak.resume() else { return }
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        try start()
+        voiceLog.notice("audio back: \(why, privacy: .public)")
+        queue = back.say + queue
+        if back.held { hold(true) }
+        if !queue.isEmpty, speakingTask == nil { pump() }
     }
 
     /// Starts the microphone again on a new engine (it sent nothing).
@@ -241,6 +321,8 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     private func teardown() {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         // Voice processing off before the engine stops (the other order can crash on iOS 18).
         if engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
@@ -268,6 +350,7 @@ public final class CallAudio: @unchecked Sendable {
     public func say(_ sentence: String) {
         queue.append(sentence)
         setWorking(false)
+        guard !audioBreak.off else { return } // said when the audio is back
         if speakingTask == nil { pump() } else { prefetch() }
     }
 
@@ -283,7 +366,15 @@ public final class CallAudio: @unchecked Sendable {
     /// Stop talking now and drop what's queued (the user cut in).
     @MainActor
     public func stopSpeaking() {
+        audioBreak.forget()
+        flush()
+    }
+
+    /// Drop what's playing and queued; the player goes on for what comes next (not while the audio is off).
+    @MainActor
+    private func flush() {
         queue.removeAll()
+        current = nil
         next?.audio.cancel()
         next = nil
         speakingTask?.cancel()
@@ -291,7 +382,8 @@ public final class CallAudio: @unchecked Sendable {
         player.stop()
         player.volume = 1
         lock.withLock { _far = []; _heldAt = nil }
-        player.play()
+        // A player told to play on a stopped engine raises (the audio off, or a start that failed).
+        if !audioBreak.off, engine.isRunning { player.play() }
     }
 
     /// The loudest microphone-to-playback ratio since the last call, then a fresh count.
@@ -346,7 +438,7 @@ public final class CallAudio: @unchecked Sendable {
         toneTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(WorkingTone.every * 1_000_000_000))
-                guard let self, !Task.isCancelled, !self.speaking else { continue }
+                guard let self, !Task.isCancelled, !self.speaking, !self.audioBreak.off else { continue }
                 self.player.scheduleBuffer(self.tone(), completionHandler: nil)
             }
         }
@@ -375,12 +467,14 @@ public final class CallAudio: @unchecked Sendable {
                         // stopSpeaking can run during synthesis or while a buffer plays.
                         guard !Task.isCancelled else { return }
                         if !started {
+                            self.current = sentence
                             self.continuation.yield(.playbackStarted(sentence, gap: lastEnded.map { Date().timeIntervalSince($0) }))
                             started = true
                         }
                         await self.play(buffer)
                     }
                     if started { lastEnded = Date() }
+                    self.current = nil
                 } catch {
                     guard !Task.isCancelled else { return }
                     self.next = nil
