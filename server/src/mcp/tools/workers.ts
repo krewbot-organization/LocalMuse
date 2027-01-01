@@ -24,6 +24,8 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
         "This chat's workers and scheduled runs, running and ended in the last day, newest first: id, state, when, result. Read one's whole run with worker_read.",
       input: { all: z.boolean().optional().describe("Every chat's, not just this chat's") },
       readOnly: true,
+      // Made again to follow a job or a page: its repeats are watching (Repeats).
+      watch: true,
       handler: (ctx, { all }) => {
         const list = chats.workers().filter((w) => all || w.chatId === ctx.chatId);
         if (!list.length) return { text: all ? "No workers in the last day." : "No workers in this chat in the last day." };

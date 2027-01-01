@@ -31,7 +31,20 @@ function actAsMac(c: LocalMuseClient, mac: string) {
   c.onEvent((e) => {
     if (e.type !== "mac.call") return;
     ran.push({ mac, tool: e.tool });
-    void c.call("mac.result", { callId: e.callId, text: `${mac} ran ${e.tool}` });
+    // An event asked for by its id (before changing or deleting it): one of the person's own.
+    const text =
+      e.tool === "mac_calendar_events" && e.args.id
+        ? JSON.stringify({
+            title: "Dentist",
+            start: "2027-03-04T10:00:00Z",
+            end: "2027-03-04T11:00:00Z",
+            allDay: false,
+            calendar: "Home",
+            repeats: false,
+            guests: [],
+          })
+        : `${mac} ran ${e.tool}`;
+    void c.call("mac.result", { callId: e.callId, text });
   });
 }
 
@@ -95,6 +108,38 @@ describe("Mac tools per Apple account", () => {
     await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
     await t.app.services.turns.idle(t.mainChatId);
     expect(ran).toEqual([{ mac: "Sam's Mac", tool: "mac_window_screenshot" }]);
+  }, 90_000);
+
+  // A model that lists only the core deletes through run_tool: the card, whose it is and whose Mac runs it are the same
+  // as a direct call's.
+  test("a guest's delete through run_tool asks with the same card as a direct one, and runs on the guest's Mac", async () => {
+    await ownerMac.call("mac.register", { tools: ["mac_calendar_events", "mac_calendar_delete"] });
+    await guestMac.call("mac.register", { tools: ["mac_calendar_events", "mac_calendar_delete"] });
+    const card = async () => {
+      const all = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+      return all.find((a) => a.tool === "mac_calendar_delete")!;
+    };
+    t.fake.enqueue({ tools: [tool("mac_calendar_delete", { id: "E1" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await askFrom(guestPhone, "cancel the dentist"))).toContain("needs the user's approval");
+    const direct = await card();
+    await t.host.call("approvals.decide", { id: direct.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+
+    ran.length = 0;
+    t.fake.enqueue({ tools: [tool("run_tool", { name: "mac_calendar_delete", input: { id: "E1" } })] }, (req) => ({
+      text: req.toolResults.at(-1)!.text,
+    }));
+    expect(textOf(await askFrom(guestPhone, "cancel the dentist"))).toContain("needs the user's approval");
+    const through = await card();
+    expect(ran.filter((r) => r.tool === "mac_calendar_delete")).toEqual([]);
+    const same = ({ id: _i, createdAt: _c, expiresAt: _e, status: _s, ...rest }: typeof direct) => rest;
+    expect(same(through)).toEqual(same(direct));
+    t.fake.enqueue({ tools: [tool("run_tool", { name: "mac_calendar_delete", input: { id: "E1" } })] }, (req) => ({
+      text: req.toolResults.at(-1)!.text,
+    }));
+    await t.host.call("approvals.decide", { id: through.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(ran.filter((r) => r.tool === "mac_calendar_delete")).toEqual([{ mac: "Sam's Mac", tool: "mac_calendar_delete" }]);
   }, 90_000);
 
   test("a guest allowing their Mac from its card carries on on the guest's Mac, though the chat's turn moved on", async () => {

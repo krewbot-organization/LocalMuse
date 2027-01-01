@@ -1005,7 +1005,13 @@ export class TurnRunner {
   private watch(stop: () => void, cpu?: CpuReader): Watched | undefined {
     const stuck = this.env.stuck;
     if (!stuck) return undefined;
-    const w: Watched = { watch: new TaskWatch(Date.now()), stop, cpu, stuckRule: stuck.on(), repeats: new Repeats() };
+    const w: Watched = {
+      watch: new TaskWatch(Date.now()),
+      stop,
+      cpu,
+      stuckRule: stuck.on(),
+      repeats: new Repeats(Date.now, (tool) => this.mcp.wayOut(bareTool(tool))),
+    };
     this.watched.add(w);
     this.watchTimer ??= setInterval(() => this.lookAtWatched(), Math.min(stuck.checkEveryMs ?? STUCK_CHECK_MS, SILENT_CHECK_MS));
     return w;

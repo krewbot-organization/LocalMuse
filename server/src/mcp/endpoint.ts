@@ -1,3 +1,4 @@
+import { runToolCall } from "./run-tool-call.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, isInitializeRequest, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -113,6 +114,11 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    * its `krewbotTools` or `only`, never in chats.
    */
   passOnly?: boolean;
+  /**
+   * A look meant to be made again and again (a job's progress, a page loading): the same answer soon after isn't a sign
+   * of a model stuck, so the early repeat hint (Repeats' wayOut) never comes for it.
+   */
+  watch?: boolean;
   /** An alpha feature's tool: false while that alpha is off (find_tools doesn't find it then). */
   alpha?: () => boolean;
   /**
@@ -450,8 +456,68 @@ export class McpEndpoint {
 
   /** A tool's description, with its how-to on the stable context. */
   private described(t: { name: string; description: string }, stable?: boolean): string {
-    const howTo = stable ? this.stable?.howTo(t.name) : undefined;
+    return stable ? this.asRunTool(this.withHowTo(t)) : t.description;
+  }
+
+  /** A tool's description with its how-to, as written. */
+  private withHowTo(t: { name: string; description: string }): string {
+    const howTo = this.stable?.howTo(t.name);
     return howTo ? `${t.description}\n\n${howTo}` : t.description;
+  }
+
+  /**
+   * The unlisted tools a listed look names as the way to act on what it shows (mac_calendar_events: update, delete), on a
+   * core list; none for a look meant to be repeated (watch), nor on a cloud list. A repeat of the look names them.
+   */
+  wayOut(name: string): string[] {
+    if (!this.stable?.core()) return [];
+    const t = this.stableTools().find((x) => x.name === name);
+    return t && t.readOnly && !t.watch ? this.unlistedIn(this.withHowTo(t)) : [];
+  }
+
+  /**
+   * Our tools that text can name as a run_tool call while only the core is listed: usable here, not on the core. A
+   * model the person runs on llama-server can't call a name that isn't listed (its grammar allows only listed names):
+   * named bare, it came out as the listed tool nearest to it, again and again.
+   */
+  private unlisted(): string[] {
+    const core = this.stable?.core();
+    if (!core) return [];
+    return this.tools
+      .filter((t) => !core.has(t.name) && !t.passOnly && (t.alpha?.() ?? true) && (t.available?.() ?? true))
+      .map((t) => t.name);
+  }
+
+  /**
+   * Text on a core list with every tool of ours named in it that isn't listed (and can be used here) written as the
+   * run_tool call that runs it, from the list itself so the two can't drift. Without a core (a cloud model) it's as
+   * written. It changes only when the list or what can be used does.
+   */
+  asRunTool(text: string): string {
+    const re = this.unlistedPattern();
+    return re ? text.replace(re, (name) => runToolCall(name)) : text;
+  }
+
+  /** Unlisted tools of ours the text names (asRunTool writes them as run_tool calls). */
+  unlistedIn(text: string): string[] {
+    const re = this.unlistedPattern();
+    return re ? [...new Set(text.match(re) ?? [])] : [];
+  }
+
+  /**
+   * The unlisted names as they appear in text: snake_case ones anywhere as a word; a plain word (track) only as a name,
+   * in brackets or backticks, not the English word.
+   */
+  private unlistedPattern(): RegExp | undefined {
+    const names = this.unlisted().sort((a, b) => b.length - a.length);
+    if (!names.length) return undefined;
+    const snake = names.filter((n) => n.includes("_"));
+    const plain = names.filter((n) => !n.includes("_"));
+    const parts = [
+      ...(snake.length ? [`(?<![\\w."])(?:${snake.join("|")})(?![\\w"])`] : []),
+      ...(plain.length ? [`(?<=[(\`])(?:${plain.join("|")})(?=[)\`])`] : []),
+    ];
+    return new RegExp(parts.join("|"), "g");
   }
 
   /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */

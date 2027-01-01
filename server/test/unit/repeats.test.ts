@@ -3,7 +3,17 @@
 // answer within 30 s of the last gets a line from the fifth look and stops the run at twenty; looks further apart
 // never count. A card never counts; a named wait isn't run again before it's over.
 import { describe, expect, test } from "bun:test";
-import { HINT_AFTER, Repeats, SAME_WITHIN_MS, STOP_IN_ROW, STOP_QUICK, STOP_SAME, type Wait } from "../../src/turns/repeats.ts";
+import {
+  HINT_AFTER,
+  Repeats,
+  SAME_HINT_FROM,
+  SAME_WITHIN_MS,
+  STOP_IN_ROW,
+  STOP_QUICK,
+  STOP_SAME,
+  WAY_OUT_HINT_FROM,
+  type Wait,
+} from "../../src/turns/repeats.ts";
 
 let n = 0;
 let clock = 0;
@@ -129,5 +139,23 @@ describe("repeats", () => {
     for (let i = 0; i < HINT_AFTER - 1; i++) call(r, "t", { a: 1 }, false, "no");
     call(r, "t", { a: 1 }, true, "yes");
     for (let i = 0; i < HINT_AFTER - 1; i++) expect(call(r, "t", { a: 1 }, false, "no").refused).toBeUndefined();
+  });
+
+  // A model that can't call a tool that isn't listed made the look that names it again: the way out comes at the third.
+  test("a look that names unlisted tools as the way on gets the hint naming them from the third repeat; others from the fifth", () => {
+    const r = new Repeats(
+      () => clock,
+      (tool) => (tool === "mcp__krewbot__mac_calendar_events" ? ["mac_calendar_update", "mac_calendar_delete"] : []),
+    );
+    const look = (tool: string) => call(r, tool, { day: "2027-03-04" }, true, "Dentist 10:00 (id E1)").line;
+    const events = Array.from({ length: SAME_HINT_FROM }, () => look("mcp__krewbot__mac_calendar_events"));
+    expect(events.slice(0, WAY_OUT_HINT_FROM - 1)).toEqual([undefined, undefined]);
+    expect(events[WAY_OUT_HINT_FROM - 1]).toBe(
+      'This came back exactly as it did 1 s ago: nothing has changed. To act on what it shows, call the tool for that, which isn\'t in your list: run_tool (name: "mac_calendar_update"), run_tool (name: "mac_calendar_delete"). Or tell the user.',
+    );
+    // A look with no way out named (a cloud list, a job being watched) keeps the fifth and today's words.
+    const other = Array.from({ length: SAME_HINT_FROM }, () => look("mcp__krewbot__workers_list"));
+    expect(other.slice(0, SAME_HINT_FROM - 1).every((l) => l === undefined)).toBe(true);
+    expect(other.at(-1)).toBe("This came back exactly as it did 1 s ago: nothing has changed. Do something else, or tell the user.");
   });
 });

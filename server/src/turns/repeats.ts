@@ -13,6 +13,7 @@
 // A new message starts a new run, so the count starts afresh.
 
 import { createHash } from "node:crypto";
+import { runToolCall } from "../mcp/run-tool-call.ts";
 import { WORKER_ARG } from "../mcp/worker-arg.ts";
 
 /** Failures of one call before it's refused with the reason. */
@@ -25,6 +26,11 @@ export const STOP_IN_ROW = 20;
 export const SAME_WITHIN_MS = 30_000;
 /** Quick repeats from which the result says nothing has changed. */
 export const SAME_HINT_FROM = 5;
+/**
+ * The same, for a look that names tools not on the model's list as the way on (wayOut): a model that can't call a name
+ * that isn't listed makes the look again instead, so the way out is named sooner.
+ */
+export const WAY_OUT_HINT_FROM = 3;
 /** Quick repeats (and calls made before a named wait was over) that stop the run. */
 export const STOP_QUICK = 20;
 
@@ -92,7 +98,14 @@ export class Repeats {
   /** Set once the run went over a limit. */
   stopped = false;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /**
+   * `wayOut`: for a tool, the unlisted tools its listed description names as the way on (none on a cloud list, nor for a
+   * look meant to be repeated).
+   */
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly wayOut: (tool: string) => string[] = () => [],
+  ) {}
 
   /** A call is about to run (or started): its identity, kept by its id. */
   started(id: string, tool: string, input: unknown) {
@@ -140,8 +153,11 @@ export class Repeats {
     s.at = now;
     s.waitFrom = undefined;
     if (s.quick >= STOP_QUICK) this.stopped = true;
-    if (s.quick < SAME_HINT_FROM - 1 || since >= SAME_WITHIN_MS) return undefined;
-    return `This came back exactly as it did ${seconds(since)} ago: nothing has changed. Do something else, or tell the user.`;
+    const out = this.wayOut(tool);
+    if (s.quick < (out.length ? WAY_OUT_HINT_FROM : SAME_HINT_FROM) - 1 || since >= SAME_WITHIN_MS) return undefined;
+    const same = `This came back exactly as it did ${seconds(since)} ago: nothing has changed.`;
+    if (!out.length) return `${same} Do something else, or tell the user.`;
+    return `${same} To act on what it shows, call the tool for that, which isn't in your list: ${out.map(runToolCall).join(", ")}. Or tell the user.`;
   }
 
   /** A call ended; true when the run should stop now. `wait`: KrewBot marked its result as one to wait on. */
