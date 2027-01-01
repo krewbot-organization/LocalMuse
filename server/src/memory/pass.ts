@@ -4,6 +4,7 @@
 // the bullets, in one commit. It never writes SOUL.md, and only ever replaces a line it wrote itself: a line the user
 // edits loses its fact (MemoryPage), so no fact points at it any more.
 import type { ChatStore } from "../chats/chat-store.ts";
+import { FEED_HEADING } from "./feed-section.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { Message } from "../protocol/models.ts";
@@ -443,7 +444,7 @@ const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 /** A bullet added to a page: before a Feed heading when there is one (the Feed's interests stay together), else at the end. */
 export function addBullet(page: string, text: string): string {
   const lines = page.replace(/\n+$/, "").split("\n");
-  const feed = lines.findIndex((l) => /^#+\s*feed\b/i.test(l.trim()));
+  const feed = lines.findIndex((l) => FEED_HEADING.test(l));
   const at = feed < 0 ? lines.length : feed;
   let end = at;
   while (end > 0 && !lines[end - 1]!.trim()) end--;

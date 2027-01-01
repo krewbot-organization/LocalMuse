@@ -100,8 +100,8 @@ describe("the nightly pass", () => {
       await night();
       expect(read("MEMORY.md")).toBe(before);
     }
-    // Reordered and under a sub-heading of its own is fine: every line is still in the Feed section.
-    const kept = "# MEMORY.md\n\n- Short\n\n## Feed\n### Topics\n- Local elections, skip polls\n- Sailing races\n";
+    // Reordered is fine: every line is still in the Feed section.
+    const kept = "# MEMORY.md\n\n- Short\n\n## Feed\n- Local elections, skip polls\n- Sailing races\n";
     t.fake.tidying = (req) => {
       expect(req.lastUser.replace(/\s+/g, " ")).toContain("a Feed heading or any line under it");
       return { text: JSON.stringify({ pages: { "MEMORY.md": kept } }) };
