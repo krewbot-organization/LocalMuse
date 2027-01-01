@@ -185,3 +185,13 @@ describe("where a command sends a vault secret", () => {
     expect(siteHost("https://www.GitHub.com")).toBe("github.com");
   });
 });
+
+test("a line that asks only because part of it can't be read says so; one with another reason doesn't", () => {
+  const policy = buildPolicy({ home: "/Users/alex", protectedDirs: [] });
+  const ctx = { policy, cwd: "/Users/alex/KrewBot/workspace" };
+  const v = (command: string) => evaluate({ kind: "bash", command }, ctx);
+  expect(v("X=ls; $X -la").unreadableOnly).toBe(true);
+  expect(v("X=ls; $X -la; git push origin main").unreadableOnly).toBeUndefined();
+  expect(v(". ./env.sh").unreadableOnly).toBeUndefined();
+  expect(v("ls -la").unreadableOnly).toBeUndefined();
+});
