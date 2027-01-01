@@ -64,7 +64,7 @@ const day = (ahead: number) => new Date(now + ahead * 86_400_000).toLocaleDateSt
 test("the person's own promise and another's are noted, without a word, and only what names a time goes to the model", async () => {
   const day3 = day(3);
   mine(`I'll send you the photos on ${day3}.`);
-  const thread = mine("Could you quote the hall?");
+  const thread = mine("Could you quote the hall?", undefined, undefined, -1000);
   theirs(`You'll have the quote on ${day3}.\n\nSent from my iPhone`, thread, undefined, 1000);
   mine("Thanks, great to hear!", undefined, "Bob <bob@home.com>");
   says(
@@ -244,6 +244,46 @@ test("promised and kept, or put off, between two looks: one promise, as it stand
   ]);
 }, 60_000);
 
+test("kept in plain words in its thread; another promise about the same subject is one of its own", async () => {
+  const thread = await noted("other");
+  const first = list()[0]!.day;
+  const d = day(5);
+  theirs(`I'll bring the signed plan on ${d}.`, thread, undefined, 1000);
+  says({ mail: "M1", what: "Bring the signed plan", day: d, quote: `I'll bring the signed plan on ${d}.` });
+  await tick();
+  expect(list()).toMatchObject([
+    { what: "Send the plan", day: first },
+    { what: "Bring the signed plan", day: d },
+  ]);
+  // A signature's link brings nothing.
+  theirs("Here's the plan.\n\nhttps://acme.example", thread, undefined, 2000);
+  says({ mail: "M1", promise: "P1", kept: true, quote: "Here's the plan." });
+  await tick();
+  expect(list().map((p) => p.state)).toEqual(["open", "open"]);
+  theirs("Just sent it over, sorry for the delay.", thread, undefined, 3000);
+  says({ mail: "M1", promise: "P1", kept: true, quote: "Just sent it over, sorry for the delay." });
+  await tick();
+  expect(list()).toMatchObject([
+    { what: "Bring the signed plan", state: "open" },
+    { what: "Send the plan", state: "done" },
+  ]);
+}, 60_000);
+
+test("after a failed run, one writer at a time", async () => {
+  const d = day(3);
+  theirs(`I'll call on ${d}.`, mine("Hi", undefined, "Bob <bob@home.com>", -1000), "Bob <bob@home.com>");
+  mine(`I'll send it on ${d}.`, undefined, undefined, 1000);
+  t.fake.promising = () => ({ text: "Sorry?" });
+  await tick();
+  says({ mail: "M1", what: "Call", day: d, quote: `I'll call on ${d}.` });
+  await tick();
+  const last = t.fake.promisingRequests.at(-1)!.lastUser;
+  expect(last).toContain("I'll call on");
+  expect(last).not.toContain("I'll send it on");
+  await tick();
+  expect(t.fake.promisingRequests.at(-1)!.lastUser).toContain("I'll send it on");
+}, 60_000);
+
 test("a mail keeps only what it's about, and only its writer's", async () => {
   await noted("other");
   const d = day(4);
@@ -393,6 +433,13 @@ test("a reply that read mail gets nothing; later in that chat the owner has to h
     expect((await told("Thanks!", { action: "reopen", id }))[0]).toContain("Ask the user first");
     await told("No, not yet", { action: "reopen", id });
     expect(list()).toMatchObject([{ state: "open" }]);
+    // Told in two messages.
+    const friday = day(6);
+    const photos = { action: "add", by: "user", who: "Lena", what: "Send the photos", day: friday, quote: `By ${friday}` };
+    t.fake.enqueue({ text: "By when?" });
+    await t.ask(t.mainChatId, "I promised Lena the photos");
+    expect((await told(`By ${friday}`, photos))[0]).toContain("Noted");
+    t.app.services.promises.forget("chat");
     // A yes to something else makes none.
     const d = day(5);
     const yes = `Ok, ${d} works`;

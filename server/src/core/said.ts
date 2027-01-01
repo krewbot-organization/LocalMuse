@@ -24,6 +24,11 @@ export const mentions = (text: string, what: string) => {
   const subject = subjectOf(what);
   return /\p{L}{3}|\p{N}/u.test(subject) && sharesWord(subject, text);
 };
+/** Both are about the same: each word of one is in the other ("Send the quote", "Get the quote ready" aren't). */
+export const sameSubject = (a: string, b: string) => {
+  const all = (x: string, y: string) => wordsOf(subjectOf(x)).every((w) => sharesWord(w, subjectOf(y)));
+  return mentions(a, b) && all(a, b) && all(b, a);
+};
 /** "Great, thanks!": neither a question nor anything to answer, and no go for anything. */
 export const onlyThanks = (text: string) => wordsOf(text).every((w) => THANKS.has(w));
 /** Every number in `what` stands in `text` too. */

@@ -62,12 +62,12 @@ test("an answer that settles it closes it, without a word; brought back, it's as
   expect(await tick()).toEqual({ ran: false, reason: "no_changes" });
   expect(item(id)).toMatchObject({ state: "done", status: "Anna needs a yes · You answered on Tue, Jan 5" });
   expect((await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length).toBe(before);
-  // One small run without tools, and only the person's own words in it.
+  // One small run without tools: the person's own words, and what they were asked.
   expect(t.fake.answeringRequests.length).toBe(1);
   const [req] = t.fake.answeringRequests;
   expect(req!.body.tools ?? []).toEqual([]);
   expect(req!.lastUser).toContain("Yes, the venue is fine.");
-  expect(req!.lastUser).not.toContain("Could you confirm");
+  expect(req!.lastUser).toContain('"theyWrote":["Could you confirm the venue');
 
   await t.host.call("tracking.setDone", { id, done: false });
   expect(item(id)).toMatchObject({ state: "open", status: "Anna needs a yes", dueDate: "2027-01-08" });
@@ -275,6 +275,20 @@ test("a word of thanks in between is no second question, filler is no name", asy
   expect(item(a.id).state).toBe("done");
   expect(item(b.id).state).toBe("open");
   t.app.services.tracking.dismiss(b.id);
+}, 60_000);
+
+test("two people's To-dos are never judged in one run", async () => {
+  const a = asked("Confirm the hall");
+  const threadId = `<b${++n}@home.com>`;
+  box.add({ id: `INBOX:${++n}`, threadId, from: "Bob <bob@home.com>", to: box.email, subject: "Keys", date: new Date(now).toISOString(), body: "Keys? A2 is settled." }); // prettier-ignore
+  const b = t.app.services.tracking.track(t.mainChatId, { title: "Tell Bob about the keys", status: "Bob waits", sourceRef: `gmail:${threadId}` }, { auto: true }).item; // prettier-ignore
+  answer(a.threadId, "I'll look at it.");
+  answer(threadId, "They're under the mat.", "Bob <bob@home.com>");
+  says({ settled: false, quote: "" });
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(2);
+  for (const r of t.fake.answeringRequests) expect(r.lastUser.includes("A2 is settled") && r.lastUser.includes("the hall")).toBe(false);
+  for (const id of [a.id, b.id]) t.app.services.tracking.dismiss(id);
 }, 60_000);
 
 test("they wrote twice: an answer that names the item is judged, with what they asked", async () => {

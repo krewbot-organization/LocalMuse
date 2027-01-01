@@ -2893,7 +2893,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       shared: () => interests.shared(),
       said: (chatId) => {
         const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
-        return last && { text: last.text, after: chats.replyBefore(chatId, last.id) };
+        return last && { text: last.text, after: chats.replyBefore(chatId, last.id), earlier: chats.lastSaid(chatId, last.id)?.text ?? "" };
       },
       readOutside: (chatId) => approvals.writesFromOutside(chatId),
       everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
