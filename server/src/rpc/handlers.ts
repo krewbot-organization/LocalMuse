@@ -1,3 +1,4 @@
+import { TEXT as WEEK_AHEAD } from "../feed/week-ahead.ts";
 import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
 import type { Services } from "../app.ts";
 import { importCookies } from "../browser/cookie-import.ts";
@@ -330,7 +331,16 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("feed.markSeen", () => ({ lastSeenAt: s.feed.markSeen() }));
   r.on("feed.hide", ({ id }, { device }) => ({ post: s.feed.hide(seen(id, device)) }));
-  r.on("feed.lessLikeThis", ({ id }, { device }) => ({ post: s.feed.lessLikeThis(seen(id, device)) }));
+  r.on("feed.lessLikeThis", ({ id }, { device }) => {
+    const post = s.feed.lessLikeThis(seen(id, device));
+    // No model writes this one, so none could take the hint. A guest only hides it: the post is the owner's.
+    const off = post.sourceRef.startsWith("cal:week-") && s.settings.file.value.feed?.weekAhead !== false;
+    if (off && s.account.roleOf(device) !== "guest") {
+      s.settings.file.update((d) => void (d.feed = { ...d.feed, weekAhead: false }));
+      s.chats.addMessage(s.chats.mainChatId(), "agent", [{ type: "text", text: WEEK_AHEAD.off }]);
+    }
+    return { post };
+  });
   // A guest sees the written lines, as in the memory; what was worked out from the owner's chats is the owner's.
   r.on("feed.interests", (_, { device }) => ({
     interests: s.account.roleOf(device) === "guest" ? s.interests.list(true) : s.interests.show(),

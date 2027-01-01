@@ -104,6 +104,8 @@ export interface CheckInDeps {
   renewals?(): Pick<Renewals, "due" | "told"> | undefined;
   /** Renewals a mailbox couldn't be asked about before are checked again, each morning. */
   retryRenewals?(day: string): Promise<void>;
+  /** On Sunday afternoon: the week ahead for the Feed (feed/week-ahead.ts). */
+  weekAhead?: { tick(): Promise<boolean>; nextAt(): number | undefined };
   /** Holds back posts that only repeat the calendar. */
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
@@ -219,7 +221,13 @@ export class CheckIn {
     if (!cfg.enabled || (!this.d.modelReady() && lifts === undefined) || this.d.parked?.()) return undefined;
     const slot = this.nextSlotAt(cfg, Math.max(this.now(), lifts ?? 0));
     const held = this.held();
-    return held ? Math.min(slot ?? Infinity, Math.max(this.now(), this.tellFrom(held.day))) : slot;
+    const week = this.d.weekAhead?.nextAt();
+    const all = [
+      slot,
+      week && (week > this.now() ? week + this.offset() : week),
+      held && Math.max(this.now(), this.tellFrom(held.day)),
+    ].filter((t) => t !== undefined);
+    return all.length ? Math.min(...all) : undefined;
   }
 
   private nextSlotAt(cfg: CheckInSettings, from: number): number | undefined {
@@ -260,8 +268,13 @@ export class CheckIn {
     const cfg = this.d.settings();
     if (!cfg.enabled) return { ran: false, reason: "disabled" };
     await this.tellHeld();
+    // Needs no model, and has its own time.
+    const week = !this.d.parked?.() && (await this.d.weekAhead?.tick());
     const slot = this.dueSlot(cfg);
-    if (slot === undefined) return { ran: false, reason: "not_due" };
+    if (slot === undefined) {
+      if (week && !this.running) this.d.afterRun?.();
+      return { ran: false, reason: "not_due" };
+    }
     if (this.d.parked?.()) return { ran: false, reason: "parked" };
     if (!this.d.modelReady()) return { ran: false, reason: "no_model" };
     if (this.running) return { ran: false, reason: "busy" };

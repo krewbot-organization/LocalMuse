@@ -294,4 +294,55 @@ describe("feed", () => {
     expect((await posts()).some((p) => p.sourceRef === "cal:vet")).toBe(true);
     expect((await posts()).some((p) => p.sourceRef === "cal:market")).toBe(false);
   }, 60_000);
+
+  test('the week ahead comes on Sunday afternoon; "Less like this" ends it', async () => {
+    for (const [id, h] of [
+      ["choir", "13:00"],
+      ["class", "13:30"],
+    ] as const)
+      box.addEvent({ id, summary: id, start: `2026-12-16T${h}:00-05:00`, end: "2026-12-16T15:00:00-05:00" });
+    t.fake.fallback = () => ({ text: "Nothing urgent." });
+    const settings = t.app.services.settings.file;
+    await tick("2026-12-13T15:05");
+    expect((await posts()).some((p) => p.sourceRef.startsWith("cal:week-"))).toBe(false); // alpha: not for everyone yet
+    settings.update((d) => void (d.alpha = { proactive: true }));
+    await tick("2026-12-13T15:06");
+    const week = (await posts()).find((p) => p.sourceRef === "cal:week-2026-12-14")!;
+    expect(week).toMatchObject({ title: "Your week ahead", sourceType: "calendar" });
+    expect(week.body).toContain("Wednesday: “choir” and “class” overlap.");
+    const weekly = () => t.app.services.settings.file.value.feed?.weekAhead;
+    // A guest's hides the post and leaves the rest to the owner.
+    const account = t.app.services.account as unknown as { roleOf(device: unknown): string | undefined };
+    const roleOf = account.roleOf;
+    account.roleOf = () => "guest";
+    await t.host.call("feed.lessLikeThis", { id: week.id });
+    account.roleOf = roleOf;
+    expect(weekly()).toBeUndefined();
+    await t.host.call("feed.lessLikeThis", { id: week.id });
+    expect(weekly()).toBe(false);
+    const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+    expect(JSON.stringify(messages.at(-1))).toContain("I won't post your week ahead anymore. You can turn it back on by asking me.");
+    for (const [id, h] of [
+      ["walk", "13:00"],
+      ["talk", "13:30"],
+    ] as const)
+      box.addEvent({ id, summary: id, start: `2026-12-23T${h}:00-05:00`, end: "2026-12-23T15:00:00-05:00" });
+    await tick("2026-12-20T15:05");
+    expect((await posts()).some((p) => p.sourceRef.startsWith("cal:week-"))).toBe(false);
+    // Asked for in the chat, it comes back.
+    for (const [id, h] of [
+      ["choir", "13:00"],
+      ["class", "13:30"],
+    ] as const)
+      box.addEvent({ id: `${id}2`, summary: id, start: `2026-12-30T${h}:00-05:00`, end: "2026-12-30T15:00:00-05:00" });
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__settings_update", input: { change: { feed: { weekAhead: true } } } }] },
+      { text: "It's back on." },
+    );
+    await t.ask(t.mainChatId, "post my week ahead again");
+    expect(weekly()).toBe(true);
+    await tick("2026-12-27T15:05");
+    expect((await posts()).some((p) => p.sourceRef === "cal:week-2026-12-28")).toBe(true);
+    settings.update((d) => void delete d.alpha);
+  }, 60_000);
 });

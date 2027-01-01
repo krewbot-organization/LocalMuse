@@ -38,6 +38,8 @@ interface Row {
 export interface PostInput {
   title: string;
   body: string;
+  /** Its line breaks stay (the server's own posts). */
+  lines?: true;
   /** Update this post instead (the same story arrived through a new source). */
   replaces?: string;
   /** Guests don't get it. A post that was once stays so. */
@@ -89,7 +91,7 @@ export class Feed {
 
     const now = this.now();
     const title = input.title.trim().slice(0, 80);
-    const body = input.body.replace(/\s+/g, " ").trim().slice(0, 300);
+    const body = (input.lines ? input.body : input.body.replace(/\s+/g, " ")).trim().slice(0, input.lines ? 700 : 300);
     if (target) {
       this.db
         .query(

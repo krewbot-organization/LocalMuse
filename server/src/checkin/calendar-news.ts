@@ -57,7 +57,7 @@ interface Span {
 type Found = { account: Account; event: CalendarEvent } | { app: AppEvent };
 
 /** At its time the person is busy. */
-const takesTime = (e: CalendarEvent) =>
+export const takesTime = (e: CalendarEvent) =>
   !e.allDay && !e.free && e.status !== "cancelled" && !e.attendees.some((a) => a.self && a.responseStatus === "declined");
 
 export class CalendarNews {
@@ -215,7 +215,7 @@ const nameOf = (f: { event: CalendarEvent } | { app: AppEvent }) =>
 const near = (a: Span, b: Span) => !a.allDay && !b.allDay && a.start < b.end + CLOSE_MS && b.start < a.end + CLOSE_MS;
 
 /** An event's time for the person: all day is their day, and one without a time zone is at that time where they are. */
-function span(e: CalendarEvent, tz: string): Span {
+export function span(e: CalendarEvent, tz: string): Span {
   const at = (wall: string) => localToInstant(wall.slice(0, 16), tz);
   if (!e.allDay && e.wall) return { start: at(e.wall.start), end: at(e.wall.end), allDay: false };
   return spanOf({ start: Date.parse(e.start), end: Date.parse(e.end), date: e.allDay }, tz);

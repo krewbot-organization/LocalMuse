@@ -7,7 +7,7 @@ import { localToInstant } from "../../src/schedules/recurrence.ts";
 
 const NY = "America/New_York";
 
-function checkIn(now: number, offsetMs = 0, parked = false) {
+function checkIn(now: number, offsetMs = 0, parked = false, more: object = {}) {
   const deps = {
     offsetMs: () => offsetMs,
     parked: () => parked,
@@ -16,6 +16,7 @@ function checkIn(now: number, offsetMs = 0, parked = false) {
     modelReady: () => true,
     settings: () => ({ enabled: true, startHour: 7, endHour: 19, everyHours: 4 }),
     now: () => now,
+    ...more,
   };
   return new CheckIn(deps as unknown as ConstructorParameters<typeof CheckIn>[0]);
 }
@@ -69,4 +70,21 @@ test("parked: nothing due and no run, the morning pass included, until a use", a
   expect(c.nextDueAt()).toBeUndefined();
   expect(await c.tick()).toEqual({ ran: false, reason: "parked" });
   expect(checkIn(slot).nextDueAt()).toBe(slot);
+});
+
+test("the week ahead has its own time: without a slot or a model, and a hosted assistant wakes for it", async () => {
+  const sunday = localToInstant("2027-06-06T15:00", NY);
+  let ticks = 0;
+  let after = 0;
+  const weekAhead = { tick: async () => !!++ticks, nextAt: () => sunday };
+  const settings = () => ({ enabled: true, startHour: 7, endHour: 8, everyHours: 1 });
+  const noon = checkIn(localToInstant("2027-06-06T12:00", NY), 60_000, false, { weekAhead, settings, afterRun: () => after++ });
+  await noon.tick();
+  expect(ticks).toBe(1);
+  expect(after).toBe(1); // it may sleep again
+  expect(noon.nextDueAt()).toBe(sunday + 60_000);
+  await checkIn(sunday, 0, false, { weekAhead, settings, modelReady: () => false }).tick();
+  expect(ticks).toBe(2);
+  await checkIn(sunday, 0, true, { weekAhead, settings }).tick();
+  expect(ticks).toBe(2);
 });
