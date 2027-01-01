@@ -3135,12 +3135,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // The owner's own plans next to news about them (hidden alpha, Dough first).
     planLinks: (news, passId) => {
       if (!alphaOn(settingsFile.value, "proactive")) return Promise.resolve(undefined);
-      const owner = chats.askerOf(chats.mainChatId());
+      // The owner is "" (chat-store.ts askerOf); a chat's asker is whoever wrote last, so plans go by who made them.
+      const owner = "";
       return findPlanLinks(
         {
           openItems: () => services.tracking.openItems(),
           shownId: (id, turnId) => services.tracking.shownId(id, turnId),
-          schedules: () => services.schedules.list().filter((x) => chats.askerOf(x.chatId) === owner && !services.schedules.isBrief(x.id)),
+          schedules: () => services.schedules.list().filter((x) => chats.creatorOf(x.id) === owner && !services.schedules.isBrief(x.id)),
           follows: () => services.follows.openOf(owner),
           events: (accountId, from, to) =>
             services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 500 }),

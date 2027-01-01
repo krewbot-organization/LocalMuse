@@ -905,7 +905,7 @@ Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: "
 /** Only when some news has plans listed under it. */
 const PLANS = `
 
-"plans it may be about" under a piece of news lists the user's own plans found by its thread, the sender's address, or the event's title; "maybe:" marks one found only by the sender's name, which anyone can give themselves. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both, such as "Ana's train gets in at 8 on Friday; dinner is at 7". Never change the plan itself: the user decides.`;
+"plans it may be about" under a piece of news lists the user's own plans found by its thread or the sender's address; "maybe:" marks one found only by a name or an event's title or guests, which others choose. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both, such as "Ana's train gets in at 8 on Friday; dinner is at 7". Never change the plan itself: the user decides.`;
 
 /** What changed on an event, with how it was before where that's known. */
 function eventChange(e: ChangedEvent, tz: string): string {

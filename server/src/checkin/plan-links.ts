@@ -65,12 +65,25 @@ export interface AccountNews {
   hasCalendar: boolean;
 }
 
-/** "Marco Rossi <marco@x.com>" → its address and name; a bare address has no name. */
+/**
+ * "Ana Lima <ana@x.com>" → its address and name; a bare address has no name. The address is the last one in angle
+ * brackets: the one the mail came from, after a display name the sender chose (which may hold "<someone else>"). A
+ * name with an address or a bracket in it, or several addresses, gives no name; a From that's unclear gives nothing.
+ */
 export function sender(from: string): { address: string; name: string } {
-  const m = /^\s*"?([^"<]*?)"?\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(from);
-  if (m) return { address: m[2]!.toLowerCase(), name: m[1]!.trim() };
-  const bare = /[^\s<>"]+@[^\s<>"]+/.exec(from)?.[0];
-  return { address: (bare ?? "").toLowerCase(), name: "" };
+  const bracketed = [...from.matchAll(/<([^<>\s]+@[^<>\s]+)>/g)];
+  const last = bracketed.at(-1);
+  if (last) {
+    const name = from
+      .slice(0, last.index)
+      .trim()
+      .replace(/^"(.*)"$/, "$1")
+      .trim();
+    const clean = bracketed.length === 1 && !/[<>@,;]/.test(name);
+    return { address: last[1]!.toLowerCase(), name: clean ? name : "" };
+  }
+  const bare = [...from.matchAll(/[^\s<>",;]+@[^\s<>",;]+/g)];
+  return { address: bare.length === 1 ? bare[0]![0].toLowerCase() : "", name: "" };
 }
 
 /** The words a name is found by: the whole name, and its first part alone. Nothing for a name that's an address. */
@@ -96,8 +109,12 @@ function hasWord(text: string, word: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, "iu").test(text);
 }
 
+/** Others' words (a title, a subject) in quotes, without what would let them end the quote or the line's list. */
 const quote = (s: string, max = 80) => {
-  const one = s.replace(/\s+/g, " ").trim();
+  const one = s
+    .replace(/[“”„‟"«»‹›\[\]{};]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
   return `“${one.length > max ? `${one.slice(0, max - 1)}…` : one}”`;
 };
 
@@ -139,7 +156,7 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
     const at = Date.parse(e.start);
     return {
       kind: "event",
-      key: `event:${e.id}`,
+      key: `event:${e.summary.trim().toLowerCase()}`,
       at: Number.isNaN(at) ? undefined : at,
       line: `event ${quote(e.summary || "(no title)")} ${Number.isNaN(at) ? e.start : when(at)} [cal:${e.id}]`,
     };
@@ -203,16 +220,16 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
       const found: Plan[] = [
         ...items.filter((i) => i.sourceRef === `cal:${e.id}`).map(todo),
         // A reminder, task or To-do in the event's words ("Dinner at Lokanta"): its title, whole.
+        // Whoever sent the invitation wrote its title and guests: these are "maybe".
         ...(e.summary && e.summary.trim().length >= 4
           ? [
               ...items.filter((i) => i.sourceRef !== `cal:${e.id}` && hasWord(`${i.title}\n${i.status}`, e.summary.trim())).map(todo),
               ...schedules.filter((s) => hasWord(`${s.title}\n${s.prompt ?? ""}`, e.summary.trim())).map(schedule),
-            ]
+            ].map((p) => ({ ...p, weak: true }))
           : []),
-        // The people invited: waits for them.
         ...follows
           .filter((f) => f.people.some((p) => e.attendees.some((a) => !a.self && a.email.toLowerCase() === p.toLowerCase())))
-          .map(wait),
+          .map((f) => ({ ...wait(f), weak: true })),
       ];
       const plans = nearest(found, now);
       if (plans.length) out.events.set(e, plans);
@@ -228,8 +245,10 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
  */
 function nearest(found: Plan[], now: number): Plan[] {
   const best = new Map<string, Plan>();
-  for (const p of found) if (!best.has(p.key) || (best.get(p.key)!.weak && !p.weak)) best.set(p.key, p);
   const rank = (p: Plan) => (p.at === undefined ? Infinity : p.at >= now - DAY_MS ? p.at - now : 1e15 + (now - p.at));
+  // Certain beats maybe; then the nearer (a series' next time, not a later one).
+  const better = (p: Plan, was: Plan) => (!!was.weak !== !!p.weak ? !p.weak : rank(p) < rank(was));
+  for (const p of found) if (!best.has(p.key) || better(p, best.get(p.key)!)) best.set(p.key, p);
   return [...best.values()].sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || rank(a) - rank(b)).slice(0, MAX_PLANS);
 }
 
