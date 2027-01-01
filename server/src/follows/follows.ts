@@ -242,6 +242,11 @@ export class Follows {
     return this.open().filter((f) => f.chatId === chatId);
   }
 
+  /** Every open follow of one person (their chats and tasks). */
+  openOf(asker: string): Follow[] {
+    return this.open().filter((f) => f.asker === asker);
+  }
+
   /** Ends one (by id) or every one of a chat. */
   close(chatId: string, id?: string): number {
     const at = this.now();

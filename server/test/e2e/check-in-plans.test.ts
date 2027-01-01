@@ -1,0 +1,148 @@
+// Plans next to the news (design §11, src/checkin/plan-links.ts): under a new mail or a changed event the check-in is
+// shown the person's open plans it may be about, found by the server without a model. By thread or address first; by
+// a name alone marked "maybe:", since anyone can give themselves a name. Hidden alpha `proactive`; off, nothing changes.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { localToInstant } from "../../src/schedules/recurrence.ts";
+import { connectFakeMailbox, FakeMailbox } from "../support/fake-mailbox.ts";
+import { startTestServer, type TestServer } from "../support/harness.ts";
+
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const at = (local: string) => localToInstant(local, tz);
+const iso = (local: string) => new Date(at(local)).toISOString();
+let now = at("2026-11-09T06:30");
+let t: TestServer;
+let box: FakeMailbox;
+
+beforeEach(async () => {
+  now = at("2026-11-09T06:30");
+  t = await startTestServer({ clock: () => now });
+  box = new FakeMailbox("me@example.com");
+  connectFakeMailbox(t, box);
+  // A first check-in sets the cursors: what comes after it is new.
+  t.fake.enqueue({ text: "Nothing urgent." });
+  await tick("2026-11-09T07:05");
+  t.fake.reset();
+}, 30_000);
+afterEach(async () => {
+  await t?.stop();
+}, 30_000);
+
+const tick = (local: string) => {
+  now = at(local);
+  return t.app.services.checkIn.tick();
+};
+const alpha = (on: boolean) => t.app.services.settings.file.update((d) => void (d.alpha = { proactive: on }));
+
+/** The plans a friend's dinner has: an event she's invited to, a reminder and a To-do that name her. */
+function plans() {
+  box.addEvent({
+    id: "dinner",
+    summary: "Dinner at the harbour",
+    start: iso("2026-11-13T19:00"),
+    end: iso("2026-11-13T21:00"),
+    attendees: [{ email: "me@example.com", self: true }, { email: "ana@friends.example" }],
+  });
+  t.app.services.schedules.create({
+    kind: "reminder",
+    title: "Pick up Ana at the station",
+    chatId: t.mainChatId,
+    timeZone: tz,
+    when: { at: "2026-11-13T17:30" },
+  });
+  t.app.services.tracking.track(t.mainChatId, {
+    title: "Answer the landlord about the keys",
+    status: "He asked when we can meet",
+    sourceRef: "gmail:keys",
+  });
+}
+
+const mail = (id: string, threadId: string, from: string, subject: string, body: string) =>
+  box.deliver({ id, threadId, from, to: "me@example.com", subject, date: "Mon, 9 Nov 2026 08:10 -0500", body });
+
+/** The line under a piece of news, as the check-in's prompt has it. */
+const under = (prompt: string, news: string) => {
+  const lines = prompt.split("\n");
+  const i = lines.findIndex((l) => l.includes(news));
+  expect(i).toBeGreaterThanOrEqual(0);
+  return /^\s+plans it may be about: /.test(lines[i + 1] ?? "") ? lines[i + 1]! : "";
+};
+
+describe("plans next to the news", () => {
+  test("by address and thread first, by name alone as maybe; automated mail and strangers' plans aren't linked", async () => {
+    alpha(true);
+    plans();
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    mail("m2", "keys", "Landlord <rent@homes.example>", "Re: keys", "Thursday works.");
+    mail("m3", "other", "Ana <someone@elsewhere.example>", "Hello", "Is this still your address?");
+    mail("m4", "shop", "Ana's Shop <no-reply@shop.example>", "Your order", "Shipped.");
+    let prompt = "";
+    t.fake.enqueue((req) => ((prompt = req.lastUser), { text: "Nothing urgent." }));
+    expect(await tick("2026-11-09T09:05")).toMatchObject({ ran: true, ok: true });
+
+    // Her address is on the dinner: certain. Her name is in the reminder: maybe. The nearest first within each.
+    const ana = under(prompt, "thread late:");
+    expect(ana).toContain("event “Dinner at the harbour”");
+    expect(ana).toContain("[cal:dinner]");
+    expect(ana).toContain("maybe: reminder “Pick up Ana at the station”");
+    expect(ana.indexOf("event “Dinner")).toBeLessThan(ana.indexOf("maybe:"));
+    // The same thread as a To-do.
+    expect(under(prompt, "thread keys:")).toMatch(/plans it may be about: To-do T\d+ “Answer the landlord about the keys”$/);
+    // Someone else called Ana: only by name, so only maybe, and not the dinner by address.
+    const other = under(prompt, "thread other:");
+    expect(other).not.toMatch(/about: event/);
+    expect(other.split("; ").every((p) => p.includes("maybe: "))).toBe(true);
+    // A shop's automated mail isn't a person.
+    expect(under(prompt, "thread shop:")).toBe("");
+    // With something listed, the instructions say what a clash is, and that the plan isn't changed.
+    expect(prompt).toContain("that's a conflict to resolve");
+    expect(prompt).toContain("Never change the plan itself");
+  }, 60_000);
+
+  test("a changed event lists the To-dos and reminders that name it; at most three", async () => {
+    alpha(true);
+    plans();
+    for (const title of [
+      "Book a table for Dinner at the harbour",
+      "Dinner at the harbour: bring wine",
+      "Tell Bo about Dinner at the harbour",
+    ])
+      t.app.services.tracking.track(t.mainChatId, { title, status: "open" });
+    box.touchEvent({ id: "dinner", summary: "Dinner at the harbour", start: iso("2026-11-13T20:00"), end: iso("2026-11-13T22:00") });
+    let prompt = "";
+    t.fake.enqueue((req) => ((prompt = req.lastUser), { text: "Nothing urgent." }));
+    await tick("2026-11-09T09:05");
+    const line = under(prompt, "event dinner:");
+    expect(line.split("; ")).toHaveLength(3);
+    expect(line).toContain("Dinner at the harbour");
+  }, 60_000);
+
+  test("off: no plans and no words about them", async () => {
+    alpha(false);
+    plans();
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    let prompt = "";
+    t.fake.enqueue((req) => ((prompt = req.lastUser), { text: "Nothing urgent." }));
+    await tick("2026-11-09T09:05");
+    expect(under(prompt, "thread late:")).toBe("");
+    expect(prompt).not.toContain("plans it may be about");
+    expect(prompt).not.toContain("conflict to resolve: a To-do that names both");
+  }, 60_000);
+
+  test("a guest's reminders aren't listed in the owner's check-in", async () => {
+    alpha(true);
+    const guestChat = t.app.services.chats.create("Guest").id;
+    t.app.services.chats.setAsker(guestChat, "guest-account");
+    t.app.services.schedules.create({
+      kind: "reminder",
+      title: "Call Ana back",
+      chatId: guestChat,
+      timeZone: tz,
+      when: { at: "2026-11-12T10:00" },
+    });
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    let prompt = "";
+    t.fake.enqueue((req) => ((prompt = req.lastUser), { text: "Nothing urgent." }));
+    await tick("2026-11-09T09:05");
+    expect(prompt).not.toContain("Call Ana back");
+  }, 60_000);
+});

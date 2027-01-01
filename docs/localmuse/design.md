@@ -1712,6 +1712,23 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   once with the dates from 9:00: a renewal or a trial's end 7 days ahead, a price increase the same or the next morning; not when its
   To-do is closed, a reminder names it or a message was already about that mail. It counts toward the day's 3, and waits for
   the next morning when they're used up.
+- **Plans next to the news (2027-01-01, `src/checkin/plan-links.ts`; alpha `proactive`):** under each new mail and each
+  changed event the check-in is shown the person's open plans it may be about, found by the server without a model:
+  - **Certain:** the same mail thread or event as an open To-do (`gmail:`, `cal:` or the Gmail app's thread link).
+  - **By address:** the sender is a guest of an event in the next 30 days (one calendar read per account, only when
+    there's mail from someone), or someone a wait for an answer (a follow) is for.
+  - **`maybe:`, by name alone:** the sender's name (whole, or its first part of 3 letters or more) in a To-do, a
+    reminder, a scheduled task, a follow or an upcoming event's title. It comes from the sender, so anyone can give
+    themselves a name; it's listed after the rest.
+  - **For a changed event:** a To-do from it, and To-dos, reminders and tasks that name its title (4 letters or more)
+    whole.
+
+  At most three for a piece of news: the ones by thread or address first, then the nearest. Mail from the person's own
+  addresses and from automated senders (no-reply, notifications…) isn't matched. Only the owner's reminders, tasks and
+  follows are used, never a guest's, and not the morning brief. When news is listed with a plan, the instructions say a
+  clash is a conflict to resolve (a To-do naming both) and that the plan itself isn't changed; the check-in can't change
+  events, reminders or tasks anyway (its allow-list). About 30 to 100 tokens for each match, plus about 90 for that
+  instruction, only when there's a match. Off: nothing is looked for.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):

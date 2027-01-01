@@ -175,6 +175,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
+import { findPlanLinks } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
@@ -3131,6 +3132,25 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notices,
     refusedMail,
     calendarNews,
+    // The owner's own plans next to news about them (hidden alpha, Dough first).
+    planLinks: (news, passId) => {
+      if (!alphaOn(settingsFile.value, "proactive")) return Promise.resolve(undefined);
+      const owner = chats.askerOf(chats.mainChatId());
+      return findPlanLinks(
+        {
+          openItems: () => services.tracking.openItems(),
+          shownId: (id, turnId) => services.tracking.shownId(id, turnId),
+          schedules: () => services.schedules.list().filter((x) => chats.askerOf(x.chatId) === owner && !services.schedules.isBrief(x.id)),
+          follows: () => services.follows.openOf(owner),
+          events: (accountId, from, to) =>
+            services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 500 }),
+          timeZone: () => userTimeZone(),
+          now: opts.clock ?? Date.now,
+        },
+        news,
+        passId,
+      );
+    },
     weekAhead,
     answered,
     // The day's number is used up: they're said the next morning.

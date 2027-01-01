@@ -4,6 +4,7 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
+import { type AccountNews, type PlanLinks, plansLine } from "./plan-links.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
@@ -111,6 +112,8 @@ export interface CheckInDeps {
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** To-dos from mails the person has answered themselves since (answered.ts). */
   answered?: Pick<Answered, "look">;
+  /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
+  planLinks?(news: AccountNews[], passId: string): Promise<PlanLinks | undefined>;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** Mails about the person's own accounts (notices.ts): what has to be said at once. */
@@ -395,6 +398,12 @@ export class CheckIn {
       changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar : [])),
       accounts.filter((a) => hasCalendar(a)),
     );
+    const plans = await this.d
+      .planLinks?.(
+        changes.map((c) => ({ account: c.account, mail: c.mail, calendar: c.calendar, hasCalendar: hasCalendar(c.account) })),
+        passId,
+      )
+      .catch((err) => void log.warn("couldn't look for plans", { error: String(err) }));
     const endCalendar = this.d.calendarNews?.begin(passId, {
       events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
       threads: new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
@@ -412,7 +421,7 @@ export class CheckIn {
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
-        prompt: this.prompt(passId, morning, accounts.length > 0, changes, tz, owners, first ? undefined : win),
+        prompt: this.prompt(passId, morning, accounts.length > 0, changes, tz, owners, first ? undefined : win, plans ?? undefined),
         model: this.d.fastModel(),
         timeZone: tz,
         systemPrompt: this.d.systemPrompt(),
@@ -760,6 +769,7 @@ export class CheckIn {
     tz: string,
     coming: Coming[],
     win?: Window,
+    plans?: PlanLinks,
   ): string {
     const now = this.now();
     const sinceHours = win ? Math.max(1, Math.ceil((now - win.start) / HOUR)) : this.d.settings().everyHours;
@@ -795,10 +805,13 @@ export class CheckIn {
       else if (!c.mail.length) lines.push("- Mail: nothing new in the inbox.");
       else {
         lines.push(`- New in the inbox (${c.mail.length}):`);
-        for (const m of c.mail)
+        for (const m of c.mail) {
           lines.push(
             `  - thread ${m.threadId}: ${withOffset(m.date, tz) || "no date"} from ${m.from} “${m.subject}” — ${oneLine(m.snippet, 160)}`,
           );
+          const under = plansLine(plans?.mail.get(m));
+          if (under) lines.push(under);
+        }
       }
       if (c.calendar === "unknown") lines.push("- Calendar: couldn't tell what changed; list today's and tomorrow's events if it matters.");
       else if (!c.calendar.length) lines.push("- Calendar: no changes.");
@@ -806,6 +819,8 @@ export class CheckIn {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
         for (const e of c.calendar.slice(0, MAX_LISTED)) {
           lines.push(`  - event ${e.id}: ${eventChange(e, tz)}`);
+          const under = plansLine(plans?.events.get(e));
+          if (under) lines.push(under);
         }
       }
       context.push(lines.join("\n"));
@@ -830,7 +845,8 @@ export class CheckIn {
           "If one is already on their calendar, in a reminder or a scheduled task, end your message with a line `Covered: <ids>`.",
       );
     const morningText = hasAccounts || mailApps.length ? MORNING : MORNING_TRACKING_ONLY;
-    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}`;
+    const planned = !!plans && (plans.mail.size > 0 || plans.events.size > 0);
+    return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}${planned ? PLANS : ""}`;
   }
 }
 
@@ -885,6 +901,11 @@ const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own,
 - Don't send email or change the calendar unless the user's instructions ask for that; anything that needs approval is queued as usual.
 
 Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: ") and what you'd say to the user about it: one or two plain sentences, the way you'd talk to them, with who or what it's about, by when, and the next step. Keep each line to its own item. KrewBot leaves out what they've been told before and sends the rest. If nothing is urgent, finish with: Nothing urgent.`;
+
+/** Only when some news has plans listed under it. */
+const PLANS = `
+
+"plans it may be about" under a piece of news lists the user's own plans found by its thread, the sender's address, or the event's title; "maybe:" marks one found only by the sender's name, which anyone can give themselves. Either can be wrong (the same person, about something else). When the news doesn't fit one of them (another time, another place, someone who can't come), that's a conflict to resolve: a To-do that names both, such as "Ana's train gets in at 8 on Friday; dinner is at 7". Never change the plan itself: the user decides.`;
 
 /** What changed on an event, with how it was before where that's known. */
 function eventChange(e: ChangedEvent, tz: string): string {

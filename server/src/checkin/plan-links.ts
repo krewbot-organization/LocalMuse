@@ -1,0 +1,248 @@
+// Later news that changes a plan: when something new comes in from someone, or about an event, that an open plan is
+// about, the check-in is shown that plan right under it (a To-do, a reminder, a scheduled task, a wait for an answer,
+// an event). Found by the server, without a model: the same thread or event, the sender's address among an event's
+// guests or the people a wait is for, or the sender's name in a plan's words. At most three, the nearest first. The
+// check-in only reads these: news never changes a plan by itself.
+import { logger } from "../core/log.ts";
+import type { Follow } from "../follows/follows.ts";
+import { ownAddresses } from "../mail/caldav-calendar.ts";
+import type { CalendarEvent, ChangedEvent, MailSummary } from "../mail/types.ts";
+import type { Account, Schedule, TrackingItem } from "../protocol/models.ts";
+import { localToInstant } from "../schedules/recurrence.ts";
+
+const log = logger("plan-links");
+
+const DAY_MS = 86_400_000;
+/** Events this far ahead are plans a mail can be about. */
+export const AHEAD_MS = 30 * DAY_MS;
+/** Plans named under one piece of news. */
+export const MAX_PLANS = 3;
+/** A calendar that takes longer doesn't hold up the check-in. */
+const READ_MS = 30_000;
+/** Shorter names match too much ("Al", "Jo"). */
+const MIN_NAME = 3;
+/** Mail from these isn't from a person: their display name ("Support", "Team") says nothing about a plan. */
+const NOT_A_PERSON =
+  /^(?:no-?reply|do-?not-?reply|notifications?|notify|mailer(?:-daemon)?|news(?:letter)?|info|support|hello|team|alerts?|updates?|billing|bounces?)(?:[+.-]|$)/i;
+
+export interface Plan {
+  kind: "todo" | "reminder" | "task" | "wait" | "event";
+  /** The plan as the check-in is shown it. */
+  line: string;
+  /** When it happens, for "nearest first"; undefined: no time, after the rest. */
+  at?: number;
+  /** One plan found twice (by thread and by name) is named once. */
+  key: string;
+  /** Found by a name alone: the sender chooses it, so it may be someone else ("maybe:"). */
+  weak?: boolean;
+}
+
+export interface PlanLinksDeps {
+  openItems(): TrackingItem[];
+  /** The short id the check-in sees an item by ("T2"). */
+  shownId(id: string, passId: string): string;
+  /** The person's reminders and scheduled tasks. */
+  schedules(): Schedule[];
+  /** What the person waits to hear back about. */
+  follows(): Follow[];
+  /** An account's events in a range: a series once for each of its times. */
+  events(accountId: string, from: number, to: number): Promise<CalendarEvent[]>;
+  timeZone(): string;
+  now(): number;
+}
+
+export interface PlanLinks {
+  mail: Map<MailSummary, Plan[]>;
+  events: Map<ChangedEvent, Plan[]>;
+}
+
+/** One account's news, as the check-in read it. */
+export interface AccountNews {
+  account: Account;
+  mail: MailSummary[] | "unknown";
+  calendar: ChangedEvent[] | "unknown";
+  /** It has a calendar to read. */
+  hasCalendar: boolean;
+}
+
+/** "Marco Rossi <marco@x.com>" → its address and name; a bare address has no name. */
+export function sender(from: string): { address: string; name: string } {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(from);
+  if (m) return { address: m[2]!.toLowerCase(), name: m[1]!.trim() };
+  const bare = /[^\s<>"]+@[^\s<>"]+/.exec(from)?.[0];
+  return { address: (bare ?? "").toLowerCase(), name: "" };
+}
+
+/** The words a name is found by: the whole name, and its first part alone. Nothing for a name that's an address. */
+function namesOf(name: string): string[] {
+  const clean = name
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean || clean.includes("@")) return [];
+  const parts = clean.split(" ").filter((p) => /^\p{L}[\p{L}'’.-]*$/u.test(p));
+  const out = new Set<string>();
+  if (parts.length > 1 && parts.join(" ").length >= MIN_NAME) out.add(parts.join(" "));
+  if (parts[0] && parts[0].replace(/[.'’-]/g, "").length >= MIN_NAME) out.add(parts[0]);
+  return [...out];
+}
+
+/** A To-do linked through the Gmail app: this, then the thread's id. */
+const GMAIL_THREAD = "https://mail.google.com/mail/#all/";
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `word` as a whole word in `text`, in any case. */
+function hasWord(text: string, word: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+}
+
+const quote = (s: string, max = 80) => {
+  const one = s.replace(/\s+/g, " ").trim();
+  return `“${one.length > max ? `${one.slice(0, max - 1)}…` : one}”`;
+};
+
+/**
+ * The plans each new mail and each changed event may be about, found before the model runs. One calendar read per
+ * account with calendars, only when there's mail from someone to match.
+ */
+export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passId: string): Promise<PlanLinks> {
+  const out: PlanLinks = { mail: new Map(), events: new Map() };
+  const tz = d.timeZone();
+  const now = d.now();
+  const when = (ms: number) => new Date(ms).toLocaleString("en-US", { timeZone: tz, dateStyle: "medium", timeStyle: "short" });
+  const items = d.openItems().filter((i) => !i.kind);
+  const schedules = d.schedules().filter((s) => !s.paused && s.nextRunAt !== undefined);
+  const follows = d.follows();
+
+  const todo = (i: TrackingItem): Plan => {
+    const at = i.dueDate ? dueAt(i.dueDate, tz) : undefined;
+    return {
+      kind: "todo",
+      key: `todo:${i.id}`,
+      at,
+      line: `To-do ${d.shownId(i.id, passId)} ${quote(i.title)}${i.dueDate ? ` (due ${i.dueDate})` : ""}`,
+    };
+  };
+  const schedule = (s: Schedule): Plan => ({
+    kind: s.kind === "reminder" ? "reminder" : "task",
+    key: `schedule:${s.id}`,
+    at: s.nextRunAt,
+    line: `${s.kind === "reminder" ? "reminder" : "scheduled task"} ${quote(s.title)}${s.nextRunAt ? ` (next ${when(s.nextRunAt)})` : ""}`,
+  });
+  const wait = (f: Follow): Plan => ({
+    kind: "wait",
+    key: `follow:${f.id}`,
+    at: f.untilAt,
+    line: `waiting to hear back ${quote(f.about)}`,
+  });
+  const event = (e: CalendarEvent): Plan => {
+    const at = Date.parse(e.start);
+    return {
+      kind: "event",
+      key: `event:${e.id}`,
+      at: Number.isNaN(at) ? undefined : at,
+      line: `event ${quote(e.summary || "(no title)")} ${Number.isNaN(at) ? e.start : when(at)} [cal:${e.id}]`,
+    };
+  };
+
+  // Plans named by a person's name: a To-do's words, a reminder's or task's title and prompt, an event's title.
+  const byName = (names: string[], upcoming: CalendarEvent[]): Plan[] => {
+    if (!names.length) return [];
+    const said = (text: string) => names.some((n) => hasWord(text, n));
+    return [
+      ...items.filter((i) => said(`${i.title}\n${i.status}`)).map(todo),
+      ...schedules.filter((s) => said(`${s.title}\n${s.prompt ?? ""}`)).map(schedule),
+      ...follows.filter((f) => said(f.about) || f.people.some((p) => said(p))).map(wait),
+      ...upcoming.filter((e) => said(e.summary)).map(event),
+    ].map((p) => ({ ...p, weak: true }));
+  };
+
+  const people = news.flatMap((n) =>
+    Array.isArray(n.mail) ? n.mail.map((m) => ({ m, own: ownAddresses(n.account.email), from: sender(m.from) })) : [],
+  );
+  const fromPeople = people.filter((p) => p.from.address && !p.own.has(p.from.address) && !NOT_A_PERSON.test(p.from.address));
+  // The calendar, for events a mail's sender is invited to or named in: read once, only when there's such mail.
+  const upcoming = new Map<string, CalendarEvent[]>();
+  if (fromPeople.length) {
+    await Promise.all(
+      news.map(async (n) => {
+        if (!n.hasCalendar) return;
+        try {
+          const read = await Promise.race([
+            d.events(n.account.id, now, now + AHEAD_MS),
+            Bun.sleep(READ_MS).then(() => Promise.reject(new Error("no answer"))),
+          ]);
+          upcoming.set(
+            n.account.id,
+            read.filter((e) => e.status !== "cancelled"),
+          );
+        } catch (err) {
+          log.warn("couldn't read a calendar for plans", { account: n.account.id, error: String(err) });
+        }
+      }),
+    );
+  }
+  const allUpcoming = [...upcoming.values()].flat();
+
+  for (const { m, from } of fromPeople) {
+    const found: Plan[] = [
+      // The same thread: certain.
+      ...items.filter((i) => i.sourceRef === `gmail:${m.threadId}` || i.sourceRef === `app:${GMAIL_THREAD}${m.threadId}`).map(todo),
+      // The same address: a guest of an event, someone a wait is for.
+      ...allUpcoming.filter((e) => e.attendees.some((a) => !a.self && a.email.toLowerCase() === from.address)).map(event),
+      ...follows.filter((f) => f.people.some((p) => p.toLowerCase() === from.address)).map(wait),
+      ...byName(namesOf(from.name), allUpcoming),
+    ];
+    const plans = nearest(found, now);
+    if (plans.length) out.mail.set(m, plans);
+  }
+
+  for (const n of news) {
+    if (!Array.isArray(n.calendar)) continue;
+    for (const e of n.calendar) {
+      const found: Plan[] = [
+        ...items.filter((i) => i.sourceRef === `cal:${e.id}`).map(todo),
+        // A reminder, task or To-do in the event's words ("Dinner at Lokanta"): its title, whole.
+        ...(e.summary && e.summary.trim().length >= 4
+          ? [
+              ...items.filter((i) => i.sourceRef !== `cal:${e.id}` && hasWord(`${i.title}\n${i.status}`, e.summary.trim())).map(todo),
+              ...schedules.filter((s) => hasWord(`${s.title}\n${s.prompt ?? ""}`, e.summary.trim())).map(schedule),
+            ]
+          : []),
+        // The people invited: waits for them.
+        ...follows
+          .filter((f) => f.people.some((p) => e.attendees.some((a) => !a.self && a.email.toLowerCase() === p.toLowerCase())))
+          .map(wait),
+      ];
+      const plans = nearest(found, now);
+      if (plans.length) out.events.set(e, plans);
+    }
+  }
+  return out;
+}
+
+/**
+ * One of each (a plan found by thread or address and also by name counts as found by thread or address), those found
+ * by thread or address first, then by name alone; within each the nearest first (past ones after, undated last). At
+ * most MAX_PLANS.
+ */
+function nearest(found: Plan[], now: number): Plan[] {
+  const best = new Map<string, Plan>();
+  for (const p of found) if (!best.has(p.key) || (best.get(p.key)!.weak && !p.weak)) best.set(p.key, p);
+  const rank = (p: Plan) => (p.at === undefined ? Infinity : p.at >= now - DAY_MS ? p.at - now : 1e15 + (now - p.at));
+  return [...best.values()].sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || rank(a) - rank(b)).slice(0, MAX_PLANS);
+}
+
+/** A due date's day, at its start. */
+function dueAt(day: string, tz: string): number | undefined {
+  try {
+    return localToInstant(`${day}T00:00`, tz);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The line under a piece of news. */
+export function plansLine(plans: Plan[] | undefined): string {
+  return plans?.length ? `    plans it may be about: ${plans.map((p) => `${p.weak ? "maybe: " : ""}${p.line}`).join("; ")}` : "";
+}
