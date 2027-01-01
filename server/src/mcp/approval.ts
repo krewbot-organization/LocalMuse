@@ -26,10 +26,10 @@ export async function withApproval(
   what: Asks = {},
 ): Promise<ToolResult> {
   if (approvals.neverAsks(ctx.chatId)) return { text: NOBODY_TO_ASK, isError: true };
-  // A scan never ticks an opt-in (owner 2026-12-21): no card, the run unticks it or skips the contest.
+  // A scan never ticks an opt-in (owner 2026-12-21): no card, the run unticks it or skips that entry.
   if (what.optIns?.length && approvals.scheduled(ctx.chatId))
     return {
-      text: `Not sent, and no card: a scheduled run never opts the person in (${what.optIns.map((o) => `“${o.slice(0, 80)}”`).join(", ")}). Untick ${what.optIns.length > 1 ? "them" : "it"} and submit again. If the entry can't go through without it, skip this contest and note why in your log.`,
+      text: `Not sent, and no card: a scheduled run never opts the person in (${what.optIns.map((o) => `“${o.slice(0, 80)}”`).join(", ")}). Untick ${what.optIns.length > 1 ? "them" : "it"} and submit again. If it can't go through without it, leave this one out, go on with the rest of the task, and say why in your report.`,
       isError: true,
     };
   const key = JSON.stringify({ kind: "krewbot", tool, args });

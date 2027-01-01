@@ -69,7 +69,7 @@ sharing on each device.
   - **A connection's own levels** (Settings → Connections: Send emails, Create events…) are **Ask**,
     **Always** or **Off**. Always allow on such a card sets that level to Always there; it's listed in
     Privacy & Security too, and changed in the connection.
-  - **A form of the user's details** (a contest entry: name, email): its card can also say **Always send these
+  - **A form of the user's details** (a sign-up form: name, email): its card can also say **Always send these
     details to any site**. Each detail is then listed in Privacy & Security, and a form on any site goes without
     asking when everything you typed in it is one of those details, every box you ticked only agrees to its rules
     or confirms an age, and you picked nothing from a list. Anything else in the form (an opt-in box, a phone that
