@@ -4,7 +4,8 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
-import { type AccountNews, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type AccountNews, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type Clash, clashesOf, keepClashes } from "./clashes.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
@@ -465,6 +466,7 @@ export class CheckIn {
         kvSet(this.d.db, "checkIn.noticesSince", String(started));
     }
     const noticed = this.sayNotices();
+    if (plans) this.noteClashes(pass, plans, tz);
     this.pass = undefined;
     this.kept = undefined;
     endNumbers();
@@ -575,6 +577,36 @@ export class CheckIn {
    * overdue date to today or tomorrow (put off, as anywhere) isn't news moving it. (A To-do the person has answered
    * themselves is closed by the check-in's own code, not by these calls.) Why not, or undefined.
    */
+  /**
+   * Which To-dos this pass wrote about a plan in the next 48 hours (clashes.ts): a new one from a piece of news with a
+   * certain plan, or a plan's own To-do whose status it changed. Kept for the questions (clashesToAsk).
+   */
+  private noteClashes(pass: Pass, plans: PlanLinks, timeZone: string): void {
+    try {
+      const bySource = new Map<string, Plan[]>();
+      for (const [m, ps] of plans.mail) bySource.set(`gmail:${m.threadId}`, ps);
+      for (const [e, ps] of plans.events) bySource.set(`cal:${e.id}`, ps);
+      const own = new Set(this.kept?.passId === pass.id ? this.kept.ids.keys() : []);
+      const now = this.now();
+      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource, own);
+      const kept = keepClashes(this.clashes(), found, now);
+      kvSet(this.d.db, "checkIn.clashes", JSON.stringify(kept));
+      if (found.length) log.info("news about plans soon", { clashes: found.length });
+    } catch (err) {
+      log.warn("couldn't note plans the news is about", { error: String(err) });
+    }
+  }
+
+  /** What the check-ins noted about plans soon (noteClashes), for the questions. */
+  clashes(): Clash[] {
+    try {
+      const v = JSON.parse(kvGet(this.d.db, "checkIn.clashes") ?? "[]") as unknown;
+      return Array.isArray(v) ? (v as Clash[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
   keepsPlan(
     turnId: string,
     ref: { id: string } | { sourceRef: string },

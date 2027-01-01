@@ -180,6 +180,7 @@ import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { findPlanLinks, keepingPlans, newsForEvents, newsForTask } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
+import { clashesToAsk } from "./checkin/clashes.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { Interests } from "./feed/interests.ts";
@@ -3271,6 +3272,30 @@ export async function startApp(opts: AppOptions): Promise<App> {
       now: opts.clock ?? Date.now,
     },
     [
+      // News that may clash with a plan in the next 48 hours (checkin/clashes.ts): first. The owner's, as the rest.
+      () =>
+        interests.shared() || !services.checkIn
+          ? []
+          : clashesToAsk({
+              noted: () => services.checkIn?.clashes() ?? [],
+              item: (id) => {
+                try {
+                  return services.tracking.get(id);
+                } catch {
+                  return undefined;
+                }
+              },
+              event: async (account, id, at) =>
+                (
+                  await services.accountsApi.listEvents(account, {
+                    from: new Date(at - 60_000).toISOString(),
+                    to: new Date(at + 60_000).toISOString(),
+                    max: 50,
+                  })
+                ).find((e) => e.id === id),
+              now: opts.clock ?? Date.now,
+              timeZone: () => userTimeZone(),
+            }),
       // The main chat is everybody's: with a guest on the assistant nothing of the owner's mail is said there.
       () =>
         interests.shared() || settingsFile.value.promises?.mail === false

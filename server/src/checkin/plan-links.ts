@@ -62,6 +62,10 @@ export interface Plan {
   weak?: boolean;
   /** A To-do found by the very thread or event it came from: news there may settle it. */
   thread?: boolean;
+  /** Its name alone, as its owner wrote it (a To-do's title, an event's), for a message about it. */
+  title: string;
+  /** An event's account and id, to read it again. */
+  ref?: { account: string; event: string };
 }
 
 export interface PlanLinksDeps {
@@ -174,6 +178,7 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
       kind: "todo",
       key: `todo:${i.id}`,
       at,
+      title: i.title,
       line: `To-do ${d.shownId(i.id, passId)} ${quote(i.title)}${i.dueDate ? ` (due ${i.dueDate})` : ""}`,
     };
   };
@@ -181,12 +186,14 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
     kind: s.kind === "reminder" ? "reminder" : "task",
     key: `schedule:${s.id}`,
     at: s.nextRunAt,
+    title: s.title,
     line: `${s.kind === "reminder" ? "reminder" : "scheduled task"} ${quote(s.title)}${s.nextRunAt ? ` (next ${when(s.nextRunAt)})` : ""}`,
   });
   const wait = (f: Follow): Plan => ({
     kind: "wait",
     key: `follow:${f.id}`,
     at: f.untilAt,
+    title: f.about,
     line: `waiting to hear back ${quote(f.about)}`,
   });
   const event = (e: CalendarEvent): Plan => {
@@ -195,6 +202,8 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
       kind: "event",
       key: eventKey(e),
       at: Number.isNaN(at) ? undefined : at,
+      title: e.summary,
+      ...(accountOf.has(e) ? { ref: { account: accountOf.get(e)!, event: e.id } } : {}),
       line: `event ${quote(e.summary || "(no title)")} ${Number.isNaN(at) ? e.start : when(at)} [cal:${e.id}]`,
     };
   };
@@ -217,6 +226,7 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
   const fromPeople = people.filter((p) => p.from.address && !p.own.has(p.from.address) && !NOT_A_PERSON.test(p.from.address));
   // The calendar, for events a mail's sender is invited to or named in: read once, only when there's such mail.
   const upcoming = new Map<string, CalendarEvent[]>();
+  const accountOf = new Map<CalendarEvent, string>();
   if (fromPeople.length) {
     await Promise.all(
       news.map(async (n) => {
@@ -226,10 +236,9 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
             d.events(n.account.id, now, now + AHEAD_MS),
             Bun.sleep(READ_MS).then(() => Promise.reject(new Error("no answer"))),
           ]);
-          upcoming.set(
-            n.account.id,
-            read.filter((e) => e.status !== "cancelled"),
-          );
+          const kept = read.filter((e) => e.status !== "cancelled");
+          for (const e of kept) accountOf.set(e, n.account.id);
+          upcoming.set(n.account.id, kept);
         } catch (err) {
           log.warn("couldn't read a calendar for plans", { account: n.account.id, error: String(err) });
         }
