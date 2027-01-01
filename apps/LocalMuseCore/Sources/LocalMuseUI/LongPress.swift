@@ -81,9 +81,30 @@ final class PressWatch: UIGestureRecognizer {
 /// Starts PressWatch on the window it's in.
 private struct PressWatcher: UIViewRepresentable {
     final class Probe: UIView {
+        @discardableResult static func activate(_ want: String, in root: NSObject, depth: Int = 0) -> Bool {
+            guard depth < 60 else { return false }
+            if root.isAccessibilityElement, root.accessibilityLabel?.contains(want) == true { return root.accessibilityActivate() }
+            var kids: [NSObject] = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+            if kids.isEmpty {
+                let n = root.accessibilityElementCount()
+                if n != NSNotFound, n > 0, n < 500 { kids = (0..<n).compactMap { root.accessibilityElement(at: $0) as? NSObject } }
+            }
+            if let v = root as? UIView { kids += v.subviews }
+            return kids.contains { activate(want, in: $0, depth: depth + 1) }
+        }
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if let window { PressWatch.watch(window) }
+            if let window {
+                PressWatch.watch(window)
+                if let want = ProcessInfo.processInfo.environment["KREWBOT_ACTIVATE"] {
+                    Task { @MainActor [weak window] in
+                        for _ in 0..<120 {
+                            try? await Task.sleep(for: .seconds(1))
+                            if let window, Self.activate(want, in: window) { return }
+                        }
+                    }
+                }
+            }
         }
     }
     func makeUIView(context: Context) -> Probe {
@@ -105,10 +126,12 @@ private struct TapOnlyStyle: PrimitiveButtonStyle {
 }
 #endif
 
+let oldPress = ProcessInfo.processInfo.environment["KREWBOT_PRESS"] == "now"
+
 /// Runs `action` unless the finger did more than tap.
 @MainActor func onlyTap(_ action: () -> Void) {
     #if os(iOS)
-    if PressWatch.held { return }
+    if PressWatch.held, !oldPress { return }
     #endif
     action()
 }
@@ -117,7 +140,9 @@ extension View {
     /// The style of a button or link in a row with a long-press menu, instead of `.plain` (or the Library's tile).
     @ViewBuilder func tapOnlyButton(tile: Bool = false) -> some View {
         #if os(iOS)
-        buttonStyle(TapOnlyStyle(tile: tile))
+        if oldPress {
+            if tile { buttonStyle(MuseTileButtonStyle()) } else { buttonStyle(.plain) }
+        } else { buttonStyle(TapOnlyStyle(tile: tile)) }
         #else
         if tile { buttonStyle(MuseTileButtonStyle()) } else { buttonStyle(.plain) }
         #endif

@@ -12,6 +12,7 @@ extension XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["KREWBOT_UI_TEST_SERVER"] = server
         if asPhone { app.launchEnvironment["KREWBOT_UI_TEST_AS_PHONE"] = "1" }
+        app.launchEnvironment["KREWBOT_PRESS"] = ProcessInfo.processInfo.environment["PRESS"] ?? "fixed"
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         return app

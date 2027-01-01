@@ -370,6 +370,12 @@ console.log(
     assistantName: info.assistantName,
   }),
 );
+if (process.argv.includes("--many-chats")) for (let i = 1; i <= 18; i++) t.app.services.chats.create(`Plan ${i} notes`);
+if (process.argv.includes("--busy-chat")) {
+  const chat = t.app.services.chats.create("Busy one");
+  let n = 0;
+  setInterval(() => t.app.services.chats.addMessage(chat.id, "agent", [{ type: "text", text: `Update ${++n}` }], "complete"), 350).unref();
+}
 let stopping = false;
 const stop = async () => {
   if (stopping) return;

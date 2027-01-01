@@ -833,9 +833,10 @@ public struct RootView: View {
                     .frame(maxWidth: 330)
                     .transition(.move(edge: .leading))
                     // Alongside the rows' own gestures: a swipe that starts on a row closes the drawer too.
+                    .gesture(DragGesture().onEnded { v in if v.translation.width < -60 { drawerOpen = false } }, including: oldPress ? .all : .subviews)
                     .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { v in
                         if v.translation.width < -60, abs(v.translation.height) < -v.translation.width { drawerOpen = false }
-                    })
+                    }, including: oldPress ? .subviews : .all)
             }
         }
         .animation(.snappy(duration: 0.28), value: drawerOpen)
