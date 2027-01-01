@@ -196,9 +196,7 @@ describe("daily news pass", () => {
       if (level === undefined) delete process.env.KREWBOT_LOG;
       else process.env.KREWBOT_LOG = level;
     }
-    expect(logged.filter((l) => l.includes("[news] news pass skipped"))).toEqual([
-      expect.stringContaining('{"reason":"no_interests"}'),
-    ]);
+    expect(logged.filter((l) => l.includes("[news] news pass skipped"))).toEqual([expect.stringContaining('{"reason":"no_interests"}')]);
     expect(t.fake.mainRequests).toHaveLength(2);
   }, 60_000);
 

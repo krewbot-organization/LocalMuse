@@ -29,7 +29,8 @@ describe("the Feed section of MEMORY.md", () => {
   });
 
   test("an old feed.md: the person's entries move into MEMORY.md's Feed section once; the blank template doesn't; the page stays", async () => {
-    const template = "# Feed\n\nInterests: (add a few)\nTone: clear and direct, quick to skim, no clickbait\nSkip: newsletters, promotions\n";
+    const template =
+      "# Feed\n\nInterests: (add a few)\nTone: clear and direct, quick to skim, no clickbait\nSkip: newsletters, promotions\n";
     expect(oldFeedEntries(template)).toEqual([]);
     // A Tone or Skip line alone, a page's summary line, an empty "Interests:": no interests, nothing moves.
     expect(oldFeedEntries("Interests: (add a few)\nTone: short and funny\nSkip: newsletters, promotions\n")).toEqual([]);
@@ -42,7 +43,8 @@ describe("the Feed section of MEMORY.md", () => {
 
     const pages: Record<string, string> = {
       "MEMORY.md": "# MEMORY.md\n\n- A fact\n",
-      "pages/feed.md": "Feed: what to post. Also: news\n- Interests: sailing races\n- Tone: clear and direct, quick to skim, no clickbait\n",
+      "pages/feed.md":
+        "Feed: what to post. Also: news\n- Interests: sailing races\n- Tone: clear and direct, quick to skim, no clickbait\n",
     };
     const commits: string[] = [];
     const wiki = {

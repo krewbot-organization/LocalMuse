@@ -180,7 +180,11 @@ export class NightPass {
         const was = expire(page, read(page));
         const next = expire(page, text.endsWith("\n") ? text : `${text}\n`);
         const moreThanLine1 = refresh.includes(page) && rest(next) !== rest(was);
-        if (moreThanLine1 || !keeps(was, next, keep.get(page)!, page === MEMORY) || (condense.includes(page) && next.length >= was.length)) {
+        if (
+          moreThanLine1 ||
+          !keeps(was, next, keep.get(page)!, page === MEMORY) ||
+          (condense.includes(page) && next.length >= was.length)
+        ) {
           log.info("nightly change to a page dropped: it lost a line the user wrote, changed more than line 1, or didn't shrink", { page });
           continue;
         }

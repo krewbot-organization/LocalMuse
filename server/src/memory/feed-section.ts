@@ -20,7 +20,12 @@ export function feedRange(lines: string[]): { heading: number; end: number } | u
 export function feedLines(memoryMd: string): string[] {
   const lines = memoryMd.split("\n");
   const r = feedRange(lines);
-  return r ? lines.slice(r.heading + 1, r.end).map((l) => l.trim()).filter(Boolean) : [];
+  return r
+    ? lines
+        .slice(r.heading + 1, r.end)
+        .map((l) => l.trim())
+        .filter(Boolean)
+    : [];
 }
 
 /** The Feed's interests for the news pass: its lines without bullets, placeholders like "(none yet)" left out. */
@@ -39,7 +44,11 @@ export function keepsFeed(before: string, after: string): boolean {
 /** The pages an early setup wrote the Feed's instructions to: nothing reads them (the Feed reads MEMORY.md only). */
 export const OLD_FEED_PAGES = ["feed.md", "pages/feed.md"] as const;
 /** The old page's template lines, as it came: not the person's. */
-const TEMPLATE = new Set(["interests: (add a few)", "tone: clear and direct, quick to skim, no clickbait", "skip: newsletters, promotions"]);
+const TEMPLATE = new Set([
+  "interests: (add a few)",
+  "tone: clear and direct, quick to skim, no clickbait",
+  "skip: newsletters, promotions",
+]);
 
 /**
  * The person's own entries on an old feed.md: its lines without headings, blanks, a page's summary line, the template
@@ -76,7 +85,10 @@ export const OLD_FEED_MOVED = "memory.feedPageMoved";
 
 interface FeedWiki {
   read(name: string): string;
-  update(change: (read: (name: string) => string) => Record<string, string | null> | undefined, message: string): Promise<string | undefined>;
+  update(
+    change: (read: (name: string) => string) => Record<string, string | null> | undefined,
+    message: string,
+  ): Promise<string | undefined>;
 }
 
 /**
