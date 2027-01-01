@@ -68,7 +68,7 @@ export function runLines(text: string): RunLines {
     .replace(RESULT_LINE, "")
     .replace(TELL_LINE, (_line, rest: string) => (/^(yes|no)\b/i.test(plain(rest)) ? "" : plain(rest)))
     .trim();
-  // The last one: a run's text is all it said on the way (a note while working comes first), its report last.
+  // The last one (the caller gives only the run's closing text, after its last tool call).
   const notReached = notReachedItems([...text.matchAll(NOT_REACHED)].at(-1)?.[1] ?? "");
   return {
     ...(tell ? { tell } : {}),
@@ -84,7 +84,8 @@ export const NOT_REACHED_CHARS = 40;
 /** Words in one name at most: a name, not a sentence. */
 const NOT_REACHED_WORDS = 6;
 /** The whole line says there's none: "none", "nothing (all 9 done)", "n/a", "all done", "-". A list never does. */
-const NONE = /^(?:(?:none|nothing|no\s+items?|n\/a|all\s+(?:items?\s+)?(?:done|reached|tried))\b[^;]*|-+)$/i;
+const NONE =
+  /^(?:(?:none|nothing|no\s+items?|n\/a)\.?(?:\s*[,:(\u2013\u2014-][^;]*)?|all\s+(?:items?\s+)?(?:done|reached|tried)\b[^;]*|-+)$/i;
 
 /**
  * The items of a `Not reached: a; b; c` line, as short names for the next run's brief. They came from a run that may

@@ -1882,7 +1882,8 @@ export class TurnRunner {
       failingTold,
       found,
       // What it named as not reached on its list, for the next run: only a run that ended by itself says.
-      ...(finished ? { notReached: lines.notReached ?? [] } : {}),
+      // Only from its closing text (after its last tool call): a note it wrote while working isn't its report.
+      ...(finished ? { notReached: (reply && runLines(closingText(reply)).notReached) || [] } : {}),
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && finished && report ? { reported: report } : {}),
       untrusted: this.approvals.afterUntrusted(worker.id),
@@ -3071,6 +3072,12 @@ function turnTimeZone(items: MessageItem[], user?: string): string {
 }
 
 /** A message's text: its text parts, joined. */
+/** The text after a reply's last tool call: how the run ended, without what it said on the way. */
+function closingText(m: Message): string {
+  const last = m.parts.findLastIndex((p) => p.type !== "text");
+  return textOf({ ...m, parts: m.parts.slice(last + 1) });
+}
+
 function textOf(m: Message): string {
   return m.parts
     .filter((p): p is Extract<typeof p, { type: "text" }> => p.type === "text")

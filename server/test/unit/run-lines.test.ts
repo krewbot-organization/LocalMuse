@@ -114,7 +114,11 @@ test("a Not reached line: its items as plain short names, at most so many, none 
     expect(runLines(`Result: 9 of 9\nNot reached: ${none}`).notReached, none).toBeUndefined();
   // The report's line, not a note from earlier in the run.
   expect(runLines("Not reached: none yet\nWorking.\nDone 5 of 6.\nResult: 5 of 6\nNot reached: F").notReached).toEqual(["F"]);
-  // Names that start like "none" or "all" are names.
+  // Names that start like "none" or "all" are names, alone too.
+  expect(runLines("Not reached: Nothing Bundt Club").notReached).toEqual(["Nothing Bundt Club"]);
+  expect(runLines("Not reached: None Such Society").notReached).toEqual(["None Such Society"]);
+  for (const none of ["None.", "none - all tried", "Nothing: every form was tried"])
+    expect(runLines(`Not reached: ${none}`).notReached, none).toBeUndefined();
   expect(runLines("Not reached: Naples club; All Stars; Nothing Bundt Club").notReached).toEqual([
     "Naples club",
     "All Stars",
