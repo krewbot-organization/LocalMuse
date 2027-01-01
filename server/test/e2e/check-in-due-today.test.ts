@@ -142,7 +142,7 @@ describe("urgent since an earlier day, due today", () => {
     const item = add({ dueDate: "2026-11-09" });
     const run = t.app.services.turns.runHidden;
     t.app.services.turns.runHidden = async (h) => {
-      t.app.services.tracking.update(item.id, { dueDate: "2026-11-10", urgent: true }, { turnId: h.passId });
+      t.app.services.tracking.update(item.id, { dueDate: "2026-11-10", urgent: true }, { turnId: h.passId, auto: true });
       return { ok: false, text: "", error: "down", toolCalls: [] };
     };
     expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: false, posted: false });
