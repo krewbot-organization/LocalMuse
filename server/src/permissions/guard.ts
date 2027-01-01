@@ -37,6 +37,8 @@ export interface Verdict {
   scope?: string;
   /** A command line's asks, one per kind and scope (when it has more than one, `kind` is unset). */
   asks?: Array<{ kind: KindId; scope: string }>;
+  /** A command line that asks only because part of it can't be read: every command in it would be allowed. */
+  unreadableOnly?: boolean;
 }
 
 export interface GuardContext {
@@ -157,15 +159,18 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
       reason: `Driving ${app.scope || "another app"} goes through run_outside_sandbox`,
       action: command,
     };
+  let unreadableOnly = false;
   if (parsed.opaque.length) {
     if (tier === "allow") worst = `contains ${parsed.opaque.join(", ")}`;
-    tier = "ask";
     // Only sourced files, each named literally: an Always per file. Anything else unreadable: Ask-only.
     const files = sourcedFiles(command, parsed, ctx);
+    unreadableOnly = tier === "allow" && !files;
+    tier = "ask";
     if (files) for (const f of files) asks.set(`source-file ${f}`, { kind: "source-file", scope: f });
     else asks.set("shell-code ", { kind: "shell-code", scope: "" });
   }
   const v: Verdict = { tier, reason: reasonFor(tier, worst || command), action: command };
+  if (unreadableOnly) v.unreadableOnly = true;
   if (tier === "ask" && asks.size) v.asks = [...asks.values()];
   if (asks.size === 1) Object.assign(v, [...asks.values()][0]);
   return v;
