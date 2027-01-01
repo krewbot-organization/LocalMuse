@@ -181,18 +181,19 @@ public enum TextsSince {
             let watched = open.contains(chat.identifier)
             if m.text.isEmpty && !watched { return nil }
             let range = finder.first(in: m.text)
-            guard range != nil || watched, !isHuge(m.text), !isCode(m.text) else { return nil }
+            guard range != nil || watched, !isHuge(m.text) else { return nil }
             if chats[chat.row] == nil { chats[chat.row] = .some(try known(chat, db: db, names: names)) }
             guard case .some(.some(let person)) = chats[chat.row] else { return nil }
+            // Codes and passwords stay here. Better a promise missed than one of them sent, so the rules are few and strict.
             let wide = try db.neighbours(of: m.row, chat: chat.row, before: now.addingTimeInterval(60), count: codeRange)
+            let talk = (wide.earlier + wide.later + [m]).map(\.text)
+            if hasNumber(m.text) || talk.contains(where: namesPassword) { return nil }
             var near: [Row] = []
-            if (wide.earlier + wide.later + [m]).contains(where: { asksForCode($0.text) }) {
-                // A code or password is talked about around here: nothing but the hit, and not with a number in it.
-                if hasCode(m.text, near: true) { return nil }
+            if talk.contains(where: namesCode) {
+                if range == nil || hasDigits(m.text) { return nil }
             } else {
-                if range == nil, hasCode(m.text, near: false) { return nil }
                 near = (Array(wide.earlier.prefix(around)) + Array(wide.later.prefix(around)))
-                    .filter { $0.date >= r.notBefore && !isHuge($0.text) && !isCode($0.text) && !hasCode($0.text, near: false) }
+                    .filter { $0.date >= r.notBefore && !isHuge($0.text) && !hasNumber($0.text) }
             }
             return Found(message: m, range: range, chat: person, pieces: try (near + [m]).map { Piece(message: $0, files: try db.files($0.row)) })
         }
@@ -249,7 +250,7 @@ public enum TextsSince {
         }
 
         func answer() throws -> Answer {
-            let cursor = Cursor(store: store, row: covered, floor: more ? from.floor : nil, waiting: waiting.filter { $0 <= covered })
+            let cursor = Cursor(store: store, row: covered, floor: covered < newest ? from.floor : nil, waiting: waiting.filter { $0 <= covered })
             return Answer(cursor: cursor.text, more: more, restarted: restarted ? true : nil, contacts: contacts,
                           stopped: finder.stopped > 0 ? finder.stopped : nil, hits: try hits(found, names: names, zone: zone))
         }
@@ -317,42 +318,39 @@ public enum TextsSince {
         return t.isEmpty || replies.contains(t) || t.allSatisfy(\.isNumber)
     }
 
-    private static func expression(_ pattern: String) -> NSRegularExpression {
-        do { return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) } catch { preconditionFailure("TextsSince: \(pattern)") }
+    /// Every repeat in these has an upper limit, so no text, however long or odd, makes them slow.
+    private static func expression(_ pattern: String, _ options: NSRegularExpression.Options = [.caseInsensitive]) -> NSRegularExpression {
+        do { return try NSRegularExpression(pattern: pattern, options: options) } catch { preconditionFailure("TextsSince: \(pattern)") }
     }
 
-    private static func matches(_ e: NSRegularExpression, _ text: String) -> Bool {
-        e.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    private static func count(_ e: NSRegularExpression, _ text: String) -> Int { e.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) }
+    private static func matches(_ e: NSRegularExpression, _ text: String) -> Bool { e.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
+    private static func without(_ e: NSRegularExpression, _ text: String) -> String {
+        e.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ; ")
     }
 
-    /// Numbers that say what they are: a phone number, a date, a time, money, a measure.
-    private static let explained = expression(#"\+\d[\d\s().-]{8,17}\d|(?<!\d)\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)|(?<!\d)\d{10,11}(?!\d)|(?<!\d)20\d{2}-\d{2}-\d{2}(?!\d)|(?<!\d)(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|[12]\d|3[01])[./](?:20)?\d{2}(?!\d)|(?<!\d)\d{1,2}(?:\.|st|nd|rd|th)? (?:de )?\p{L}{3,}\.?,? (?:de )?20\d{2}(?!\d)|\p{L}{3,} \d{1,2}(?:st|nd|rd|th)?, 20\d{2}(?!\d)|(?<!\d)\d{1,2}[:h.]\d{2}(?!\d)|(?<!\d)\d{3,4}\s?(?:am|pm|uhr|h)(?!\p{L})|[$€£¥₹]\s?\d[\d.,']*|(?<!\d)\d[\d.,']*\s?(?:[$€£¥₹円元块%°]|(?:k|usd|eur|gbp|chf|euros?|dollars?|bucks|pounds?|francs?|franken|zł|złotych|kr|kronor|reais|pesos|km|m|miles|kg|g|min|mins|minutes|minuten|hours?|people|ppl)(?!\p{L}))"#)
-    private static let year = expression(#"(?<!\d)20[2-4]\d(?!\d)"#)
-    /// "4829", "4 8 2 9", "48 29 13", "ab12cd".
-    private static let number = expression(#"\d{4}|\d(?:[-\s]\d){3}|(?<!\d)\d{2}(?:[-\s]\d{2}){2}|\d{3}[-\s]\d{3}|(?<![\p{L}\d])(?=(?:\p{L}*\d){2})(?=\d*\p{L})[\p{L}\d]{5,}"#)
-    private static let short = expression(#"\d{3}"#)
-    /// The usual shape of a one-time code, and a message that's nothing but one.
-    private static let usual = expression(#"(?<!\d)(?:\d{6}|\d{3}[-\s]\d{3})(?!\d)|(?<!\p{L})\p{L}-\d{4,8}(?!\d)|^[\s#:.]*(?:\d{3,8}|(?=\D*\d)(?=\d*\p{L})[\p{L}\d]{5,10})[\s.!]*$"#)
-    private static let passwords = expression(#"passw|passphr|passcode|passord|kennwort|mot de passe|\bmdp\b|contraseñ|(?<!\p{L})(?:clave|senha)|palavra-passe|hasł|wachtwoord|lösenord|salasana|парол|şifre|mật khẩu|heslo|סיסמ|كلمة (?:ال)?(?:سر|مرور)|पासवर्ड|パスワード|密码|密碼|口令|비밀번호|รหัส"#)
-    private static let codeWords = expression(#"(?<!post)(?<!zip )code|kod|c[oó]dig|codice|koodi|kood|combinat|combinaz|combinais|kombination|geheimzahl|einmal-?(?:code|kenn|pass)|parola|\botp\b|\bpins?\b|\btan\b|\bcv[vc]\b|log ?in|sign ?in|verifi|verify your|to verify|код|κωδικ|קוד|رمز|कोड|コード|暗証|认证|認証|验证|驗證|校验码|门禁|코드|인증"#)
+    private static let passwords = expression(#"passw|passphr|passord|kennwort|mot de passe|\bmdp\b|contraseñ|(?<!\p{L})(?:clave|senha)|palavra-passe|hasł|wachtwoord|lösenord|salasana|parola d.ordine|парол|şifre|mật khẩu|heslo|סיסמ|كلمة السر|كلمة المرور|पासवर्ड|パスワード|密码|密碼|口令|비밀번호|รหัส"#)
+    private static let codeWords = expression(#"(?<!post)(?<!zip )(?<!area )(?<!dress )codes?(?!\p{L})|kod(?!a)|c[oó]dig|codice|koodi|combinat|combinaz|combinais|kombination|geheimzahl|\botp\b|\bpins?\b|(?-i:\bTAN\b)|\bcv[vc]\b|\blog ?in\b|\bsign ?in\b|verify your|to verify|\bgates?\b|key ?pad|lock ?box|\balarm|wi-?fi|\bget in\b|код|κωδικ|קוד|رمز|कोड|コード|暗証|认证|認証|验证|驗證|校验码|门禁|코드|인증"#)
 
-    private static func unexplained(_ text: String) -> String {
-        explained.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ; ")
-    }
+    /// Prices and clock times: what may stay even where a code is talked about.
+    private static let pricesAndTimes = expression(#"[$€£]\s?\d{1,7}(?:[.,]\d{1,3}){0,3}(?!\d)|(?<![\d.,])\d{1,7}(?:[.,]\d{1,3}){0,3} ?(?:[$€£]|(?:euros?|eur|usd|dollars?|pounds?|bucks|chf|zł|kr)(?!\p{L}))|(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?!\d)|(?<!\d)(?:1[0-2]|0?[1-9])(?:[0-5]\d)? ?(?:[ap]m|uhr)(?!\p{L})"#)
+    /// A year, a date, a phone number.
+    private static let datesAndPhones = expression(#"(?<!\d)(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])[./](?:20)?\d{2}(?!\d)|(?<!\d)20[2-4]\d(?!\d)|(?<!\d)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)|(?<!\d)\d{10,11}(?!\d)"#)
+    private static let digit = expression(#"\d"#)
+    /// "4829", "482 913", "48 29 13", "4 8 2 9".
+    private static let number = expression(#"\d{4}|(?<!\d)\d{3}[-\s.]\d{3}(?!\d)|(?<!\d)\d{2}[-\s.]\d{2}[-\s.]\d{2}(?!\d)|\d[-\s.,]\d[-\s.,]\d[-\s.,]\d"#)
+    /// "AB12CD" anywhere; "sunshine2024" and "ab12cd" too, with two digits.
+    private static let capitals = expression(#"(?<![A-Za-z\d])(?=[A-Z]{0,9}\d)(?=\d{0,9}[A-Z])[A-Z\d]{5,10}(?![A-Za-z\d])"#, [])
+    private static let mixed = expression(#"(?<![a-z\d])(?=[a-z]{1,20}\d{2}|\d{2,9}[a-z]{1,20}\d|[a-z]{1,9}\d[a-z]{1,9}\d)[a-z\d]{6,30}(?![a-z\d])"#)
 
-    /// Somebody asks for, names or sends a code or a password.
-    static func asksForCode(_ text: String) -> Bool { matches(codeWords, text) || matches(passwords, text) }
-
-    /// A number that doesn't say what it is. `near`: a code is talked about around it, so three digits or a year may be one.
-    static func hasCode(_ text: String, near: Bool) -> Bool {
-        let rest = unexplained(text)
-        if near { return matches(short, rest) || matches(number, rest) }
-        return matches(number, year.stringByReplacingMatches(in: rest, range: NSRange(rest.startIndex..., in: rest), withTemplate: " ; "))
-    }
-
-    /// Looks like a one-time code (or another secret) by itself: better a promise missed than a code sent.
-    static func isCode(_ text: String) -> Bool {
-        matches(usual, unexplained(text)) || matches(passwords, text) || matches(codeWords, text) && hasCode(text, near: true)
+    static func namesPassword(_ text: String) -> Bool { matches(passwords, text) }
+    static func namesCode(_ text: String) -> Bool { matches(codeWords, text) }
+    /// Where a code is talked about: three digits are enough, whatever is between them.
+    static func hasDigits(_ text: String) -> Bool { let t = without(pricesAndTimes, text); return count(digit, t) >= 3 || matches(mixed, t) || matches(capitals, t) }
+    /// Anywhere: a number that doesn't say what it is.
+    static func hasNumber(_ text: String) -> Bool {
+        let t = without(datesAndPhones, without(pricesAndTimes, text))
+        return matches(number, t) || matches(mixed, t) || matches(capitals, t)
     }
 
     /// A text made to be huge: thousands of marks on one letter count as one character.

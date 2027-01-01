@@ -2102,10 +2102,13 @@ Messages and container behaviour:
     hits and up to two messages before and after each. Everything else stays on the Mac.
   - At most 30 hits and 60,000 characters a call (`more`: ask again), 500 characters a message, cut around the time
     word; attachments by name and kind only. Nothing older than 7 days.
-  - Left out on the Mac: one-time codes and passwords (where one is talked about within ten messages, only the hit
-    itself goes, and not with a number in it; elsewhere no neighbour with a number that doesn't say what it is), short and
-    toll-free numbers, named senders and business chats, people who aren't in Contacts and were never written to (a company's card, or an answer
-    like "STOP", doesn't count), groups of more than 20, reactions and unsent messages.
+  - Codes and passwords stay on the Mac; a missed text is better than a sent code. Within ten messages of a word for a
+    password, nothing goes. Within ten messages of a word for a code, only the hit itself goes, and not with three digits
+    or more besides prices and clock times. Anywhere else, no message with a number of four digits or more, unless it's a
+    price, a time, a date or a phone number.
+  - Also left out on the Mac: short and toll-free numbers, named senders and business chats, people who aren't in Contacts
+    and were never written to (a company's card, or an answer like "STOP", doesn't count), groups of more than 20,
+    reactions and unsent messages.
   - The first call only returns where to start. A cursor belongs to one Mac's Messages store: on another Mac, or after
     a reset, the Mac looks by date instead, six hours further back, and says `restarted`. It also names messages that
     weren't ready (no chat yet, or dated ahead), so the next look asks for them again.

@@ -168,13 +168,6 @@ final class TextsSinceTests: XCTestCase {
         }
         let a = try look("a:0")
         XCTAssertEqual(a.hits.flatMap(\.messages).map(\.text), ["Friday then"])
-        XCTAssertFalse(TextsSince.isCode("I'll send the 1200 euros on Friday"))
-        for t in ["您的验证码是482913", "482913", "482 913", "482\u{A0}913.", "G-482913", "AB12CD", "Din verifieringskod är 482913", "Tu clave es 482913, vence mañana",
-                  "Sua senha é 482913", "Twoje hasło: 482913", "Ihr Kennwort: 482913", "Your code is AB12CD", "Your login code is G482913",
-                  "Your code is 482\u{A0}913", "Use 482913 to log in, valid until tomorrow"] {
-            XCTAssertTrue(TextsSince.isCode(t), t)
-        }
-        for t in ["Friday", "10:30", "See you at 10am", "2027-01-15", "Friday 1030", "I'll call +1 312 555 0101 tomorrow", "OK"] { XCTAssertFalse(TextsSince.isCode(t), t) }
     }
 
     /// Review findings: conversations in which a code went along with "see you tonight". What may leave is in `sent`.
@@ -185,17 +178,36 @@ final class TextsSinceTests: XCTestCase {
             (["the door code please", "4829, works until tomorrow", "ok", "see you Friday"], ["see you Friday"]),
             (["see you tonight", "cool", "it's 482913", "that's the gate code", "or tomorrow"], ["see you tonight", "or tomorrow"]),
             (["did you get the text from the bank?", "yes, 482913", "see you tonight"], ["did you get the text from the bank?", "see you tonight"]),
+            (["did they text you?", "yes 482913 k", "see you tonight"], ["did they text you?", "see you tonight"]),
             (["what's the combination?", "it's 482", "see you tonight"], ["see you tonight"]),
             (["what's the code?", "4 8 2 9", "c'est 48 29 13", "ab12cd I think", "see you tonight"], ["see you tonight"]),
-            (["the wifi password?", "sunshine", "see you tonight"], ["see you tonight"]),
+            (["what's the code?", "it's 4829, k? see you tonight"], []),
+            (["what's the code?", "48-29, see you tonight"], []),
+            (["what's the code?", "4.8.2.9 tonight"], []),
+            (["what's the code?", "4️⃣8️⃣2️⃣9️⃣ tonight"], []),
+            (["log in with +13125550101 4829, see you tonight"], []),
+            (["how do we get in tomorrow?", "the gate is 4829, see you tonight"], ["how do we get in tomorrow?"]),
+            (["what's the wifi password?", "bluemonkey, see you tonight"], []),
             (["Wifi password is sunshine, see you tomorrow"], []),
+            (["what's the code?", "482913 is valid until tomorrow"], []),
             (["482913 is valid until tomorrow"], []),
+            (["482 913 works tomorrow"], []),
+            (["482\u{A0}913 works tomorrow"], []),
+            (["48291 works until tomorrow"], []),
+            (["4829 works until tomorrow"], []),
+            (["AB12CD works until tomorrow"], []),
+            (["G-482913, valid until tomorrow"], []),
+            (["Din verifieringskod är 482913, tomorrow"], []),
+            (["Tu clave es 482913, vence mañana"], []),
             (["какой код?", "это 4829", "see you tonight"], ["see you tonight"]),
-            // Ordinary numbers don't stop a promise, also near a word about a code.
-            (["the code review is done", "I'll send the 1200 euros on Friday"], ["I'll send the 1200 euros on Friday"]),
-            (["I can't log in", "Call me tomorrow at +1 312 555 0101"], ["Call me tomorrow at +1 312 555 0101"]),
+            // Ordinary numbers don't stop a promise; a time and a price not even near a code.
+            (["the code review is done", "I'll send the 1200 euros on Friday at 10:30"], ["I'll send the 1200 euros on Friday at 10:30"]),
             (["postcode?", "15 January 2027 works, or tomorrow"], ["postcode?", "15 January 2027 works, or tomorrow"]),
+            (["I'm signing the lease", "unit 350, tomorrow works"], ["I'm signing the lease", "unit 350, tomorrow works"]),
+            (["es tan bonito", "Te llevo 350 fotos mañana"], ["es tan bonito", "Te llevo 350 fotos mañana"]),
             (["it cost $1,200", "we met in 2024", "at 10:30", "I'll pay you back Friday"], ["we met in 2024", "at 10:30", "I'll pay you back Friday"]),
+            (["Call me tomorrow at +1 312 555 0101"], ["Call me tomorrow at +1 312 555 0101"]),
+            (["12.04.27 or Friday at 1030 pm", "ok"], ["12.04.27 or Friday at 1030 pm", "ok"]),
         ]
         for c in cases {
             let someone = chat(["+13125550101"])
@@ -206,6 +218,19 @@ final class TextsSinceTests: XCTestCase {
         let anna = chat(["+13125550101"])
         let ids = ["what's the code?", "hang on", "let me look", "it's 482913", "here"].map { say(anna, $0) }
         XCTAssertFalse(try look("a:\(ids[0] - 1)", chats: ["+13125550101"]).hits.flatMap(\.messages).contains { $0.text.contains("4829") })
+    }
+
+    /// Review finding: a text made for it kept the check for numbers busy for minutes, before anyone asked who sent it.
+    func testNoTextKeepsTheChecksBusy() {
+        for unit in ["1,", "1.", "1 ", "a", "a1", "1a", "#", "A1", "12-", "$1", "1:", " 1", "é", "code "] {
+            let text = "see you tomorrow " + String(repeating: unit, count: 100_000 / unit.count)
+            let began = Date()
+            _ = TextsSince.hasNumber(text)
+            _ = TextsSince.hasDigits(text)
+            _ = TextsSince.namesCode(text)
+            _ = TextsSince.namesPassword(text)
+            XCTAssertLessThan(Date().timeIntervalSince(began), 5, unit)
+        }
     }
 
     func testBusinessesWithAFullNumberStayOut() throws {
@@ -389,6 +414,23 @@ final class TextsSinceTests: XCTestCase {
         } while a.more && calls < 20
         XCTAssertEqual(seen.count, count)
         XCTAssertEqual(a.cursor, "a:\(count)")
+    }
+
+    /// Review finding: with a full list, a look by date went back the whole seven days the next time.
+    func testAFullListKeepsTheDateOfALookByDate() throws {
+        let anna = chat(["+13125550101"])
+        for i in 0...TextsSince.maxWaiting { say(anna, "Friday \(i)", joined: false) }
+        say(anna, "Friday, seen on the other Mac", ago: 3 * 86_400)
+        var a = try look("b:1", since: Date().addingTimeInterval(-86_400))
+        sql("INSERT OR IGNORE INTO chat_message_join SELECT \(anna.chat), ROWID FROM message")
+        var seen: [String] = [], calls = 0
+        repeat {
+            a = try look(a.cursor)
+            seen += texts(a)
+            calls += 1
+        } while a.more && calls < 20
+        XCTAssertEqual(seen.count, TextsSince.maxWaiting + 1)
+        XCTAssertFalse(seen.contains("Friday, seen on the other Mac"))
     }
 
     /// Review finding: a new group whose people aren't in the store yet looked like one without anybody known.
