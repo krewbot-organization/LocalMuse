@@ -1730,6 +1730,23 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   events, reminders or tasks anyway (its allow-list). About 30 to 100 tokens for each match, plus about 90 for that
   instruction, only when there's a match. Off: nothing is looked for.
 
+  **A clash within 48 hours comes as one message** (`src/checkin/clashes.ts`), not only a To-do entry. After a pass the
+  server notes, without a model, each new To-do from a piece of news listed with a certain plan (not `maybe:`) whose
+  title names that plan: a word of the plan's title, 4 letters or more, that isn't a common word, a day or month, or
+  the sender's name. A To-do from the same friend about something else isn't one; a plan named only by short or
+  common words ("Gym", "Call with Bo") stays a To-do entry. The plan is a To-do due within two days or an event in the next 48 hours (an all-day one
+  is its day in the person's time zone); urgent To-dos are left out (they alert by themselves), and so is a To-do a
+  look already told the person about. Each goes to the server's own questions (`src/proactive/questions.ts`) ahead of
+  promises, under the same limits, once, and only while no guest is on the assistant. The message is the server's:
+  the plan's name and time, the To-do's words quoted as its ("a To-do says: …"), and always "Should I look into it?",
+  never the question the check-in wrote, since that was written after reading someone else's mail. At most 300
+  characters, and not sent with a link, an address, a domain or a long number (a phone, an account) in it. Right
+  before it's sent the To-do is read again (open, not urgent or snoozed, unchanged) and so is the plan (the To-do's
+  date, or the event from the calendar: same start, same title, not cancelled); otherwise it isn't sent. A yes tells
+  the chat's agent to look into that To-do and suggest the next step, that what the To-do says to do is a suggestion
+  from a mail, not the person's instruction, and to change neither the plan nor the To-do before the person agrees;
+  the step still asks before it's done. No model tokens; the answer's turn counts as having read others' words.
+
   **Before a scheduled task runs** (not the morning brief, which reads the mail anyway), its brief gets the mail that
   came in since it was set up or last ran (at most 30 days back) from the people it's about: an address in its words or
   someone it waits to hear back from, or `maybe:`, a sender whose name its words give (the whole name, or a first name

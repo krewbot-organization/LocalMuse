@@ -116,8 +116,12 @@ public final class VoiceCallController {
     /// Only sentences that reached the player can come back through the microphone.
     private var saying: [String] = []
     private var tasks: [Task<Void, Never>] = []
+    /// The call whose audio is being set up (models loading): a second activation doesn't set it up again.
+    private var beginning: Int?
     #if os(iOS)
     private let callKit = CallKitBridge()
+    /// The audio session's interruptions, for a call without CallKit.
+    private var interruptions: NSObjectProtocol?
     #endif
 
     /// Call the assistant in this chat. Nothing happens while voice calls are off or a call is on.
@@ -139,7 +143,14 @@ public final class VoiceCallController {
         phase = .starting
         #if os(iOS) && !targetEnvironment(simulator)
         callKit.start(name: assistantName,
-                      onActivate: { [weak self] in Task { await self?.beginAudio(call) } },
+                      // Again after a hold: the audio goes on rather than a second start.
+                      onActivate: { [weak self] in
+                          guard let self else { return }
+                          if self.audio?.suspended == true { self.audioBack() } else if self.audio == nil, self.beginning != call {
+                              Task { await self.beginAudio(call) }
+                          }
+                      },
+                      onDeactivate: { [weak self] in self?.audioTaken() },
                       onEnd: { [weak self] in self?.finish(nil) },
                       onMute: { [weak self] m in self?.muted = m },
                       onFail: { [weak self] error in
@@ -163,6 +174,21 @@ public final class VoiceCallController {
         do {
             try CallKitBridge.configureSession()
             try AVAudioSession.sharedInstance().setActive(true)
+            // Without CallKit a phone call interrupts the session: the audio waits for it, then goes on.
+            interruptions = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                MainActor.assumeIsolated {
+                    switch raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) {
+                    case .began?: self?.audioTaken()
+                    case .ended?:
+                        try? AVAudioSession.sharedInstance().setActive(true)
+                        self?.audioBack()
+                    default: break
+                    }
+                }
+            }
             Task { await beginAudio(call) }
         } catch {
             finish("The call couldn't start: \(error.localizedDescription)")
@@ -240,6 +266,10 @@ public final class VoiceCallController {
         tasks = []
         audio?.stop()
         audio = nil
+        #if os(iOS)
+        if let interruptions { NotificationCenter.default.removeObserver(interruptions) }
+        interruptions = nil
+        #endif
         follower = nil
         heard = ""
         saying = []
@@ -252,7 +282,9 @@ public final class VoiceCallController {
     private func starting(_ call: Int) -> Bool { call == callNumber && phase == .starting }
 
     private func beginAudio(_ call: Int) async {
-        guard starting(call) else { return }
+        guard starting(call), beginning != call else { return }
+        beginning = call
+        defer { if beginning == call { beginning = nil } }
         guard await Self.microphoneAllowed() else { return starting(call) ? finishCall("Allow the microphone for KrewBot in Settings to call.") : () }
         guard starting(call) else { return }
         let voice = session?.info?.voice?.voice ?? VoiceModelSet.defaultVoice
@@ -296,9 +328,15 @@ public final class VoiceCallController {
     /// of sitting on "Listening" (TestFlight 2026-12-01). Never without echo cancellation: the assistant would hear itself.
     private func checkMicrophone(_ audio: CallAudio) async {
         var retried = false
+        var breaks = 0
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, self.audio === audio else { return }
+            // Off, or back less than a full wait ago (its count starts again then): checked on the next round.
+            if audio.suspended || audio.breaks != breaks {
+                breaks = audio.breaks
+                continue
+            }
             switch MicCheck.decide(audio.health, retried: retried) {
             case .fine:
                 return
@@ -373,6 +411,21 @@ public final class VoiceCallController {
             }
         case .failed:
             break
+        case .audioLost(let message):
+            finishCall(message)
+        }
+    }
+
+    /// The call's audio taken for a while (a phone call, put on hold): what's being said waits for it.
+    private func audioTaken() {
+        audio?.take("the call's audio was taken")
+    }
+
+    /// The call's audio given back: it goes on where it was, on whatever route is there now.
+    private func audioBack() {
+        guard let audio, audio.suspended else { return }
+        do { try audio.resume("the call's audio was given back") } catch {
+            finishCall("The microphone couldn't start again: \(error.localizedDescription)")
         }
     }
 
@@ -473,6 +526,7 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
     /// Mute actions the app asked for: already applied, never fed back (two quick taps mustn't flip it twice).
     private var ownMuteActions: Set<UUID> = []
     private var onActivate: (() -> Void)?
+    private var onDeactivate: (() -> Void)?
     private var onEnd: (() -> Void)?
     private var onMute: ((Bool) -> Void)?
     private var onFail: ((Error) -> Void)?
@@ -489,8 +543,10 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         provider.setDelegate(self, queue: .main)
     }
 
-    func start(name: String, onActivate: @escaping () -> Void, onEnd: @escaping () -> Void, onMute: @escaping (Bool) -> Void, onFail: @escaping (Error) -> Void) {
+    func start(name: String, onActivate: @escaping () -> Void, onDeactivate: @escaping () -> Void, onEnd: @escaping () -> Void,
+               onMute: @escaping (Bool) -> Void, onFail: @escaping (Error) -> Void) {
         self.onActivate = onActivate
+        self.onDeactivate = onDeactivate
         self.onEnd = onEnd
         self.onMute = onMute
         self.onFail = onFail
@@ -546,6 +602,13 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
         provider.reportOutgoingCall(with: action.callUUID, connectedAt: Date())
         action.fulfill()
+        // A phone call coming in can put this one on hold ("Hold & Accept") rather than only end it.
+        let update = CXCallUpdate()
+        update.supportsHolding = true
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
+        provider.reportCall(with: action.callUUID, updated: update)
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
@@ -563,8 +626,18 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         onMute?(action.isMuted)
     }
 
+    /// On hold (a phone call taken) or back: the audio follows CallKit's session, off and on again.
+    func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        action.fulfill()
+        guard action.callUUID == uuid, action.isOnHold else { return }
+        onDeactivate?()
+    }
+
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) { onActivate?() }
-    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {}
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        guard uuid != nil else { return } // the call ended: finish stops the audio
+        onDeactivate?()
+    }
 }
 #endif
 

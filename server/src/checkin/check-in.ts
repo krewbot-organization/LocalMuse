@@ -4,7 +4,8 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
-import { type AccountNews, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type AccountNews, GMAIL_THREAD, NOT_A_PERSON, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type Clash, clashesOf, keepClashes } from "./clashes.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
@@ -469,6 +470,7 @@ export class CheckIn {
         kvSet(this.d.db, "checkIn.noticesSince", String(started));
     }
     const noticed = this.sayNotices();
+    if (plans) this.noteClashes(pass, plans, tz);
     this.pass = undefined;
     this.kept = undefined;
     endNumbers();
@@ -570,6 +572,42 @@ export class CheckIn {
     const own = this.d.tracking.chatOf(i.id);
     const chatId = this.d.chats.parentOf(own) ?? own;
     return this.d.chats.get(chatId).archived ? this.d.chats.mainChatId() : chatId;
+  }
+
+  /**
+   * Which To-dos this pass wrote about a plan in the next 48 hours (clashes.ts): a new one from a piece of news with a
+   * certain plan, that names it. Kept for the questions (clashesToAsk).
+   */
+  private noteClashes(pass: Pass, plans: PlanLinks, timeZone: string): void {
+    try {
+      // A thread's mails together; a To-do names its thread as a mailbox's or as the Gmail app's.
+      const bySource = new Map<string, Plan[]>();
+      const add = (ref: string, ps: Plan[]) => bySource.set(ref, [...(bySource.get(ref) ?? []), ...ps]);
+      const senders = new Map<string, string>();
+      for (const [m, ps] of plans.mail)
+        for (const ref of [`gmail:${m.threadId}`, `app:${GMAIL_THREAD}${m.threadId}`]) {
+          add(ref, ps);
+          senders.set(ref, `${senders.get(ref) ?? ""} ${personsName(m.from)}`);
+        }
+      for (const [e, ps] of plans.events) add(`cal:${e.id}`, ps);
+      const now = this.now();
+      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource, senders);
+      const kept = keepClashes(this.clashes(), found, now);
+      kvSet(this.d.db, "checkIn.clashes", JSON.stringify(kept));
+      if (found.length) log.info("news about plans soon", { clashes: found.length });
+    } catch (err) {
+      log.warn("couldn't note plans the news is about", { error: String(err) });
+    }
+  }
+
+  /** What the check-ins noted about plans soon (noteClashes), for the questions. */
+  clashes(): Clash[] {
+    try {
+      const v = JSON.parse(kvGet(this.d.db, "checkIn.clashes") ?? "[]") as unknown;
+      return Array.isArray(v) ? (v as Clash[]) : [];
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -1105,4 +1143,15 @@ function dayOf(ms: number, tz: string): string {
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > max ? t.slice(0, max - 1) + "…" : t;
+}
+
+/**
+ * A person's display name from a From line ("Ana Lima <ana@…>" → "Ana Lima"); nothing for a business or a service: a
+ * name that's also its domain's ("Harbour <bookings@harbour.example>") or an automated address names the plan, not who.
+ */
+function personsName(from: string): string {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^>@\s]+)@([^>\s]+)>/.exec(from);
+  if (!m || NOT_A_PERSON.test(m[2]!)) return "";
+  const domain = m[3]!.toLowerCase();
+  return (m[1]!.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !domain.includes(w.toLowerCase())).join(" ");
 }
