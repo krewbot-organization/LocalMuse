@@ -17,7 +17,8 @@ const ASKED = "training.askedAt";
 /** Gone unanswered (another model, a guest), it comes back at most this often. */
 const AGAIN_MS = 7 * 86_400_000;
 const TITLE = "Find promises in your texts?";
-const INCLUDED = "That would include your texts that name a day or time, a few around them, and what other people wrote.";
+const INCLUDED =
+  "That would include your texts that name a day or time and a few around them, new texts in chats with an open promise, and what other people wrote.";
 const FREE = `You're using a free model. Its provider may use what it gets to train its models. ${INCLUDED}`;
 const GEMINI = `You're using Google Gemini with your own key. If the key is on Google's free tier, Google may use what it gets to improve its products, and people there may read it. ${INCLUDED}`;
 
