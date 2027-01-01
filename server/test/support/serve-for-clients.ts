@@ -25,6 +25,7 @@
 // (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would
 // (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message (the tests' list starts at 18 GB), 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
+// --todo=full|first|empty sets the To-do page up (seed-todo.ts).
 // --context=131072 sets the context length chosen; --downloaded=<id> puts that listed model's file on this Mac.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,6 +36,7 @@ import { startTestServer, wordsOf } from "./harness.ts";
 import { seedForUi } from "./seed-ui.ts";
 import { LIST_JSON } from "./local-models.ts";
 import { seedShowcase } from "./seed-showcase.ts";
+import { seedTodo } from "./seed-todo.ts";
 
 // The apps' UI tests: never the developer's Keychain (a `krewbot` started from here inherits it; preload.ts).
 process.env.KREWBOT_SECRETS ??= "file";
@@ -135,6 +137,8 @@ const t = await startTestServer({
 if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup();
 const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
+const todo = process.argv.find((a) => a.startsWith("--todo="))?.split("=")[1];
+if (todo) seedTodo(t, todo);
 if (macModel) await t.app.services.localModel.refreshList();
 const context = Number(process.argv.find((a) => a.startsWith("--context="))?.split("=")[1]);
 if (context === 131_072) t.app.services.settings.file.update((d) => void (d.localModel = { ...d.localModel, context }));

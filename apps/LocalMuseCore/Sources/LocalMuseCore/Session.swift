@@ -68,6 +68,11 @@ public final class Session {
     /// Running workers first, then the last day's finished ones, newest first.
     public private(set) var workers: [Worker] = []
     public private(set) var trackingItems: [TrackingItem] = []
+    /// Old To-do items to ask about now (TrackingTidy); nil: nothing to ask.
+    public private(set) var trackingTidy: TrackingTidy?
+    /// The server groups To-do into Now, Later and Old; false on one from before that, where the page stays as it was.
+    public private(set) var trackingGrouped = false
+    private var trackingSortedAt = Date()
     public private(set) var accounts: [Account] = []
     /// Live browsers (design §14), kept current by events.
     public private(set) var browsers: [BrowserInfo] = [] {
@@ -1350,7 +1355,7 @@ public final class Session {
         async let approvals = conn.approvals()
         async let devices = conn.devices()
         async let schedules = conn.schedules()
-        async let tracking = conn.trackingItems()
+        async let tracking = conn.tracking()
         async let accounts = conn.accounts()
         async let connectors = conn.connectors()
         async let connections = try? conn.connections() // absent on servers from before connections
@@ -1362,7 +1367,7 @@ public final class Session {
         self.allApprovals = try await approvals
         self.devices = try await devices
         self.schedules = try await schedules
-        self.trackingItems = try await tracking
+        setTracking(try await tracking)
         let a = try await accounts
         self.accounts = a.accounts
         self.connectors = try await connectors
@@ -2549,6 +2554,36 @@ public final class Session {
 
     // Tracking (design §11). Results also arrive as events; applying them here keeps the screen in step.
     public func setTrackingDone(_ id: String, done: Bool) async throws { upsertTracking(try await conn().setTrackingDone(id, done: done)) }
+    /// The list again: no event says when there are old items to ask about.
+    public func refreshTracking() async throws { setTracking(try await conn().tracking()) }
+    public func closedTracking() async throws -> [TrackingItem] { try await conn().closedTracking() }
+    public func answerNotice(_ id: String, notice: String, mine: Bool) async throws {
+        upsertTracking(try await conn().answerNotice(id, notice: notice, mine: mine))
+    }
+    /// `close` and `keep` together: all the question asked about, as the person saw it.
+    /// The ids that were closed: the server leaves one that changed meanwhile.
+    public func answerTidy(_ kind: TrackingTidy.Kind, close: [String], keep: [String]) async throws -> [String] {
+        let items = try await conn().answerTidy(kind, close: close, keep: keep)
+        trackingTidy = nil
+        items.forEach(upsertTracking)
+        return items.map(\.id)
+    }
+    /// The open items as the page shows them now.
+    public var trackingGroups: TrackingGroups {
+        _ = trackingSortedAt // read, so the page and the count are drawn again when only the time moved on
+        return TrackingGroups(trackingItems)
+    }
+    /// Once a minute: a new day or the end of a snooze moves items without an event.
+    public func trackingTimePassed(at date: Date = Date()) {
+        guard trackingGrouped, TrackingGroups(trackingItems, at: date) != TrackingGroups(trackingItems, at: trackingSortedAt) else { return }
+        trackingSortedAt = date
+    }
+    /// What the To-do tab and the Mac's sidebar count: what matters now, or every open one on an older server.
+    public var trackingCount: Int {
+        if trackingGrouped { return trackingGroups.now.count }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return trackingItems.filter { $0.state == .open && ($0.snoozedUntil ?? 0) < now }.count
+    }
     public func snoozeTracking(_ id: String, until: Date) async throws { upsertTracking(try await conn().snoozeTracking(id, until: until)) }
     public func dismissTracking(_ id: String) async throws { upsertTracking(try await conn().dismissTracking(id)) }
 
@@ -3249,6 +3284,13 @@ public final class Session {
         guard p.status == .active else { return }
         allFeedPosts.append(p)
         allFeedPosts.sort { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func setTracking(_ r: TrackingListResult) {
+        trackingItems = r.items
+        trackingTidy = r.tidy.flatMap { $0.kind == .unknown || $0.itemIds.isEmpty ? nil : $0 }
+        trackingGrouped = r.groups == true
+        trackingSortedAt = Date()
     }
 
     private func upsertTracking(_ x: TrackingItem) {
