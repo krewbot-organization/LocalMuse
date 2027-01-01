@@ -1991,8 +1991,15 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   a report by a run that changed its own task included, and cleared when its instructions change) as already reported.
   Every repeating task's brief also lists its last few runs (at most 5, about 1,500 characters together): each one's
   Result line and the actions the user approved in it, so a run doesn't ask again for what an earlier one did. A
-  run has no time limit and is told so: working through a list it goes on until every item is done, and an item that
-  fails twice is left out and noted. A repeating task's run (not a watch's or the morning brief's) names the items of
+  run has up to two hours of working time and is told so: working through a list it goes on until every item is done,
+  and an item that fails twice is left out and noted. **At two hours it's stopped** (`src/turns/stuck.ts` RunClock,
+  owner 2027-01-01): time a step waits for the person's decision (a checkout on its card) doesn't count, nor time the
+  machine was asleep or the server suspended (a gap of over a minute between two looks). Past two hours no new step
+  starts; a step under way is let finish, 10 minutes at most, after which the run is stopped anyway and says that
+  step's outcome is unknown, naming it. The chat's agent is told in one sentence ("The scheduled task “…” was stopped
+  after 2 hours of work, before it finished. Its next run starts from the beginning."), even when runs before it
+  failed; its Schedules row says the same, and it leaves no `Not reached:` list. Only scheduled runs: not chats, not
+  workers someone started. A repeating task's run (not a watch's or the morning brief's) names the items of
   its list it never tried in an optional `Not reached:` line, which stays in its report; the next run is shown them
   first (short names only: letters, digits and plain punctuation, at most 20 of 6 words and 40 characters, as data,
   the brief marked as read from outside when the run was) and starts with them. Only a run that ended by itself leaves
