@@ -852,11 +852,30 @@ test("memory, a hung step the page's queue gave up on doesn't hold the move; its
   expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
   // Its answer comes after the move: it's told it isn't known what it did, and nothing reaches the moved page.
   answer();
-  expect(hung).rejects.toThrow(MOVED_UNDER_STEP);
-  await hung.catch(() => {});
+  await expect(hung).rejects.toThrow(MOVED_UNDER_STEP);
   expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
   // A step begun after the move works as before.
   expect(await b.step(async () => b.forAgent(id, "run").url())).toBe("https://heavy.test/");
+  await b.stop();
+});
+
+test("memory, a step still waiting for its page's turn doesn't hold the move, and after it works on the moved page", async () => {
+  const m = machine();
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 60, stepsWaitMs: 120, stepStuckMs: 10_000 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let turn!: () => void;
+  const queued = b.step(async () => {
+    b.stepWaits();
+    await new Promise<void>((r) => (turn = r));
+    b.stepBegins();
+    return b.forAgent(id, "run").url();
+  });
+  await Bun.sleep(20);
+  expect(await b.maybeMove("memory")).toBe(true);
+  turn();
+  expect(await queued).toBe("https://heavy.test/");
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
   await b.stop();
 });
 

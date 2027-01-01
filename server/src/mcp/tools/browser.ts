@@ -277,7 +277,18 @@ export function browserTools(
     return guarded(ctx, async () => {
       // Its pages were reopened on the browser machine: told so, with the page, instead of this step.
       const moved = browsers.reopenedNote(ctx.chatId);
-      if (!moved) return id ? tabs.run(id, fn, ctx.desktopSignal ?? stopSignal(ctx.chatId)) : fn();
+      if (!moved) {
+        if (!id) return fn();
+        browsers.stepWaits();
+        return tabs.run(
+          id,
+          () => {
+            browsers.stepBegins();
+            return fn();
+          },
+          ctx.desktopSignal ?? stopSignal(ctx.chatId),
+        );
+      }
       // The page as it is now, when it can be read (the user may have it, or it's still loading): the note either way.
       const now =
         id && browsers.get(id) ? await (async () => snapshot(look(ctx, id), ACTION_SNAPSHOT_MAX))().catch(() => undefined) : undefined;
