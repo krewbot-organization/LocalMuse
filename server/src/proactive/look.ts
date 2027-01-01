@@ -134,6 +134,11 @@ export class Look {
     return at < due.until ? at : undefined;
   }
 
+  /** A look is running: it may be about to send its message. */
+  get busy(): boolean {
+    return this.running;
+  }
+
   async tick(): Promise<LookOutcome> {
     if (!this.on()) return { ran: false, reason: "disabled" };
     if (!this.running && (await this.d.questions?.tick())) this.d.afterRun?.();

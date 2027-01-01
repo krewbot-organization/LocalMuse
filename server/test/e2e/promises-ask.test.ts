@@ -271,3 +271,89 @@ test("several are one message; it counts toward the day's number", async () => {
   expect(text).toContain("Should I ask them?");
   expect(s().unasked.full(1)).toBe(true);
 }, 60_000);
+
+test("what happens while it looks in the mail counts: a guest, the switch, a turn, a look, a second tick", async () => {
+  await promised();
+  await go(3, "09:05");
+  const { interests, look, promises } = s();
+  const works = box.provider.searchMail;
+  /** Ticks, and while the mailbox is being searched, `happens`. */
+  const during = async (happens: () => unknown) => {
+    noLook();
+    let once = false;
+    box.provider.searchMail = async (...args) => {
+      if (!once) {
+        once = true;
+        await happens();
+      }
+      return works(...args);
+    };
+    try {
+      return await asked();
+    } finally {
+      box.provider.searchMail = works;
+    }
+  };
+  const again = () => (now += 2 * 3_600_000);
+
+  const shared = interests.shared;
+  expect(await during(() => (interests.shared = () => true))).toBeUndefined();
+  interests.shared = shared;
+  again();
+  expect(await during(() => s().settings.file.update((d) => void (d.promises = { ...d.promises, mail: false })))).toBeUndefined();
+  await s().settings.file.update((d) => void (d.promises = { ...d.promises, mail: true }));
+  // Turned off, what was noted is gone, and turned on it starts from then.
+  s().promises.forget("mail");
+  week++;
+  await go(0, "07:05");
+  await promised();
+  await go(3, "09:05");
+
+  // A look that may be about to send its own: it waits, and not for two hours.
+  const state = look as unknown as { running: boolean };
+  expect(await during(() => (state.running = true))).toBeUndefined();
+  state.running = false;
+  expect(look.nextDueAt()).toBeLessThanOrEqual(now);
+  const busy = s().turns.busyCount;
+  expect(await during(() => (s().turns.busyCount = () => 1))).toBeUndefined();
+  s().turns.busyCount = busy;
+
+  // A second tick meanwhile sends nothing of its own.
+  const before = s().unasked.latest(50).length;
+  expect(await during(() => look.tick())).toContain("Send the quote");
+  expect(s().unasked.latest(50)).toHaveLength(before + 1);
+
+  // Put off while it looks.
+  s().promises.forget("mail");
+  week++;
+  await promised();
+  await go(3, "09:05");
+  const { id, mailId } = promises.open()[0]!;
+  expect(await during(() => promises.move(id, { day: day(6), quote: "x", writtenAt: now, mailId }))).toBeUndefined();
+}, 120_000);
+
+test("one that may be done already is asked about in To-do only", async () => {
+  await promised();
+  s().promises.maybeDone(s().promises.open()[0]!.id);
+  await go(3, "09:05");
+  noLook();
+  expect(await asked()).toBeUndefined();
+}, 60_000);
+
+test("with a mail app that can't be read, signed out or off for the Feed, nothing is asked", async () => {
+  await promised();
+  await go(3, "09:05");
+  const { connectors } = s();
+  const works = connectors.mailAppSources;
+  // In the background such an app isn't listed at all.
+  connectors.mailAppSources = (_, opts) => (opts?.background ? [] : [{ label: "Gmail", why: "needs the person to sign in again" }]);
+  try {
+    noLook();
+    expect(await asked()).toBeUndefined();
+  } finally {
+    connectors.mailAppSources = works;
+  }
+  now += 2 * 3_600_000;
+  noLook();
+  expect(await asked()).toContain("Send the quote");
+}, 60_000);

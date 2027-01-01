@@ -28,7 +28,7 @@ export interface QuestionDeps {
   unasked: Pick<Unasked, "refusal" | "ask" | "nextAt" | "used">;
   enabled(): boolean;
   perDay(): number;
-  /** A turn or a run is going. */
+  /** A turn or a look is going. */
   busy(): boolean;
   chats: Pick<ChatStore, "mainChatId">;
   alert(chatId: string, messageId: string, body: string): void;
@@ -77,8 +77,10 @@ export class Questions {
       for (const q of this.all()) {
         if ((this.later.get(keyOf(q)) ?? 0) > this.d.now() || this.refused(q)) continue;
         const now = q.check ? await q.check().catch(() => undefined) : q;
-        // Meanwhile a turn may have begun, or the person has turned it off, or invited a guest.
-        if (now && !this.d.busy() && this.stands(now) && !this.refused(now)) return this.send(now);
+        // Meanwhile a turn or a look may have begun: then at a later tick.
+        if (now && this.d.busy()) return false;
+        // Or the person has turned it off, or invited a guest.
+        if (now && this.stands(now) && !this.refused(now)) return this.send(now);
         this.later.set(keyOf(q), this.d.now() + AGAIN_MS);
       }
       return false;

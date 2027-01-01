@@ -112,9 +112,17 @@ export class FakeMailbox {
 
   readonly provider: AccountProvider = {
     searchMail: async (q, max) => {
-      // The promises' search: by address, sent mail too. Any other gets the newest, whatever it asks.
-      const [, side, address] = /^(from|to):(\S+@\S+) newer_than:\d+d$/.exec(q) ?? [];
-      const all = !side ? this.mail : side === "to" ? this.own.filter((m) => m.to.includes(address!)) : this.mail.filter((m) => m.from.includes(address!)); // prettier-ignore
+      // The promises' searches: by address or name, sent mail too, and by subject. Any other gets the newest, whatever it asks.
+      const [, side, whom] = /^(from|to):"?([^"]+?)"? newer_than:\d+d$/.exec(q) ?? [];
+      const subjects = [...q.matchAll(/subject:([^\s)]+)/g)].map((m) => m[1]!);
+      const all =
+        side === "to"
+          ? this.own.filter((m) => m.to.includes(whom!))
+          : side
+            ? this.mail.filter((m) => m.from.includes(whom!))
+            : subjects.length
+              ? [...this.mail, ...this.own].filter((m) => subjects.some((w) => m.subject.toLowerCase().includes(w)))
+              : this.mail;
       return { messages: all.slice(-max).map((m) => this.summary(m)), unsearched: [] };
     },
     readThread: async (t) => ({ messages: this.thread(t), unsearched: [] }),

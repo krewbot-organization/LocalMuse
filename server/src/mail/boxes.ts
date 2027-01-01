@@ -41,8 +41,11 @@ export interface MailBox {
   isFrom(sourceRef: string, threadId: string): boolean;
   /** What was sent, or came into the inbox, since the cursor; without one, nothing yet, and where to go on from. */
   since(folder: "sent" | "inbox", cursor?: string): Promise<{ messages: NewMail[]; cursor: string }>;
-  /** The whole thread; `mailId` is one of its mails. Throws when not all of it can be read. */
-  thread(threadId: string, mailId: string): Promise<ThreadMail[]>;
+  /**
+   * The whole thread; `mailId` is one of its mails. Throws when not all of it can be read. `anywhere`: that mail may be archived,
+   * and who sent the others isn't always known then (`sent` is false).
+   */
+  thread(threadId: string, mailId: string, anywhere?: boolean): Promise<ThreadMail[]>;
   /** The thread as a To-do item's source. */
   ref(threadId: string): string;
   /** All mail that matches, in every folder but Spam and Trash. Throws when that isn't all, or not every folder was searched. */

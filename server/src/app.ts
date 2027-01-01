@@ -3265,7 +3265,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       unasked,
       enabled: () => alphaOn(settingsFile.value, "proactive") && settings.checkIn.enabled && settings.proactive.enabled,
       perDay: () => settings.proactive.perDay,
-      busy: () => services.turns.busyCount() > 0,
+      busy: () => services.turns.busyCount() > 0 || services.look.busy,
       chats,
       alert: (chatId, messageId, body) => events.publish({ type: "alert", chatId, messageId, title: settings.assistantName, body }),
       now: opts.clock ?? Date.now,
@@ -3280,9 +3280,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
               raised: (source) => (source.startsWith("promise:") ? unasked.used(source) : unasked.raised(source)),
               arrived: async (p) => {
                 const boxes = mailBoxes();
-                const apps = connectors.mailAppSources(chats.mainChatId(), { background: true });
-                // It may have come to one that can't be read here: Outlook as an app, or one that needs the person.
-                if (services.accountsApi.list().some((a) => hasMail(a) && !boxes.some((b) => b.id === a.id)) || apps.some((s) => !s.box))
+                const readable = new Set(boxes.map((b) => b.id));
+                // It may have come to one that can't be read here: Outlook as an app, one that needs the person, or is off for the Feed.
+                const apps = connectors.mailAppSources(chats.mainChatId());
+                if (
+                  services.accountsApi.list().some((a) => hasMail(a) && !readable.has(a.id)) ||
+                  apps.some((s) => !s.box || !readable.has(s.box.id))
+                )
                   throw new Unread("not every mailbox can be read");
                 const now = (opts.clock ?? Date.now)();
                 return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
