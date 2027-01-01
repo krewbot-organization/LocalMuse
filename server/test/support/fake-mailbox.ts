@@ -19,6 +19,7 @@ export interface FakeMail {
   threadId: string;
   from: string;
   to: string;
+  cc?: string;
   subject: string;
   date: string;
   body: string;
@@ -54,6 +55,11 @@ export class FakeMailbox {
   deliver(mail: FakeMail) {
     this.mail.push({ unread: true, ...mail, seq: ++this.seq });
   }
+  /** The person answers from their own mail app: in Sent, and in the thread. */
+  answer(mail: Omit<FakeMail, "from">) {
+    this.own.push({ from: this.email, ...mail, seq: ++this.seq });
+  }
+  private readonly own: Array<FakeMail & { seq: number }> = [];
   /** Adds or changes an event now. */
   private readonly changes = new Map<string, "new" | "moved" | undefined>();
   touchEvent(e: FakeEvent) {
@@ -93,9 +99,9 @@ export class FakeMailbox {
     };
   }
   private thread(id: string): MailMessage[] {
-    const t = this.mail.filter((m) => m.threadId === id);
+    const t = [...this.mail, ...this.own].filter((m) => m.threadId === id);
     if (!t.length) throw new AccountApiError(404, `No thread ${id}`);
-    return t.map((m) => ({ ...this.summary(m), cc: "", messageIdHeader: `<${m.id}@test>`, body: m.body }));
+    return t.map((m) => ({ ...this.summary(m), cc: m.cc ?? "", messageIdHeader: `<${m.id}@test>`, body: m.body }));
   }
   private event(id: string): CalendarEvent {
     const e = this.events.find((x) => x.id === id);
@@ -149,6 +155,13 @@ export class FakeMailbox {
       const added = this.mail.filter((m) => m.seq > Number(cursor));
       return { messages: added.map((m) => ({ id: m.id, threadId: m.threadId })), historyId: String(this.seq) };
     },
+    mailSentSince: async (cursor) => ({
+      messages:
+        cursor === undefined
+          ? []
+          : this.own.filter((m) => m.seq > Number(cursor)).map((m) => ({ id: m.id, threadId: m.threadId, at: m.date })),
+      cursor: String(this.seq),
+    }),
     mailSummaries: async (ids) => this.mail.filter((m) => ids.includes(m.id)).map((m) => this.summary(m)),
     calendarChanges: async (token) => {
       if (token && this.expire.calendar) {
