@@ -164,8 +164,15 @@ export class Answered {
     // Two answers in a row: the newer alone may leave out what the other said ("not the date yet").
     const since = Math.max(this.d.tracking.answeredUpTo(item.id), ...came.filter((m) => m.at < mail.at).map((m) => m.at));
     const several = rest.some((m) => boxOf(m.id) === sentBox && sentAt(m) > since && sentAt(m) < mail.at);
+    // They wrote again before this answer, after the item or (the item being newer) after the person's last mail: it may be
+    // about that.
+    const mine = rest.filter((m) => boxOf(m.id) === sentBox && sentAt(m) < mail.at).map(sentAt);
+    const before = came.filter((m) => m.at < mail.at);
+    const again =
+      before.some((m) => m.at > item.updatedAt) ||
+      (item.updatedAt > mail.at && before.filter((m) => m.at > Math.max(0, ...mine)).length > 1);
     const bodies = (sent: boolean) => rest.filter((m) => (boxOf(m.id) === sentBox) === sent).map((m) => m.body);
-    const words = answers && !later && !several ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
+    const words = answers && !later && !several && !again ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
     if (!words || words.length > MAX_WORDS) {
       this.d.tracking.noteAnswer(item.id, mail.at);
       return undefined;

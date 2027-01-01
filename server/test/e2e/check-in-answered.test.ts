@@ -209,11 +209,36 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   const twice = asked("Confirm the garden");
   answer(twice.threadId, "Not the date yet, I must ask my boss.", "anna@acme.com", new Date(now + 1000).toISOString());
   answer(twice.threadId, "And yes, the garden is fine.", "anna@acme.com", new Date(now + 2000).toISOString());
+  // Anna asks something else before the answer, which may be to that.
+  const anna = (threadId: string, at: number, body: string) =>
+    box.add({
+      id: `INBOX:${++n}`,
+      threadId,
+      from: "anna@acme.com",
+      to: box.email,
+      subject: "Lunch",
+      date: new Date(at).toISOString(),
+      body,
+    });
+  const lunch = asked("Confirm the stage");
+  answer(lunch.threadId, "Not the stage yet.", "anna@acme.com", new Date(now + 1000).toISOString());
+  anna(lunch.threadId, now + 2000, "By the way, lunch on Friday?");
+  answer(lunch.threadId, "Yes, that works for me!", "anna@acme.com", new Date(now + 3000).toISOString());
+  // The same, all of it before the item was made.
+  const threadId = `<late${++n}@acme.com>`;
+  anna(threadId, now - 3_000_000, "Could you confirm the lights?");
+  anna(threadId, now - 2_000_000, "And lunch on Friday?");
+  answer(threadId, "Yes, that works for me!", "anna@acme.com", new Date(now - 1_000_000).toISOString());
+  const late = t.app.services.tracking.track(
+    t.mainChatId,
+    { title: "Confirm the lights", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { auto: true },
+  ).item;
   const amount = asked("Reply to the caterer", "$120 by Friday");
   answer(amount.threadId, "Thanks, all fine.");
   await tick();
   expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [all, first, cc, two, twice, amount]) {
+  for (const { id } of [all, first, cc, two, twice, lunch, late, amount]) {
     expect(item(id).state).toBe("open");
     t.app.services.tracking.dismiss(id);
   }
