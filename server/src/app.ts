@@ -3104,6 +3104,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true) && services.promises.shown(),
+    wanted: () => settingsFile.value.promises?.mail ?? true,
     promises: services.promises,
     openItems: () => services.tracking.openItems(),
     runHidden: (t) => services.turns.runHidden(t),
@@ -3111,6 +3112,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     mainChatId: () => chats.mainChatId(),
     timeZone: () => userTimeZone(),
     now: opts.clock ?? Date.now,
+  });
+  settingsFile.onChange((next, prev) => {
+    if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
   });
   const answered = new Answered({
     db,

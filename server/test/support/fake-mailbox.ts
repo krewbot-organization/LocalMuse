@@ -162,7 +162,12 @@ export class FakeMailbox {
           ? []
           : (folder === "sent" ? this.own : this.mail)
               .filter((m) => m.seq > Number(cursor))
-              .map((m) => ({ id: m.id, threadId: m.threadId, at: m.date })),
+              .map((m) => ({
+                id: m.id,
+                threadId: m.threadId,
+                at: m.date,
+                starts: ![...this.own, ...this.mail].some((o) => o.threadId === m.threadId && o.seq < m.seq),
+              })),
       cursor: String(this.seq),
     }),
     mailSummaries: async (ids) => this.mail.filter((m) => ids.includes(m.id)).map((m) => this.summary(m)),

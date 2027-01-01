@@ -154,7 +154,7 @@ test("a thread the person had written in before is no different", async () => {
   box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(20), body: "The one in town." });
   const { item: todo } = t.app.services.tracking.track(
     t.mainChatId,
-    { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { title: "Confirm the venue", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   );
   answer(threadId, "Yes, the venue is fine.", "anna@acme.com");
@@ -226,6 +226,11 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   answer(lunch.threadId, "Not the stage yet.", "anna@acme.com", new Date(now + 1000).toISOString());
   anna(lunch.threadId, now + 2000, "By the way, lunch on Friday?");
   answer(lunch.threadId, "Yes, that works for me!", "anna@acme.com", new Date(now + 3000).toISOString());
+  // The same once the item has changed since.
+  const moved = asked("Confirm the lamps");
+  anna(moved.threadId, now + 1000, "By the way, lunch on Friday?");
+  t.app.services.tracking.update(moved.id, { urgent: false, status: "Anna still waits" }, { owner: true });
+  answer(moved.threadId, "Yes, that works for me!", "anna@acme.com", new Date(now + 3000).toISOString());
   // The same, all of it before the item was made.
   const threadId = `<late${++n}@acme.com>`;
   anna(threadId, now - 3_000_000, "Could you confirm the lights?");
@@ -240,10 +245,29 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   answer(amount.threadId, "Thanks, all fine.");
   await tick();
   expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [all, first, cc, two, twice, lunch, late, amount]) {
+  for (const { id } of [all, first, cc, two, twice, lunch, moved, late, amount]) {
     expect(item(id).state).toBe("open");
     t.app.services.tracking.dismiss(id);
   }
+}, 60_000);
+
+test("they wrote twice: an answer that names the item is judged, with what they asked", async () => {
+  const { threadId, id } = asked("Confirm the lights with Anna");
+  box.add({
+    id: `INBOX:${++n}`,
+    threadId,
+    from: "Anna Smith <anna@acme.com>",
+    to: box.email,
+    subject: "Re",
+    date: new Date(now + 1000).toISOString(),
+    body: "Any news? And lunch on Friday?",
+  });
+  answer(threadId, "Hi Anna, yes, the lights are fine.", "anna@acme.com", new Date(now + 2000).toISOString());
+  says({ settled: true, quote: "Hi Anna, yes, the lights are fine." });
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(1);
+  expect(t.fake.answeringRequests[0]!.lastUser).toContain("And lunch on Friday?");
+  expect(item(id).state).toBe("done");
 }, 60_000);
 
 test("a run that throws counts as a try too", async () => {

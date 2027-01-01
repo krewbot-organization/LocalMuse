@@ -162,6 +162,10 @@ const OWNER_ONLY: SettingsRule[] = [
     changes: (p, n) => when(!same(p.friends?.sharing, n.friends?.sharing), () => "what friends are shared changed"),
   },
   { what: "appLock", changes: (p, n) => when(!same(p.appLock, n.appLock), () => "the app lock changed") },
+  {
+    what: "promises",
+    changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail turned on or off"),
+  },
   { what: "push", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];
 

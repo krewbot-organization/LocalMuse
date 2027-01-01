@@ -1921,7 +1921,12 @@
         "from": "mail",
         "state": "open"
       }
-    ]
+    ],
+    "mail": true
+  },
+  "promises.setFinding": {
+    "promises": [],
+    "mail": false
   },
   "promises.setDone": {
     "promise": {

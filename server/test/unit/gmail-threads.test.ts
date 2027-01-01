@@ -8,7 +8,7 @@ const gmail = (o: { from: string; to: string; body?: string; html?: string; labe
   labelIds: o.labels,
   internalDate: String(NOW),
   payload: {
-    mimeType: "multipart/mixed",
+    mimeType: "multipart/alternative",
     headers: [
       { name: "From", value: o.from },
       { name: "To", value: o.to },
@@ -94,12 +94,67 @@ test("nothing that came cut, or isn't clear, is read", async () => {
   await fails({ a: asked, s: large });
 });
 
+test("a thread with a mail missing isn't used", async () => {
+  const ids = (mail: ReturnType<typeof gmail>, id: string, refs = "") => {
+    const m = structuredClone(mail);
+    m.payload.headers.push({ name: "Message-ID", value: id }, { name: "References", value: refs });
+    return m;
+  };
+  const first = ids(asked, "<1@x>");
+  expect(await box({ a: first, s: ids(answer, "<2@x>", "<1@x>") }).b.thread("t1", "s")).toHaveLength(2);
+  expect(await box({ a: first, s: ids(answer, "<3@x>", "<1@x> <2@x>") }).b.thread("t1", "s").catch(String)).toContain("is missing"); // prettier-ignore
+  expect(
+    await box({ s: answer }, { data: { messages: [] } })
+      .b.thread("t1", "s")
+      .catch(String),
+  ).toContain("doesn't find");
+});
+
+test("a signature's logo is no file, and a forwarded mail or a footer isn't the writer's text", async () => {
+  const part = (mimeType: string, words: string) => ({ mimeType, filename: "", body: { data: b64(words) } });
+  const mail = structuredClone(asked) as { payload: { mimeType: string; parts: unknown[] } };
+  mail.payload.mimeType = "multipart/mixed";
+  mail.payload.parts = [
+    {
+      mimeType: "multipart/alternative",
+      filename: "",
+      parts: [part("text/plain", "Here's the quote."), part("text/html", "<p>Here's the quote.</p>")],
+    },
+    { mimeType: "image/png", filename: "logo.png", headers: [{ name: "Content-ID", value: "<l>" }], body: { attachmentId: "l" } },
+    { mimeType: "message/rfc822", filename: "", parts: [part("text/plain", "I'll pay you on Friday.")] },
+    part("text/html", "<p>Sent by ACME</p>"),
+  ];
+  const [m] = await box({ s: mail }).b.thread("t1", "s");
+  expect(m!.files).toEqual(["mail"]);
+  expect(m!.body.split(/\n+/).filter(Boolean)).toEqual(["Here's the quote.", "Sent by ACME"]);
+});
+
+test("more than one list of new mail", async () => {
+  const at = (i: number) => NOW - i * 60_000;
+  const all = Array.from({ length: 70 }, (_, i) => ({
+    messageId: `m${i}`,
+    threadId: `m${i % 2 ? i : i - 1}`,
+    sender: "x",
+    internalDate: at(i),
+  }));
+  const queries: string[] = [];
+  const run = async (_: string, { query }: Record<string, unknown>) => {
+    queries.push(String(query));
+    const before = Number(/before:(\d+)/.exec(String(query))?.[1] ?? Infinity) * 1000;
+    return { data: { messages: all.filter((m) => m.internalDate < before).slice(0, 50) } };
+  };
+  const r = await gmailBox("app:1", run, () => NOW).since("inbox", String(NOW));
+  expect(r.messages).toHaveLength(70);
+  expect(queries).toHaveLength(2);
+  expect(r.messages.filter((m) => m.starts)).toHaveLength(35);
+});
+
 test("sent mail: nothing at first, then what came since, an hour back", async () => {
   const { b, calls } = box({ s: answer });
   expect(await b.since("sent")).toEqual({ messages: [], cursor: String(NOW) });
   expect(calls).toHaveLength(0);
   const r = await b.since("sent", String(NOW));
-  expect(r.messages[0]).toEqual({ id: "s", threadId: "t1", at: Date.parse("2027-01-05T11:00:00Z") });
+  expect(r.messages[0]).toEqual({ id: "s", threadId: "t1", at: Date.parse("2027-01-05T11:00:00Z"), starts: false });
   expect(calls[0]!.query).toBe(`in:sent after:${NOW / 1000 - 3600}`);
 });
 

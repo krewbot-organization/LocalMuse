@@ -42,6 +42,7 @@ test("a guest can't change the model provider, keys, the owner's vault, sharing 
     ["friends.setSharing", { friendId: "f1", sharing: {} }],
     ["friends.remove", { friendId: "f1" }],
     ["settings.setAlpha", { id: "cua", enabled: true }],
+    ["promises.setFinding", { mail: false }],
     ["cua.control", { action: "status" }],
     ["settings.setFullAccess", { enabled: true }],
     // The assistant's own setup: Composio's key and sign-in, the push key.
@@ -147,6 +148,7 @@ test("settings_update in a guest's chat refuses what only the owner changes, and
     { appLock: { afterMinutes: 0 } },
     { friends: { sharing: { f1: { calendar: "details" } } } },
     { push: { keyId: "ABCDE12345", teamId: "ABCDE12345" } },
+    { promises: { mail: false } },
   ]) {
     const r = await settingsTool(chatId, change);
     expect(r.text, JSON.stringify(change)).toContain("only the assistant's owner can change this");

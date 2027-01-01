@@ -11,7 +11,8 @@ import { namesDay } from "../checkin/named-day.ts";
 import { namesTime } from "../checkin/time-words.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import type { MailBox, NewMail, ThreadMail } from "../mail/boxes.ts";
+import { sharesWord } from "../feed/topics.ts";
+import { type MailBox, type NewMail, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
@@ -33,13 +34,20 @@ const BUDGET_MS = 60_000;
 const LIST_MS = 15_000;
 const MAX_WHAT = 60;
 
+/** Mails that were read, so they aren't again. */
+const SEEN = "promises.seen";
+const MAX_SEEN = 500;
+/** Runs in one look. */
+const MAX_ROUNDS = 4;
+
 interface Queued extends NewMail {
   box: string;
+  sent?: boolean;
   tries?: number;
 }
 
-/** A mail for the model: who wrote it, to whom, and only their own words. */
-interface Hit {
+/** A mail with its writer's own words; whether a model reads it, `look` decides. */
+interface Mail {
   mail: Queued;
   by: "person" | "other";
   /** The other one: the sender, or who it was sent to. */
@@ -49,13 +57,18 @@ interface Hit {
   files: string[];
   at: number;
   ref: string;
-  /** Open promises between the two. */
+  isFrom(sourceRef: string): boolean;
+}
+/** One a model reads, with its writer's open promises to the other. */
+interface Hit extends Mail {
   open: OpenPromise[];
 }
 
 export interface FinderDeps {
   db: Db;
   enabled(): boolean;
+  /** The setting itself (promises.mail): off, what was noted from mail goes. */
+  wanted(): boolean;
   promises: Pick<Promises, "open" | "add" | "move" | "setState" | "forget" | "tidy">;
   /** An open To-do from the same thread has the person's own promise already. */
   openItems(): TrackingItem[];
@@ -80,39 +93,69 @@ export class PromiseFinder {
       const runs = ranOn === today ? Number(ran) : 0;
       if (runs >= MAX_RUNS_PER_DAY) return;
       const end = Date.now() + BUDGET_MS;
-      const hits: Hit[] = [];
       const done = new Set<Queued>();
+      const mails: Mail[] = [];
       for (const mail of queue) {
         const box = boxes.find((b) => b.id === mail.box);
         if (!box) continue;
         const left = end - Date.now();
-        if (hits.length >= MAX_HITS || left < 1000) break;
+        if (mails.length >= MAX_HITS || left < 1000) break;
         try {
-          const hit = this.hit(mail, await within(left, box.thread(mail.threadId, mail.id)), box);
-          if (hit) hits.push(hit);
+          const read = this.take(mail, await within(left, box.thread(mail.threadId, mail.id)), box);
+          if (read) mails.push(read);
           else done.add(mail);
         } catch (err) {
           mail.tries = (mail.tries ?? 0) + 1;
-          log.warn("couldn't read a mail", { error: String(err) });
+          log.warn("couldn't read a mail", { error: whyUnread(err) });
         }
       }
-      if (hits.length) {
-        kvSet(this.d.db, RUNS, `${today} ${runs + 1}`);
-        const read = await this.read(hits);
-        for (const h of hits) {
-          if (read) done.add(h.mail);
-          else h.mail.tries = (h.mail.tries ?? 0) + 1;
-        }
-      }
+      await this.readAll(mails, done, runs);
       this.save(queue.filter((m) => !done.has(m) && (m.tries ?? 0) < MAX_TRIES));
+      const seen = JSON.parse(kvGet(this.d.db, SEEN) ?? "[]") as string[];
+      kvSet(this.d.db, SEEN, JSON.stringify([...seen, ...[...done].map(keyOf)].slice(-MAX_SEEN)));
     } catch (err) {
-      log.warn("couldn't look for promises", { error: String(err) });
+      log.warn("couldn't look for promises", { error: whyUnread(err) });
     }
   }
 
-  /** Off: nothing waits, and turned on again it starts from then. */
-  private clear(): void {
-    this.d.promises.forget("mail");
+  /**
+   * A few runs, each with mails that can't touch one another's promises (`group`). A mail waits for an earlier one between
+   * the same two that a model reads: that one's promise may be what this one keeps or puts off.
+   */
+  private async readAll(mails: Mail[], done: Set<Queued>, runs: number): Promise<void> {
+    let rest = mails;
+    for (let round = 0; round < MAX_ROUNDS && runs < MAX_RUNS_PER_DAY; round++) {
+      const ready: Hit[] = [];
+      const later: Mail[] = [];
+      const open = this.d.promises.open();
+      for (const m of rest) {
+        if ([...ready, ...later].some((e) => e.by === m.by && shares(e.address, m.address))) {
+          later.push(m);
+          continue;
+        }
+        const about = open.filter((p) => p.by === m.by && p.writtenAt < m.at && shares(p.address, m.address));
+        if (namesTime(m.words) || about.length) ready.push({ ...m, open: about });
+        else done.add(m.mail);
+      }
+      if (!ready.length) return;
+      const first = groupOf(ready[0]!);
+      const hits = ready.filter((h) => groupOf(h) === first);
+      kvSet(this.d.db, RUNS, `${this.day(this.d.now())} ${++runs}`);
+      const read = await this.read(hits);
+      for (const h of hits) {
+        if (read) done.add(h.mail);
+        else h.mail.tries = (h.mail.tries ?? 0) + 1;
+      }
+      // Turned off, or a model that doesn't answer: the rest waits.
+      if (!read || !this.d.enabled()) return;
+      rest = rest.filter((m) => !done.has(m.mail));
+    }
+  }
+
+  /** Off: nothing waits, and turned on again it starts from then. What was noted goes only when the setting itself is off. */
+  clear(): void {
+    this.d.promises.tidy();
+    if (!this.d.wanted()) this.d.promises.forget("mail");
     this.d.db.query("DELETE FROM kv WHERE key = ? OR key LIKE 'promises.cursor.%'").run(QUEUE);
   }
 
@@ -120,7 +163,7 @@ export class PromiseFinder {
     kvSet(this.d.db, QUEUE, JSON.stringify(queue));
   }
 
-  /** What's waiting, with what's new, the oldest first: so a promise is there before the mail that keeps it. */
+  /** What's waiting, with what's new: what the person sent first, each the oldest first. */
   private async queue(boxes: MailBox[]): Promise<Queued[]> {
     const { db } = this.d;
     let queue = JSON.parse(kvGet(db, QUEUE) ?? "[]") as Queued[];
@@ -129,29 +172,36 @@ export class PromiseFinder {
         (["sent", "inbox"] as const).map(async (folder) => {
           const key = `promises.cursor.${box.id}.${folder}`;
           try {
-            return { key, box: box.id, ...(await within(LIST_MS, box.since(folder, kvGet(db, key)))) };
+            return { key, folder, box: box.id, ...(await within(LIST_MS, box.since(folder, kvGet(db, key)))) };
           } catch (err) {
-            log.warn("couldn't see what's new", { box: box.id, folder, error: String(err) });
+            log.warn("couldn't see what's new", { box: box.id, folder, error: whyUnread(err) });
             return undefined;
           }
         }),
       ),
     );
-    const known = new Set(queue.map((m) => `${m.box} ${m.id}`));
-    for (const r of asked) for (const m of r?.messages ?? []) if (!known.has(`${r!.box} ${m.id}`)) queue.push({ box: r!.box, ...m });
+    // Gmail tells of the last hour again: what was read isn't read twice.
+    const known = new Set([...queue.map(keyOf), ...(JSON.parse(kvGet(db, SEEN) ?? "[]") as string[])]);
+    for (const r of asked)
+      for (const { starts, ...m } of r?.messages ?? []) {
+        const mail = { box: r!.box, ...m, ...(r!.folder === "sent" ? { sent: true } : {}) };
+        // Others count only in a thread the person wrote in, so one that starts a thread (a newsletter) isn't read at all.
+        if (!known.has(keyOf(mail)) && (mail.sent || !starts)) queue.push(mail);
+      }
     queue = queue
       .filter((m) => m.at > this.d.now() - MAX_AGE_MS)
       .sort((a, b) => a.at - b.at)
-      .slice(-MAX_QUEUE);
+      .slice(-MAX_QUEUE)
+      .sort((a, b) => Number(b.sent ?? false) - Number(a.sent ?? false) || a.at - b.at);
     this.save(queue);
     for (const r of asked) if (r) kvSet(db, r.key, r.cursor);
     return queue;
   }
 
-  /** What of a mail a model reads, if anything. */
-  private hit(mail: Queued, thread: ThreadMail[], box: MailBox): Hit | undefined {
+  /** What of a mail a model may read, if anything. */
+  private take(mail: Queued, thread: ThreadMail[], box: MailBox): Mail | undefined {
     const own = thread.find((m) => m.id === mail.id);
-    if (!own) throw new Error("the mail isn't in its thread");
+    if (!own) throw new Unread("the mail isn't in its thread");
     const rest = thread.filter((m) => m !== own);
     const by = own.sent ? "person" : "other";
     const from = addressOf(own.from);
@@ -166,8 +216,6 @@ export class PromiseFinder {
     );
     if (!words || words.length > MAX_WORDS) return undefined;
     const address = own.sent ? to.map(addressOf).sort().join(" ") : from;
-    const open = this.d.promises.open().filter((p) => p.writtenAt < own.at && shares(p.address, address));
-    if (!namesTime(words) && !open.length) return undefined;
     return {
       mail,
       by,
@@ -177,7 +225,7 @@ export class PromiseFinder {
       files: own.files,
       at: own.at,
       ref: box.ref(mail.threadId),
-      open,
+      isFrom: (ref) => box.isFrom(ref, mail.threadId),
     };
   }
 
@@ -201,6 +249,8 @@ export class PromiseFinder {
     const result = await run.catch((err) => ({ ok: false, text: String(err) }));
     const found = result.ok ? parse(result.text) : undefined;
     if (!found) return false;
+    // Turned off while the model read.
+    if (!this.d.enabled()) return true;
     const counts = { noted: 0, moved: 0, kept: 0, refused: 0 };
     for (const f of found) {
       const hit = hits[Number(/^M(\d+)$/.exec(f.mail)?.[1]) - 1];
@@ -230,10 +280,12 @@ export class PromiseFinder {
     const quote = f.quote.replace(/\s+/g, " ").trim().slice(0, 300);
     // Passed before it was found: nothing to say any more.
     if (!f.day || f.day < this.day(this.d.now()) || !namesDay(f.quote, f.day, written)) return "refused";
-    if (promise) return (promises.move(promise.id, { day: f.day, quote, writtenAt: h.at, mailId: h.mail.id }), "moved");
+    if (promise) return (promises.move(promise.id, { day: f.day, quote, writtenAt: h.at, mailId: keyOf(h.mail) }), "moved");
     const what = plainWhat(f.what);
-    if (!what) return "refused";
-    if (h.by === "person" && this.d.openItems().some((i) => i.sourceRef === h.ref)) return "refused";
+    // In the writer's words, and no number that isn't in them: not what another mail told the model to write.
+    const numbers = new Set<string>(h.words.match(/\d+/g) ?? []);
+    if (!what || !sharesWord(what, h.words) || (what.match(/\d+/g) ?? []).some((n) => !numbers.has(n))) return "refused";
+    if (h.by === "person" && this.d.openItems().some((i) => !!i.sourceRef && h.isFrom(i.sourceRef))) return "refused";
     const added = promises.add({
       by: h.by,
       who: h.who,
@@ -244,7 +296,7 @@ export class PromiseFinder {
       writtenAt: h.at,
       from: "mail",
       sourceRef: h.ref,
-      mailId: h.mail.id,
+      mailId: keyOf(h.mail),
     });
     return added ? "noted" : "refused";
   }
@@ -264,6 +316,13 @@ export function plainWhat(text: string): string | undefined {
 const HERE =
   /(?<!\p{L})(?:here(?:['’]s| is| are| you go)|attached|enclosed|anbei|hier (?:ist|sind|kommt|kommen)|(?:im|in der) anhang|angehängt|voici|ci-joint\p{L}*|en pièce jointe|aquí (?:está|están|tienes|va|van)|adjunt\p{L}*|ecco\p{L}*|allegat\p{L}*|in allegato|segue|seguem|em anexo|aqui (?:está|estão|vai)|hierbij|bijgevoegd|bijlage|hier is|w załączniku|załączam|oto|bifoga\p{L}*|här (?:är|kommer))(?!\p{L})/iu;
 
+const keyOf = (m: { box: string; id: string }) => `${m.box} ${m.id}`;
+/**
+ * Who shares a run: everything the person wrote; what others wrote while there's no promise it could close or move; and
+ * with one, each of them alone. So nobody's mail can talk the model into closing somebody else's.
+ */
+const groupOf = (h: Hit) => (h.by === "person" ? "person" : h.open.length ? h.address : "others");
+
 const addressOf = (s: string) => (/<([^<>]*)>\s*$/.exec(s)?.[1] ?? s).trim().toLowerCase();
 /** The name in front of the address; it's the sender's own choice, so a plain and short one. */
 const nameOf = (s: string) => {
@@ -275,7 +334,7 @@ const flat = (s: string) => s.normalize("NFC").replace(/\s+/g, " ").trim().toLow
 
 function within<T>(ms: number, p: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("took too long")), ms)));
+  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Unread("took too long")), ms)));
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 

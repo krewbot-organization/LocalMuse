@@ -4,6 +4,10 @@
 import type { AccountsApi } from "./accounts-api.ts";
 import { LATE_TEXT } from "./types.ts";
 
+/** Why mail couldn't be read, in words of our own: whatever else an error says may hold a subject, and stays out of the log. */
+export class Unread extends Error {}
+export const whyUnread = (err: unknown) => (err instanceof Unread ? err.message : "failed");
+
 export interface ThreadMail {
   id: string;
   from: string;
@@ -19,6 +23,8 @@ export interface NewMail {
   id: string;
   threadId: string;
   at: number;
+  /** The first of its thread: an answer to nothing. */
+  starts?: boolean;
 }
 
 export interface MailBox {
@@ -45,12 +51,12 @@ export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "
       const r = await api.mailSince(id, folder, cursor);
       return {
         cursor: r.cursor,
-        messages: r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.at) || Date.now() })),
+        messages: r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.at) || Date.now(), starts: !!m.starts })),
       };
     },
     thread: async (threadId) => {
       const [r, sent] = await Promise.all([api.readThread(id, threadId), api.sentFolder(id)]);
-      if (r.unsearched.length || r.messages.some((m) => m.body === LATE_TEXT)) throw new Error("not all of the thread could be read");
+      if (r.unsearched.length || r.messages.some((m) => m.body === LATE_TEXT)) throw new Unread("not all of the thread could be read");
       return r.messages.map((m) => ({
         id: m.id,
         from: m.from,

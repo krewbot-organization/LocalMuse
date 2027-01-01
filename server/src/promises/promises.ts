@@ -101,12 +101,14 @@ export class Promises {
 
   /**
    * Notes one, unless it's there already, also one the person has closed or removed: from the same mail, or the same
-   * promise once from mail and once told in a chat.
+   * promise once from mail and once told in a chat, or in the same mail read from two accounts.
    */
   add(p: NewPromise): boolean {
     const sameDay = this.db.query("SELECT * FROM promises WHERE by = ? AND day = ?").all(p.by, p.day) as Row[];
     const told = (r: Row) => (p.from === "chat" || r.origin === "chat") && sharesWord(r.who, p.who) && sharesWord(r.what, p.what);
-    if (sameDay.some((r) => (!!p.mailId && r.mail_id === p.mailId) || told(r))) return false;
+    const same = (r: Row) =>
+      !!p.mailId && ((r.mail_id === p.mailId && sharesWord(r.what, p.what)) || (r.address === p.address && r.quote === p.quote));
+    if (sameDay.some((r) => same(r) || told(r))) return false;
     this.db
       .query(
         `INSERT INTO promises (id, by, who, address, what, day, quote, written_at, origin, source_ref, mail_id, created_at)
