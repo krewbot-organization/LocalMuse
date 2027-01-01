@@ -1,6 +1,7 @@
 // Calendars over CalDAV (decisions of 2026-11-08). An event's id is its
 // object URL. Changes for the check-in compare ETags over the coming months (the cursor holds them).
 import ICAL from "ical.js";
+import { eachEvent, oneEvent, parseEvent } from "./calendar-work.ts";
 import { localToInstant } from "../schedules/recurrence.ts";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import { randomUUID } from "node:crypto";
@@ -102,8 +103,8 @@ export class CalDavCalendar {
     const from = new Date(opts.from).getTime();
     const to = new Date(opts.to).getTime();
     const selves = await this.selves(c);
-    const events = (await this.objects(c, new Date(from).toISOString(), new Date(to).toISOString()))
-      .flatMap((o) => toEvents(o, selves, { from, to }))
+    const objects = await this.objects(c, new Date(from).toISOString(), new Date(to).toISOString());
+    const events = (await eachEvent(objects, (o) => toEvents(o, selves, { from, to }))).events
       .filter(
         (e) => !opts.query || `${e.summary} ${e.location ?? ""} ${e.description ?? ""}`.toLowerCase().includes(opts.query.toLowerCase()),
       )
@@ -123,7 +124,8 @@ export class CalDavCalendar {
   async getEvent(eventId: string): Promise<CalendarEvent> {
     const c = await this.client();
     const { object } = await this.object(c, eventId);
-    const e = toEvents(object, await this.selves(c))[0];
+    const selves = await this.selves(c);
+    const e = oneEvent(() => toEvents(object, selves)[0]);
     if (!e) throw new AccountApiError(404, "No such event");
     return e;
   }
@@ -144,16 +146,20 @@ export class CalDavCalendar {
   async moveEvent(eventId: string, start: string, end: string, timeZone: string): Promise<CalendarEvent> {
     const c = await this.client();
     const { object } = await this.object(c, eventId);
-    const comp = new ICAL.Component(ICAL.parse(object.data));
-    const vevent = comp.getFirstSubcomponent("vevent");
-    if (!vevent) throw new AccountApiError(404, "No such event");
-    vevent.updatePropertyWithValue("dtstart", icalTime(start, timeZone));
-    vevent.updatePropertyWithValue("dtend", icalTime(end, timeZone));
-    bumpSequence(vevent);
-    const data = comp.toString();
+    const { data, moved } = oneEvent(() => {
+      const comp = parseEvent(object.data);
+      const vevent = comp.getFirstSubcomponent("vevent");
+      if (!vevent) throw new AccountApiError(404, "No such event");
+      vevent.updatePropertyWithValue("dtstart", icalTime(start, timeZone));
+      vevent.updatePropertyWithValue("dtend", icalTime(end, timeZone));
+      bumpSequence(vevent);
+      const data = comp.toString();
+      // Read before it's saved: after that, nothing may fail.
+      return { data, moved: toEvents({ ...object, data }, this.login.email)[0]! };
+    });
     const res = await c.updateCalendarObject({ calendarObject: { ...object, data } });
     if (!res.ok) throw new AccountApiError(res.status, `The calendar refused the change (${res.status})`);
-    return toEvents({ ...object, data }, this.login.email)[0]!;
+    return moved;
   }
 
   /**
@@ -168,11 +174,15 @@ export class CalDavCalendar {
     if (!(await this.autoSchedules(object.url)))
       throw new AccountApiError(501, "This calendar server doesn't send answers to organizers: answer in the calendar app");
     const selves = await this.selves(c);
-    const data = invitationReply(object.data, selves, answer);
+    const { data, answered } = oneEvent(() => {
+      const data = invitationReply(object.data, selves, answer);
+      // Read before it's saved: after that, nothing may fail.
+      return { data, answered: toEvents({ ...object, data }, selves)[0]! };
+    });
     const res = await c.updateCalendarObject({ calendarObject: { ...object, data } });
     if (res.status === 412) throw new AccountApiError(412, "The event changed meanwhile: look it up again");
     if (!res.ok) throw new AccountApiError(res.status, `The calendar refused the answer (${res.status})`);
-    return toEvents({ ...object, data }, selves)[0]!;
+    return answered;
   }
 
   /** Whether the server sends iTIP replies itself when an attendee's PARTSTAT changes (DAV: calendar-auto-schedule). */
@@ -208,7 +218,12 @@ export class CalDavCalendar {
     const etags = Object.fromEntries(objects.map((o) => [o.url, o.etag ?? hash(o.data)]));
     const events: CalendarEvent[] = [];
     if (before) {
-      for (const o of objects) if (before[o.url] !== etags[o.url]) events.push(...toEvents(o, selves).slice(0, 1));
+      const known = before;
+      const changed = objects.filter((o) => known[o.url] !== etags[o.url]);
+      const read = await eachEvent(changed, (o) => toEvents(o, selves).slice(0, 1));
+      events.push(...read.events);
+      // Still a change the next time.
+      for (const { url } of read.waiting) etags[url] = known[url] ?? "";
       for (const url of Object.keys(before)) {
         if (!(url in etags)) events.push({ id: url, summary: "", start: "", end: "", allDay: false, attendees: [], status: "cancelled" });
       }
@@ -226,7 +241,7 @@ const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "D
 export function invitationReply(data: string, self: string | ReadonlySet<string>, answer: InviteAnswer): string {
   const selves = typeof self === "string" ? ownAddresses(self) : self;
   const email = typeof self === "string" ? self : "This account";
-  const calendar = new ICAL.Component(ICAL.parse(data));
+  const calendar = parseEvent(data);
   const events = calendar.getAllSubcomponents("vevent");
   const organizer = address(events[0]?.getFirstPropertyValue("organizer"));
   if (!organizer || selves.has(organizer)) throw new AccountApiError(400, "Not an invite from someone else");
@@ -285,13 +300,10 @@ export function toEvents(
 ): CalendarEvent[] {
   if (!o.data) return [];
   const selves = typeof self === "string" ? ownAddresses(self) : self;
-  const comp = new ICAL.Component(ICAL.parse(o.data));
-  const master =
-    comp
-      .getAllSubcomponents("vevent")
-      .map((v) => new ICAL.Event(v))
-      .find((e) => !e.isRecurrenceException()) ?? undefined;
-  if (!master) return [];
+  const comp = parseEvent(o.data);
+  const own = comp.getAllSubcomponents("vevent").find((v) => !v.hasProperty("recurrence-id"));
+  if (!own) return [];
+  const master = new ICAL.Event(own);
   const attendees = master.attendees.map((a) => {
     const email = String(a.getFirstValue()).replace(/^mailto:/i, "");
     return {
@@ -315,7 +327,7 @@ export function toEvents(
     return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate), ...wall(master.startDate, master.endDate) }];
   const out: CalendarEvent[] = [];
   const it = master.iterator();
-  for (let next = it.next(), n = 0; next && n < 500; next = it.next(), n++) {
+  for (let next = it.next(); next && out.length < 500; next = it.next()) {
     const at = next.toJSDate().getTime();
     if (at > range.to) break;
     const occ = master.getOccurrenceDetails(next);
