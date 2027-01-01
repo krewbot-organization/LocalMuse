@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.41](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.40...v1.7.41) (2027-01-01)
+
+
+### Features
+
+* a scheduled task that couldn't do its job counts as failed ([#472](https://github.com/krewbot-organization/LocalMuse/issues/472)) ([5831c47](https://github.com/krewbot-organization/LocalMuse/commit/5831c4706cf66c0a958040d482081d5fa7dd536d))
+* urgent ends by itself, account notices are one question, and old To-do items are asked about in one go ([#465](https://github.com/krewbot-organization/LocalMuse/issues/465)) ([4773a5b](https://github.com/krewbot-organization/LocalMuse/commit/4773a5b63362fb0886a14e6afcc468682cd92b3d))
+
+
+### Bug Fixes
+
+* a chat id without its service part, MEMORY.md in the check-in, and an empty Notes folder ([#470](https://github.com/krewbot-organization/LocalMuse/issues/470)) ([7029945](https://github.com/krewbot-organization/LocalMuse/commit/7029945643b80e535c8709a21052d9c4f1b43748))
+* old repeating events are listed, and a calendar is read alongside other work ([#473](https://github.com/krewbot-organization/LocalMuse/issues/473)) ([9ec3742](https://github.com/krewbot-organization/LocalMuse/commit/9ec37421c622edf1ba9a02eded1c1f6256889610))
+
 ## [1.7.40](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.39...v1.7.40) (2027-01-01)
 
 
