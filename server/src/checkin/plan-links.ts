@@ -41,7 +41,7 @@ async function inbox(d: Pick<TaskNewsDeps, "searchMail">, accountId: string, day
 /** Shorter names match too much ("Al", "Jo"). */
 const MIN_NAME = 3;
 /** Mail from these isn't from a person: their display name ("Support", "Team") says nothing about a plan. */
-const NOT_A_PERSON =
+export const NOT_A_PERSON =
   /^(?:no-?reply|do-?not-?reply|notifications?|notify|mailer(?:-daemon)?|news(?:letters?)?|info|support|hello|hi|team|alerts?|updates?|billing|bounces?|mail|digest|contact|marketing|reply|service|orders?|accounts?|admin|help|feedback|receipts?|invoices?|care|customer(?:care|service)?)(?:[+._-]|\d|$)/i;
 /** Words a sender's name often starts with that aren't a person's name. */
 const NOT_A_NAME = new Set(

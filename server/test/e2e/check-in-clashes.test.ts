@@ -254,3 +254,19 @@ test("only a To-do that names the plan; an all-day plan is its own day, in the p
     "About “Moving day” (Tue, Nov 10), a To-do says: “The van for moving day is only free in the afternoon”. Should I look into it?",
   );
 }, 60_000);
+
+test("a business's name is the plan's; a date in a To-do isn't a number to call", async () => {
+  box.addEvent({
+    id: "table",
+    summary: "Dinner at Harbour",
+    start: iso("2026-11-10T19:00"),
+    end: iso("2026-11-10T21:00"),
+    attendees: [{ email: "me@example.com", self: true }, { email: "bookings@harbour.example" }],
+  });
+  mail("m1", "table", "Harbour Restaurant <bookings@harbour.example>", "We have to cancel your table on 11/10/2026.");
+  writesTodo({ title: "Harbour cancelled the table for 11/10/2026", sourceRef: "gmail:table" });
+  await tick("2026-11-09T09:05");
+  expect(s().checkIn.clashes()).toHaveLength(1);
+  now = at("2026-11-09T10:00");
+  expect(await asked()).toContain("a To-do says: “Harbour cancelled the table for 11/10/2026”");
+}, 60_000);

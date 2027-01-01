@@ -3285,14 +3285,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
                   return undefined;
                 }
               },
-              event: async (account, id, from, to) =>
+              events: async (account, id, from, to) =>
                 (
                   await services.accountsApi.listEvents(account, {
                     from: new Date(from).toISOString(),
                     to: new Date(to).toISOString(),
                     max: 50,
                   })
-                ).find((e) => e.id === id),
+                ).filter((e) => e.id === id),
               raised: (source) => unasked.raised(source),
               now: opts.clock ?? Date.now,
               timeZone: () => userTimeZone(),

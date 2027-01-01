@@ -4,7 +4,7 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
-import { type AccountNews, GMAIL_THREAD, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type AccountNews, GMAIL_THREAD, NOT_A_PERSON, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
 import { type Clash, clashesOf, keepClashes } from "./clashes.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
@@ -583,7 +583,7 @@ export class CheckIn {
       for (const [m, ps] of plans.mail)
         for (const ref of [`gmail:${m.threadId}`, `app:${GMAIL_THREAD}${m.threadId}`]) {
           add(ref, ps);
-          senders.set(ref, `${senders.get(ref) ?? ""} ${m.from}`);
+          senders.set(ref, `${senders.get(ref) ?? ""} ${personsName(m.from)}`);
         }
       for (const [e, ps] of plans.events) add(`cal:${e.id}`, ps);
       const now = this.now();
@@ -1139,4 +1139,15 @@ function dayOf(ms: number, tz: string): string {
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > max ? t.slice(0, max - 1) + "…" : t;
+}
+
+/**
+ * A person's display name from a From line ("Ana Lima <ana@…>" → "Ana Lima"); nothing for a business or a service: a
+ * name that's also its domain's ("Harbour <bookings@harbour.example>") or an automated address names the plan, not who.
+ */
+function personsName(from: string): string {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^>@\s]+)@([^>\s]+)>/.exec(from);
+  if (!m || NOT_A_PERSON.test(m[2]!)) return "";
+  const domain = m[3]!.toLowerCase();
+  return (m[1]!.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !domain.includes(w.toLowerCase())).join(" ");
 }

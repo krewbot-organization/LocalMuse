@@ -38,8 +38,11 @@ export interface Clash {
 export interface ClashDeps {
   noted(): Clash[];
   item(id: string): TrackingItem | undefined;
-  /** An event as the calendar has it now, looked for between `from` and `to`; undefined: gone, or it can't be read. */
-  event(account: string, id: string, from: number, to: number): Promise<CalendarEvent | undefined>;
+  /**
+   * The events with this id between `from` and `to`, as the calendar has them now (a series' days share one id);
+   * empty: gone, or it can't be read.
+   */
+  events(account: string, id: string, from: number, to: number): Promise<CalendarEvent[]>;
   /** A look told the person about it already (its source: the mail or event the To-do is from). */
   raised(source: string): boolean;
   now(): number;
@@ -146,10 +149,13 @@ async function check(d: ClashDeps, c: Clash): Promise<Question | undefined> {
   if (c.plan.kind === "event") {
     if (!c.plan.ref) return undefined;
     // An all-day event's date is read the calendar's way (UTC), so around its whole day.
-    const e = c.plan.ref.allDay
-      ? await d.event(c.plan.ref.account, c.plan.ref.event, c.plan.at - DAY_MS, c.until + DAY_MS)
-      : await d.event(c.plan.ref.account, c.plan.ref.event, c.plan.at - 60_000, c.plan.at + 60_000);
-    if (!e || e.status === "cancelled" || e.start !== c.plan.ref.start || e.summary !== c.plan.title) return undefined;
+    const { account, event, start } = c.plan.ref;
+    const found = c.plan.ref.allDay
+      ? await d.events(account, event, c.plan.at - DAY_MS, c.until + DAY_MS)
+      : await d.events(account, event, c.plan.at - 60_000, c.plan.at + 60_000);
+    // Its day of a series; moved, it isn't there.
+    const e = found.find((x) => x.start === start);
+    if (!e || e.status === "cancelled" || e.summary !== c.plan.title) return undefined;
   }
   return question(d, c);
 }
@@ -160,7 +166,7 @@ async function check(d: ClashDeps, c: Clash): Promise<Question | undefined> {
  */
 const OUTSIDE = /https?:|www\.|@|\]\(|<[a-z/]|\d(?:[\s./_()+-]{0,2}\d){4,}|\bdot\s+(?:com|net|org)\b/i;
 /** A domain is written in small letters ("late.Dinner" is a missing space). */
-const DOMAIN = /\b[a-z0-9-]+\.(?:[a-z]{2,}\.)*[a-z]{2,}\b/;
+const DOMAIN = /\b[A-Za-z0-9-]+\.(?:[a-z]{2,}\.)*[a-z]{2,}\b/;
 const oneLine = (s: string, max: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
@@ -168,7 +174,10 @@ const oneLine = (s: string, max: number) => {
 
 /** A date (2026-11-10) isn't a number to call. */
 const outside = (s: string) => {
-  const t = s.normalize("NFKC").replace(/\b\d{4}-\d{2}-\d{2}\b/g, "");
+  // Dates and times aren't numbers to call: 2026-11-10, 11/10/2026, 10.11.26, 19.00-21.30.
+  const t = s
+    .normalize("NFKC")
+    .replace(/\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{1,2}[.:]\d{2}\s*[-\u2013]\s*\d{1,2}[.:]\d{2}\b/g, "");
   return OUTSIDE.test(t) || DOMAIN.test(t);
 };
 
