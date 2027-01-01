@@ -417,7 +417,15 @@ export interface AppOptions {
   /** Tests: how often a hosted machine sends its heartbeat (default 60 s). */
   heartbeatMs?: number;
   /** Tests: stuck-task detection's times and CPU reading (default turns/stuck.ts, /proc). */
-  stuck?: { afterMs?: number; checkEveryMs?: number; silentAfterMs?: number; silentRetries?: number; cpu?: CpuReader };
+  stuck?: {
+    afterMs?: number;
+    checkEveryMs?: number;
+    silentAfterMs?: number;
+    silentRetries?: number;
+    cpu?: CpuReader;
+    runCapMs?: number;
+    runCapGraceMs?: number;
+  };
   /** The gateway's policy file; default /run/krewbot/policy.json. */
   policyFile?: string;
   /** The identity key a gateway delivered; default /run/secrets/krewbot_identity. */
@@ -2400,6 +2408,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       cpu: opts.stuck?.cpu ?? procCpuSeconds,
       afterMs: opts.stuck?.afterMs,
       checkEveryMs: opts.stuck?.checkEveryMs,
+      runCapMs: opts.stuck?.runCapMs,
+      runCapGraceMs: opts.stuck?.runCapGraceMs,
     },
     telemetry,
     traceContext: () => ({ version: VERSION, ...(settings.model.provider ? { provider: settings.model.provider } : {}) }),

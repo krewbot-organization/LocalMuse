@@ -959,6 +959,13 @@ export class Approvals {
 
   private waiters = new Map<number, Array<() => void>>();
 
+  /** Whether a tool in this chat is waiting now for the person's decision on a card (waitFor). */
+  awaited(chatId: string): boolean {
+    const ids = [...this.waiters.keys()];
+    if (!ids.length) return false;
+    return !!this.db.query(`SELECT 1 FROM approvals WHERE chat_id = ? AND id IN (${ids.map(() => "?").join(",")})`).get(chatId, ...ids);
+  }
+
   /** Approval `id` once it's decided or expired, or as it is after `ms` (a worker waits on its checkout). */
   async waitFor(id: number, ms: number): Promise<Approval> {
     if (this.get(id).status !== "pending") return this.get(id);

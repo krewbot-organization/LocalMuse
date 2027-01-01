@@ -43,6 +43,60 @@ export const SILENT_NOTE = "This stopped responding, so I ended it. Send your me
 export const SILENT_SYSTEM_NOTE = "This stopped responding before it finished, so I ended it. Press Retry to have it try again.";
 /** What a task stopped for silence was waiting on (the stuck card's "Stuck on"). */
 export const WAITING_FOR_MODEL = "waiting for the model to answer";
+/**
+ * A scheduled run's working time is capped (owner, 2027-01-01): at two hours it's stopped. Time it waits for the
+ * person's decision (a checkout waiting on its card) and time the machine was asleep or the server suspended don't
+ * count. Only scheduled runs: not chats, not workers someone started.
+ */
+export const RUN_CAP_MS = 2 * 3_600_000;
+/**
+ * At the cap a step under way (a payment, a message being sent) is let finish, this long at most; past it the run is
+ * stopped anyway and its report says that step's outcome is unknown.
+ */
+export const RUN_CAP_GRACE_MS = 10 * 60_000;
+/** Longer than this between two looks (every few seconds): the machine slept or the process was suspended. */
+export const RUN_CAP_GAP_MS = 60_000;
+/** A capped run's error starts so (runScheduled tells it apart). */
+export const CAPPED = "Stopped after";
+export const cappedNote = (afterMs: number, step?: string) =>
+  `${CAPPED} ${hours(afterMs)} of work, before it finished.${step ? ` It was stopped during a step (${step}), so whether that step went through is unknown.` : ""}`;
+const hours = (ms: number) =>
+  ms >= 3_600_000 && ms % 3_600_000 === 0
+    ? `${ms / 3_600_000} hour${ms === 3_600_000 ? "" : "s"}`
+    : ms >= 60_000
+      ? `${Math.round(ms / 60_000)} minutes`
+      : `${Math.round(ms / 1000)} seconds`;
+
+/** A scheduled run's working time: the time between looks, not while paused, not across a gap (sleep). */
+export class RunClock {
+  private used = 0;
+  private last: number;
+  private overAt?: number;
+
+  constructor(
+    now: number,
+    private readonly capMs = RUN_CAP_MS,
+    private readonly graceMs = RUN_CAP_GRACE_MS,
+  ) {
+    this.last = now;
+  }
+
+  /** Its working time is up: no new step starts. */
+  get over(): boolean {
+    return this.used >= this.capMs;
+  }
+
+  /** Counts the time since the last look; whether to stop now (`running`: the steps under way). */
+  look(now: number, paused: boolean, running: number): boolean {
+    const d = now - this.last;
+    this.last = now;
+    if (!paused && d > 0 && d <= RUN_CAP_GAP_MS) this.used += d;
+    if (!this.over) return false;
+    this.overAt ??= this.used;
+    return running === 0 || this.used - this.overAt >= this.graceMs;
+  }
+}
+
 /** "Almost no CPU": less than this share of one CPU between two looks. */
 export const IDLE_CPU_SHARE = 0.01;
 
@@ -146,6 +200,11 @@ export class TaskWatch {
 
   process(pid: number): void {
     this.pids.add(pid);
+  }
+
+  /** The tool calls running now, as "what" they are. */
+  running(): string[] {
+    return [...this.tools.values()];
   }
 
   /**
