@@ -320,6 +320,44 @@ test("in the chat, one by one: the device wasn't them, the rest were", async () 
   expect(open().map((i) => [i.title, i.urgent])).toEqual([["Secure your Example Cloud account", true]]);
 }, 60_000);
 
+test('in the chat, "all of those" is what they were told of; a code is asked about first', async () => {
+  mail("p17", from, "A new passkey was added", "2027-01-14T10:10");
+  mail("c17", "Example Shop <shop@exampleshop.example>", "Your code is 123456", "2027-01-14T10:20");
+  await checkIn("2027-01-14T11:05", [
+    note("p17", "no-reply@examplemail.example", "passkey", "Example Mail"),
+    note("c17", "shop@exampleshop.example", "code", "Example Shop"),
+  ]);
+  const item = open().find((i) => i.kind === "notices")!;
+  const answer = async (text: string, input: object) => {
+    let back = "";
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__list_tracking", input: {} }] },
+      { tools: [{ name: "mcp__krewbot__update_tracking", input: { id: item.id, ...input } }] },
+      (req) => {
+        back = req.toolResults[0]!.text;
+        return { text: "OK." };
+      },
+    );
+    await t.ask(t.mainChatId, text);
+    return back;
+  };
+  const code = item.notices!.find((n) => n.what === "code")!.id;
+  const first = await answer("Yes, all of those were me.", { state: "done" });
+  expect(first).toContain(`they're not answered: Sign-in code, Example Shop [${code}]`);
+  expect(
+    open()
+      .find((i) => i.id === item.id)!
+      .notices!.map((n) => [n.what, n.answer]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["passkey", "mine"],
+      ["code", undefined],
+    ]),
+  );
+  expect(await answer("That was me too.", { wereThem: [code] })).toBe("Noted. That question is closed.");
+  expect(open().some((i) => i.id === item.id)).toBe(false);
+}, 60_000);
+
 test("its thread isn't a To-do of its own or a Feed post too", async () => {
   mail("h", from, "A new passkey was added", "2027-01-15T06:10");
   await checkIn("2027-01-15T07:05", [note("h", "no-reply@examplemail.example", "passkey", "Example Mail")]);

@@ -14,6 +14,8 @@ export function trackingTools(
   /** This turn has read something a stranger wrote (a mail, a page). */
   readOutside: (chatId: string) => boolean = () => true,
 ) {
+  /** The account notices a chat turn listed, by the turn: in a later one, the person may have heard of them. */
+  const listed = new Map<string, string>();
   return [
     defineTool({
       name: "track",
@@ -67,6 +69,8 @@ export function trackingTools(
       readOnly: true,
       handler: (ctx) => {
         const items = tracking.openItems();
+        if (ctx.ownerTurn)
+          for (const i of items) for (const n of i.notices ?? []) if (!n.answer && !listed.has(n.id)) listed.set(n.id, ctx.turnId);
         return {
           text: items.length
             ? items.map((i) => `- ${describe(i, tracking.shownId(i.id, ctx.turnId), ctx.timeZone)}`).join("\n")
@@ -116,17 +120,31 @@ export function trackingTools(
               text: `Each id once, as list_tracking gives them. Not clear: ${wrong.join(", ")}. Nothing was changed.`,
               isError: true,
             };
-          if (answers) {
+          // "All of them" is all they were told of. The others are named and asked about first, in this turn's reply.
+          const unsaid = new Set(tracking.unsaidNotices(notices.id).filter((n) => (listed.get(n) ?? ctx.turnId) === ctx.turnId));
+          if (state === "done") wereThem = notices.notices!.filter((n) => !n.answer && !werentThem.includes(n.id)).map((n) => n.id);
+          const asking =
+            state === "dismissed" ? [] : notices.notices!.filter((n) => !n.answer && unsaid.has(n.id) && wereThem.includes(n.id));
+          if (asking.length) {
+            wereThem = wereThem.filter((n) => !unsaid.has(n));
+            for (const n of asking) listed.set(n.id, ctx.turnId);
+          }
+          if (answers || asking.length) {
             const added: string[] = [];
             for (const n of werentThem) tracking.answerNotice(notices.id, n, false, (i) => added.push(i.title));
             for (const n of wereThem) tracking.answerNotice(notices.id, n, true);
-            const left = state ? tracking.update(notices.id, { state }, by(ctx)) : tracking.get(notices.id);
+            const left = state && !asking.length ? tracking.update(notices.id, { state }, by(ctx)) : tracking.get(notices.id);
             const open = left.state === "open" ? left.notices!.filter((n) => !n.answer).length : 0;
             return {
               text: [
                 "Noted.",
                 ...(added.length ? [`Added to To-do as urgent: ${added.map((a) => `"${a}"`).join(", ")}; don't add it again.`] : []),
                 open ? `${open} still without an answer; the question stays open.` : "That question is closed.",
+                ...(asking.length
+                  ? [
+                      `No message has told the user of these yet, so they're not answered: ${asking.map((n) => `${n.label}${n.service ? `, ${n.service}` : n.sender ? `, from ${n.sender}` : ""} [${n.id}]`).join("; ")}. Name them now and ask whether they were them too.`,
+                    ]
+                  : []),
               ].join(" "),
             };
           }

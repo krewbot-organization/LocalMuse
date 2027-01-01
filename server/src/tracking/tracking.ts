@@ -442,6 +442,15 @@ export class Tracking {
     return notices.length ? { item: this.item(item), notices } : undefined;
   }
 
+  /** Open ones no message has told the person of: a code or an app's access only joins the list. */
+  unsaidNotices(id: string): string[] {
+    return (
+      this.db
+        .query("SELECT id FROM account_notices WHERE item_id = ? AND answer IS NULL AND (untold = 1 OR what IN ('code', 'app'))")
+        .all(id) as Array<{ id: string }>
+    ).map((r) => r.id);
+  }
+
   noticesTold(ids: string[]): void {
     for (const id of ids) this.db.query("UPDATE account_notices SET untold = 0 WHERE id = ?").run(id);
   }
