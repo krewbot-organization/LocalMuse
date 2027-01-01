@@ -362,7 +362,7 @@ test("turned off in settings.json, they're gone at once; with the alpha off they
   expect((await t.host.call("promises.list", {})).promises).toEqual([]);
   await file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
   expect((await t.host.call("promises.list", {})).promises).toHaveLength(1);
-  expect(await t.host.call("promises.setFinding", { mail: false })).toEqual({ promises: [], mail: false });
+  expect(await t.host.call("promises.setFinding", { mail: false })).toEqual({ promises: [], mail: false, texts: true });
   await file.update((d) => void (d.promises = {}));
   await tick();
 }, 60_000);

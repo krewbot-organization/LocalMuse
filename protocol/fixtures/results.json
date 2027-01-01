@@ -1922,11 +1922,13 @@
         "state": "open"
       }
     ],
-    "mail": true
+    "mail": true,
+    "texts": true
   },
   "promises.setFinding": {
     "promises": [],
-    "mail": false
+    "mail": false,
+    "texts": true
   },
   "promises.setDone": {
     "promise": {

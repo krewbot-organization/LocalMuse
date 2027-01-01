@@ -1,6 +1,7 @@
 // Promises in the person's texts (promises/texts.ts). Real server and engine; the Mac's answers and the model's words are
 // scripted, and every text is made up.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import type { MacBridge } from "../../src/mac/mac-bridge.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
@@ -29,19 +30,22 @@ let waiting: Array<{ hits: unknown[]; more?: boolean } | "fails" | "nonsense"> =
 let calls: Array<Record<string, unknown>> = [];
 let cursor = 0;
 
+/** The Mac's side of a call. */
+const sendToMac: Parameters<MacBridge["register"]>[2] = (e) => {
+  const event = e as unknown as { type: string; callId: string; args: Record<string, unknown> };
+  if (event.type !== "mac.call") return;
+  calls.push(event.args);
+  const next = waiting.shift() ?? { hits: [] };
+  const answer = next === "fails" ? { text: "busy", isError: true } : { text: next === "nonsense" ? "{" : JSON.stringify({ cursor: `c${++cursor}`, more: false, contacts: true, ...next }) }; // prettier-ignore
+  queueMicrotask(() => s().mac.result("fake", event.callId, answer));
+};
+
 beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   await s().settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
   await t.host.call("promises.list", {});
   const { mac } = s();
-  mac.register("fake", ["mac_messages_since"], (e) => {
-    const event = e as unknown as { type: string; callId: string; args: Record<string, unknown> };
-    if (event.type !== "mac.call") return;
-    calls.push(event.args);
-    const next = waiting.shift() ?? { hits: [] };
-    const answer = next === "fails" ? { text: "busy", isError: true } : { text: next === "nonsense" ? "{" : JSON.stringify({ cursor: `c${++cursor}`, more: false, contacts: true, ...next }) }; // prettier-ignore
-    queueMicrotask(() => mac.result("fake", event.callId, answer));
-  });
+  mac.register("fake", ["mac_messages_since"], sendToMac);
 }, 60_000);
 afterAll(async () => {
   await t?.stop();
@@ -195,4 +199,34 @@ test("with guests, turned off, or with a model that may train on them, the Mac i
   }
   await look();
   expect(calls).toHaveLength(1);
+}, 60_000);
+
+test("a Mac that was away at the check-in is asked once when it's back", async () => {
+  const { mac } = s();
+  const provider = (tools: string[]) => mac.register("fake", tools, sendToMac);
+  provider([]);
+  await look();
+  expect(calls).toEqual([]);
+  finds();
+  provider(["mac_messages_since"]);
+  await Bun.sleep(100);
+  expect(calls).toHaveLength(1);
+  // Reconnecting again isn't a reason.
+  provider(["mac_messages_since"]);
+  await Bun.sleep(100);
+  expect(calls).toHaveLength(1);
+}, 60_000);
+
+test("the apps' switch: each is set alone, and it isn't there while others use the assistant", async () => {
+  expect(await t.host.call("promises.setFinding", { texts: false })).toMatchObject({ mail: true, texts: false });
+  expect(await t.host.call("promises.setFinding", { mail: false })).toMatchObject({ mail: false, texts: false });
+  expect(await t.host.call("promises.setFinding", { mail: true, texts: true })).toMatchObject({ mail: true, texts: true });
+  const { interests } = s();
+  const { shared } = interests;
+  interests.shared = () => true;
+  try {
+    expect(await t.host.call("promises.list", {})).not.toHaveProperty("texts");
+  } finally {
+    interests.shared = shared;
+  }
 }, 60_000);

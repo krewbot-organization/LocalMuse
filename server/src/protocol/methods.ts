@@ -180,6 +180,9 @@ const PromiseList = Type.Object({
   mail: Type.Optional(
     Type.Boolean({ description: "Found in mail; absent where there's no such switch (a guest's device, or not on this KrewBot)" }),
   ),
+  texts: Type.Optional(
+    Type.Boolean({ description: "Found in the owner's texts; absent where there's no such switch, and while others use the assistant" }),
+  ),
 });
 const one = <K extends string, T extends TSchema>(key: K, schema: T) => Type.Object({ [key]: schema } as { [P in K]: T });
 const list = <K extends string, T extends TSchema>(key: K, schema: T) =>
@@ -378,7 +381,10 @@ export const Methods = {
   /** The owner's only: a guest's device gets none. Open ones by day, then those closed in the last 30 days. */
   "promises.list": { params: Empty, result: PromiseList },
   /** Whether they're found in mail (settings.json promises.mail). The owner's only; off, the ones from mail go. */
-  "promises.setFinding": { params: Type.Object({ mail: Type.Boolean() }), result: PromiseList },
+  "promises.setFinding": {
+    params: Type.Object({ mail: Type.Optional(Type.Boolean()), texts: Type.Optional(Type.Boolean()) }),
+    result: PromiseList,
+  },
   /** `done` false brings a closed one back. */
   "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
   "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },

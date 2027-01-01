@@ -34,6 +34,8 @@ interface State {
   runs?: number;
   /** Runs in a row that failed on the same texts. */
   failed?: number;
+  /** The Mac wasn't there at the last check-in: it's asked once when it comes back. */
+  missed?: boolean;
   /** Texts a model has read (guid): after a change of Mac they come again. */
   seen?: string[];
 }
@@ -67,16 +69,29 @@ export interface TextsDeps extends ReaderDeps {
 
 export class PromiseTexts {
   private readonly reader: PromiseReader;
+  private running?: Promise<void>;
 
   constructor(private readonly d: TextsDeps) {
     this.reader = new PromiseReader(d, "text");
   }
 
   /** Never throws: the check-in goes on without it. */
-  async look(): Promise<void> {
+  look(): Promise<void> {
+    return (this.running ??= this.lookNow().finally(() => (this.running = undefined)));
+  }
+
+  /** The Mac is back: what the last check-in couldn't ask. */
+  async arrived(): Promise<void> {
+    if (this.state().missed && this.d.mac.has(TEXTS_TOOL)) await this.look();
+  }
+
+  private async lookNow(): Promise<void> {
     try {
       if (!this.d.enabled()) return this.clear();
-      if (!this.d.mayRead() || !this.d.mac.has(TEXTS_TOOL)) return;
+      if (!this.d.mayRead()) return;
+      const s = this.state();
+      if (!this.d.mac.has(TEXTS_TOOL)) return this.save({ ...s, missed: true });
+      if (s.missed) this.save({ ...s, missed: false });
       for (let call = 0; call < MAX_CALLS; call++) if (!(await this.next())) return;
     } catch (err) {
       // Never its text: it may have some of a message in it.

@@ -3195,6 +3195,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
     if (next.promises?.texts === false && prev.promises?.texts !== false) texts.clear();
   });
+  mac.onRegistered(() => void texts.arrived());
   const answered = new Answered({
     db,
     // Alpha until it has been tried.
