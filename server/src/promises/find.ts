@@ -231,8 +231,8 @@ export class PromiseFinder {
     // Passed before it was found: nothing to say any more.
     if (!f.day || f.day < this.day(this.d.now()) || !namesDay(f.quote, f.day, written)) return "refused";
     if (promise) return (promises.move(promise.id, { day: f.day, quote, writtenAt: h.at, mailId: h.mail.id }), "moved");
-    const what = f.what.replace(/\s+/g, " ").trim();
-    if (!what || what.length > MAX_WHAT || /https?:|www\.|@|\d{5,}|[<>[\]`]/i.test(what)) return "refused";
+    const what = plainWhat(f.what);
+    if (!what) return "refused";
     if (h.by === "person" && this.d.openItems().some((i) => i.sourceRef === h.ref)) return "refused";
     const added = promises.add({
       by: h.by,
@@ -252,6 +252,12 @@ export class PromiseFinder {
   private day(at: number): string {
     return withOffset(at, this.d.timeZone()).slice(0, 10);
   }
+}
+
+/** A few plain words, or undefined: no links, addresses or long numbers. */
+export function plainWhat(text: string): string | undefined {
+  const what = text.replace(/\s+/g, " ").trim();
+  return what && what.length <= MAX_WHAT && !/https?:|www\.|@|\d{5,}|[<>[\]`]/i.test(what) ? what : undefined;
 }
 
 /** Words that come with a file or a link. */

@@ -319,7 +319,7 @@ export function buildRouter(s: Services): RpcRouter {
   const notGuest = (device: { account?: string }) => {
     if (s.account.roleOf(device) === "guest") throw RpcError.notFound("Promise");
   };
-  r.on("promises.list", (_, { device }) => ({ promises: s.account.roleOf(device) === "guest" ? [] : s.promises.list() }));
+  r.on("promises.list", (_, { device }) => ({ promises: s.account.roleOf(device) === "guest" ? [] : s.promises.show() }));
   r.on("promises.setDone", ({ id, done }, { device }) => {
     notGuest(device);
     return { promise: s.promises.setState(id, done ? "done" : "open") };

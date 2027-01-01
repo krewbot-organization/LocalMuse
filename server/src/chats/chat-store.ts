@@ -274,6 +274,14 @@ export class ChatStore {
     return { id: r.id, text: (JSON.parse(r.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") };
   }
 
+  /** The last thing the assistant wrote in the chat before this message. */
+  replyBefore(chatId: string, messageId: string): string {
+    const r = this.db
+      .query("SELECT parts FROM messages WHERE chat_id = ? AND id < ? AND author = 'agent' AND hidden = 0 ORDER BY id DESC LIMIT 1")
+      .get(chatId, messageId) as { parts: string } | null;
+    return r ? (JSON.parse(r.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") : "";
+  }
+
   askerOf(chatId: string): string {
     return askerOf(this.db, chatId);
   }

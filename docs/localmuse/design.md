@@ -1793,7 +1793,9 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   (`checkin/time-words.ts`) or may settle a promise that's open. Others' count only in a thread the person has written in to them.
   The fast model reads the writer's own words in a run without tools, and the server keeps a promise only if its sentence stands
   there and names the day. At most 8 runs a day with 30 mails each. They're in a table of their own, not on the To-do list: a guest's
-  device gets none (`promises.list`), and no agent reads them. An own one is in Now (`now`) from the day before until two days after. One closes when
+  device gets none (`promises.list`), and no background run reads them. Nothing is noted before one of the owner's apps has asked for the
+  list. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
+  has no guests, and never in a reply that has read mail or pages. An own one is in Now (`now`) from the day before until two days after. One closes when
   a later mail of the same person shows it was done, and moves when they name a new day.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due

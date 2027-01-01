@@ -230,6 +230,7 @@ import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/
 import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
 import { accountBox } from "./mail/boxes.ts";
+import { promiseTools } from "./mcp/tools/promises.ts";
 import { PromiseFinder } from "./promises/find.ts";
 import { Promises } from "./promises/promises.ts";
 import { LATE_TEXT } from "./mail/types.ts";
@@ -2845,6 +2846,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => connectors.mailAppFiles(),
     ),
     ...bugReportTools(services.bugReports),
+    ...promiseTools({
+      promises: services.promises,
+      // Alpha until it has been tried.
+      on: () => alphaOn(settingsFile.value, "proactive") && services.promises.shown(),
+      shared: () => interests.shared(),
+      said: (chatId) => {
+        const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
+        return last && { text: last.text, after: chats.replyBefore(chatId, last.id) };
+      },
+      readOutside: (chatId) => approvals.writesFromOutside(chatId),
+      everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
+      today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
+      now: opts.clock ?? Date.now,
+    }),
     ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay, calendarNews), refusedMail),
     ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
@@ -3088,7 +3103,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const finder = new PromiseFinder({
     db,
     // Alpha until it has been tried.
-    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true),
+    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true) && services.promises.shown(),
     promises: services.promises,
     openItems: () => services.tracking.openItems(),
     runHidden: (t) => services.turns.runHidden(t),

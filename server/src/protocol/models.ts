@@ -1040,7 +1040,9 @@ export const NotedPromise = Type.Object({
   now: Type.Boolean({ description: "Belongs in Now: the person's own, from the day before until two days after" }),
   quote: Type.String({ description: "The sentence it comes from, word for word" }),
   writtenAt: Type.Integer(),
-  from: Type.Union([Type.Literal("mail"), Type.Literal("text")]),
+  from: Type.Union([Type.Literal("mail"), Type.Literal("text"), Type.Literal("chat")], {
+    description: "chat: the person told the assistant",
+  }),
   sourceUrl: Type.Optional(Type.String({ description: "Opens the mail, where it has a link" })),
   state: Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("removed")]),
   keptQuote: Type.Optional(Type.String({ description: "Closed by KrewBot: the sentence that settled it" })),

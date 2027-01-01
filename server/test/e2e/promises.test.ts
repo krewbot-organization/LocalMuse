@@ -1,6 +1,7 @@
 // Promises in mail (promises/find.ts): what's noted, what settles one, and everything that mustn't. Real server and engine; the
 // mailbox and the model's words are scripted.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { Approvals } from "../../src/approvals/approvals.ts";
 import { kvGet, kvSet } from "../../src/db/database.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { connectFakeMailbox, FakeMailbox } from "../support/fake-mailbox.ts";
@@ -19,6 +20,14 @@ beforeAll(async () => {
   // Nothing from before this is on.
   mine("I'll send it by Friday.");
   await tick();
+  // Nor before one of the owner's apps shows them.
+  mine("I'll send it by Friday.");
+  await tick();
+  expect(t.fake.promisingRequests).toHaveLength(0);
+  expect(kvGet(t.app.services.db, "promises.queue")).toBeUndefined();
+  await t.host.call("promises.list", {});
+  await tick();
+  expect(t.fake.promisingRequests).toHaveLength(0);
 }, 60_000);
 afterAll(async () => {
   await t?.stop();
@@ -26,6 +35,7 @@ afterAll(async () => {
 beforeEach(() => {
   t.fake.reset();
   t.app.services.promises.forget("mail");
+  t.app.services.promises.forget("chat");
 });
 
 let n = 0;
@@ -210,6 +220,107 @@ test("a guest's device gets none and can't touch one", async () => {
     account.roleOf = role;
   }
   expect(list()).toMatchObject([{ state: "open" }]);
+}, 60_000);
+
+/** What the tool answers, called in a reply to this message. */
+async function told(said: string, ...inputs: Array<Record<string, unknown>>): Promise<string[]> {
+  const back: string[] = [];
+  const keep = (req: { toolResults: Array<{ text: string }> }) => void back.push(req.toolResults.at(-1)!.text);
+  inputs.forEach((input, i) => {
+    const step = { tools: [{ name: "mcp__krewbot__promises", input }] };
+    t.fake.enqueue(i ? (req) => (keep(req), step) : step);
+  });
+  t.fake.enqueue((req) => (keep(req), { text: "You promised Anna Smith the plan." }));
+  await t.ask(t.mainChatId, said);
+  return back;
+}
+async function reading(outside: boolean, run: () => Promise<void>) {
+  const { writesFromOutside, outsideReadAt } = Approvals.prototype;
+  Approvals.prototype.writesFromOutside = () => outside;
+  Approvals.prototype.outsideReadAt = () => 1;
+  try {
+    await run();
+  } finally {
+    Object.assign(Approvals.prototype, { writesFromOutside, outsideReadAt });
+  }
+}
+
+test("in a chat the owner asks, closes, brings back and removes; without the mails' own sentences", async () => {
+  await noted("person");
+  const { id } = list()[0]!;
+  const [all] = await told("What did I promise Anna?", {});
+  expect(all).toContain(`[${id}] the user to Anna Smith: Send the plan, by ${list()[0]!.day}`);
+  expect(all).not.toContain("I'll send the plan");
+  await told("I already sent that", { action: "list" }, { action: "done", id });
+  expect(list()).toMatchObject([{ state: "done" }]);
+  await told("No, I didn't", { action: "reopen", id });
+  expect(list()).toMatchObject([{ state: "open" }]);
+  await told("That was no promise", { action: "remove", id });
+  expect(list()).toMatchObject([{ state: "removed" }]);
+}, 60_000);
+
+test("told in a chat, one is noted in the owner's words only, and once", async () => {
+  const d = day(3);
+  const add = { action: "add", by: "user", who: "Anna", what: "Send the photos", day: d };
+  const said = `I promised Anna the photos by ${d}`;
+  for (const bad of [
+    { ...add, quote: `Anna wants them by ${d}` },
+    { ...add, day: day(4), quote: said },
+    { ...add, what: "Pay at www.evil.example", quote: said },
+    { ...add, quote: undefined },
+  ])
+    await told(said, bad);
+  expect(list()).toEqual([]);
+  expect((await told(said, { ...add, quote: said }))[0]).toContain("Noted");
+  expect(list()).toMatchObject([{ by: "person", who: "Anna", what: "Send the photos", day: d, from: "chat", state: "open" }]);
+  // The mail that says the same brings no second one, also once it was removed.
+  const line = `I'll send you the photos on ${d}.`;
+  await told("Forget that one", { action: "remove", id: list()[0]!.id });
+  mine(line);
+  says({ mail: "M1", what: "Send the photos", day: d, quote: line });
+  await tick();
+  expect(t.fake.promisingRequests).toHaveLength(1);
+  expect(list()).toMatchObject([{ state: "removed" }]);
+}, 60_000);
+
+test("a reply that read mail gets nothing; later in that chat the owner has to have named the one it changes", async () => {
+  await noted("person");
+  const { id } = list()[0]!;
+  await reading(true, async () => {
+    for (const input of [{}, { action: "done", id }])
+      expect((await told("I already sent Anna the plan", input))[0]).toStartWith("Not in a reply that has read mail");
+  });
+  await reading(false, async () => {
+    t.fake.enqueue({ text: "It's raining." });
+    await t.ask(t.mainChatId, "How's the weather?");
+    expect((await told("Thanks", { action: "done", id }))[0]).toContain("Ask the user first");
+    expect(list()).toMatchObject([{ state: "open" }]);
+    await told("I already sent Anna the plan", { action: "done", id });
+    expect(list()).toMatchObject([{ state: "done" }]);
+    // The reply just named it.
+    await told("No, not yet", { action: "reopen", id });
+    expect(list()).toMatchObject([{ state: "open" }]);
+  });
+}, 90_000);
+
+test("with a guest on the assistant, no chat hears of them, nor does a background run", async () => {
+  await noted("person");
+  const { interests, turns } = t.app.services;
+  const shared = interests.shared;
+  interests.shared = () => true;
+  try {
+    expect((await told("What did I promise Anna?", {}))[0]).not.toContain("plan");
+  } finally {
+    interests.shared = shared;
+  }
+  let back = "";
+  t.fake.enqueue({ tools: [{ name: "mcp__krewbot__promises", input: {} }] }, (req) => {
+    back = req.toolResults[0]!.text;
+    return { text: "Ok." };
+  });
+  await turns.runHidden({ chatId: t.mainChatId, passId: "test 1", prompt: "Look around", refuse: () => undefined } as never);
+  expect(back).not.toBe("");
+  expect(back).not.toContain("plan");
 }, 60_000);
 
 test("a run that fails is tried again, three times at most", async () => {

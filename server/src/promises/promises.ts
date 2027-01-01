@@ -2,9 +2,10 @@
 // list, which guests, the agent and the background runs read: what was promised in the owner's mail is the owner's only.
 // So whatever hands these out asks first who's asking.
 import { newId } from "../core/ids.ts";
-import type { Db } from "../db/database.ts";
+import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { addDays } from "../memory/facts.ts";
+import { sharesWord } from "../feed/topics.ts";
 import type { NotedPromise } from "../protocol/models.ts";
 import { RpcError } from "../core/errors.ts";
 
@@ -12,6 +13,8 @@ import { RpcError } from "../core/errors.ts";
 const KEEP_DAYS = 30;
 /** An own promise is in Now from the day before its day until this many days after. */
 const OVERDUE_DAYS = 2;
+/** When one of the owner's apps first asked for the list (kv): before that nothing is noted, as nobody would see it. */
+const SHOWN = "promises.shown";
 
 interface Row {
   id: string;
@@ -22,7 +25,7 @@ interface Row {
   day: string;
   quote: string;
   written_at: number;
-  origin: "mail" | "text";
+  origin: NotedPromise["from"];
   source_ref: string;
   mail_id: string;
   state: NotedPromise["state"];
@@ -40,7 +43,7 @@ export interface NewPromise {
   day: string;
   quote: string;
   writtenAt: number;
-  from: "mail" | "text";
+  from: NotedPromise["from"];
   sourceRef: string;
   mailId: string;
 }
@@ -58,6 +61,17 @@ export class Promises {
     private readonly today: () => string,
   ) {}
 
+  /** The list for one of the owner's apps. */
+  show(): NotedPromise[] {
+    if (!this.shown()) kvSet(this.db, SHOWN, new Date(this.now()).toISOString());
+    return this.list();
+  }
+
+  /** Whether the owner has an app that shows them. */
+  shown(): boolean {
+    return !!kvGet(this.db, SHOWN);
+  }
+
   /** Open ones by their day, then those closed lately, the newest first. */
   list(): NotedPromise[] {
     const since = this.now() - KEEP_DAYS * 86_400_000;
@@ -66,7 +80,7 @@ export class Promises {
         "SELECT * FROM promises WHERE state = 'open' OR closed_at >= ? ORDER BY state = 'open' DESC, CASE WHEN state = 'open' THEN day END, closed_at DESC, created_at",
       )
       .all(since) as Row[];
-    return rows.map((r) => this.shown(r));
+    return rows.map((r) => this.given(r));
   }
 
   open(): OpenPromise[] {
@@ -85,9 +99,14 @@ export class Promises {
     }));
   }
 
-  /** Notes one, unless this mail's promise by that day is there already, also one the person has closed or removed. */
+  /**
+   * Notes one, unless it's there already, also one the person has closed or removed: from the same mail, or the same
+   * promise once from mail and once told in a chat.
+   */
   add(p: NewPromise): boolean {
-    if (this.db.query("SELECT 1 FROM promises WHERE mail_id = ? AND by = ? AND day = ?").get(p.mailId, p.by, p.day)) return false;
+    const sameDay = this.db.query("SELECT * FROM promises WHERE by = ? AND day = ?").all(p.by, p.day) as Row[];
+    const told = (r: Row) => (p.from === "chat" || r.origin === "chat") && sharesWord(r.who, p.who) && sharesWord(r.what, p.what);
+    if (sameDay.some((r) => (!!p.mailId && r.mail_id === p.mailId) || told(r))) return false;
     this.db
       .query(
         `INSERT INTO promises (id, by, who, address, what, day, quote, written_at, origin, source_ref, mail_id, created_at)
@@ -112,11 +131,11 @@ export class Promises {
       .run(state, keptQuote ?? null, state === "open" ? null : this.now(), id);
     if (!done.changes) throw RpcError.notFound("Promise");
     this.events.publish({ type: "promises.changed" });
-    return this.shown(this.db.query("SELECT * FROM promises WHERE id = ?").get(id) as Row);
+    return this.given(this.db.query("SELECT * FROM promises WHERE id = ?").get(id) as Row);
   }
 
   /** Looking in mail was turned off: what came from there goes. */
-  forget(from: "mail" | "text"): void {
+  forget(from: NotedPromise["from"]): void {
     if (this.db.query("DELETE FROM promises WHERE origin = ?").run(from).changes) this.events.publish({ type: "promises.changed" });
   }
 
@@ -127,7 +146,7 @@ export class Promises {
       .run(this.now() - KEEP_DAYS * 86_400_000, addDays(this.today(), -KEEP_DAYS));
   }
 
-  private shown(r: Row): NotedPromise {
+  private given(r: Row): NotedPromise {
     const today = this.today();
     return {
       id: r.id,
