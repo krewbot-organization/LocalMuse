@@ -743,23 +743,40 @@ export class ImapMail {
   }
 
   async mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired"> {
-    const [validity, next] = cursor.split(":");
+    const r = await this.session((c) => this.addedTo(c, "INBOX", cursor));
+    if (!r.messages) return "expired";
+    return { messages: r.messages.map(({ id, threadId }) => ({ id, threadId })), historyId: r.cursor };
+  }
+
+  async mailSentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }> {
     return this.session(async (c) => {
-      const s = await c.status("INBOX", { uidNext: true, uidValidity: true });
-      if (!s || String(s.uidValidity) !== validity) return "expired";
-      const now = `${s.uidValidity}:${s.uidNext}`;
-      if (Number(s.uidNext) <= Number(next)) return { messages: [], historyId: now };
-      const lock = await c.getMailboxLock("INBOX");
-      try {
-        const msgs = await c.fetchAll(`${next}:*`, { uid: true, envelope: true, headers: ["references", "in-reply-to"] }, { uid: true });
-        return {
-          messages: msgs.filter((m) => m.uid >= Number(next)).map((m) => ({ id: `INBOX:${m.uid}`, threadId: threadOf(m) })),
-          historyId: now,
-        };
-      } finally {
-        lock.release();
-      }
+      const sent = (await c.list()).find((b) => b.specialUse === "\\Sent")?.path;
+      if (!sent) return { messages: [], cursor: cursor ?? "" };
+      const r = await this.addedTo(c, sent, cursor ?? "");
+      return { messages: r.messages ?? [], cursor: r.cursor };
     });
+  }
+
+  /** A folder's messages since a "<uidValidity>:<uidNext>"; undefined when the folder was made anew since (or there's no cursor). */
+  private async addedTo(c: ImapFlow, box: string, cursor: string) {
+    const [validity, next] = cursor.split(":");
+    const s = await c.status(box, { uidNext: true, uidValidity: true });
+    const now = s ? `${s.uidValidity}:${s.uidNext}` : cursor;
+    if (!s || String(s.uidValidity) !== validity) return { cursor: now };
+    if (Number(s.uidNext) <= Number(next)) return { messages: [], cursor: now };
+    const lock = await c.getMailboxLock(box);
+    try {
+      const fields = { uid: true, envelope: true, internalDate: true, headers: ["references", "in-reply-to"] };
+      const msgs = await c.fetchAll(`${next}:*`, fields, { uid: true });
+      return {
+        messages: msgs
+          .filter((m) => m.uid >= Number(next))
+          .map((m) => ({ id: `${box}:${m.uid}`, threadId: threadOf(m), at: isoDate(m.internalDate) || isoDate(m.envelope?.date) })),
+        cursor: now,
+      };
+    } finally {
+      lock.release();
+    }
   }
 }
 

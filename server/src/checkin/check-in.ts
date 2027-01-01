@@ -7,6 +7,7 @@ import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import type { Answered } from "./answered.ts";
 import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
 import { FIRST_HOUR, LAST_HOUR } from "../proactive/unasked.ts";
@@ -108,6 +109,8 @@ export interface CheckInDeps {
   weekAhead?: { tick(): Promise<boolean>; nextAt(): number | undefined };
   /** Holds back posts that only repeat the calendar. */
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
+  /** To-dos from mails the person has answered themselves since (answered.ts). */
+  answered?: Pick<Answered, "look">;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** Mails about the person's own accounts (notices.ts): what has to be said at once. */
@@ -345,6 +348,8 @@ export class CheckIn {
     const first = this.baseline();
     const win = this.window();
     const accounts = this.d.accounts.list().filter((a) => a.status === "ok");
+    // Before the list is shown to the model, and before today's urgent ones are said.
+    await this.d.answered?.look(accounts.filter((a) => hasMail(a)).map((a) => a.id));
     const changes = (await Promise.all(accounts.map((a) => this.changesFor(a)))).filter((c): c is AccountChanges => !!c);
     const changed = changes.filter((c) => c.mail === "unknown" || c.mail.length > 0 || c.calendar === "unknown" || c.calendar.length > 0);
     // Mail and calendars through Composio: the server asks them first, so a quiet slot stays cheap.

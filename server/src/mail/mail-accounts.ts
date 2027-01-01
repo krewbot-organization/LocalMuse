@@ -179,6 +179,7 @@ export class MailAccounts {
       mailCursor: () => mail.mailCursor(),
       mailAddedSince: (c) => mail.mailAddedSince(c),
       mailSummaries: (ids) => mail.mailSummaries(ids),
+      mailSentSince: (c) => mail.mailSentSince(c),
       // Mail-only accounts have nothing to report for the check-in, and no events to list.
       calendarChanges: async (token) => (calendar ? calendar.calendarChanges(token) : { events: [] as CalendarEvent[], syncToken: "none" }),
       listEvents: async (o) => (calendar ? calendar.listEvents(o) : []),

@@ -156,6 +156,7 @@ import { TAPPED, Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { stopProcesses, treeOf } from "./turns/process-tree.ts";
+import { Answered } from "./checkin/answered.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { RefusedMail } from "./checkin/refused-mail.ts";
 import { AccountNotices } from "./checkin/notices.ts";
@@ -3077,6 +3078,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     openItems: () => services.tracking.openItems(),
     post: (input, source, passId) => services.feed.post(input, source, passId),
   });
+  const answered = new Answered({
+    db,
+    // Alpha until it has been tried.
+    enabled: () => alphaOn(settingsFile.value, "proactive"),
+    api: services.accountsApi,
+    tracking: services.tracking,
+    runHidden: (t) => services.turns.runHidden(t),
+    model: fastModel,
+    mainChatId: () => chats.mainChatId(),
+    timeZone: () => userTimeZone(),
+    now: opts.clock ?? Date.now,
+  });
   services.checkIn = new CheckIn({
     db,
     settings: () => settings.checkIn,
@@ -3119,6 +3132,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     refusedMail,
     calendarNews,
     weekAhead,
+    answered,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)

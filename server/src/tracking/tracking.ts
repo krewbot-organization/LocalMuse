@@ -46,6 +46,8 @@ interface Row {
   kept: number;
   /** The amounts and times its earlier titles and lines named (facts, one space apart). */
   said: string | null;
+  /** What the person's own answer did to it (Answer). */
+  answered: string | null;
 }
 
 interface NoticeRow {
@@ -69,6 +71,14 @@ export interface NewNotice extends Pick<AccountNotice, "what" | "service" | "sen
   serious: boolean;
 }
 
+/** The person's own mails in an item's thread, as far as they were looked at (checkin/answered.ts). */
+export interface Answer {
+  /** Those mails: each is looked at once, also after the item was brought back. */
+  mails: string[];
+  /** The line and date it had before one of them closed it, for when it's brought back. */
+  before?: { status: string; dueDate?: string };
+}
+
 /** Who changes an item: the turn, and whether the person started it. No one: the server or the person's own tap. */
 export interface From {
   turnId?: string;
@@ -77,8 +87,8 @@ export interface From {
   auto?: boolean;
 }
 
-/** A bill by its words, also without an amount: never offered for closing. */
-const BILL = new RegExp(
+/** A bill by its words, also without an amount: never offered for closing, and an answer alone doesn't close it. */
+export const BILL = new RegExp(
   String.raw`(?<!\p{L})(?:${[
     "bills?|invoices?|pay(?:ing|ments?)?|rent|tax(?:es)?|fees?|fines?|transfers?|deposits?|mortgage|loans?|debts?|owes?|owed|instal?lments?|balance|overdue|premiums?|refunds?|insurance",
     String.raw`\p{L}*rechnung(?:en)?|be?zahlen|\p{L}*zahlung(?:en)?|überweis\p{L}*|miete|kaution|\p{L}*steuern?|mahnung\p{L}*|gebühr(?:en)?|\p{L}*rate|kredit\p{L}*|\p{L}*beitrag|\p{L}*versicherung`,
@@ -206,6 +216,21 @@ export class Tracking {
   everUrgent(id: string): boolean {
     const r = this.row(id);
     return !!r.urgent || !!r.urgent_day;
+  }
+
+  answer(id: string): Answer {
+    return JSON.parse(this.row(id).answered ?? '{"mails":[]}') as Answer;
+  }
+
+  /** The person's own mails were looked at: what they change on the item, if anything. */
+  noteAnswer(id: string, mails: string[], change?: { status: string; dueDate?: string; done: boolean }): TrackingItem {
+    const cur = this.row(id);
+    const before = change?.done ? { status: cur.status, ...(cur.due_date ? { dueDate: cur.due_date } : {}) } : undefined;
+    const answered: Answer = { mails: [...this.answer(id).mails, ...mails].slice(-20), ...(before ? { before } : {}) };
+    this.db.query("UPDATE tracking_items SET answered = ? WHERE id = ?").run(JSON.stringify(answered), id);
+    if (!change) return this.item(this.row(id));
+    const { done, ...rest } = change;
+    return this.update(id, { ...rest, ...(done ? { state: "done" } : {}) });
   }
 
   /** The open item with this source, if any (Feed refuses posts for tracked sources). */
@@ -600,6 +625,12 @@ export class Tracking {
     this.db
       .query("UPDATE tracking_items SET state = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
       .run(state, state === "open" ? null : this.now(), this.now(), id);
+    const before = state === "open" ? this.answer(id).before : undefined;
+    if (before) {
+      this.db
+        .query("UPDATE tracking_items SET status = ?, due_date = ?, answered = ? WHERE id = ?")
+        .run(before.status, before.dueDate ?? null, JSON.stringify({ mails: this.answer(id).mails } satisfies Answer), id);
+    }
     // Closed while urgent, before the day it ends was kept: that day was no later than the day it was closed or due.
     if (state === "open" && cur.urgent && !cur.urgent_day)
       this.db
