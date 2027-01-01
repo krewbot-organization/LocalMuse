@@ -420,10 +420,10 @@ public enum TextsSince {
             return Hit(chat: chat.id, group: chat.group, name: try title(chat, names: names), members: chat.members.count, written: chat.written,
                        messages: try sorted.map { p in
                            let m = p.message
-                           let short = cut(m.text, around: ranges[m.row] ?? nil)
+                           let piece = cut(m.text, around: ranges[m.row] ?? nil)
                            return Message(id: m.row, guid: m.guid, at: iso.string(from: m.date), fromMe: m.fromMe,
                                           from: m.fromMe || m.handle.isEmpty ? nil : m.handle, name: m.fromMe ? nil : try names(m.handle).map { short($0.name) },
-                                          text: short.text, cut: short.cut ? true : nil, hit: ranges.keys.contains(m.row), attachments: p.files.isEmpty ? nil : p.files)
+                                          text: piece.text, cut: piece.cut ? true : nil, hit: ranges.keys.contains(m.row), attachments: p.files.isEmpty ? nil : p.files)
                        })
         }
     }
