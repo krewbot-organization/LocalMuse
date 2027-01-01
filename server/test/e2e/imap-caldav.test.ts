@@ -399,21 +399,21 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     await servers.deliver(anna, { to: me.email, subject: "Venue", text: "Could you confirm the venue?" });
     const [asked] = (await api.searchMail(id, "subject:Venue", 5)).messages;
     // Without a Sent folder there's nothing to see.
-    expect((await api.mailSentSince(id)).messages).toEqual([]);
+    expect((await api.mailSince(id, "sent")).messages).toEqual([]);
     await servers.imap(me, (c) => c.mailboxCreate("Sent"));
-    const start = await api.mailSentSince(id);
+    const start = await api.mailSince(id, "sent");
     expect(start.messages).toEqual([]);
-    expect((await api.mailSentSince(id, start.cursor)).messages).toEqual([]);
+    expect((await api.mailSince(id, "sent", start.cursor)).messages).toEqual([]);
     await api.send(id, { to: [anna.email], body: "Yes, confirmed.", threadId: asked!.threadId });
     await servers.deliver(anna, { to: me.email, subject: "Another", text: "Hi" });
-    const { messages, cursor } = await api.mailSentSince(id, start.cursor);
+    const { messages, cursor } = await api.mailSince(id, "sent", start.cursor);
     expect(messages.map((m) => m.threadId)).toEqual([asked!.threadId]);
     expect(Math.abs(Date.parse(messages[0]!.at) - Date.now())).toBeLessThan(60_000);
     const thread = (await api.readThread(id, asked!.threadId)).messages;
     expect(thread.find((m) => m.id === messages[0]!.id)?.body).toContain("Yes, confirmed.");
-    expect((await api.mailSentSince(id, cursor)).messages).toEqual([]);
+    expect((await api.mailSince(id, "sent", cursor)).messages).toEqual([]);
     // The folder was made anew: from now on, not everything in it.
-    expect((await api.mailSentSince(id, `1${cursor}`)).messages).toEqual([]);
+    expect((await api.mailSince(id, "sent", `1${cursor}`)).messages).toEqual([]);
   }, 60_000);
 
   test("the check-in and the Feed see new mail and calendar changes through the same cursors", async () => {

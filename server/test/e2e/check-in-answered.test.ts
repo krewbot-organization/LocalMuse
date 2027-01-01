@@ -17,6 +17,8 @@ beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   connectFakeMailbox(t, box);
   await t.app.services.settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
+  // Promises read the same mails (promises.test.ts).
+  await t.app.services.settings.file.update((d) => void (d.promises = { mail: false }));
   t.fake.enqueue({ text: "Nothing urgent." });
   await t.app.services.checkIn.tick(); // the morning pass: cursors stand
 }, 60_000);

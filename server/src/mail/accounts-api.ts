@@ -81,8 +81,11 @@ export class AccountsApi {
   async mailSummaries(accountId: string, ids: string[]): Promise<MailSummary[]> {
     return (await this.of(accountId)).mailSummaries(ids);
   }
-  async mailSentSince(accountId: string, cursor?: string) {
-    return (await this.of(accountId)).mailSentSince(cursor);
+  async mailSince(accountId: string, folder: "sent" | "inbox", cursor?: string) {
+    return (await this.of(accountId)).mailSince(folder, cursor);
+  }
+  async sentFolder(accountId: string) {
+    return (await this.of(accountId)).sentFolder();
   }
   async calendarChanges(accountId: string, syncToken?: string) {
     return (await this.of(accountId)).calendarChanges(syncToken);

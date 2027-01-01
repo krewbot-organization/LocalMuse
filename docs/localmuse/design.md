@@ -1788,6 +1788,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   the sentence stands in those words. A day in it becomes the item's due date (`checkin/named-day.ts` checks that the words fit the
   day) and the item stays open. Nothing about money is touched. Each mail counts once per item, a mail that can't be read is given up after
   three tries, and nothing is said. The item's line gets "You answered on Tue, Jan 5" added, which goes when it's brought back.
+- **Promises in mail are noted, for the owner only** (`promises/`, off unless the alpha setting is on; `promises.mail` turns it off). At
+  each check-in the server looks at what was sent and what came in since. A mail goes on only if it names a day or time
+  (`checkin/time-words.ts`) or may settle a promise that's open. Others' count only in a thread the person has written in to them.
+  The fast model reads the writer's own words in a run without tools, and the server keeps a promise only if its sentence stands
+  there and names the day. At most 8 runs a day with 30 mails each. They're in a table of their own, not on the To-do list: a guest's
+  device gets none (`promises.list`), and no agent reads them. An own one is in Now (`now`) from the day before until two days after. One closes when
+  a later mail of the same person shows it was done, and moves when they name a new day.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are

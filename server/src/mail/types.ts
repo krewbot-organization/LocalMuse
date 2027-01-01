@@ -167,11 +167,16 @@ export interface AccountProvider {
   mailCursor(): Promise<string>;
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
   mailSummaries(ids: string[]): Promise<MailSummary[]>;
+  /** The Sent folder's path; an account may have none. */
+  sentFolder(): Promise<string | undefined>;
   /**
-   * What was put in Sent since the cursor, oldest first, and the cursor for next time. Without a cursor, or with one that
-   * no longer holds: none, and where Sent stands now. An account without a Sent folder has none ever.
+   * What was put in Sent or the Inbox since the cursor, oldest first, and the cursor for next time. Without a cursor, or with
+   * one that no longer holds: none, and where the folder stands now.
    */
-  mailSentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }>;
+  mailSince(
+    folder: "sent" | "inbox",
+    cursor?: string,
+  ): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }>;
   /** Without a token: a full sync whose events callers ignore (they keep the token). */
   calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired">;
   listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]>;

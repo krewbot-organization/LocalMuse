@@ -44,6 +44,8 @@ export const DURABLE_EVENTS = [
   ev("schedule.deleted", { scheduleId: Id }),
   ev("tracking.upserted", { item: TrackingItem }),
   ev("tracking.deleted", { itemId: Id }),
+  /** Ask for the list again: it says nothing of what's on it, as every device gets this. */
+  ev("promises.changed", {}),
   ev("account.upserted", { account: Account }),
   ev("account.removed", { accountId: Id }),
   ev("connector.upserted", { connector: Connector }),

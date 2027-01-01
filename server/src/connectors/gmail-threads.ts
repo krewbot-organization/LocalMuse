@@ -25,10 +25,11 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
   return {
     id,
     isFrom: (ref, threadId) => /^app:https:\/\/mail\.google\.com\/mail\/\S*#[^/\s]+\/([0-9a-z]+)$/i.exec(ref)?.[1] === threadId,
-    sentSince: async (cursor) => {
+    ref: (threadId) => `app:https://mail.google.com/mail/#all/${threadId}`,
+    since: async (folder, cursor) => {
       const next = String(now());
       if (!cursor) return { messages: [], cursor: next };
-      const found = await list(`in:sent after:${Math.floor((Number(cursor) - OVERLAP_MS) / 1000)}`);
+      const found = await list(`in:${folder} after:${Math.floor((Number(cursor) - OVERLAP_MS) / 1000)}`);
       const messages = found.flatMap((m) => {
         const at = Date.parse(m.arrived ?? m.date);
         return m.id && m.threadId && at ? [{ id: m.id, threadId: m.threadId, at }] : [];

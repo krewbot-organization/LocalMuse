@@ -28,6 +28,7 @@ import {
   Device,
   MaxDevices,
   FeedInterest,
+  NotedPromise,
   FeedPost,
   Idea,
   Friend,
@@ -367,6 +368,12 @@ export const Methods = {
   "tracking.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("item", TrackingItem) },
   "tracking.snooze": { params: Type.Object({ id: Id, until: Type.Integer() }), result: one("item", TrackingItem) },
   "tracking.dismiss": { params: Type.Object({ id: Id }), result: one("item", TrackingItem) },
+
+  /** The owner's only: a guest's device gets none. Open ones by day, then those closed in the last 30 days. */
+  "promises.list": { params: Empty, result: list("promises", NotedPromise) },
+  /** `done` false brings a closed one back. */
+  "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
+  "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },
 
   "feed.list": {
     params: Empty,

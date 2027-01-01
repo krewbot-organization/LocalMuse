@@ -748,11 +748,18 @@ export class ImapMail {
     return { messages: r.messages.map(({ id, threadId }) => ({ id, threadId })), historyId: r.cursor };
   }
 
-  async mailSentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }> {
+  async sentFolder(): Promise<string | undefined> {
+    return this.session(async (c) => (await c.list()).find((b) => b.specialUse === "\\Sent")?.path);
+  }
+
+  async mailSince(
+    folder: "sent" | "inbox",
+    cursor?: string,
+  ): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }> {
+    const box = folder === "sent" ? await this.sentFolder() : "INBOX";
+    if (!box) return { messages: [], cursor: cursor ?? "" };
     return this.session(async (c) => {
-      const sent = (await c.list()).find((b) => b.specialUse === "\\Sent")?.path;
-      if (!sent) return { messages: [], cursor: cursor ?? "" };
-      const r = await this.addedTo(c, sent, cursor ?? "");
+      const r = await this.addedTo(c, box, cursor ?? "");
       return { messages: r.messages ?? [], cursor: r.cursor };
     });
   }

@@ -81,7 +81,7 @@ test("nothing that came cut, or isn't clear, is read", async () => {
   };
   const b = gmailBox("app:1", async () => sample, () => NOW); // prettier-ignore
   expect(await b.thread("t1", "s").catch(String)).toContain("came cut");
-  expect(await b.sentSince(String(NOW)).catch(String)).toContain("came cut");
+  expect(await b.since("sent", String(NOW)).catch(String)).toContain("came cut");
   const { labelIds: _, ...unlabelled } = answer;
   await fails({ a: asked, s: unlabelled });
   await fails({ a: { labelIds: ["INBOX"], snippet: "Could you…" }, s: answer });
@@ -96,9 +96,9 @@ test("nothing that came cut, or isn't clear, is read", async () => {
 
 test("sent mail: nothing at first, then what came since, an hour back", async () => {
   const { b, calls } = box({ s: answer });
-  expect(await b.sentSince()).toEqual({ messages: [], cursor: String(NOW) });
+  expect(await b.since("sent")).toEqual({ messages: [], cursor: String(NOW) });
   expect(calls).toHaveLength(0);
-  const r = await b.sentSince(String(NOW));
+  const r = await b.since("sent", String(NOW));
   expect(r.messages[0]).toEqual({ id: "s", threadId: "t1", at: Date.parse("2027-01-05T11:00:00Z") });
   expect(calls[0]!.query).toBe(`in:sent after:${NOW / 1000 - 3600}`);
 });

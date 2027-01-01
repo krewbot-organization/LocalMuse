@@ -15,32 +15,41 @@ export interface ThreadMail {
   sent: boolean;
 }
 
+export interface NewMail {
+  id: string;
+  threadId: string;
+  at: number;
+}
+
 export interface MailBox {
   id: string;
   /** Whether a To-do item or post with this source is from that thread here. */
   isFrom(sourceRef: string, threadId: string): boolean;
-  /** What was sent since the cursor; without one, nothing yet, and where to go on from. */
-  sentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: number }>; cursor: string }>;
-  /** The whole thread; `mailId` is one of its sent mails. Throws when not all of it can be read. */
+  /** What was sent, or came into the inbox, since the cursor; without one, nothing yet, and where to go on from. */
+  since(folder: "sent" | "inbox", cursor?: string): Promise<{ messages: NewMail[]; cursor: string }>;
+  /** The whole thread; `mailId` is one of its mails. Throws when not all of it can be read. */
   thread(threadId: string, mailId: string): Promise<ThreadMail[]>;
+  /** The thread as a To-do item's source. */
+  ref(threadId: string): string;
 }
 
 /** An IMAP id is its folder's and the mail's number. */
 const folderOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 
-export function accountBox(api: Pick<AccountsApi, "mailSentSince" | "readThread">, id: string): MailBox {
+export function accountBox(api: Pick<AccountsApi, "mailSince" | "readThread" | "sentFolder">, id: string): MailBox {
   return {
     id,
     isFrom: (ref, threadId) => ref === `gmail:${threadId}`,
-    sentSince: async (cursor) => {
-      const r = await api.mailSentSince(id, cursor);
+    ref: (threadId) => `gmail:${threadId}`,
+    since: async (folder, cursor) => {
+      const r = await api.mailSince(id, folder, cursor);
       return {
         cursor: r.cursor,
         messages: r.messages.map((m) => ({ id: m.id, threadId: m.threadId, at: Date.parse(m.at) || Date.now() })),
       };
     },
-    thread: async (threadId, mailId) => {
-      const r = await api.readThread(id, threadId);
+    thread: async (threadId) => {
+      const [r, sent] = await Promise.all([api.readThread(id, threadId), api.sentFolder(id)]);
       if (r.unsearched.length || r.messages.some((m) => m.body === LATE_TEXT)) throw new Error("not all of the thread could be read");
       return r.messages.map((m) => ({
         id: m.id,
@@ -49,7 +58,7 @@ export function accountBox(api: Pick<AccountsApi, "mailSentSince" | "readThread"
         at: Date.parse(m.arrived ?? m.date) || 0,
         body: m.body,
         files: (m.files ?? []).map((f) => f.name),
-        sent: folderOf(m.id) === folderOf(mailId),
+        sent: !!sent && folderOf(m.id) === sent,
       }));
     },
   };

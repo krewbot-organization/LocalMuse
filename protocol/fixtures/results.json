@@ -1894,6 +1894,68 @@
       "closedAt": 1762540000000
     }
   },
+  "promises.list": {
+    "promises": [
+      {
+        "id": "0mh8x2k1p0abcdefghijkl",
+        "by": "person",
+        "who": "Anna",
+        "what": "Send the photos",
+        "day": "2026-11-13",
+        "now": true,
+        "quote": "I'll send you the photos on Friday.",
+        "writtenAt": 1762534800000,
+        "from": "mail",
+        "sourceUrl": "https://mail.google.com/mail/#all/t1",
+        "state": "open"
+      },
+      {
+        "id": "0mh8x2k1p1abcdefghijkl",
+        "by": "other",
+        "who": "Marco",
+        "what": "Send the quote",
+        "day": "2026-11-13",
+        "now": false,
+        "quote": "You'll have the quote on Friday.",
+        "writtenAt": 1762534800000,
+        "from": "mail",
+        "state": "open"
+      }
+    ]
+  },
+  "promises.setDone": {
+    "promise": {
+      "id": "0mh8x2k1p0abcdefghijkl",
+      "by": "person",
+      "who": "Anna",
+      "what": "Send the photos",
+      "day": "2026-11-13",
+      "now": false,
+      "quote": "I'll send you the photos on Friday.",
+      "writtenAt": 1762534800000,
+      "from": "mail",
+      "sourceUrl": "https://mail.google.com/mail/#all/t1",
+      "state": "done",
+      "keptQuote": "Here are the photos.",
+      "closedAt": 1762540000000
+    }
+  },
+  "promises.remove": {
+    "promise": {
+      "id": "0mh8x2k1p0abcdefghijkl",
+      "by": "person",
+      "who": "Anna",
+      "what": "Send the photos",
+      "day": "2026-11-13",
+      "now": false,
+      "quote": "I'll send you the photos on Friday.",
+      "writtenAt": 1762534800000,
+      "from": "mail",
+      "sourceUrl": "https://mail.google.com/mail/#all/t1",
+      "state": "removed",
+      "closedAt": 1762540000000
+    }
+  },
   "feed.interests": {
     "interests": [
       {

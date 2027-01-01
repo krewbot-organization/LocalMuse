@@ -103,7 +103,7 @@ export class Answered {
       boxes.map(async (box) => {
         const account = box.id;
         try {
-          return { account, ...(await within(SENT_MS, box.sentSince(kvGet(db, cursorOf(account))))) };
+          return { account, ...(await within(SENT_MS, box.since("sent", kvGet(db, cursorOf(account))))) };
         } catch (err) {
           log.warn("couldn't see what was sent", { account, error: String(err) });
           return undefined;

@@ -1030,6 +1030,24 @@ export const TrackingItem = Type.Object({
 });
 export type TrackingItem = Static<typeof TrackingItem>;
 
+/** Something the person promised somebody, or was promised, with a day (promises/promises.ts). The owner's only. */
+export const NotedPromise = Type.Object({
+  id: Id,
+  by: Type.Union([Type.Literal("person"), Type.Literal("other")], { description: "Who promised" }),
+  who: Type.String({ description: "The other one's name, or address" }),
+  what: Type.String({ description: 'A few words, e.g. "Send the quote"' }),
+  day: Type.String({ description: "By when, YYYY-MM-DD" }),
+  now: Type.Boolean({ description: "Belongs in Now: the person's own, from the day before until two days after" }),
+  quote: Type.String({ description: "The sentence it comes from, word for word" }),
+  writtenAt: Type.Integer(),
+  from: Type.Union([Type.Literal("mail"), Type.Literal("text")]),
+  sourceUrl: Type.Optional(Type.String({ description: "Opens the mail, where it has a link" })),
+  state: Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("removed")]),
+  keptQuote: Type.Optional(Type.String({ description: "Closed by KrewBot: the sentence that settled it" })),
+  closedAt: Type.Optional(Type.Integer()),
+});
+export type NotedPromise = Static<typeof NotedPromise>;
+
 /** Old open items to ask about in one go; nothing is closed without an answer (`tracking.answerTidy`). */
 export const TrackingTidy = Type.Object({
   kind: Type.Union([Type.Literal("first"), Type.Literal("weekly")], {
