@@ -1,18 +1,25 @@
-// The lines a scheduled run ends its report with (turn-runner.ts RUN_ENDING): `Result: …`, `Tell the user: yes|no` and,
-// for a watch that ends, `Found: yes`. A model doesn't always write them as asked ("Notify user: no", "**Tell user:**
+// The lines a scheduled run ends its report with (turn-runner.ts RUN_ENDING): `Result: …`, `Tell the user: yes|no`,
+// `Could do the task: yes|no` and, for a watch that ends, `Found: yes`. A model doesn't always write them as asked ("Notify user: no", "**Tell user:**
 // yes", "Report to the user: …"): close wordings count, in any case, with or without Markdown around them.
 
-/** Before a label: spaces, Markdown (bold, a list dash, a quote, a heading). After it: Markdown, then : or a dash. */
-const LEAD = String.raw`^[\t >*_#-]*`;
-const SEP = String.raw`[*_\t ]*[:\u2013\u2014-][*_\t ]*`;
+/** Before a label: spaces, Markdown (bold, a list dash, a quote, a heading, \x60 = a backtick). After it: Markdown, then : or a dash. */
+const LEAD = String.raw`^[\t >*_#\x60-]*`;
+const SEP = String.raw`[*_\x60\t ]*[:\u2013\u2014-][*_\x60\t ]*`;
 const TELL_LABEL = String.raw`(?:tell|notify|report\s+to|inform|alert|message)(?:\s+the)?\s+user`;
 const TELL = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "im");
 const FOUND = new RegExp(`${LEAD}found${SEP}(yes|no)\\b`, "im");
+const COULD_LABEL = String.raw`(?:could|was\s+able\s+to|able\s+to)\s+do\s+(?:the|this|my)\s+(?:task|job)`;
+const COULD_NOT = new RegExp(`${LEAD}${COULD_LABEL}${SEP}no\\b(?!\\s+(?:problems?|issues?|trouble|errors?)\\b)`, "im");
+/** A run that ended well but says it couldn't do its task (couldn't sign in, most checks didn't finish): a failed one. */
+export const couldNot = (text: string) => COULD_NOT.test(text);
+const RESULT = new RegExp(`${LEAD}result[*_\\x60\\t ]*:[*_\\x60\\t ]*(.+)$`, "im");
+/** What the Result line says, without Markdown around it. */
+export const resultSaid = (text: string) => RESULT.exec(text)?.[1]?.replace(/[*_`\s]+$/, "") || undefined;
 /**
- * The Result line, a Found: yes/no line, and a tell line's label (its yes/no goes with it; a sentence in its place
+ * The Result line, a Could do the task: yes/no line, a Found: yes/no line, and a tell line's label (its yes/no goes with it; a sentence in its place
  * stays). A list item that starts "Found: 2 flats…" is part of the report: only the yes/no line goes.
  */
-const RESULT_LINE = new RegExp(`(?:^[\\t >*_#]*result${SEP}.*$|${LEAD}found${SEP}(?:yes|no)\\b.*$)`, "gim");
+const RESULT_LINE = new RegExp(`(?:^[\\t >*_#\\x60]*result${SEP}.*$|${LEAD}(?:found|${COULD_LABEL})${SEP}(?:yes|no)\\b.*$)`, "gim");
 const TELL_LINE = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "gim");
 
 export interface RunLines {
@@ -47,7 +54,7 @@ export function shortReport(report: string): string {
   return lines.map((l) => (l.length > share ? `${l.slice(0, share - 1)}…` : l)).join(" ") + more;
 }
 
-const plain = (s: string) => s.replace(/[*_]+/g, "").trim();
+const plain = (s: string) => s.replace(/[*_`]+/g, "").trim();
 
 export function runLines(text: string): RunLines {
   const value = TELL.exec(text)?.[1];
