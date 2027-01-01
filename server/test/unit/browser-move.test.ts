@@ -6,7 +6,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReadyMachine } from "../../src/browser/browser-machine.ts";
-import { Browsers, CRASHED, CRASHED_AGAIN, INPUT_QUIET_MS, LOW_MEMORY, LOW_MEMORY_AGAIN, MOVE_FAILED } from "../../src/browser/browsers.ts";
+import {
+  Browsers,
+  CRASHED,
+  CRASHED_AGAIN,
+  INPUT_QUIET_MS,
+  LOW_MEMORY,
+  LOW_MEMORY_AGAIN,
+  MOVE_FAILED,
+  MOVED_UNDER_STEP,
+} from "../../src/browser/browsers.ts";
 import type { Engine } from "../../src/browser/chrome.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import type { EventHub } from "../../src/core/events.ts";
@@ -111,6 +120,7 @@ function setup(
     capped?: boolean;
     prepareHoldMs?: number;
     stepsWaitMs?: number;
+    stepStuckMs?: number;
   } = {},
 ) {
   const m = o.machine ?? machine();
@@ -133,6 +143,7 @@ function setup(
     capped: () => o.capped ?? true,
     prepareHoldMs: o.prepareHoldMs,
     stepsWaitMs: o.stepsWaitMs,
+    stepStuckMs: o.stepStuckMs,
   });
   return { b, m, locals, clock };
 }
@@ -820,6 +831,70 @@ test("memory, a step under way longer than the move waits: the machine is kept, 
   await long;
   expect(await b.maybeMove("memory")).toBe(true);
   expect(m.asked).toBe(1);
+  await b.stop();
+});
+
+test("memory, a hung step the page's queue gave up on doesn't hold the move; its late answer can't reach the moved page", async () => {
+  const m = machine();
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 60, stepsWaitMs: 120, stepStuckMs: 50 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let answer!: () => void;
+  // A step that hangs (Dough, 2027-01-01: 4 minutes at 287 MB, a new machine started at each look): when it answers,
+  // it would go on with the page.
+  const hung = b.step(async () => {
+    await new Promise<void>((r) => (answer = r));
+    await b.forAgent(id, "run").goto("https://heavy.test/late");
+  });
+  await Bun.sleep(80);
+  expect(await b.maybeMove("memory")).toBe(true);
+  expect(m.asked).toBe(1);
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
+  // Its answer comes after the move: it's told it isn't known what it did, and nothing reaches the moved page.
+  answer();
+  await expect(hung).rejects.toThrow(MOVED_UNDER_STEP);
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
+  // A step begun after the move works as before.
+  expect(await b.step(async () => b.forAgent(id, "run").url())).toBe("https://heavy.test/");
+  await b.stop();
+});
+
+test("memory, a step still waiting for its page's turn doesn't hold the move, and after it works on the moved page", async () => {
+  const m = machine();
+  m.want = false;
+  const { b } = setup({ machine: m, prepareHoldMs: 60, stepsWaitMs: 120, stepStuckMs: 10_000 });
+  const id = (await b.openPage("run", "https://heavy.test/")).id;
+  let turn!: () => void;
+  const queued = b.step(async () => {
+    b.stepWaits();
+    await new Promise<void>((r) => (turn = r));
+    b.stepBegins();
+    return b.forAgent(id, "run").url();
+  });
+  await Bun.sleep(20);
+  expect(await b.maybeMove("memory")).toBe(true);
+  turn();
+  expect(await queued).toBe("https://heavy.test/");
+  expect(m.remote.tabs.map((t) => t.url)).toEqual(["https://heavy.test/"]);
+  await b.stop();
+});
+
+test("a browser's close says why in the log, without its address", async () => {
+  const { b } = setup();
+  const id = (await b.openPage("run", "https://private.test/account")).id;
+  const level = process.env.KREWBOT_LOG;
+  process.env.KREWBOT_LOG = "info";
+  const spy = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await b.close(id, "the agent closed it");
+    const lines = spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("browser closed"));
+    expect(lines).toEqual([expect.stringContaining("the agent closed it")]);
+    expect(lines[0]).not.toContain("private.test");
+  } finally {
+    spy.mockRestore();
+    if (level === undefined) delete process.env.KREWBOT_LOG;
+    else process.env.KREWBOT_LOG = level;
+  }
   await b.stop();
 });
 
