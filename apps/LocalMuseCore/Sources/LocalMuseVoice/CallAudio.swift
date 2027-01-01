@@ -218,6 +218,8 @@ public final class CallAudio: @unchecked Sendable {
     /// The sentence playing now (a break says it again).
     @MainActor private var current: String?
     @MainActor private var audioBreak = AudioBreak()
+    /// The call ended (stop): nothing starts the audio again.
+    @MainActor private var ended = false
     /// The engine's "its configuration changed" notice (it stopped: a new route, a new device).
     private var routeObserver: NSObjectProtocol?
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
@@ -319,7 +321,7 @@ public final class CallAudio: @unchecked Sendable {
     /// The audio back on a new engine (the route may have changed): the cut sentence again, then the rest.
     @MainActor
     public func resume(_ why: String) throws {
-        guard let back = audioBreak.resume() else { return }
+        guard !ended, let back = audioBreak.resume() else { return }
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
         breaks += 1
@@ -342,6 +344,7 @@ public final class CallAudio: @unchecked Sendable {
 
     @MainActor
     public func stop() {
+        ended = true
         stopSpeaking()
         setWorking(false)
         teardown()
