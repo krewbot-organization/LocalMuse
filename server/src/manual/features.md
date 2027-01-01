@@ -106,6 +106,7 @@ timeout).
   the Feed ("What I look for").
 
 <!-- /alpha:proactive -->
+
 - **Bug reports:** the card shows your summary and what's sent (the chat's last 20 messages with their steps,
   the last hour's warnings and errors, version and model, masked; "See what's sent" shows the exact lines).
   The user presses Send or Not now, and gets a reference (R-…). It's sent even with conversation sharing off,

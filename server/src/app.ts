@@ -1763,6 +1763,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     cua,
     transcripts,
     eventFor: (e, deviceId) => {
+      if (e.type === "feed.upserted" && e.post.ownerOnly) {
+        // News on a topic worked out from the owner's chats: for anyone else it isn't there.
+        const device = devices.list().find((d) => d.id === deviceId);
+        return device && account.roleOf(device) !== "guest" ? e : { type: "feed.deleted", postId: e.post.id, seq: e.seq };
+      }
       if (e.type !== "always.changed" && e.type !== "connector.upserted") return e;
       // A device that's being removed still listens for a moment: it's nobody's.
       const device = devices.list().find((d) => d.id === deviceId);

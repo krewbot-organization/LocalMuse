@@ -766,6 +766,7 @@ export const MIGRATIONS: string[] = [
     at INTEGER NOT NULL,
     PRIMARY KEY (topic_id, chat_id, day)
   );
+  ALTER TABLE feed_posts ADD COLUMN owner_only INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX messages_at ON messages(created_at);
   CREATE INDEX messages_chat_at ON messages(chat_id, created_at);
   `,

@@ -32,7 +32,8 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
           return { text: "News comes from web:<url>, a page from your own web search results.", isError: true };
         const source = await sources.check(sourceRef.trim(), ctx.turnId);
         if (typeof source === "string") return { text: source, isError: true };
-        const r = feed.post(input, source, ctx.turnId);
+        const ownerOnly = ctx.turnId.startsWith("news ") && interests.ownerOnly(source.searchQuery);
+        const r = feed.post({ ...input, ownerOnly }, source, ctx.turnId);
         if (typeof r === "string") return { text: r, isError: true };
         return { text: `${r.updated ? "Updated" : "Posted"} ${describe(r.post)}` };
       },
@@ -43,9 +44,19 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
       description: "Recent Feed posts with their ids, status and the user's feedback (for updates and to avoid repeats).",
       input: { limit: z.number().int().min(1).max(100).optional() },
       readOnly: true,
-      handler: (_ctx, { limit }) => {
-        const posts = feed.recent(limit ?? 30);
-        return { text: posts.length ? posts.map((p) => `- ${describe(p)}`).join("\n") : "The Feed is empty." };
+      handler: (ctx, { limit }) => {
+        // Every chat can be read by everyone the assistant is shared with.
+        const all = !!ctx.ownerTurn && !interests.shared();
+        const posts = feed.recent(limit ?? 30, all);
+        const more = all ? 0 : feed.recent(limit ?? 30, true).filter((p) => p.ownerOnly).length;
+        return {
+          text: [
+            posts.length ? posts.map((p) => `- ${describe(p)}`).join("\n") : more ? "" : "The Feed is empty.",
+            more ? `${more} more on topics of the owner's: only in the Feed of the owner's apps, not for a chat.` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        };
       },
     }),
     defineTool({
@@ -54,7 +65,11 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
       description:
         "Take down a post that turned out wrong or no longer applies (e.g. the event was cancelled). Prefer updating it when there's news.",
       input: { id: listedId().min(1), reason: z.string().min(1).max(200) },
-      handler: (_ctx, { id }) => ({ text: `Removed ${describe(feed.remove(id))}` }),
+      handler: (ctx, { id }) => {
+        if (feed.find(id)?.ownerOnly && interests.shared() && !ctx.turnId.startsWith("news "))
+          return { text: "Only the owner takes that one down, in the Feed.", isError: true };
+        return { text: `Removed ${describe(feed.remove(id))}` };
+      },
     }),
     defineTool({
       name: "feed_interests",
@@ -95,10 +110,12 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
 }
 
 const lines = (interests: Interests) =>
-  interests
-    .list()
-    .map((i) => `- ${i.text}${i.own ? "" : " (worked out from chats)"}`)
-    .join("\n") || "Nothing yet.";
+  [
+    ...interests.list(interests.shared()).map((i) => `- ${i.text}${i.own ? "" : " (worked out from chats)"}`),
+    ...(interests.shared() && interests.list().some((i) => !i.own)
+      ? ["Topics worked out from the owner's chats are shown in the Feed of the owner's apps, not in a chat."]
+      : []),
+  ].join("\n") || "Nothing yet.";
 
 export function describe(p: FeedPost): string {
   const state =

@@ -128,6 +128,10 @@ code decides what counts (`server/src/feed/topics.ts`).
   (`feed.addInterest`, `feed.removeInterest`); in a chat, `feed_interests`. A topic taken off never comes back, nor one
   that shares a main word with it. The person's own lines are only changed when they ask. Guests see the written lines
   only, and can't change them.
+- **News on a topic** is the owner's only (`ownerOnly`), as soon as its search isn't plainly about a written line. A
+  guest's app doesn't get such a post in the list, live, in the catch-up after a reconnect or in search. Chats are
+  read by everyone, so on a shared assistant `feed_list` and `feed_interests` leave them out, and the check-in and the
+  ideas never see them. Moved to To-do by the owner, it's an item like any other.
 - **Searched for** only once one of the owner's apps has asked for that list, so the topics can be seen first. The
   person's own lines are searched for as before.
 - **A Feed line the assistant wrote** in MEMORY.md after its chat read something from outside isn't searched for,

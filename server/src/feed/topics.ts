@@ -327,6 +327,10 @@ export class Topics {
     this.said.clear();
   }
 
+  shared(): boolean {
+    return this.d.hasGuests();
+  }
+
   /** Remembered facts a topic may come from: said by the owner, in a message that's still there and counts. */
   usable(facts: Fact[]): Fact[] {
     const shared = this.d.hasGuests();

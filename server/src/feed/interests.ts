@@ -6,7 +6,7 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type FeedEntry, feedEntries, withFeedEntries } from "../memory/feed-section.ts";
 import type { MemoryPage } from "../memory/page.ts";
 import type { FeedInterest } from "../protocol/models.ts";
-import { type Topics, mainWords } from "./topics.ts";
+import { type Topics, mainWords, sharesWord } from "./topics.ts";
 
 /** Feed lines the assistant wrote after reading something from outside (kv, a JSON list): not searched for. */
 const FROM_OUTSIDE = "feed.linesFromOutside";
@@ -78,6 +78,24 @@ export class Interests {
           .list()
           .map((t) => t.name)
       : [];
+  }
+
+  /**
+   * Whether a news post found with this search is the owner's only: it may be about a topic worked out from their chats.
+   * Everyone's only when the search names a line written in the memory, and none of the topics.
+   */
+  ownerOnly(query: string | undefined): boolean {
+    const topics = this.searched();
+    if (!topics.length) return false;
+    // A year both name says nothing.
+    const q = (query ?? "").replace(/\p{N}{4}/gu, " ");
+    const lines = feedEntries(this.memory()).filter((e) => e.interest);
+    return topics.some((t) => sharesWord(t, q)) || !lines.some((e) => sharesWord(e.bare, q));
+  }
+
+  /** Others use this assistant too, and read its chats. */
+  shared(): boolean {
+    return this.topics().shared();
   }
 
   /** The person adds one themselves: it goes into MEMORY.md, as if typed there. */

@@ -215,6 +215,7 @@ test("a database from before: its watches stay as they were, with no end", async
     old.db.run("ALTER TABLE schedules DROP COLUMN quiet_since");
     old.db.run("ALTER TABLE schedules DROP COLUMN ends_at");
     for (const i of ["messages_at", "messages_chat_at"]) old.db.run(`DROP INDEX ${i}`);
+    old.db.run("ALTER TABLE feed_posts DROP COLUMN owner_only");
     for (const x of ["feed_topic_mentions", "feed_topics"]) old.db.run(`DROP TABLE ${x}`);
     old.db.run(`PRAGMA user_version = ${SCHEMA - 12}`);
     old.db.close();

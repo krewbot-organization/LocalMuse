@@ -290,3 +290,33 @@ test("logins are shared: a guest changes or removes any, but never takes a secre
   expect(touched).toBe(false);
   for (const name of ["owners-api", "raced", "bank-example"]) await t.host.call("vault.remove", { name });
 });
+
+test("news on a topic worked out from the owner's chats isn't there for a guest: list, live, catch-up, search, by its id", async () => {
+  const source = (ref: string) => ({ sourceType: "web" as const, sourceRef: `web:${ref}`, sourceUrl: `https://${ref}` });
+  const since = t.app.services.events.currentSeq();
+  const post = (title: string, ref: string, ownerOnly: boolean) => {
+    const r = t.app.services.feed.post({ title, body: "Body", ownerOnly }, source(ref), "news 1");
+    if (typeof r === "string") throw new Error(r);
+    return r.post.id;
+  };
+  const shared = post("Falconry for all", "a.example/1", false);
+  const own = post("Falconry for the owner", "a.example/2", true);
+  const titles = async (c: typeof guest) => ({
+    list: (await c.call("feed.list", {})).posts.map((p) => p.title).sort(),
+    search: (await c.call("search.query", { q: "falconry" })).hits.flatMap((h) => (h.kind === "feed" ? [h.post.title] : [])).sort(),
+    events: (await c.call("sync.since", { seq: since })).events.flatMap((e) =>
+      e.type === "feed.upserted" ? [e.post.title] : e.type === "feed.deleted" ? [`deleted ${e.postId}`] : [],
+    ),
+  });
+  const both = ["Falconry for all", "Falconry for the owner"];
+  expect(await titles(t.host)).toEqual({ list: both, search: both, events: both });
+  expect(await titles(guest)).toEqual({ list: [both[0]!], search: [both[0]!], events: [both[0]!, `deleted ${own}`] });
+  const live = (c: typeof guest) => JSON.stringify(c.events.filter((e) => e.type.startsWith("feed.")));
+  expect(live(t.host)).toContain("for the owner");
+  expect(live(guest)).toContain("for all");
+  expect(live(guest)).not.toContain("for the owner");
+  for (const method of ["feed.hide", "feed.lessLikeThis", "feed.track"] as const)
+    await expect(guest.call(method, { id: own }), method).rejects.toThrow(/not found/i);
+  await guest.call("feed.hide", { id: shared });
+  await t.host.call("feed.hide", { id: own });
+});
