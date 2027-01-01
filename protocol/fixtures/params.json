@@ -128,6 +128,13 @@
   "feed.track": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
+  "feed.interests": {},
+  "feed.addInterest": {
+    "text": "New board games"
+  },
+  "feed.removeInterest": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
   "ideas.list": {},
   "ideas.start": {
     "id": "catalog:inbox-plan",

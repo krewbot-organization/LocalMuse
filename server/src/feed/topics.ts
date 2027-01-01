@@ -94,9 +94,9 @@ const RELATIONSHIPS =
 const PRIVATE_TOPIC = startsWith([...PRIVATE_WORDS, RELATIONSHIPS]);
 const PRIVATE_SAID = startsWith(PRIVATE_WORDS);
 
-/** A line that says where somebody lives or stays. */
+/** A line that says where somebody lives, stays or is from. */
 const LIVES =
-  /\b(?:lives?|living|home ?town|home|address|based in|moved to|from|wohn\w*|lebt|zuhause|adresse|habite|vit à|adresse|vive|vivo|casa|abita|abito|indirizzo|mora|moro|woont|woon|mieszka\w*)\b/iu;
+  /(?<![\p{L}])(?:lives?|living in|home ?town|address|based in|moved to|grew up|born|raised|(?:is|am|are|'s|comes?|originally) from|wohn\p{L}*|lebt|adresse|aufgewachsen|geboren|habite|vit à|vive|vivo|abita|abito|indirizzo|nat[oa] a|cresciut[oa]|mora|moro|nacid[oa]|woont?|mieszka\p{L}*)(?![\p{L}])/iu;
 
 /** The day in the person's time zone (YYYY-MM-DD). */
 const dayOf = (ms: number, tz: string) => withOffset(ms, tz).slice(0, 10);
@@ -411,7 +411,7 @@ export class Topics {
   /** What the news searches for besides the person's own lines, as "What I look for" shows it. */
   list(): Array<{ id: string; name: string }> {
     return this.counting()
-      .filter((r) => r.checked || !NAMES.has(r.kind) || !this.d.inContacts)
+      .filter((r) => r.checked || !mayBeKnown(r) || !this.d.inContacts)
       .slice(0, Math.max(0, MAX_TOPICS - this.d.ownCount()))
       .map(({ id, name }) => ({ id, name }));
   }
@@ -419,7 +419,7 @@ export class Topics {
   /** Names that may also be somebody the person knows: looked up in their contacts once, and not used before. */
   async checkContacts(): Promise<void> {
     if (!this.d.inContacts) return;
-    for (const r of this.counting().filter((t) => !t.checked && NAMES.has(t.kind))) {
+    for (const r of this.counting().filter((t) => !t.checked && mayBeKnown(t))) {
       const known = await this.d.inContacts(r.name);
       if (known) this.drop(r.id);
       else if (known === false) this.d.db.query("UPDATE feed_topics SET checked = 1 WHERE id = ?").run(r.id);
@@ -454,8 +454,11 @@ export class Topics {
   }
 }
 
-/** Kinds whose topics are names. */
-const NAMES: ReadonlySet<string> = new Set(["public_person", "music", "team", "books", "art_design", "film_tv"]);
+/** Kinds whose topics may be names. */
+const NAMES: ReadonlySet<string> = new Set(["team", "music", "books", "art_design", "film_tv"]);
+/** A name that may be somebody's in their contacts: a person, or a band, a team or an author by name ("Korean dramas" isn't). */
+const mayBeKnown = (t: { name: string; kind: string }) =>
+  t.kind === "public_person" || (NAMES.has(t.kind) && t.name.split(" ").every((w) => !/^\p{Ll}/u.test(w)));
 /** KrewBot's own tools that answer with nothing from outside. Any other tool counts as having read something. */
 const OWN_TOOLS =
   /^(?:track|list_tracking|update_tracking|feed_list|feed_remove|(?:create|list|update|delete)_schedules?|memory_forget|settings_get|settings_update|find_tools|krewbot_status|manual_read|ToolSearch)$/;

@@ -122,7 +122,7 @@ describe("topics worked out from chats", () => {
     });
     now = at("2026-11-10T10:00");
     await t.ask(t.mainChatId, "No more cycling news please");
-    expect(back).toBe("Taken off. Now:\nNothing yet.");
+    expect(back).toBe("Done. Now:\nNothing yet.");
     for (const day of ["11", "12"]) {
       const m = said("chess and road cycling and sailing races", `2026-11-${day}T10:00`);
       await pass([

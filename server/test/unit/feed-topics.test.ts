@@ -138,6 +138,8 @@ describe("a topic never counts", () => {
   test("where they live, also once the memory learns it later", () => {
     twice("SC Freiburg", "team", "I watch SC Freiburg");
     expect(shown()).toEqual(["SC Freiburg"]);
+    about = ["- Fan of SC Freiburg from a distance", "- Watches Freiburg's home games"];
+    expect(shown()).toEqual(["SC Freiburg"]);
     about = ["- Lives in Freiburg"];
     expect(shown()).toEqual([]);
   });
@@ -155,16 +157,16 @@ describe("a topic never counts", () => {
     let answer: boolean | undefined;
     contacts = async () => answer;
     twice("The Examples", "music", "I like The Examples");
-    twice("Chess", "games", "I like chess");
+    twice("Korean dramas", "film_tv", "I like Korean dramas");
     await topics.checkContacts();
-    expect(shown()).toEqual(["Chess"]);
+    expect(shown()).toEqual(["Korean dramas"]);
     answer = false;
     await topics.checkContacts();
-    expect(shown().sort()).toEqual(["Chess", "The Examples"]);
+    expect(shown().sort()).toEqual(["Korean dramas", "The Examples"]);
     twice("The Samples", "music", "I like The Samples");
     answer = true;
     await topics.checkContacts();
-    expect(shown().sort()).toEqual(["Chess", "The Examples"]);
+    expect(shown().sort()).toEqual(["Korean dramas", "The Examples"]);
   });
 
   test("from anyone else's words, a long message, pasted notes, an idea, or a worker's or hidden message", () => {

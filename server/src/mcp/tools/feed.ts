@@ -60,12 +60,19 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
       name: "feed_interests",
       title: "What the Feed looks for",
       description:
-        "What the daily news searches for: the user's own lines (MEMORY.md, under Feed) and topics worked out from their chats. `remove` takes one off for good, when the user asks for that; to add one, write it under Feed in MEMORY.md.",
-      input: { remove: z.string().min(1).max(200).optional().describe("The one to take off, as the list words it") },
-      handler: async (ctx, { remove }) => {
+        "What the daily news searches for: the user's own lines (MEMORY.md, under Feed) and topics worked out from their chats. When the user asks for it, `add` puts one in and `remove` takes one off for good.",
+      input: {
+        add: z.string().min(1).max(200).optional().describe("A new one, in the user's words"),
+        remove: z.string().min(1).max(200).optional().describe("The one to take off, as the list words it"),
+      },
+      handler: async (ctx, { add, remove }) => {
+        if ((add || remove) && (!ctx.ownerTurn || !mayChange(ctx.chatId)))
+          return {
+            text: "Only the owner changes this, in a turn that read no mail or page: in the Feed, under What I look for, or in a new message to you that asks for it.",
+            isError: true,
+          };
+        if (add) await interests.add(add);
         if (remove) {
-          if (!ctx.ownerTurn || !mayChange(ctx.chatId))
-            return { text: "Only the owner takes an interest off: in the Feed, under What I look for, Edit.", isError: true };
           const all = interests.list();
           const found = all.find((i) => i.text === remove) ?? all.filter((i) => sharesWord(i.text, remove));
           if (Array.isArray(found) && found.length !== 1)
@@ -77,9 +84,9 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
         }
         const out = interests.leftOut();
         const note = out.length
-          ? `\nNot searched for, as they were written after reading a mail or page: ${out.join("; ")}. The user can add them in the Feed, under What I look for, Edit.`
+          ? `\nNot searched for, as they were written after reading a mail or page: ${out.join("; ")}. When the user asks for one, call this with add.`
           : "";
-        return { text: `${remove ? "Taken off. Now:\n" : ""}${lines(interests)}${note}` };
+        return { text: `${add || remove ? "Done. Now:\n" : ""}${lines(interests)}${note}` };
       },
     }),
   ];

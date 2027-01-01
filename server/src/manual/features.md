@@ -98,6 +98,8 @@ timeout).
 
 - **The news pass** runs after the morning check-in. It searches the interests under MEMORY.md's "Feed"
   heading and posts at most 5 news items a day.
+  feed_interests shows what it searches for, and adds one or takes one off when the user asks; newer apps show the same
+  on top of the Feed ("What I look for").
 - **Bug reports:** the card shows your summary and what's sent (the chat's last 20 messages with their steps,
   the last hour's warnings and errors, version and model, masked; "See what's sent" shows the exact lines).
   The user presses Send or Not now, and gets a reference (R-…). It's sent even with conversation sharing off,

@@ -193,6 +193,7 @@ public struct ConnectorSignIn: Decodable, Sendable {
 }
 public struct FeedResult: Decodable, Sendable { public let posts: [FeedPost]; public let lastSeenAt: Int64? }
 public struct FeedSeenResult: Decodable, Sendable { public let lastSeenAt: Int64 }
+public struct FeedInterestsResult: Decodable, Sendable { public let interests: [FeedInterest] }
 public struct FeedPostResult: Decodable, Sendable { public let post: FeedPost }
 public struct FeedTrackResult: Decodable, Sendable { public let post: FeedPost; public let item: TrackingItem }
 // Ideas (docs/localmuse/ideas.md).
@@ -432,6 +433,15 @@ public extension Connection {
     func hideFeedPost(_ id: String) async throws -> FeedPost { try await call("feed.hide", ["id": id], as: FeedPostResult.self).post }
     func lessLikeThis(_ id: String) async throws -> FeedPost { try await call("feed.lessLikeThis", ["id": id], as: FeedPostResult.self).post }
     func trackFeedPost(_ id: String) async throws -> FeedTrackResult { try await call("feed.track", ["id": id]) }
+
+    /// "What I look for" on top of the Feed; each call answers with the list as it is now. Older servers don't know them.
+    func feedInterests() async throws -> [FeedInterest] { try await call("feed.interests", as: FeedInterestsResult.self).interests }
+    func addFeedInterest(_ text: String) async throws -> [FeedInterest] {
+        try await call("feed.addInterest", ["text": text], as: FeedInterestsResult.self).interests
+    }
+    func removeFeedInterest(_ id: String) async throws -> [FeedInterest] {
+        try await call("feed.removeInterest", ["id": id], as: FeedInterestsResult.self).interests
+    }
 
     func ideas() async throws -> [Idea] { try await call("ideas.list", as: IdeasResult.self).ideas }
     func startIdea(_ id: String, skipParts: [Int]) async throws -> IdeaStartResult {
