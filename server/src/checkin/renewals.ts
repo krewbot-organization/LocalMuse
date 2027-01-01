@@ -265,7 +265,7 @@ export function priceLine(r: Pick<Renewal, "service" | "price" | "oldPrice" | "s
 }
 
 /** A name with nothing to act on in it: no address, no site, no phone number, nothing long. */
-function plainName(s: string): boolean {
+export function plainName(s: string): boolean {
   return (
     s.length >= 2 &&
     s.length <= 40 &&
@@ -297,10 +297,10 @@ function hasWords(text: string, words: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, "iu").test(text);
 }
 
-const cameAt = (m: FoundMail) => Date.parse(m.arrived || m.date);
+export const cameAt = (m: FoundMail) => Date.parse(m.arrived || m.date);
 
 /** The service is who the mail is from: its words are in the sender's name, or run together in the domain. */
-function namedBy(service: string, from: { address: string; name: string }): boolean {
+export function namedBy(service: string, from: { address: string; name: string }): boolean {
   const squeezed = service.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const domain = from.address.split("@")[1]!.replace(/[.-]/g, "");
   return hasWords(from.name, service) || (squeezed.length > 3 && domain.includes(squeezed));

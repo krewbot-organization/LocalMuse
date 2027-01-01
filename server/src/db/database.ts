@@ -752,6 +752,25 @@ export const MIGRATIONS: string[] = [
   `
   -- The last day an item is urgent (tracking.ts); null: never marked, or marked before this was kept.
   ALTER TABLE tracking_items ADD COLUMN urgent_day TEXT;
+  -- 'notices': the one question about account notices (below).
+  ALTER TABLE tracking_items ADD COLUMN kind TEXT;
+  -- Who added it: 'person' (they asked, or tapped) or 'assistant' (on its own); null: before this was kept.
+  ALTER TABLE tracking_items ADD COLUMN added_by TEXT;
+  -- The person was asked whether to close it and kept it.
+  ALTER TABLE tracking_items ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE account_notices (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    mail_id TEXT NOT NULL,
+    what TEXT NOT NULL,
+    service TEXT,
+    sender TEXT,
+    at INTEGER NOT NULL,
+    answer TEXT,
+    untold INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX account_notices_item ON account_notices(item_id);
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
