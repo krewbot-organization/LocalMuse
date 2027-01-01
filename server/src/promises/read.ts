@@ -58,8 +58,8 @@ export class PromiseReader {
     private readonly from: NotedPromise["from"],
   ) {}
 
-  /** False: no answer that could be read. */
-  async read(hits: ReadHit[]): Promise<boolean> {
+  /** False: no answer that could be read. `still`: nothing of it is used once it says no. */
+  async read(hits: ReadHit[], still = () => this.d.enabled()): Promise<boolean> {
     const tz = this.d.timeZone();
     const open = [...new Map(hits.flatMap((h) => h.open).map((p) => [p.id, p])).values()];
     const run = this.d.runHidden({
@@ -79,7 +79,7 @@ export class PromiseReader {
     const found = result.ok ? parse(result.text) : undefined;
     if (!found) return false;
     // Turned off while the model read.
-    if (!this.d.enabled()) return true;
+    if (!still()) return true;
     const counts = { noted: 0, moved: 0, kept: 0, maybe: 0, refused: 0 };
     const index = (id: string) => Number(/^M(\d+)$/.exec(id)?.[1]) - 1;
     /** What this run noted, by its mail. */
@@ -142,8 +142,11 @@ export class PromiseReader {
   private keeps(h: ReadHit, promise: OpenPromise): "kept" | "maybe" | "refused" {
     // "Here's the quote", with nothing in it: forgotten, as happens.
     if (!bringsSomething(h) && HERE.test(h.words)) return "refused";
-    // A text is short and read among those of other chats: words alone only make it a question ("Is this done?").
-    if (this.from === "text" && !bringsSomething(h)) return h.words.includes("?") ? "refused" : "maybe";
+    // A text is short and read among those of other chats: words alone, or a question with a picture, only make it a question
+    // ("Is this done?").
+    const asks = h.words.includes("?");
+    if (this.from === "text" && !bringsSomething(h)) return asks ? "refused" : "maybe";
+    if (this.from === "text" && asks) return "maybe";
     if (mentions([h.words, ...h.files].join("\n"), promise.what)) return "kept";
     return bringsSomething(h) || h.isFrom(promise.sourceRef) ? "maybe" : "refused";
   }

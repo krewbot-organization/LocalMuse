@@ -51,7 +51,7 @@ const sendToMac: Parameters<MacBridge["register"]>[2] = (e) => {
 beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   await s().settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
-  await s().settings.file.update((d) => void (d.user = { ...d.user, name: "Max Weber" }));
+  await s().settings.file.update((d) => void (d.user = { ...d.user, name: "max weber" }));
   await t.host.call("promises.list", {});
   const { mac } = s();
   mac.register("fake", ["mac_messages_since"], sendToMac);
@@ -149,6 +149,10 @@ test("words alone only ask whether it's done; a file with them closes it, a ques
   says("");
   await look({ hits: [chat([text("", { attachments: [{ name: "IMG_1.heic" }] })], { chat: "SMS;-;+15550100" })] });
   expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
+  // A question with a picture doesn't close it.
+  says("do you still want the photos?");
+  await look({ hits: [chat([text("do you still want the photos?", { attachments: [{ name: "cat.gif" }] })])] });
+  expect(list()).toMatchObject([{ state: "open", maybeDone: true }]);
   says("the photos!");
   await look({ hits: [chat([text("the photos!", { attachments: [{ name: "IMG_1.heic" }] })])] });
   expect(list()).toMatchObject([{ state: "done", keptQuote: "the photos!" }]);
@@ -217,22 +221,64 @@ test("the same texts are read again after a run that failed, three times at most
   }
 }, 60_000);
 
-test("one text that spoils the answer doesn't take the others along, and nothing is passed over", async () => {
-  const said = Array.from({ length: 5 }, (_, i) => text(`I'll send you part ${i} on ${day(2)}`)).map((m, i) =>
-    chat([m], { chat: `iMessage;-;+1555020${i}` }),
-  );
-  // The second one: no run with it gives an answer.
-  t.fake.promising = (body: unknown) => ({ text: JSON.stringify(body).includes("part 1 on") ? "Sorry?" : "[]" });
-  const asked = () => JSON.stringify(t.fake.promisingRequests.at(-1)!.body).match(/part \d on/g)?.map((x) => x[5]).join(""); // prettier-ignore
-  const order: Array<string | undefined> = [];
-  for (let i = 0; i < 7; i++) {
-    await look({ hits: said });
-    order.push(asked());
+test("one text that spoils the answer is found in a few runs and passed over, and all others are read", async () => {
+  for (const bad of [0, 7, 29]) {
+    now = MON + ++mornings * 86_400_000;
+    s().db.query("DELETE FROM kv WHERE key = 'promises.texts'").run();
+    await look();
+    t.fake.promisingRequests.length = 0;
+    calls = [];
+    const said = Array.from({ length: 30 }, (_, i) => chat([text(`I'll send you part ${i} on ${day(4)}`)], { chat: `iMessage;-;+1555020${i}` })); // prettier-ignore
+    t.fake.promising = (body: unknown) => ({ text: JSON.stringify(body).includes(`part ${bad} on`) ? "Sorry?" : "[]" });
+    const read = new Set<number>();
+    while (new Set(calls.map((c) => c.cursor)).size < 2) {
+      if (calls.length % 8 === 7) now += 14 * 3_600_000;
+      await look({ hits: said });
+      const asked = [...JSON.stringify(t.fake.promisingRequests.at(-1)!.body).matchAll(/part (\d+) on/g)].map((x) => Number(x[1]));
+      if (!asked.includes(bad)) for (const a of asked) read.add(a);
+    }
+    expect(t.fake.promisingRequests.length, `${bad}`).toBeLessThanOrEqual(12);
+    expect(read.size, `${bad}`).toBe(29);
   }
-  expect(order).toEqual(["01234", "012", "0", "1234", "12", "1", "234"]);
-  expect(new Set(calls.map((c) => c.cursor)).size).toBe(1);
+}, 60_000);
+
+test("only the text whose run was cut off is passed over, though an older one has come in between", async () => {
+  const line = `I'll send you the photos on ${day(2)}`;
+  const { promises } = s();
+  const { add } = promises;
+  promises.add = () => {
+    throw new Error("broken");
+  };
+  finds({ mail: "M1", what: "Send the photos", day: day(2), quote: line });
+  const breaks = text(line);
+  for (let i = 0; i < 3; i++) await look({ hits: [chat([breaks])] });
+  promises.add = add;
+  const older = `I'll send you the keys on ${day(2)}`;
+  finds({ mail: "M1", what: "Send the keys", day: day(2), quote: older });
+  const hits = [chat([text(older, { at: new Date(now - 20 * 3_600_000).toISOString() }), breaks])];
+  await look({ hits }, { hits });
+  expect(list()).toMatchObject([{ what: "Send the keys" }]);
+  expect(JSON.stringify(t.fake.promisingRequests.at(-1)!.body)).not.toMatch(/"id\W+M2/);
+}, 60_000);
+
+test("turned off and on, or a guest, before the Mac is asked", async () => {
+  const { modelCatalog, promiseTexts, interests, settings } = s();
+  const { list: models } = modelCatalog;
+  const { shared } = interests;
+  const { model } = settings;
+  const { fetchedEntry } = modelCatalog;
+  modelCatalog.fetchedEntry = (_, id) => (id === "x/y" ? { id, name: id, free: false } : undefined);
+  Object.defineProperty(settings, "model", { configurable: true, get: () => ({ ...model, provider: "openrouter", model: "x/y:nitro", fastModel: "x/y:nitro" }) }); // prettier-ignore
+  modelCatalog.list = () => ((interests.shared = () => true), Promise.resolve([]));
   await look();
-  expect(calls.at(-1)!.cursor).not.toBe(calls[0]!.cursor);
+  expect(calls).toEqual([]);
+  interests.shared = shared;
+  modelCatalog.list = () => Promise.resolve([]);
+  // The same model by another route, paid: asked.
+  await promiseTexts.look();
+  expect(calls).toHaveLength(1);
+  Object.assign(modelCatalog, { list: models, fetchedEntry });
+  delete (settings as unknown as Record<string, unknown>).model;
 }, 60_000);
 
 test("more than one call when there's more, and the time of the last full look stays until there isn't", async () => {
@@ -284,9 +330,19 @@ test("turned off and on while the Mac looks or the model reads: nothing of it is
   interests.shared = shared;
   expect(t.fake.promisingRequests).toHaveLength(1);
   expect(list()).toEqual([]);
+  // Off and on again by the time it answers.
+  t.fake.promising = () => {
+    promiseTexts.clear();
+    return { text: JSON.stringify([{ mail: "M1", what: "Send the photos", day: day(2), quote: line }]) };
+  };
+  await look();
+  await look({ hits: [chat([text(line)])] });
+  expect(t.fake.promisingRequests).toHaveLength(2);
+  expect(list()).toEqual([]);
   finds();
   await look();
-  expect(calls[before + 1]).not.toHaveProperty("cursor");
+  expect(calls.length).toBeGreaterThan(before);
+  expect(calls.at(-1)).not.toHaveProperty("cursor");
 }, 60_000);
 
 test("eight runs a day at most, also when it's turned off and on, and one that was cut off counts", async () => {

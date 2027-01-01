@@ -3182,9 +3182,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     wanted: textsWanted,
     // Not to a provider that may train on them. Gemini doesn't say whether a key is on its free tier, where it may.
     mayRead: () => {
+      // "x/y:nitro" is x/y by another route.
+      const entryOf = (p: ProviderId, id: string) =>
+        services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
       const { provider } = settings.model;
       const model = fastModel();
-      const listed = provider && model ? services.modelCatalog.fetchedEntry(provider, model) : undefined;
+      const listed = provider && model ? entryOf(provider, model) : undefined;
       return provider !== "google" && !mayTrain(provider, model, listed);
     },
     prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),

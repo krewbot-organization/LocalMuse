@@ -36,8 +36,10 @@ interface State {
   /** The person's day and its runs. */
   day?: string;
   runs?: number;
-  /** Runs in a row that failed on the same texts. */
+  /** How often what went to the model was halved after runs that failed. */
   failed?: number;
+  /** The one text in the run under way (guid). Still there at the next look: that run was cut off. */
+  alone?: string;
   /** The Mac wasn't there at the last check-in: it's asked once when it comes back. */
   missed?: boolean;
   /** Texts a model has read (guid): after a change of Mac they come again. */
@@ -97,6 +99,7 @@ export class PromiseTexts {
     try {
       if (!this.d.enabled()) return this.clear();
       await this.d.prepare();
+      if (!this.d.enabled()) return this.clear();
       if (!this.d.mayRead()) return;
       const s = this.state();
       if (!this.d.mac.has(TEXTS_TOOL)) return this.save({ ...s, missed: true });
@@ -145,30 +148,45 @@ export class PromiseTexts {
     // Turned off, a guest, or another model meanwhile.
     if (cleared !== this.cleared || !this.d.enabled() || !this.d.mayRead()) return false;
     // `since`: the last look that saw everything.
-    const looked: State = { ...s, cursor: answer.cursor, since: answer.more ? s.since : now, day: today, runs, failed: 0 };
+    const looked: State = {
+      ...s,
+      cursor: answer.cursor,
+      since: answer.more ? s.since : now,
+      day: today,
+      runs,
+      failed: 0,
+      alone: undefined,
+    };
     const hits = s.cursor ? this.take(answer, new Set(s.seen)) : [];
     if (!hits.length) {
       this.save(looked);
       return answer.more;
     }
-    // After a run that failed, half of them, then one alone: the one that spoils it doesn't take the others along.
+    // After a run that failed, half of them, then half of those: the one that spoils it is found and passed over, alone.
     const failed = s.failed ?? 0;
-    if (failed >= MAX_FAILED) {
-      // The third one was cut off before it could be passed over.
-      this.save({ ...s, failed: 0, seen: [...(s.seen ?? []), hits[0]!.key].slice(-MAX_SEEN) });
+    if (s.alone && failed >= MAX_FAILED) {
+      // Its last run was cut off.
+      this.save({ ...s, failed: 0, alone: undefined, seen: later(s.seen, [s.alone]) });
       return true;
     }
-    const batch = hits.slice(0, failed > 1 ? 1 : failed ? Math.ceil(hits.length / 2) : MAX_HITS);
+    const batch = hits.slice(0, Math.ceil(Math.min(hits.length, MAX_HITS) / 2 ** failed));
+    const alone = batch.length === 1 ? batch[0]!.key : undefined;
     // Counted before it runs, as one that failed: a stop in between doesn't make it free.
-    const ran: State = { ...s, day: today, runs: runs + 1, failed: failed + 1 };
+    const ran: State = { ...s, day: today, runs: runs + 1, failed: failed + 1, alone };
     this.save(ran);
-    const read = await this.reader.read(batch);
+    const read = await this.reader.read(batch, () => cleared === this.cleared && this.d.enabled());
     if (cleared !== this.cleared) return false;
     if (!this.d.enabled()) return (this.clear(), false);
-    if (!read && failed + 1 < MAX_FAILED) return false;
-    const seen = [...(s.seen ?? []), ...batch.map((h) => h.key)].slice(-MAX_SEEN);
-    // The cursor moves once all of them were read; until then the Mac gives them again.
-    this.save(batch.length < hits.length ? { ...ran, failed: 0, seen } : { ...looked, runs: runs + 1, seen });
+    const passed = !read && !!alone && failed + 1 >= MAX_FAILED;
+    if (!read && !passed) return (this.save({ ...ran, alone: undefined }), false);
+    const seen = later(
+      s.seen,
+      batch.map((h) => h.key),
+    );
+    // The cursor moves once all of them were read; until then the Mac gives them again. What's left after a half that
+    // worked has the one that spoils it, so it stays small; once that's passed over, all go again.
+    if (batch.length < hits.length) this.save({ ...ran, failed: passed ? 0 : failed, alone: undefined, seen });
+    else this.save({ ...looked, runs: runs + 1, seen });
     return false;
   }
 
@@ -225,8 +243,10 @@ export class PromiseTexts {
 
   /** Written as a name: "will" isn't Will. */
   private namesPerson(text: string): boolean {
-    const first = this.d.ownName()?.normalize("NFC").trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{M}'’-]/gu, ""); // prettier-ignore
-    return !!first && new RegExp(`(?<![\\p{L}\\p{M}-])${first}(?![\\p{L}\\p{M}-])`, "u").test(text.normalize("NFC"));
+    const plain = (x: string) => x.normalize("NFC").replace(/’/g, "'");
+    const first = plain(this.d.ownName() ?? "").trim().split(/\s+/)[0]!.replace(/[^\p{L}\p{M}'-]/gu, ""); // prettier-ignore
+    const name = first.charAt(0).toUpperCase() + first.slice(1);
+    return !!name && new RegExp(`(?<![\\p{L}\\p{M}-])${name}(?![\\p{L}\\p{M}-])`, "u").test(plain(text));
   }
 
   private state(): State {
@@ -237,6 +257,8 @@ export class PromiseTexts {
     kvSet(this.d.db, STATE, JSON.stringify(s));
   }
 }
+
+const later = (seen: string[] = [], keys: string[]) => [...seen, ...keys].slice(-MAX_SEEN);
 
 /** A name from Contacts or a group's, which anybody in it can choose: short and plain. */
 const plainName = (s: string) => {
