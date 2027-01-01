@@ -27,12 +27,13 @@ xcrun simctl launch "$id" com.apple.Preferences >/dev/null; sleep 20 # wakes its
 P=PhoneUITests
 echo "-- a first start, to warm up (ignore)"
 screens phone "$id" warm "--seed --phone" $P/testASwipeFromTheLeftEdgeOpensTheDrawer; failed=0
-all="$P/testALongPressOnAChatNeverOpensIt $P/testASwipeOnAChatClosesTheDrawer $P/testALongPressInTheWideListNeverOpensTheChat"
+all="$P/testALongPressOnAChatNeverOpensIt $P/testASwipeOnAChatClosesTheDrawer"
 echo "-- without the fix (these should fail)"
 TEST_RUNNER_PRESS=now screens phone "$id" before "--seed --phone" $all; failed=0
 echo "-- with it"
 screens phone "$id" after "--seed --phone" $all $P/testTrackingTickAndSnooze $P/testTappingATrackingItemOpensIt
+screens phone "$id" wide "--seed --phone" $P/testALongPressInTheWideListNeverOpensTheChat
 screens phone "$id" around "--seed --phone --many-chats" PressTrialUITests/testAround
 TEST_RUNNER_BUSY=1 screens phone "$id" busy "--seed --phone --busy-chat" PressTrialUITests/testPresses
-for n in before after; do xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-$n.xcresult" --output-path "$shots/$n" --only-failures >/dev/null 2>&1; done
+for n in before after wide around busy; do xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-$n.xcresult" --output-path "$shots/$n" --only-failures >/dev/null 2>&1; done
 exit $failed
