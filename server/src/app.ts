@@ -3293,6 +3293,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
                     max: 50,
                   })
                 ).find((e) => e.id === id),
+              raised: (source) => unasked.raised(source),
               now: opts.clock ?? Date.now,
               timeZone: () => userTimeZone(),
             }),

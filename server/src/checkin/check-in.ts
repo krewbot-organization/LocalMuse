@@ -4,7 +4,7 @@ import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
 import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
-import { type AccountNews, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
+import { type AccountNews, GMAIL_THREAD, type Plan, type PlanLinks, plansLine } from "./plan-links.ts";
 import { type Clash, clashesOf, keepClashes } from "./clashes.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
@@ -571,24 +571,18 @@ export class CheckIn {
   }
 
   /**
-   * In this pass, a To-do listed as a plan under a piece of news keeps its date: the news may be about something else,
-   * or someone else's word, and the user decides. Only one found by the very thread or event it came from may be closed by that
-   * news ("got it, thanks"); one found by address or name stays open. Its status can still say what came in. Moving an
-   * overdue date to today or tomorrow (put off, as anywhere) isn't news moving it. (A To-do the person has answered
-   * themselves is closed by the check-in's own code, not by these calls.) Why not, or undefined.
-   */
-  /**
    * Which To-dos this pass wrote about a plan in the next 48 hours (clashes.ts): a new one from a piece of news with a
-   * certain plan, or a plan's own To-do whose status it changed. Kept for the questions (clashesToAsk).
+   * certain plan, that names it. Kept for the questions (clashesToAsk).
    */
   private noteClashes(pass: Pass, plans: PlanLinks, timeZone: string): void {
     try {
+      // A thread's mails together; a To-do names its thread as a mailbox's or as the Gmail app's.
       const bySource = new Map<string, Plan[]>();
-      for (const [m, ps] of plans.mail) bySource.set(`gmail:${m.threadId}`, ps);
-      for (const [e, ps] of plans.events) bySource.set(`cal:${e.id}`, ps);
-      const own = new Set(this.kept?.passId === pass.id ? this.kept.ids.keys() : []);
+      const add = (ref: string, ps: Plan[]) => bySource.set(ref, [...(bySource.get(ref) ?? []), ...ps]);
+      for (const [m, ps] of plans.mail) for (const ref of [`gmail:${m.threadId}`, `app:${GMAIL_THREAD}${m.threadId}`]) add(ref, ps);
+      for (const [e, ps] of plans.events) add(`cal:${e.id}`, ps);
       const now = this.now();
-      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource, own);
+      const found = clashesOf({ start: pass.start, now, timeZone }, this.d.tracking.openItems(), bySource);
       const kept = keepClashes(this.clashes(), found, now);
       kvSet(this.d.db, "checkIn.clashes", JSON.stringify(kept));
       if (found.length) log.info("news about plans soon", { clashes: found.length });
@@ -607,6 +601,13 @@ export class CheckIn {
     }
   }
 
+  /**
+   * In this pass, a To-do listed as a plan under a piece of news keeps its date: the news may be about something else,
+   * or someone else's word, and the user decides. Only one found by the very thread or event it came from may be closed by that
+   * news ("got it, thanks"); one found by address or name stays open. Its status can still say what came in. Moving an
+   * overdue date to today or tomorrow (put off, as anywhere) isn't news moving it. (A To-do the person has answered
+   * themselves is closed by the check-in's own code, not by these calls.) Why not, or undefined.
+   */
   keepsPlan(
     turnId: string,
     ref: { id: string } | { sourceRef: string },

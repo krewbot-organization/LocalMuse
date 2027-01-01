@@ -64,8 +64,8 @@ export interface Plan {
   thread?: boolean;
   /** Its name alone, as its owner wrote it (a To-do's title, an event's), for a message about it. */
   title: string;
-  /** An event's account and id, to read it again. */
-  ref?: { account: string; event: string };
+  /** An event's account and id, to read it again; its start as the calendar gave it, and whether it's all day. */
+  ref?: { account: string; event: string; start: string; allDay: boolean };
 }
 
 export interface PlanLinksDeps {
@@ -140,11 +140,11 @@ function namesOf(name: string): Array<{ word: string; exact: boolean }> {
 }
 
 /** A To-do linked through the Gmail app: this, then the thread's id. */
-const GMAIL_THREAD = "https://mail.google.com/mail/#all/";
+export const GMAIL_THREAD = "https://mail.google.com/mail/#all/";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** `word` as a whole word in `text`, in any case (or, `exact`, as written). */
-function hasWord(text: string, word: string, exact = false): boolean {
+export function hasWord(text: string, word: string, exact = false): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, exact ? "u" : "iu").test(text);
 }
 /** One of a sender's names in `text`. */
@@ -203,7 +203,7 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
       key: eventKey(e),
       at: Number.isNaN(at) ? undefined : at,
       title: e.summary,
-      ...(accountOf.has(e) ? { ref: { account: accountOf.get(e)!, event: e.id } } : {}),
+      ...(accountOf.has(e) ? { ref: { account: accountOf.get(e)!, event: e.id, start: e.start, allDay: e.allDay } } : {}),
       line: `event ${quote(e.summary || "(no title)")} ${Number.isNaN(at) ? e.start : when(at)} [cal:${e.id}]`,
     };
   };
