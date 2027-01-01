@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { Value } from "@sinclair/typebox/value";
 import { Type, type TSchema } from "@sinclair/typebox";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Account,
@@ -118,4 +119,12 @@ describe("protocol fixtures", () => {
     expectValid(Health, h.health);
     expectValid(HttpError, h.error);
   });
+});
+
+test("the apps know every method and event too: their own tests run only on a Mac, by hand", () => {
+  const swift = (path: string) => readFileSync(join(import.meta.dir, "../../../apps/LocalMuseCore", path), "utf8");
+  const results = swift("Tests/LocalMuseCoreTests/FixtureTests.swift");
+  const events = swift("Sources/LocalMuseCore/Events.swift");
+  expect(Object.keys(Methods).filter((m) => !results.includes(`"${m}": decode(`))).toEqual([]);
+  expect(EVENT_TYPES.filter((e) => !events.includes(`case "${e}"`))).toEqual([]);
 });
