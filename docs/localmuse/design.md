@@ -1846,6 +1846,14 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   list. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
   has no guests, and never in a reply that has read mail or pages. An own one is in Now (`now`) from the day before until two days after. One closes when
   a later mail of the same person shows it was done, and moves when they name a new day.
+- **Promises in texts** (`promises/texts.ts`, `promises.texts`, same alpha): at each check-in the server asks the owner's Mac for new
+  texts that name a day or time (§13, "Texts in the background"), and for every new one in a chat with an open promise from a text. The same reader as
+  for mail, in a run of its own: at most one a check-in and 8 a day. The two texts around each go along to understand it by; a promise or
+  its quote never comes from them. Others' count only in chats the person has written in, and in a group only when the text names the
+  person; the person's own to a group do. The Mac's cursor is kept once the run worked; after three failed runs on the same texts they're
+  passed over. Texts read before aren't read again when the person changes Macs. A Mac that was away at the check-in is asked once when it
+  connects. Nothing is asked of the Mac while others use the assistant, and what was noted from texts goes. Nor with a model whose
+  provider may train on what it gets (`mayTrain` in `runtime/model-catalog.ts`), or with a Gemini key, which doesn't say whether it's a free one.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are

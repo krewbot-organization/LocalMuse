@@ -466,6 +466,7 @@ full JSON Schema with each key's description.
 | `feed.weekAhead` | `true` | A Feed post on Sunday afternoon with what's special in the week ahead. "Less like this" on it turns it off. Alpha: only with `alpha.proactive` |
 | `proactive.enabled` | `true` | Messages the assistant sends first when it found or prepared something useful, after a check-in. Alpha: only with `alpha.proactive` |
 | `promises.mail` | `true` | Finds promises in mail, sent mail too: who promised what by when, noted in To-do for the owner only. Mails that name a day or time go to the model. Off: the noted ones go. Alpha: only with `alpha.proactive` |
+| `promises.texts` | `true` | The same in the owner's texts, where Messages is on for their Mac. The Mac looks through new texts itself; only those that name a day or time, or are in a chat with an open promise, go to the model, with up to two around each. Not while others use the assistant, and not with a model whose provider may train on them. Off: the noted ones go. Alpha: only with `alpha.proactive` |
 | `proactive.perDay` | `3` | At most this many a day, 1–3 |
 | `skills.disabled` | `[]` | Skill folder names turned off |
 | `connectors.disabled` | `[]` | Connector names (slugs) turned off |
