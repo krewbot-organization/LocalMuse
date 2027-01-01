@@ -38,9 +38,9 @@ export function namesDay(text: string, day: string, written: string): boolean {
   if (day > written && day <= addDays(written, NEXT.test(t) ? 14 : 7) && names({ weekday: "long" }, at, false).test(t)) return true;
   const d = at.getUTCDate();
   const m = at.getUTCMonth() + 1;
-  // 7.1., 07/01, 1/7, 2027-01-07
-  const numbers = [`0?${d}[./-]\\s?0?${m}`, `0?${m}[/-]0?${d}`].map((n) => `(?<![\\d.,/])(?:\\d{4}-)?${n}(?![\\d/])`);
-  if (new RegExp(numbers.join("|"), "u").test(t)) return true;
+  // 2027-01-07, 7.1.; 1/7 is another day in another country, so only one that can't be read both ways counts.
+  const numbers = [day, `0?${d}\\.\\s?0?${m}(?:\\.|\\b)`, ...(d > 12 || d === m ? [`0?${d}[/-]0?${m}`, `0?${m}[/-]0?${d}`] : [])];
+  if (new RegExp(`(?<![\\d.,/-])(?:${numbers.join("|")})(?![\\d/-])`, "u").test(t)) return true;
   // "January 7", "7 janvier", "the 7th", "am 7."; a bare 7 is no day.
   const number = `(?<![\\d:.,/$€£]|[$€£]\\s)0?${d}`;
   if (new RegExp(`${number}(?!\\d|[:.,]\\d|\\s?(?:am|pm|uhr|%|€|\\$|£))`, "iu").test(t) && names({ month: "long" }, at, true).test(t))

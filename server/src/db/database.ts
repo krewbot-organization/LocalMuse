@@ -795,9 +795,9 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX messages_at ON messages(created_at);
   CREATE INDEX messages_chat_at ON messages(chat_id, created_at);
   `,
-  // The person's own mails in an item's thread that were looked at, and how the item was before one closed it (tracking.ts).
+  // The person's own mails in an item's thread were looked at up to this one's time (checkin/answered.ts).
   `
-  ALTER TABLE tracking_items ADD COLUMN answered TEXT;
+  ALTER TABLE tracking_items ADD COLUMN answered_at INTEGER;
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */

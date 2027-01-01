@@ -30,7 +30,7 @@ let n = 0;
 function asked(title = "Confirm the venue", status = "Anna needs a yes by Friday", extra: { dueDate?: string } = {}) {
   const threadId = `<t${++n}@acme.com>`;
   box.add({
-    id: `in${n}`,
+    id: `INBOX:${n}`,
     threadId,
     from: "Anna <anna@acme.com>",
     to: box.email,
@@ -42,7 +42,7 @@ function asked(title = "Confirm the venue", status = "Anna needs a yes by Friday
   return { threadId, id: item.id };
 }
 const answer = (threadId: string, body: string, to = "Anna <anna@acme.com>", at = new Date(now + 60_000).toISOString()) =>
-  box.answer({ id: `out${++n}`, threadId, to, subject: "Re", date: at, body });
+  box.answer({ id: `Sent:${++n}`, threadId, to, subject: "Re", date: at, body });
 /** The next check-in: two hours on, or the next morning. */
 const tick = () => {
   now += (new Date(now).getHours() >= 19 ? 12 : 2) * 3_600_000;
@@ -58,7 +58,7 @@ test("an answer that settles it closes it, without a word; brought back, it's as
   says({ settled: true, quote: "Yes, the venue is fine." });
   const before = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length;
   expect(await tick()).toEqual({ ran: false, reason: "no_changes" });
-  expect(item(id)).toMatchObject({ state: "done", status: "You answered on Tue, Jan 5" });
+  expect(item(id)).toMatchObject({ state: "done", status: "Anna needs a yes · You answered on Tue, Jan 5" });
   expect((await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length).toBe(before);
   // One small run without tools, and only the person's own words in it.
   expect(t.fake.answeringRequests.length).toBe(1);
@@ -80,7 +80,11 @@ test("a day it names becomes the item's day, also when the model calls it settle
   answer(threadId, "Let me check, I'll tell you on Thursday.");
   says({ settled: true, newDate: "2027-01-07", quote: "I'll tell you on Thursday." });
   await tick();
-  expect(item(id)).toMatchObject({ state: "open", dueDate: "2027-01-07", status: "You answered on Tue, Jan 5: by Thu, Jan 7" });
+  expect(item(id)).toMatchObject({
+    state: "open",
+    dueDate: "2027-01-07",
+    status: "Anna needs a yes by Friday · You answered on Tue, Jan 5: by Thu, Jan 7",
+  });
   t.app.services.tracking.dismiss(id);
 }, 60_000);
 
@@ -109,25 +113,110 @@ test.each([
   60_000,
 );
 
-test("a bill isn't settled by writing about it", async () => {
-  const { threadId, id } = asked("Pay Anna's invoice", "$120 due Friday");
-  answer(threadId, "Paid it, thanks.");
-  says({ settled: true, quote: "Paid it, thanks." });
+test("a bill is never touched: no model is asked", async () => {
+  const { threadId, id } = asked("Answer Anna about the catering", "Invoice $120 due Friday", { dueDate: "2027-01-08" });
+  const before = item(id);
+  answer(threadId, "I'll do it on January 20.");
   await tick();
-  expect(item(id).state).toBe("open");
+  expect(t.fake.answeringRequests.length).toBe(0);
+  expect(item(id)).toEqual(before);
   t.app.services.tracking.dismiss(id);
 }, 60_000);
+
+test("put off by the answer, it's no longer urgent, and a later answer closes it with its line kept", async () => {
+  const { threadId, id } = asked("Confirm the venue", "Anna needs a yes");
+  t.app.services.tracking.update(id, { urgent: true }, { owner: true });
+  t.app.services.checkIn.tells(item(id));
+  const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA");
+  const due = day(now + 12 * 86_400_000);
+  answer(threadId, `I'll tell you on ${due}.`);
+  says({ newDate: due, quote: `I'll tell you on ${due}.` });
+  await tick();
+  expect(item(id)).toMatchObject({ state: "open", urgent: false, dueDate: due });
+  answer(threadId, "Yes, we take it.");
+  says({ settled: true, quote: "Yes, we take it." });
+  await tick();
+  expect(item(id).state).toBe("done");
+  expect(item(id).status).toMatch(/^Anna needs a yes · You answered on [^·:]+$/);
+  // Brought back by the agent, too, it has its old line.
+  expect(t.app.services.tracking.update(id, { state: "open" }, { owner: true }).status).toBe("Anna needs a yes");
+  t.app.services.tracking.dismiss(id);
+}, 60_000);
+
+test("a thread the person had written in before is no different", async () => {
+  const threadId = `<before${++n}@acme.com>`;
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  const mail = { threadId, subject: "Venue" };
+  box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(60), body: "Could you confirm?" });
+  answer(threadId, "Which one was it?", "anna@acme.com", ago(30));
+  const { item: todo } = t.app.services.tracking.track(
+    t.mainChatId,
+    { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { auto: true },
+  );
+  answer(threadId, "Yes, the venue is fine.", "anna@acme.com");
+  says({ settled: true, quote: "Yes, the venue is fine." });
+  await tick();
+  expect(item(todo.id).state).toBe("done");
+}, 60_000);
+
+test("what the person put on the list after they had answered isn't closed by that answer", async () => {
+  const { threadId, id } = asked();
+  t.app.services.tracking.dismiss(id);
+  answer(threadId, "Yes, the venue is fine.", "anna@acme.com", new Date(now + 1000).toISOString());
+  now += 3_600_000;
+  const own = t.app.services.tracking.track(
+    t.mainChatId,
+    { title: "Ask Anna", status: "About parking", sourceRef: `gmail:${threadId}` },
+    { owner: true },
+  );
+  now -= 3_600_000;
+  await tick();
+  expect(t.fake.answeringRequests.length).toBe(0);
+  expect(own.item.state).toBe("open");
+  t.app.services.tracking.dismiss(own.item.id);
+}, 60_000);
+
+test("a thread that can't be read is tried three times, and the check-in goes on", async () => {
+  const { threadId, id } = asked();
+  answer(threadId, "Yes, the venue is fine.");
+  const read = box.provider.readThread;
+  let reads = 0;
+  box.provider.readThread = async () => {
+    reads++;
+    throw new Error("down");
+  };
+  for (let i = 0; i < 5; i++) expect(["no_changes", undefined]).toContain(((await tick()) as { reason?: string }).reason);
+  box.provider.readThread = read;
+  expect(reads).toBe(3);
+  await tick();
+  expect(t.fake.answeringRequests.length).toBe(0);
+  t.app.services.tracking.dismiss(id);
+}, 90_000);
 
 test("no model is asked about a mail to someone else, one with only a quote, or someone else's mail", async () => {
   const passed = asked("Confirm the venue");
   answer(passed.threadId, "What do you think?", "Bob <bob@home.com>");
   const empty = asked("Confirm the date");
   answer(empty.threadId, "> Could you confirm the venue by Friday?");
+  // Bob wrote in the thread too, and only he gets an answer.
+  const group = asked("Confirm the menu");
+  box.add({
+    id: `INBOX:${++n}`,
+    threadId: group.threadId,
+    from: "Bob <bob@home.com>",
+    to: box.email,
+    subject: "Lunch",
+    date: new Date(now + 1000).toISOString(),
+    body: "Lunch?",
+  });
+  answer(group.threadId, "Yes, that works for me.", "Bob <bob@home.com>");
+  // Under the person's own name and address, but it came in: no answer of theirs.
   const theirs = asked("Confirm the time");
   box.add({
-    id: `in${++n}`,
+    id: `INBOX:${++n}`,
     threadId: theirs.threadId,
-    from: "Me <me@example.com.evil.com>",
+    from: `"${box.email}" <${box.email}>`,
     to: "anna@acme.com",
     subject: "Re",
     date: new Date(now + 60_000).toISOString(),
@@ -135,7 +224,7 @@ test("no model is asked about a mail to someone else, one with only a quote, or 
   });
   await tick();
   expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [passed, empty, theirs]) {
+  for (const { id } of [passed, empty, group, theirs]) {
     expect(item(id).state).toBe("open");
     t.app.services.tracking.dismiss(id);
   }
@@ -157,7 +246,7 @@ test("a failed run is tried again, three times at most", async () => {
 test("added to the list only after the person had answered: found too, unless something came in since", async () => {
   const threadId = `<late${++n}@acme.com>`;
   const mail = { threadId, from: "anna@acme.com", to: box.email, subject: "Venue", body: "Could you confirm?" };
-  box.add({ id: `in${++n}`, ...mail, date: iso("2027-01-05T08:00") });
+  box.add({ id: `INBOX:${++n}`, ...mail, date: iso("2027-01-05T08:00") });
   answer(threadId, "Yes, the venue is fine.", "anna@acme.com", new Date(now + 60_000).toISOString());
   await tick();
   const track = () =>
@@ -169,7 +258,7 @@ test("added to the list only after the person had answered: found too, unless so
   expect(item(id).state).toBe("done");
 
   t.fake.reset();
-  box.add({ id: `in${++n}`, ...mail, body: "And the caterer?", date: new Date(now + 60_000).toISOString() });
+  box.add({ id: `INBOX:${++n}`, ...mail, body: "And the caterer?", date: new Date(now + 60_000).toISOString() });
   now += 120_000;
   const second = track();
   await tick();
