@@ -26,6 +26,8 @@ export function feedTools(feed: Feed, sources: FeedSources) {
         replaces: listedId().min(1).optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
       },
       handler: async (ctx, { sourceRef, ...input }) => {
+        if (ctx.turnId.startsWith("news ") && !sourceRef.trim().startsWith("web:"))
+          return { text: "News comes from web:<url>, a page from your own web search results.", isError: true };
         const source = await sources.check(sourceRef.trim(), ctx.turnId);
         if (typeof source === "string") return { text: source, isError: true };
         const r = feed.post(input, source, ctx.turnId);

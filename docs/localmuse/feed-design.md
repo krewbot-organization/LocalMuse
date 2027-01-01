@@ -62,7 +62,7 @@ The rubric, in order:
 | Pass | When | Tools | Cheap skip |
 | --- | --- | --- | --- |
 | Check-in (existing) + feed rubric | every 2h 07–22 + morning | Gmail/Cal read, Tracking, feed_* , wiki read | no new Gmail messages and no Calendar changes → no model call |
-| **News pass (new)** | once a day, right after the morning pass | `websearch`, feed_*, read of `feed.md` + about-me only | no interests listed → skip; no search provider configured → skip |
+| **News pass (new)** | once a day, right after the morning pass | `websearch`, posting and removing news; it gets MEMORY.md's Feed section | no interests listed → skip; no search provider configured → skip |
 
 - **Why news is daily and not every 2h.** Personal-data changes have to trigger the check-in, but news
   doesn't. For a professional's topics, one batch a day is enough to feel fresh, and it's cheap. Running
@@ -171,8 +171,8 @@ for three reasons:
 | **Hallucinated posts and links** | **Source check:** the server rejects `feed_post` unless the `source_ref` is real. Gmail and Calendar ids are confirmed with one cheap API call. For web, the URL must appear in this session's `websearch` results (the server already sees session tool events). `source_url` comes from the source, not from the model. |
 | **Stale or wrong summaries** | Changed-source join (§1); the card shows when the source was checked ("as of 14:02"); tapping a card opens the real source |
 | **Prompt injection into posts** (phishing text or link in an email or web page becomes "assistant says click here") | Body is plain text and links come only from `source_url`; the card always shows the real sender or domain; the rubric says not to repeat calls to action from the content |
-| **Injection into actions** (web page says "save this to memory" or "search for X") | News pass tool profile: only `websearch` + feed_* + read of 2 pages. It has no wiki write, no Gmail, no bash and no webfetch. Check-in sends and invites stay behind approvals (unchanged). |
-| **Exfiltration through search queries** | The check-in never has `websearch`, so email content can't end up in a query. News queries are built only from `feed.md` and about-me. |
+| **Injection into actions** (web page says "save this to memory" or "search for X") | News pass tool profile: only `websearch`, and posting and removing news. It has no wiki write, no Gmail, no bash and no webfetch. Check-in sends and invites stay behind approvals (unchanged). |
+| **Exfiltration through search queries** | The check-in never has `websearch`, so email content can't end up in a query. News queries are built only from MEMORY.md's Feed section. |
 | **Search privacy** | Queries go to the chosen provider, and results come from public sites. **Proposed tier: Allow.** Search is a read, like GET, and doesn't reach people or publish, so it isn't "external-facing" under permissions.md. It is disclosed instead: the Settings toggle names the provider, and each news post's detail shows the query that found it. |
 | **Model misclassifies Tracking vs Feed** | Ordered rubric; the tie goes to Feed; the server refuses Feed if the item is already tracked; one-tap promotion |
 | **Agent rewrites `feed.md`** | Wiki schema rule: `feed.md` and "Your instructions" are user-owned and changed only on explicit request; the git history allows undo |

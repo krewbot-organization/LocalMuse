@@ -71,7 +71,9 @@ export function webSearchTools(search: WebSearch, log: SearchLog, approvals: App
                 out.results.map((r) => r.url),
               );
             const told = out.fallback ? notice(ctx) : undefined;
-            const lines = out.results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`);
+            const lines = out.results.map(
+              (r, i) => `${i + 1}. ${r.title}${r.published ? ` (${r.published})` : ""}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`,
+            );
             return {
               text: [
                 `Searched with ${out.service} for “${query.trim()}”.`,

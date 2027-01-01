@@ -57,6 +57,8 @@ export class Feed {
   /** Adds or updates a post. `passId` is the turn that wrote it (the cap counts posts per pass). Returns a refusal as a string. */
   post(input: PostInput, source: CheckedSource, passId: string): { post: FeedPost; updated: boolean } | string {
     const tracked = this.tracking.openBySource(source.sourceRef);
+    // The daily news run knows only news.
+    if (tracked && passId.startsWith("news ")) return "The user has this page already: don't post it.";
     if (tracked) return `Already in To-do as "${tracked.title}" [${tracked.id}]: don't post it to the Feed too.`;
 
     const bySource = this.rowBySource(source.sourceRef);
@@ -198,6 +200,15 @@ export class Feed {
     return (this.db.query("SELECT * FROM feed_posts ORDER BY updated_at DESC LIMIT ?").all(limit) as Row[]).map(toPost);
   }
 
+  /** The daily news run's own recent posts, of any status. */
+  recentNews(limit = 30): FeedPost[] {
+    return (
+      this.db
+        .query("SELECT * FROM feed_posts WHERE source_type = 'web' AND pass_id LIKE 'news %' ORDER BY updated_at DESC LIMIT ?")
+        .all(limit) as Row[]
+    ).map(toPost);
+  }
+
   /** The user's latest reactions: posts they marked "less like this" or moved to Tracking. */
   signals(limit = 20): FeedPost[] {
     return (
@@ -205,6 +216,13 @@ export class Feed {
         .query("SELECT * FROM feed_posts WHERE feedback IS NOT NULL OR status = 'tracked' ORDER BY updated_at DESC LIMIT ?")
         .all(limit) as Row[]
     ).map(toPost);
+  }
+
+  /** Their reactions to the daily news run's own posts. */
+  newsSignals(limit = 20): FeedPost[] {
+    return this.recentNews(200)
+      .filter((p) => p.feedback || p.status === "tracked")
+      .slice(0, limit);
   }
 
   /** Active posts about these sources (the changed-source join: their mail thread or event changed). */

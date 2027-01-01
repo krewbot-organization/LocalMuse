@@ -62,7 +62,7 @@ for me? Modelled on Meta Muse's Ideas tab (studied on its Mac and iPhone apps, 2
 - **When:** once a day, after today's morning check-in has run (`checkIn.lastDay`), like the news pass, in its own
   slot (`ideas.lastDay`). It follows the check-in's on/off switch. It runs even without a search service.
 - **How:** a hidden run on the fast model in the main chat's context, with SOUL.md and MEMORY.md as its system
-  prompt (like the news pass).
+  prompt.
 - **What it reads (in its prompt, nothing fetched):** the current time; USER.md and NOW.md; the open To-do
   items; the last 20 Feed posts; the Spaces (names and titles); the live personal ideas and the last 30
   started, dismissed or retired ones with their feedback; which catalog ideas were started; what's set up (mail,

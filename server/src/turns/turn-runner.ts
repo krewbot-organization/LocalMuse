@@ -232,6 +232,8 @@ export interface HiddenTurn {
   sandboxProfile?(): string | undefined;
   /** Only these of our tools, and no built-in ones or skills (a friend session, friends.md; the ideas pass). */
   onlyTools?: readonly string[];
+  /** With onlyTools: the engine's own web search too (Claude Code's, which a Claude subscription needs). */
+  engineSearch?: boolean;
   /** Only these of our KrewBot tools are shown; apps' and the engine's own stay (the check-in). */
   krewbotTools?: ReadonlySet<string>;
   /**
@@ -895,7 +897,7 @@ export class TurnRunner {
               // A friend session (onlyTools) lists only its own tools. An engine with one catalog connection
               // (OpenCode) switches every other tool off for the turn.
               ...(t.onlyTools
-                ? { bare: true, hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
+                ? { bare: true, ...(t.engineSearch ? { engineSearch: true } : {}), hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
                 : {
                     // A pass's own tools (passOnly) stay on for the pass that names them.
                     hiddenTools: [
