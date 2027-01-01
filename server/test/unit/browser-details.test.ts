@@ -103,9 +103,9 @@ describe("which forms the rule can cover", () => {
   });
 });
 
-// Hosted 2026-12-20 and 12-21, an entry form from a scan: its state was picked from a list, and it asked every time.
+// An entry form from a scan: its state was picked from a list, and it asked every time.
 const pick = (name: string, value: string, label = ""): Field => ({ name, value, type: "select-one", changed: true, label });
-/** A game show's spin-to-win entry, with made-up details. */
+/** A spin-the-wheel entry form, with made-up details. */
 function spin(extra: Field[] = []): ElementInfo {
   const info = entryForm([
     typed("mailing_address", "12 Example St, Apt 3"),
@@ -124,7 +124,7 @@ function spin(extra: Field[] = []): ElementInfo {
       value: "1",
       type: "checkbox",
       changed: true,
-      label: "By clicking Spin Now, I agree to the Game Show Network’s",
+      label: "By clicking Spin Now, I agree to the Example TV’s",
     },
     ...extra,
   ]);
@@ -141,7 +141,7 @@ describe("a choice picked from a list", () => {
   test("a list that opts in, answers yes or no, or holds only a number still asks", () => {
     expect(formDetails(entryForm([pick("news", "Weekly", "Send me the newsletter")]))).toBeUndefined();
     expect(formDetails(entryForm([pick("partner_offers", "Monthly")]))).toBeUndefined();
-    expect(formDetails(entryForm([pick("member", "Yes", "Are you an Inner Circle member?")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("member", "Yes", "Are you a club member?")]))).toBeUndefined();
     expect(formDetails(entryForm([pick("rooms", "3", "Rooms")]))).toBeUndefined();
     expect(formDetails(entryForm([pick("qty", "2")]))).toBeUndefined();
     expect(formDetails(entryForm([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
@@ -205,7 +205,7 @@ describe("the card and the call", () => {
   });
 });
 
-describe("the spin-to-win entry from a scan", () => {
+describe("the spin-the-wheel entry from a scan", () => {
   function setup() {
     const db = openDatabase(":memory:");
     const events = new EventHub(db);
@@ -224,10 +224,10 @@ describe("the spin-to-win entry from a scan", () => {
         approvals,
         ctx(chat.id),
         "browser_click",
-        { url: "https://www.example-tv.com/win", info },
+        { url: "https://tv.example.com/win", info },
         "Click “SPIN NOW”",
         act,
-        actionKind(page("https://www.example-tv.com/win"), info),
+        actionKind(page("https://tv.example.com/win"), info),
       );
     expect((await enter()).text).toContain("queued as #");
     const card = approvals.list(true)[0]!;

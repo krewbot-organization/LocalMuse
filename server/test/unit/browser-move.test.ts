@@ -956,7 +956,7 @@ test("a page crash inside the cap counts like a close for memory: it may be open
   await b.stop();
 });
 
-test("pages of a task that crash together are one loss: it keeps its second chance; a later crash says finish without it", async () => {
+test("pages of a task that crash together are one loss: it keeps its second chance; a later crash says go on without that page", async () => {
   const { b, m, locals, clock } = setup({ max: 5 });
   m.credit = false;
   const one = (await b.openPage("run", "https://heavy.test/1")).id;

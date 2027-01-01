@@ -33,14 +33,14 @@ export const CRASHED = "its page crashed, most likely out of memory";
  * 2026-12-27/28): that page isn't reopened, and the rest of the task goes on without it.
  */
 const FINISH_WITHOUT =
-  "Don't open this page again in this task. Only this page: go on with the rest of the task without it (other pages are fine, " +
-  "with as few tabs as you can), and at the end tell the user what you couldn't do or check because of it";
+  "Don't open this page again in this task. Only this page: go on with the rest of the task without it, one page at a time " +
+  "(close each when you're done with it), and at the end tell the user what you couldn't do or check because of it";
 /** Pages of a chat crashing within this of each other crashed together: one loss to memory, not several. */
 export const CRASH_TOGETHER_MS = 5_000;
 export const CRASHED_AGAIN = `its page crashed again in this task, most likely out of memory. ${FINISH_WITHOUT}`;
 export const LOW_MEMORY = "the machine ran low on memory, so its least recently used browser was closed";
-/** A second close for memory in the same chat (owner, 2026-12-27): no more reopening, finish without it. */
-export const LOW_MEMORY_AGAIN = `the machine ran low on memory again, so it was closed a second time in this task. ${FINISH_WITHOUT}`;
+/** A second close for memory in the same chat (owner, 2026-12-27): that page isn't reopened; the rest goes on without it. */
+export const LOW_MEMORY_AGAIN = `the machine ran low on memory again, so it was closed again in this task. ${FINISH_WITHOUT}`;
 /** How many such reasons are kept (browser ids are never reused). */
 const CLOSED_WHY_KEPT = 50;
 export const IDLE_MS = 15 * 60_000;
@@ -306,7 +306,7 @@ export class Browsers {
   private movedRemote = true;
   /** Why the last move happened: the agent is told (reopenedNote). */
   private movedFor: MoveReason = "cpu";
-  /** Pages lost to memory (closed for it, or crashed inside the cap), by chat: the second tells the agent to finish without it. */
+  /** Pages lost to memory (closed for it, or crashed inside the cap), by chat: from the second on, the agent goes on without that page. */
   private memoryCloses = new Map<string, number>();
   /** Each chat's last counted crash, for crashes together counted once. */
   private lastCrash = new Map<string, { at: number; why: string }>();
@@ -1072,7 +1072,7 @@ export class Browsers {
   /**
    * The memory watchdog (memory-watchdog.ts): the machine is thrashing, so the least recently used browser of this
    * server's own Chrome closes, never one the user has taken over. The agent is told why when it uses it next; the
-   * second in the same chat tells it to finish without the page and tell the user what's missing (owner, 2026-12-27).
+   * second in the same chat tells it to go on without that page and tell the user what's missing (owner, 2026-12-27).
    * With none left, Chrome stops. Returns the one closed, if any.
    */
   async closeForMemory(): Promise<BrowserInfo | undefined> {
@@ -1100,8 +1100,8 @@ export class Browsers {
   }
 
   /**
-   * Why a crashed page is gone: inside the cap here it counts as lost to memory, and the second in a task says to
-   * finish without it. Pages of a chat that crash together (within CRASH_TOGETHER_MS: one squeeze, or Chrome itself
+   * Why a crashed page is gone: inside the cap here it counts as lost to memory, and from the second in a task on the agent
+   * goes on without that page. Pages of a chat that crash together (within CRASH_TOGETHER_MS: one squeeze, or Chrome itself
    * going) are one loss (owner, 2026-12-29): the task keeps its second chance.
    */
   private crashedWhy(chatId: string): string {

@@ -1,5 +1,5 @@
-// "Always allow sending these details to any site" (owner 2026-12-05, on contest entries: "always use
-// this email to sign me up for free contests"; "make sure it's not false positives"). A form submit that would ask
+// "Always allow sending these details to any site" (owner 2026-12-05, on entry forms: always send the
+// same email when signing up; "make sure it's not false positives"). A form submit that would ask
 // as "Act on a website" goes without a card, on any site, when every value the agent put in the form is a detail the
 // user saved from a card, and nothing else in it is the agent's choice. Anything the check can't place asks.
 import { sensitiveKinds } from "../telemetry/mask.ts";
@@ -68,7 +68,7 @@ export function agreesOnly(label: string | undefined): boolean {
  * speaking or destroying), no password field, no unnamed field the agent filled, every ticked box an agreement,
  * no choice the agent picked from a set of options, and every value the agent typed one line of text. A choice picked
  * from a list counts as a detail when it reads as one ("NY", "United States"): it has letters, isn't a yes/no answer, and
- * isn't an opt-in by its label or name (owner 2026-12-21, a contest entry's state).
+ * isn't an opt-in by its label or name (owner 2026-12-21, an entry form's state).
  * Values the page put there itself (hidden fields, defaults left alone) don't count. Undefined: the card asks
  * with no details choice.
  */
