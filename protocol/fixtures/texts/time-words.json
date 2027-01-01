@@ -1,0 +1,310 @@
+{
+  "pattern": "(?<![\\p{L}\\d.,:/$€£-])(?:Monda\\p{L}{0,3}|Tuesda\\p{L}{0,3}|Wednesda\\p{L}{0,3}|Thursda\\p{L}{0,3}|Frida\\p{L}{0,3}|Saturda\\p{L}{0,3}|Sunda\\p{L}{0,3}|Monta\\p{L}{0,3}|Diensta\\p{L}{0,3}|Mittwoc\\p{L}{0,3}|Donnersta\\p{L}{0,3}|Freita\\p{L}{0,3}|Samsta\\p{L}{0,3}|Sonnta\\p{L}{0,3}|lund\\p{L}{0,3}|mard\\p{L}{0,3}|mercred\\p{L}{0,3}|jeud\\p{L}{0,3}|vendred\\p{L}{0,3}|samed\\p{L}{0,3}|dimanch\\p{L}{0,3}|lune\\p{L}{0,3}|marte\\p{L}{0,3}|miércole\\p{L}{0,3}|jueve\\p{L}{0,3}|vierne\\p{L}{0,3}|sábad\\p{L}{0,3}|doming\\p{L}{0,3}|luned\\p{L}{0,3}|marted\\p{L}{0,3}|mercoled\\p{L}{0,3}|gioved\\p{L}{0,3}|venerd\\p{L}{0,3}|sabat\\p{L}{0,3}|domenic\\p{L}{0,3}|segund\\p{L}{0,3}|terç\\p{L}{0,3}|quart\\p{L}{0,3}|quint\\p{L}{0,3}|sext\\p{L}{0,3}|maanda\\p{L}{0,3}|dinsda\\p{L}{0,3}|woensda\\p{L}{0,3}|donderda\\p{L}{0,3}|vrijda\\p{L}{0,3}|zaterda\\p{L}{0,3}|zonda\\p{L}{0,3}|poniedział(?:ek|k\\p{L}{1,3})|wtor(?:ek|k\\p{L}{1,3})|środ\\p{L}{0,3}|czwart(?:ek|k\\p{L}{1,3})|piąt(?:ek|k\\p{L}{1,3})|sobot\\p{L}{0,3}|niedziel\\p{L}{0,3}|månda\\p{L}{0,3}|tisda\\p{L}{0,3}|onsda\\p{L}{0,3}|torsda\\p{L}{0,3}|freda\\p{L}{0,3}|lörda\\p{L}{0,3}|sönda\\p{L}{0,3}|tues?|wed|thurs?|fri|(?:on|by|til|till|until|next|this) (?:mon|sat|sun)|today|tonight|this (?:morning|afternoon|evening)|heute|aujourd['’]hui|ce soir|hoy|esta (?:tarde|noche|noite)|oggi|stasera|hoje|vandaag|vanavond|dzisiaj|dziś|idag|i dag|ikväll|i kväll|tomorrow|morgen|demain|mañana|domani|amanhã|jutro|imorgon|i morgon|übermorgen|après-demain|pasado mañana|dopodomani|depois de amanhã|overmorgen|pojutrze|i övermorgon|(?:by|before|until|till|at|around) (?:noon|midnight|\\d{1,2})|(?:this|next) (?:week|weekend|month)|end of (?:the )?(?:day|week|month)|eod|eow|weekend|in (?:an?|one|two|three|a few|\\d{1,2}) (?:hours?|days?|weeks?)|(?:diese|nächste|kommende)[nrs]? (?:woche|monat|wochenende)|wochenende|(?:bis|um|gegen|ab) \\d{1,2}|heut abend|in (?:einer|\\d{1,2}) (?:stunden?|tagen|wochen?)|(?:cette|la) semaine(?: prochaine)?|semaine prochaine|week-end|(?:avant|vers|à) \\d{1,2} ?h|dans (?:une|\\d{1,2}) (?:heures?|jours?|semaines?)|(?:esta|próxima) semana|semana que viene|fin de semana|(?:antes de|a) las \\d{1,2}|en (?:una|\\d{1,2}) (?:horas?|días?|semanas?)|(?:questa|prossima) settimana|settimana prossima|(?:entro|alle|per le) (?:le )?\\d{1,2}|(?:tra|fra) (?:un|una|\\d{1,2}) (?:ore|ora|giorni|settimane?)|semana que vem|fim de semana|(?:até|às) (?:as |às )?\\d{1,2}|(?:daqui a|em) \\d{1,2} (?:horas?|dias?|semanas?)|(?:deze|volgende) week|(?:voor|om|rond) \\d{1,2} uur|over (?:een|\\d{1,2}) (?:uur|dagen|weken|week)|(?:w tym|w przyszłym|przyszłym) tygodniu|(?:o|do|przed) \\d{1,2}|za (?:\\d{1,2} )?(?:godzin\\p{L}*|dni|tydzień|tygodnie)|(?:den här|nästa) vecka\\p{L}*|helgen|(?:före|innan|kl\\.?) \\d{1,2}|om (?:en|\\d{1,2}) (?:timm\\p{L}*|dagar|veck\\p{L}*)|the \\d{1,2}(?:st|nd|rd|th)|(?:am|zum|bis zum|le|el|il|op|den) \\d{1,2}\\.?|\\d{1,2}(?:st|nd|rd|th|\\.|er|º)? (?:of |de )?(?:Januar\\p{L}{0,3}|Februar\\p{L}{0,3}|Marc\\p{L}{0,3}|Apri\\p{L}{0,3}|May|June|July|Augus\\p{L}{0,3}|Septembe\\p{L}{0,3}|Octobe\\p{L}{0,3}|Novembe\\p{L}{0,3}|Decembe\\p{L}{0,3}|Janua\\p{L}{0,3}|Februa\\p{L}{0,3}|März|Mai|Juni|Juli|Oktobe\\p{L}{0,3}|Dezembe\\p{L}{0,3}|janvie\\p{L}{0,3}|févrie\\p{L}{0,3}|mars|avri\\p{L}{0,3}|mai|juin|juille\\p{L}{0,3}|août|septembr\\p{L}{0,3}|octobr\\p{L}{0,3}|novembr\\p{L}{0,3}|décembr\\p{L}{0,3}|ener\\p{L}{0,3}|febrer\\p{L}{0,3}|marz\\p{L}{0,3}|abri\\p{L}{0,3}|mayo|juni\\p{L}{0,3}|juli\\p{L}{0,3}|agost\\p{L}{0,3}|septiembr\\p{L}{0,3}|octubr\\p{L}{0,3}|noviembr\\p{L}{0,3}|diciembr\\p{L}{0,3}|gennai\\p{L}{0,3}|febbrai\\p{L}{0,3}|april\\p{L}{0,3}|maggi\\p{L}{0,3}|giugn\\p{L}{0,3}|lugli\\p{L}{0,3}|settembr\\p{L}{0,3}|ottobr\\p{L}{0,3}|dicembr\\p{L}{0,3}|janeir\\p{L}{0,3}|fevereir\\p{L}{0,3}|març\\p{L}{0,3}|maio|junh\\p{L}{0,3}|julh\\p{L}{0,3}|setembr\\p{L}{0,3}|outubr\\p{L}{0,3}|dezembr\\p{L}{0,3}|januar\\p{L}{0,3}|februar\\p{L}{0,3}|maar\\p{L}{0,3}|apri\\p{L}{0,3}|mei|juni|juli|augustu\\p{L}{0,3}|septembe\\p{L}{0,3}|oktobe\\p{L}{0,3}|novembe\\p{L}{0,3}|decembe\\p{L}{0,3}|stycze\\p{L}{0,3}|luty|marze\\p{L}{0,3}|kwiecie\\p{L}{0,3}|maj|czerwie\\p{L}{0,3}|lipie\\p{L}{0,3}|sierpie\\p{L}{0,3}|wrzesie\\p{L}{0,3}|październi\\p{L}{0,3}|listopa\\p{L}{0,3}|grudzie\\p{L}{0,3}|august\\p{L}{0,3}|jan|feb|mar|apr|jun|jul|aug|sept?|oct|okt|nov|dec|dez|déc|dic|abr|ago|set)\\.?|(?:Januar\\p{L}{0,3}|Februar\\p{L}{0,3}|Marc\\p{L}{0,3}|Apri\\p{L}{0,3}|May|June|July|Augus\\p{L}{0,3}|Septembe\\p{L}{0,3}|Octobe\\p{L}{0,3}|Novembe\\p{L}{0,3}|Decembe\\p{L}{0,3}|Janua\\p{L}{0,3}|Februa\\p{L}{0,3}|März|Mai|Juni|Juli|Oktobe\\p{L}{0,3}|Dezembe\\p{L}{0,3}|janvie\\p{L}{0,3}|févrie\\p{L}{0,3}|mars|avri\\p{L}{0,3}|mai|juin|juille\\p{L}{0,3}|août|septembr\\p{L}{0,3}|octobr\\p{L}{0,3}|novembr\\p{L}{0,3}|décembr\\p{L}{0,3}|ener\\p{L}{0,3}|febrer\\p{L}{0,3}|marz\\p{L}{0,3}|abri\\p{L}{0,3}|mayo|juni\\p{L}{0,3}|juli\\p{L}{0,3}|agost\\p{L}{0,3}|septiembr\\p{L}{0,3}|octubr\\p{L}{0,3}|noviembr\\p{L}{0,3}|diciembr\\p{L}{0,3}|gennai\\p{L}{0,3}|febbrai\\p{L}{0,3}|april\\p{L}{0,3}|maggi\\p{L}{0,3}|giugn\\p{L}{0,3}|lugli\\p{L}{0,3}|settembr\\p{L}{0,3}|ottobr\\p{L}{0,3}|dicembr\\p{L}{0,3}|janeir\\p{L}{0,3}|fevereir\\p{L}{0,3}|març\\p{L}{0,3}|maio|junh\\p{L}{0,3}|julh\\p{L}{0,3}|setembr\\p{L}{0,3}|outubr\\p{L}{0,3}|dezembr\\p{L}{0,3}|januar\\p{L}{0,3}|februar\\p{L}{0,3}|maar\\p{L}{0,3}|apri\\p{L}{0,3}|mei|juni|juli|augustu\\p{L}{0,3}|septembe\\p{L}{0,3}|oktobe\\p{L}{0,3}|novembe\\p{L}{0,3}|decembe\\p{L}{0,3}|stycze\\p{L}{0,3}|luty|marze\\p{L}{0,3}|kwiecie\\p{L}{0,3}|maj|czerwie\\p{L}{0,3}|lipie\\p{L}{0,3}|sierpie\\p{L}{0,3}|wrzesie\\p{L}{0,3}|październi\\p{L}{0,3}|listopa\\p{L}{0,3}|grudzie\\p{L}{0,3}|august\\p{L}{0,3}|jan|feb|mar|apr|jun|jul|aug|sept?|oct|okt|nov|dec|dez|déc|dic|abr|ago|set)\\.? \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2} ?(?:am|pm|uhr|h)|\\d{1,2}[:h]\\d{2}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2}\\.\\d{1,2}\\.(?:\\d{2,4})?)(?![\\p{L}\\d/%€$£])",
+  "sentences": [
+    {
+      "sentence": "I'll send it on Friday.",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "Will do by tues",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "See you this sat",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "I'll call you tonight",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "You'll have it by 5",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "Done by end of the week, promise",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "I'll pay you back on the 15th",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "Sending it Jan 9",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "It'll be there in two days",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "I'll bring it at 7:30",
+      "language": "en",
+      "hit": true
+    },
+    {
+      "sentence": "Ich schick's dir bis Freitag.",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Mach ich heute Abend",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Kommt nächste Woche",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Ich bringe es am 7. mit",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Bis 18 Uhr hast du es",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Übermorgen ist es fertig",
+      "language": "de",
+      "hit": true
+    },
+    {
+      "sentence": "Je te l'envoie vendredi.",
+      "language": "fr",
+      "hit": true
+    },
+    {
+      "sentence": "Je passe demain",
+      "language": "fr",
+      "hit": true
+    },
+    {
+      "sentence": "Ce sera prêt le 12",
+      "language": "fr",
+      "hit": true
+    },
+    {
+      "sentence": "Je t'appelle à 17h",
+      "language": "fr",
+      "hit": true
+    },
+    {
+      "sentence": "La semaine prochaine, promis",
+      "language": "fr",
+      "hit": true
+    },
+    {
+      "sentence": "Te lo mando el viernes.",
+      "language": "es",
+      "hit": true
+    },
+    {
+      "sentence": "Mañana te llamo",
+      "language": "es",
+      "hit": true
+    },
+    {
+      "sentence": "Lo tienes esta semana",
+      "language": "es",
+      "hit": true
+    },
+    {
+      "sentence": "Te lo doy el 8 de enero",
+      "language": "es",
+      "hit": true
+    },
+    {
+      "sentence": "Te lo mando venerdì.",
+      "language": "it",
+      "hit": true
+    },
+    {
+      "sentence": "Lo faccio domani",
+      "language": "it",
+      "hit": true
+    },
+    {
+      "sentence": "La settimana prossima te lo porto",
+      "language": "it",
+      "hit": true
+    },
+    {
+      "sentence": "Arrivo alle 8",
+      "language": "it",
+      "hit": true
+    },
+    {
+      "sentence": "Envio na sexta.",
+      "language": "pt",
+      "hit": true
+    },
+    {
+      "sentence": "Amanhã eu te ligo",
+      "language": "pt",
+      "hit": true
+    },
+    {
+      "sentence": "Mando na semana que vem",
+      "language": "pt",
+      "hit": true
+    },
+    {
+      "sentence": "Ik stuur het vrijdag.",
+      "language": "nl",
+      "hit": true
+    },
+    {
+      "sentence": "Morgen heb je het",
+      "language": "nl",
+      "hit": true
+    },
+    {
+      "sentence": "Volgende week krijg je het terug",
+      "language": "nl",
+      "hit": true
+    },
+    {
+      "sentence": "Wyślę w piątek.",
+      "language": "pl",
+      "hit": true
+    },
+    {
+      "sentence": "Będzie do piątku",
+      "language": "pl",
+      "hit": true
+    },
+    {
+      "sentence": "Jutro zadzwonię",
+      "language": "pl",
+      "hit": true
+    },
+    {
+      "sentence": "Oddam w przyszłym tygodniu",
+      "language": "pl",
+      "hit": true
+    },
+    {
+      "sentence": "Jag skickar det på fredag.",
+      "language": "sv",
+      "hit": true
+    },
+    {
+      "sentence": "Jag ringer imorgon",
+      "language": "sv",
+      "hit": true
+    },
+    {
+      "sentence": "Du får den nästa vecka",
+      "language": "sv",
+      "hit": true
+    },
+    {
+      "sentence": "I'll send it soon.",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "Thanks, that's great!",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "You may be right",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "It costs 4.50",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "I sat down and read it",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "Call me at home",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "Version 2.0 is out",
+      "language": "en",
+      "hit": false
+    },
+    {
+      "sentence": "Ich schick's dir bald.",
+      "language": "de",
+      "hit": false
+    },
+    {
+      "sentence": "Danke, passt!",
+      "language": "de",
+      "hit": false
+    },
+    {
+      "sentence": "Das macht 12,50 €",
+      "language": "de",
+      "hit": false
+    },
+    {
+      "sentence": "Je te l'envoie bientôt.",
+      "language": "fr",
+      "hit": false
+    },
+    {
+      "sentence": "C'est mon frère",
+      "language": "fr",
+      "hit": false
+    },
+    {
+      "sentence": "Te lo mando pronto.",
+      "language": "es",
+      "hit": false
+    },
+    {
+      "sentence": "Te lo mando presto.",
+      "language": "it",
+      "hit": false
+    },
+    {
+      "sentence": "Envio em breve.",
+      "language": "pt",
+      "hit": false
+    },
+    {
+      "sentence": "Ik stuur het snel.",
+      "language": "nl",
+      "hit": false
+    },
+    {
+      "sentence": "Wyślę wkrótce.",
+      "language": "pl",
+      "hit": false
+    },
+    {
+      "sentence": "Jag skickar det snart.",
+      "language": "sv",
+      "hit": false
+    },
+    {
+      "sentence": "Mañana te llamo",
+      "language": "es",
+      "hit": true
+    }
+  ]
+}

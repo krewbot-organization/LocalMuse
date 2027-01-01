@@ -20,12 +20,16 @@ export const resultSaid = (text: string) => RESULT.exec(text)?.[1]?.replace(/[*_
  * stays). A list item that starts "Found: 2 flats…" is part of the report: only the yes/no line goes.
  */
 const RESULT_LINE = new RegExp(`(?:^[\\t >*_#\\x60]*result${SEP}.*$|${LEAD}(?:found|${COULD_LABEL})${SEP}(?:yes|no)\\b.*$)`, "gim");
+const NOT_REACHED_LABEL = String.raw`not\s+(?:yet\s+)?reached`;
+const NOT_REACHED = new RegExp(`${LEAD}${NOT_REACHED_LABEL}${SEP}(.*)$`, "gim");
 const TELL_LINE = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "gim");
 
 export interface RunLines {
   /** yes: tell the user; no: stay quiet; undefined: no such line. A sentence in place of yes/no counts as yes. */
   tell?: "yes" | "no";
   found: boolean;
+  /** The `Not reached:` line's items (notReachedItems); left out without one, or when it names none. */
+  notReached?: string[];
   /** The report without those lines. */
   report: string;
 }
@@ -64,7 +68,47 @@ export function runLines(text: string): RunLines {
     .replace(RESULT_LINE, "")
     .replace(TELL_LINE, (_line, rest: string) => (/^(yes|no)\b/i.test(plain(rest)) ? "" : plain(rest)))
     .trim();
-  return { ...(tell ? { tell } : {}), found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes", report };
+  // The last one (the caller gives only the run's closing text, after its last tool call).
+  const notReached = notReachedItems([...text.matchAll(NOT_REACHED)].at(-1)?.[1] ?? "");
+  return {
+    ...(tell ? { tell } : {}),
+    found: FOUND.exec(text)?.[1]?.toLowerCase() === "yes",
+    ...(notReached.length ? { notReached } : {}),
+    report,
+  };
+}
+
+/** A run names this many items not reached at most, each this long at most (its next brief shows them all). */
+export const NOT_REACHED_MAX = 20;
+export const NOT_REACHED_CHARS = 40;
+/** Words in one name at most: a name, not a sentence. */
+const NOT_REACHED_WORDS = 6;
+/** The whole line says there's none: "none", "nothing (all 9 done)", "n/a", "all done", "-". A list never does. */
+const NONE =
+  /^(?:(?:none|nothing|no\s+items?|n\/a)\.?(?:\s*[,:(\u2013\u2014-][^;]*)?|all\s+(?:items?\s+)?(?:done|reached|tried)\b[^;]*|-+)$/i;
+
+/**
+ * The items of a `Not reached: a; b; c` line, as short names for the next run's brief. They came from a run that may
+ * have read web pages, so they're kept as data only: letters, digits, spaces and plain punctuation, each cut at
+ * NOT_REACHED_CHARS, at most NOT_REACHED_MAX, no repeats. Nothing that could start a line or quote out of the list.
+ */
+export function notReachedItems(said: string): string[] {
+  const out: string[] = [];
+  if (NONE.test(plain(said))) return out;
+  for (const raw of plain(said).split(/[;\n]/)) {
+    const item = raw
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N} .,&'()/#:+-]/gu, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[\s.,:;-]+|[\s.,:;-]+$/g, "");
+    if (!item) continue;
+    const words = item.split(" ");
+    const short = words.length > NOT_REACHED_WORDS ? `${words.slice(0, NOT_REACHED_WORDS).join(" ")}…` : item;
+    const cut = short.length > NOT_REACHED_CHARS ? `${short.slice(0, NOT_REACHED_CHARS - 1).trimEnd()}…` : short;
+    if (!out.some((o) => o.toLowerCase() === cut.toLowerCase())) out.push(cut);
+    if (out.length === NOT_REACHED_MAX) break;
+  }
+  return out;
 }
 
 const COVERED = new RegExp(`${LEAD}covered${SEP}(.*)$`, "i");

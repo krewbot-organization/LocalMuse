@@ -822,6 +822,11 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX promises_state ON promises(state, day);
   `,
   `ALTER TABLE promises ADD COLUMN quiet_at INTEGER;`,
+  // What a repeating task's last run named as not reached on its list (JSON array of short names; run-lines.ts): its
+  // next run starts with them. Null: none, or the last run got through it.
+  `
+  ALTER TABLE schedules ADD COLUMN not_reached TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

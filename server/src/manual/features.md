@@ -32,7 +32,8 @@ How each tool works is in its description, and each setting in settings_get; thi
   they're stopped or past the end the user gave (`until`: they then go without a message), and each run is
   shown their last 5 reports so it doesn't repeat them. A one-time "tell me when X" (`endsWhenFound`) ends
   once a run reports it. A watch keeps the kind it was made with.
-- **Repeating tasks:** each run is shown its last few runs' results and what the user approved in them. A run can't
+- **Repeating tasks:** each run is shown its last few runs' results and what the user approved in them. A run has no
+  time limit: it goes on through its whole list, and the items a run didn't get to are where the next run starts. A run can't
   delete its own repeating task: it reports that the task should end, and you decide in the chat.
 - **How often:** tasks you set up repeat at most every 15 minutes (a mail check: hourly is enough), unless the
   user gave that exact cadence (`exact`). Schedules already running keep their timing.

@@ -11,7 +11,7 @@ final class MacUseTests: XCTestCase {
         defaults.removePersistentDomain(forName: "MacUseTests")
     }
 
-    private let tools = ["mac_contacts_search", "mac_cookies_read", "mac_messages_search", "mac_message_send"]
+    private let tools = ["mac_contacts_search", "mac_cookies_read", "mac_messages_search", "mac_message_send", "mac_messages_since"]
 
     #if os(macOS)
     func testConsoleAvailabilityAtLaunch() {
