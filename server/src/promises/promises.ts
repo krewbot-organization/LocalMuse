@@ -18,6 +18,8 @@ const KEEP_DAYS = 30;
 const OVERDUE_DAYS = 2;
 /** When one of the owner's apps first asked for the list (kv): before that nothing is noted, as nobody would see it. */
 const SHOWN = "promises.shown";
+/** The ids the last question to the person was about (kv). */
+const ASKED = "promises.asked";
 
 interface Row {
   id: string;
@@ -57,6 +59,8 @@ export interface OpenPromise extends NewPromise {
   id: string;
   /** The person was asked about it, or something came that may be it: no question about it. */
   quiet: boolean;
+  /** A later mail may have settled it. */
+  maybeDone: boolean;
 }
 
 export class Promises {
@@ -109,6 +113,7 @@ export class Promises {
       sourceRef: r.source_ref,
       mailId: r.mail_id,
       quiet: r.quiet_at !== null,
+      maybeDone: !!r.maybe_done,
     }));
   }
 
@@ -143,10 +148,16 @@ export class Promises {
     this.events.publish({ type: "promises.changed" });
   }
 
-  /** No question about these (any more). */
-  asked(ids: string[]): void {
+  /** No question about these any more: one was sent about them all (`question`), or something came. */
+  asked(ids: string[], question = false): void {
+    if (question) kvSet(this.db, ASKED, JSON.stringify(ids));
     const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
     for (const id of ids) set.run(this.now(), id);
+  }
+
+  /** The last question was about this one. */
+  inQuestion(id: string): boolean {
+    return (JSON.parse(kvGet(this.db, ASKED) ?? "[]") as string[]).includes(id);
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {

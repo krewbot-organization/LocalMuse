@@ -166,6 +166,7 @@ import { renewalTools, withoutRefused } from "./mcp/tools/renewals.ts";
 import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
 import { Questions } from "./proactive/questions.ts";
+import { arrived } from "./promises/arrived.ts";
 import { promisesToAsk } from "./promises/ask.ts";
 import { dayOf, Unasked } from "./proactive/unasked.ts";
 import { unaskedTools } from "./mcp/tools/unasked.ts";
@@ -232,7 +233,7 @@ import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
-import { accountBox } from "./mail/boxes.ts";
+import { accountBox, type MailBox, Unread } from "./mail/boxes.ts";
 import { promiseTools } from "./mcp/tools/promises.ts";
 import { isWith, PromiseFinder } from "./promises/find.ts";
 import { Promises } from "./promises/promises.ts";
@@ -2899,7 +2900,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
         return last && { text: last.text, after: chats.replyBefore(chatId, last.id), earlier: chats.lastSaid(chatId, last.id)?.text ?? "" };
       },
-      readOutside: (chatId) => approvals.writesFromMore(chatId),
+      readOutside: (chatId) => approvals.writesFromOutside(chatId),
+      answersQuestion: (chatId) => approvals.answersQuestion(chatId),
       everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
       today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
       now: opts.clock ?? Date.now,
@@ -3144,6 +3146,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     openItems: () => services.tracking.openItems(),
     post: (input, source, passId) => services.feed.post(input, source, passId),
   });
+  /** The mail the server can read by itself now: accounts, and Gmail as an app. */
+  const mailBoxes = (): MailBox[] => [
+    ...(services.connections.permission("imap", "read_email") === "allow"
+      ? services.accountsApi
+          .list()
+          .filter((a) => a.status === "ok" && hasMail(a))
+          .map((a) => accountBox(services.accountsApi, a.id))
+      : []),
+    ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
+  ];
   const finder = new PromiseFinder({
     db,
     // Alpha until it has been tried.
@@ -3238,15 +3250,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     weekAhead,
     answered,
     promises: finder,
-    boxes: () => [
-      ...(services.connections.permission("imap", "read_email") === "allow"
-        ? services.accountsApi
-            .list()
-            .filter((a) => a.status === "ok" && hasMail(a))
-            .map((a) => accountBox(services.accountsApi, a.id))
-        : []),
-      ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
-    ],
+    boxes: mailBoxes,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
@@ -3273,10 +3277,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
           ? []
           : promisesToAsk({
               promises: services.promises,
-              readAt: (box) => finder.readAt(box),
-              unread: () =>
-                services.accountsApi.list().some((a) => hasMail(a) && a.status !== "ok") ||
-                connectors.mailAppSources(chats.mainChatId(), { background: true }).some((s) => s.why),
+              raised: (source) => (source.startsWith("promise:") ? unasked.used(source) : unasked.raised(source)),
+              arrived: async (p) => {
+                const boxes = mailBoxes();
+                const apps = connectors.mailAppSources(chats.mainChatId(), { background: true });
+                // It may have come to one that can't be read here: Outlook as an app, or one that needs the person.
+                if (services.accountsApi.list().some((a) => hasMail(a) && !boxes.some((b) => b.id === a.id)) || apps.some((s) => !s.box))
+                  throw new Unread("not every mailbox can be read");
+                const now = (opts.clock ?? Date.now)();
+                return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
+              },
               today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
               timeZone: () => userTimeZone(),
             }),

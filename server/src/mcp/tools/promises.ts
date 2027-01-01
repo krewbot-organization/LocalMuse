@@ -8,7 +8,7 @@ import type { NotedPromise } from "../../protocol/models.ts";
 import { defineTool, type McpCallContext } from "../endpoint.ts";
 
 export interface PromiseTalk {
-  promises: Pick<Promises, "list" | "add" | "setState">;
+  promises: Pick<Promises, "list" | "add" | "setState" | "inQuestion">;
   /** On, and shown in one of the owner's apps. */
   on(): boolean;
   /** Someone else can read the chats. */
@@ -17,6 +17,8 @@ export interface PromiseTalk {
   said(chatId: string): { text: string; after: string; earlier: string } | undefined;
   /** This reply has read something a stranger wrote (a mail, a page). */
   readOutside(chatId: string): boolean;
+  /** All of that is the question KrewBot itself asked about some of them: the answer may close those. */
+  answersQuestion(chatId: string): boolean;
   /** The chat has, at some time: those words are still before the model. */
   everReadOutside(chatId: string): boolean;
   today(): string;
@@ -55,7 +57,8 @@ export function promiseTools(d: PromiseTalk) {
       handler: (ctx, { action = "list", ...a }) => {
         const said = mine(d, ctx) ? d.said(ctx.chatId) : undefined;
         if (!said) return no("Promises are the owner's only: they're shown in To-do in the owner's apps.");
-        if (d.readOutside(ctx.chatId))
+        const asked = d.answersQuestion(ctx.chatId) && (action === "done" || action === "remove") && !!a.id && d.promises.inQuestion(a.id);
+        if (d.readOutside(ctx.chatId) && !asked)
           return no("Not in a reply that has read mail, messages or pages. Ask the user to send that again, and call this first then.");
         if (action === "list") return { text: lines(d.promises.list()) };
         // What a mail read earlier here says can't pick or make one: the user names it, or answers a reply that did.

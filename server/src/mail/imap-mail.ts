@@ -779,13 +779,7 @@ export class ImapMail {
           .map((m) => {
             const threadId = threadOf(m);
             const at = isoDate(m.internalDate) || isoDate(m.envelope?.date);
-            return {
-              id: `${box}:${m.uid}`,
-              threadId,
-              at,
-              starts: threadId === m.envelope?.messageId,
-              from: m.envelope?.from?.[0]?.address,
-            };
+            return { id: `${box}:${m.uid}`, threadId, at, starts: threadId === m.envelope?.messageId };
           }),
         cursor: now,
       };

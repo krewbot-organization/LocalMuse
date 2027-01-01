@@ -11,6 +11,7 @@ test.each([
   ["Could you confirm the lights?\n\nSent from my iPhone", 1],
   ["Passt es dir?\nVon meinem iPhone gesendet", 1],
   ["Could you confirm the lights… and the guest list…", 2],
+  ["Could you confirm the lights?\nSent from my office yesterday.", 2],
   ["Great, thanks!", 0],
   ["Could you confirm the lights? And please send me the guest list.", 2],
   ["Please confirm the lights\nAlso send me the guest list", 2],

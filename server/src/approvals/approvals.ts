@@ -647,10 +647,10 @@ export class Approvals {
     return !!turn && (turn.untrusted || !!turn.afterNotes);
   }
 
-  /** The same, but for the answer to a question of the server's own, before anything else was read. */
-  writesFromMore(chatId: string): boolean {
+  /** All this turn has from outside is the server's own question the person is answering. */
+  answersQuestion(chatId: string): boolean {
     const turn = this.turns.get(chatId);
-    return this.writesFromOutside(chatId) && !(turn!.onlyQuestion && !turn!.afterNotes);
+    return !!turn?.onlyQuestion && !turn.afterNotes;
   }
 
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */

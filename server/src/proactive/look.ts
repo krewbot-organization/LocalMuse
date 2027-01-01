@@ -136,7 +136,7 @@ export class Look {
 
   async tick(): Promise<LookOutcome> {
     if (!this.on()) return { ran: false, reason: "disabled" };
-    if (!this.running && this.d.questions?.tick()) this.d.afterRun?.();
+    if (!this.running && (await this.d.questions?.tick())) this.d.afterRun?.();
     const due = this.due();
     if (!due || due.at > this.now()) return { ran: false, reason: "not_due" };
     if (!this.d.modelReady()) return { ran: false, reason: "no_model" };

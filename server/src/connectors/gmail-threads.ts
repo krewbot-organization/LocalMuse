@@ -55,7 +55,7 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
       const next = String(now());
       if (!cursor) return { messages: [], cursor: next };
       const query = `in:${folder} after:${Math.floor((Number(cursor) - OVERLAP_MS) / 1000)}`;
-      const all = new Map<string, { id: string; threadId: string; at: number; starts: boolean; from?: string }>();
+      const all = new Map<string, { id: string; threadId: string; at: number; starts: boolean }>();
       // The newest come first: a full list goes on before its oldest.
       for (let page = 0, before = ""; page < MAX_PAGES; page++) {
         const found = await list(query + before);
@@ -64,19 +64,21 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
         for (const m of found) {
           const at = Date.parse(m.arrived ?? m.date) || undefined;
           if (at) oldest = Math.min(oldest, at);
-          if (m.id && m.threadId)
-            all.set(m.id, {
-              id: m.id,
-              threadId: m.threadId,
-              at: at ?? now(),
-              starts: m.id === m.threadId,
-              ...(addressIn(m.from) ? { from: addressIn(m.from) } : {}),
-            });
+          if (m.id && m.threadId) all.set(m.id, { id: m.id, threadId: m.threadId, at: at ?? now(), starts: m.id === m.threadId });
         }
         if (found.length < MAX_LIST || all.size === size || oldest === Infinity) break;
         before = ` before:${Math.floor(oldest / 1000) + 1}`;
       }
       return { messages: [...all.values()], cursor: next };
+    },
+    search: async (query) => {
+      const found = await list(query);
+      if (found.length >= MAX_LIST) throw new Unread("not all mail could be searched");
+      return found.map((m) => {
+        const at = Date.parse(m.arrived ?? m.date);
+        if (!m.id || !m.threadId || !at) throw new Unread("Gmail's answer isn't complete");
+        return { id: m.id, threadId: m.threadId, at, subject: m.subject };
+      });
     },
     thread: async (threadId, mailId) => {
       try {
@@ -90,9 +92,6 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
     },
   };
 }
-/** "Anna <anna@acme.com>", or the address alone. */
-const addressIn = (from: string) => /([^<>\s"]+@[^<>\s"]+)>?\s*$/.exec(from)?.[1]?.toLowerCase();
-
 /** The result, unless Composio sent only a sample of it. */
 function whole(raw: unknown): unknown {
   const data = resultData(raw);

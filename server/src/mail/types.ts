@@ -200,7 +200,5 @@ export interface SinceMail {
   id: string;
   threadId: string;
   at: string;
-  /** The sender's address, as the mail has it. */
-  from?: string;
   starts?: boolean;
 }

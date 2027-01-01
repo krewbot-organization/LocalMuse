@@ -134,10 +134,17 @@ test('the answer "I have it" closes it; not in a reply that has read a mail', as
   noLook();
   expect(await asked()).toContain("Send the quote");
   const input = { ...done.input, id: s().promises.open()[0]!.id };
-  t.fake.enqueue({ tools: [{ ...done, input }] }, (req) => (keep(req), { text: "Ok." }));
+  // Only what the question was about.
+  const other = s().promises.add({ by: "person", who: "Anna", address: "anna@acme.com", what: "Send the quote back", day: day(6), quote: "y", writtenAt: now, from: "mail", sourceRef: "gmail:y", mailId: "y" })!; // prettier-ignore
+  const both = [input, { action: "done", id: other }].map((i) => ({ ...done, input: i }));
+  t.fake.enqueue({ tools: both }, (req) => (keep(req), { text: "Ok." }));
   await t.ask(t.mainChatId, "I have it already");
-  expect(results.join()).toContain("Done.");
-  expect(s().promises.list()).toMatchObject([{ state: "done" }]);
+  expect(results[0]).toContain("Done.");
+  expect(results[1]).toContain("Not in a reply that has read mail");
+  expect(s().promises.list()).toMatchObject([
+    { id: other, state: "open" },
+    { id: input.id, state: "done" },
+  ]);
   // Still from outside for whatever else the turn does.
   expect(s().approvals.writesFromOutside(t.mainChatId)).toBe(true);
 }, 60_000);
@@ -148,6 +155,10 @@ test("nothing is asked once there's been something about it", async () => {
     ["a mail of its own about it", () => theirs(`<new${++n}@acme.com>`, "The quote went out by post.")],
     ["a mail of its own with a link", () => theirs(`<new${++n}@acme.com>`, "As discussed: https://files.example/q")],
     ["the person asked already", () => mine(`<new${++n}@acme.com>`, "Any news about the quote?")],
+    ["a colleague's answer in the thread", (th) => theirs(th, "Here you go.", "Bob <bob@acme.com>")],
+    ["a mail that names it in its subject", () => void (theirs(`<new${++n}@acme.com>`, "As promised."), (box.mail.at(-1)!.subject = "Your quote"))], // prettier-ignore
+    ["one archived before any check-in saw it", () => void (theirs(`<new${++n}@acme.com>`, "The quote went out."), Object.assign(box.mail.at(-1)!, { seq: 0, id: `Archive:${n}` }))], // prettier-ignore
+    ["the promise's own mail archived, and an answer", (th) => void (box.mail.filter((m) => m.threadId === th).forEach((m) => (m.id = `Archive:${m.id.split(":")[1]}`)), theirs(th, "Done."))], // prettier-ignore
   ];
   for (const [name, happens] of cases) {
     week++;
@@ -170,13 +181,44 @@ test("nothing is asked once there's been something about it", async () => {
   expect(await asked()).toContain("Send the quote");
 }, 120_000);
 
-test("it waits until all mail was read, two days at most, and never with a guest on the assistant", async () => {
+test("what came after the last check-in counts too; what can't be read is no answer, and it looks again later", async () => {
   await promised();
-  await go(2, "21:05");
-  // Since the day ended nothing was read.
-  now = on(3, "09:30");
+  await go(2, "13:05");
+  await go(3, "07:05");
   noLook();
+  now = on(3, "08:30");
+  theirs(`<new${++n}@acme.com>`, "Here's the quote: https://files.example/q");
+  now = on(3, "09:00");
+  expect(s().look.nextDueAt()).toBe(now);
   expect(await asked()).toBeUndefined();
+  expect(s().look.nextDueAt()).toBeUndefined();
+
+  s().promises.forget("mail");
+  week++;
+  await promised();
+  await go(3, "09:05");
+  noLook();
+  for (const broken of ["searchMail", "readThread"] as const) {
+    const works = box.provider[broken];
+    box.provider[broken] = async () => {
+      throw new Error("down");
+    };
+    try {
+      expect(await asked(), broken).toBeUndefined();
+    } finally {
+      box.provider[broken] = works as never;
+    }
+    // Not at every tick.
+    expect(await asked(), broken).toBeUndefined();
+    expect(s().look.nextDueAt()).toBe(now + 2 * 3_600_000);
+    now += 2 * 3_600_000;
+    noLook();
+  }
+  expect(await asked()).toContain("Send the quote");
+}, 90_000);
+
+test("two days at most, not after a look's message about it, and never with a guest on the assistant", async () => {
+  await promised();
   await go(3, "11:05");
   noLook();
   const { interests } = s();
@@ -190,7 +232,33 @@ test("it waits until all mail was read, two days at most, and never with a guest
   await go(5, "09:05");
   noLook();
   expect(await asked()).toBeUndefined();
-}, 60_000);
+
+  s().promises.forget("mail");
+  week++;
+  const thread = await promised();
+  s().unasked.put({ source: `gmail:${thread}`, passId: "x", text: "Anna's quote is due today." });
+  await go(3, "09:05");
+  noLook();
+  expect(await asked()).toBeUndefined();
+}, 90_000);
+
+test("a promise asked about before doesn't hold up another's question", async () => {
+  await promised();
+  await go(3, "09:05");
+  noLook();
+  expect(await asked()).toContain("Send the quote");
+  const [first] = s().promises.open();
+  // Put off, and late again with somebody else's.
+  s().promises.move(first!.id, { day: day(7), quote: "x", writtenAt: now, mailId: first!.mailId });
+  week++;
+  await promised("Return the key", "Bob <bob@home.com>");
+  s().promises.move(first!.id, { day: day(2), quote: "x", writtenAt: now, mailId: first!.mailId });
+  await go(3, "09:05");
+  noLook();
+  const text = await asked();
+  expect(text).toContain("Return the key");
+  expect(text).not.toContain("Send the quote");
+}, 90_000);
 
 test("several are one message; it counts toward the day's number", async () => {
   await promised();

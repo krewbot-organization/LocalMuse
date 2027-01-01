@@ -112,6 +112,11 @@ export class Unasked {
     return !!this.db.query("SELECT 1 FROM unasked_messages WHERE source = ?").get(source);
   }
 
+  /** A message of its own was about this; not only named in a brief. */
+  raised(source: string): boolean {
+    return !!this.db.query("SELECT 1 FROM unasked_messages WHERE source = ? AND kind = 'look'").get(source);
+  }
+
   /** Whether this look has sent its one. */
   sentBy(passId: string): boolean {
     return !!this.db.query("SELECT 1 FROM unasked_messages WHERE pass_id = ?").get(passId);
@@ -142,6 +147,16 @@ export class Unasked {
       const source = this.used(m.source) ? `look:${message.id}` : m.source;
       this.record({ ...m, source, id: message.id, kind: "look", at: message.createdAt });
       return { id: message.id };
+    })();
+  }
+
+  /** One of the server's own questions, about all of `others` too. All of it or nothing: none is asked about again. */
+  ask(m: { source: string; passId: string; text: string; prepared: string }, others: string[], asked?: () => void): { id: string } {
+    return this.db.transaction(() => {
+      const { id } = this.put(m);
+      this.briefSaid(id, "", others);
+      asked?.();
+      return { id };
     })();
   }
 
