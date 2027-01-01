@@ -652,7 +652,9 @@ export class CheckIn {
       return undefined;
     }
     // No memory edits (decided 2026-11-30): the check-in reads other people's mail, and MEMORY.md is in every prompt.
-    return "Not available in the background check-in: it can use KrewBot's tools and read the memory folder only.";
+    // Its files are read by their whole path (a bare "MEMORY.md" isn't one); MEMORY.md itself is in the system prompt.
+    const folder = this.d.readableRoots[0];
+    return `Not available in the background check-in: it can use KrewBot's tools and read the memory folder only${folder ? ` (${folder}/…, by whole path)` : ""}. MEMORY.md is already in your instructions.`;
   }
 
   private async changesFor(account: Account): Promise<AccountChanges | undefined> {
@@ -853,7 +855,7 @@ export const CHECK_IN_TOOLS = new Set([
   "run_tool",
 ]);
 
-const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own, not in a conversation; the user doesn't see this session. Look at what's new above (read threads and events with your mail and calendar tools when the summary isn't enough; MEMORY.md has context about the user) and keep the To-do list and the Feed current. Each item has one home; decide in this order:
+const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own, not in a conversation; the user doesn't see this session. Look at what's new above (read threads and events with your mail and calendar tools when the summary isn't enough; MEMORY.md, already in your instructions, has context about the user) and keep the To-do list and the Feed current. Each item has one home; decide in this order:
 
 1. To-do: it goes wrong if nobody acts, or the user asked to be reminded (a reply that's needed, a payment or deadline, a document to sign, a conflict to resolve). Give it a due date when there is one and pass its source (gmail:<threadId> or cal:<eventId>). Mark it urgent only when it needs attention within hours (today); most things aren't urgent. Urgent ends by itself after that day: don't mark an old item again or move its date unless something new came in. Update or close existing items instead of adding duplicates; close items the news resolves.
 2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). An event they can see in their calendar isn't news: post one only when it moved, was cancelled or is an invitation, or when it affects something else (\`affects\`). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.

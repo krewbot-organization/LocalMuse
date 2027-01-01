@@ -226,3 +226,15 @@ test("single times: one called off is called off in the list, one moved here fro
     { change: "moved", start: new Date(START + 3 * 3600_000).toISOString(), was: { start: new Date(START).toISOString() } },
   ]);
 });
+
+test("one that can't be read is left alone until it changes, and the rest is told", async () => {
+  const fine = await look();
+  data["/odd.ics"] = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nnot an event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  data["/a.ics"] = ics("Dentist", START + DAY);
+  const first = await look(fine.syncToken);
+  expect(short(first)).toEqual(["new Dentist"]);
+  const second = await look(first.syncToken);
+  expect(second.events).toEqual([]);
+  data["/odd.ics"] = ics("Readable", START + DAY);
+  expect((await look(second.syncToken)).events.map((e) => e.summary)).toEqual(["Readable"]);
+});

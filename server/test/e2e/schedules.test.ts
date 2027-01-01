@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule } from "../../src/protocol/models.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
@@ -397,6 +397,53 @@ describe("quiet results", () => {
       when: { at: "2030-01-01T09:00" },
     });
   const rowOf = async (srv: TestServer, id: string) => (await srv.host.call("schedules.list", {})).schedules.find((x) => x.id === id)!;
+
+  test("a run that says it couldn't do its task is a failed one: told as it asks, counted, and over once one could", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Couldn't" });
+    const s = t.app.services.schedules;
+    const schedule = s.create({
+      kind: "task",
+      chatId: chat.id,
+      title: "Post",
+      prompt: "Check the post",
+      timeZone: "UTC",
+      when: { cron: "0 * * * *" },
+    });
+    const ending = (result: string, could: string) =>
+      `Report.\nResult: ${result}\nTell the user: ${could === "no" ? "yes" : "no"}\nCould do the task: ${could}`;
+    const run = async (text: string) => {
+      t.fake.enqueueWorker({ text });
+      now = (await rowOf(t, schedule.id)).nextRunAt!;
+      await s.tick();
+      return (await t.host.call("schedules.runs", { id: schedule.id, limit: 1 })).runs[0]!;
+    };
+    t.fake.fallback = () => ({ text: "Noted." });
+    await run(ending("no change", "yes"));
+    const told = () => t.fake.mainRequests.filter((r) => r.lastUser.includes('"Post"')).length;
+    const before = told();
+    expect(await run(ending("couldn't sign in", "no"))).toMatchObject({ state: "failed", result: "failed: couldn't sign in" });
+    expect(told()).toBe(before + 1);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain('"Post" couldn\'t do its job');
+    // Its report isn't an error's: a second one in a row may hold something new, so its own Tell line decides.
+    await run(ending("2 of 5 sources, a new flat", "no"));
+    expect(told()).toBe(before + 2);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("Report.");
+    expect((await rowOf(t, schedule.id)).failures).toBe(2);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("times in a row");
+    // The third: its report says so, and no notice repeats it; a quiet one's is said by the notice.
+    await run(ending("couldn't sign in", "no"));
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("It couldn't do its job 3 times in a row: say so.");
+    await s.tick();
+    const notices = async () =>
+      (await t.host.call("messages.list", { chatId: chat.id })).messages
+        .flatMap((m) => m.parts)
+        .filter((p) => p.type === "card" && p.card === "notice" && p.notice?.text.includes("times in a row")).length;
+    expect(await notices()).toBe(0);
+    await run(ending("couldn't sign in", "no"));
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("times in a row");
+    expect(await run(ending("no change", "yes"))).toMatchObject({ state: "done", result: "no change" });
+    expect((await rowOf(t, schedule.id)).failures).toBeUndefined();
+  });
 
   test("the first quiet result is announced once, later quiet results are visible without waking the chat", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Quiet" });
@@ -917,6 +964,58 @@ describe("watches run until stopped, or end once found; agent-made tasks repeat 
     expect(brief).toContain("Already reported by this watch (don't repeat it, not even as unchanged):\n- They answered: delivery Friday.");
     // Its run holds to the user's bar: an optional item is not worth telling.
     expect(brief).toContain("something optional or low-stakes is `Tell the user: no`");
+  }, 60_000);
+
+  // Taken for a crashed run, one that couldn't do its task lost what it found: its page was closed, its report wasn't
+  // kept for the next runs, and a watch for one thing went on.
+  test("a watch's run that couldn't do its task but found something: page handed over, report kept, and the watch ends", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Flats" });
+    const s = t.app.services.schedules;
+    const make = (title: string, endsWhenFound: boolean) =>
+      s.create({
+        kind: "task",
+        title,
+        prompt: "Tell me when a flat comes up",
+        chatId: chat.id,
+        timeZone: NY,
+        when: { cron: "0 * * * *" },
+        watch: true,
+        endsWhenFound,
+      });
+    const ending = "A flat on Mill Lane.\nResult: 1 flat, 7 of 8 sites blocked\nTell the user: yes\nCould do the task: no";
+    const notes: string[] = [];
+    t.fake.fallback = (req) => {
+      notes.push(req.lastUser);
+      return { text: "Told." };
+    };
+    const inherit = spyOn(t.app.services.browsers, "inherit");
+    try {
+      const open = make("Any flat", false);
+      for (const n of [1, 2]) {
+        t.fake.enqueueWorker({ text: ending });
+        await t.host.call("schedules.runNow", { id: open.id });
+        await until(`told ${n}`, () => notes.filter((x) => x.includes("Any flat")).length === n, 30_000);
+        await t.app.services.turns.idle(chat.id);
+      }
+      const { runs } = await t.host.call("schedules.runs", { id: open.id });
+      expect(runs.map((r) => r.state)).toEqual(["failed", "failed"]);
+      expect(inherit.mock.calls.map((c) => c[0]).sort()).toEqual(runs.map((r) => r.id).sort());
+      let brief = "";
+      t.fake.enqueueWorker((req) => {
+        brief = req.lastUser;
+        return { text: "Nothing new.\nResult: no change\nTell the user: no\nCould do the task: yes" };
+      });
+      await t.host.call("schedules.runNow", { id: open.id });
+      await until("the next run", () => s.get(open.id).lastResult === "no change", 30_000);
+      expect(brief).toContain("- A flat on Mill Lane.");
+      const one = make("One flat", true);
+      t.fake.enqueueWorker({ text: `${ending}\nFound: yes` });
+      await t.host.call("schedules.runNow", { id: one.id });
+      await until("told that it ended", () => notes.some((x) => x.includes("One flat") && x.includes("so the watch ended")), 30_000);
+      expect(s.list().some((x) => x.id === one.id)).toBe(false);
+    } finally {
+      inherit.mockRestore();
+    }
   }, 60_000);
 
   test("the user editing a watch while it runs drops its report", async () => {

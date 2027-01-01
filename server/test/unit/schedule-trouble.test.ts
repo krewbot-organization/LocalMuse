@@ -20,7 +20,7 @@ function server(o: { awake?: boolean; min?: number } = {}) {
   const events = new EventHub(db);
   const chats = new ChatStore(db, events, () => clock.now);
   const main = chats.mainChatId();
-  const run: { state: Worker["state"]; result: string; limit?: number; hook?: () => void; deleted?: boolean } = {
+  const run: { state: Worker["state"]; result: string; limit?: number; hook?: () => void; deleted?: boolean; told?: boolean } = {
     state: "done",
     result: "done",
   };
@@ -33,7 +33,8 @@ function server(o: { awake?: boolean; min?: number } = {}) {
       run.hook?.();
       if (run.deleted) return { result: "deleted" };
       chats.endWorker(w.id);
-      return { result: run.result, state: run.state };
+      // Its own report reached the chat, with how often it failed when that was due.
+      return { result: run.result, state: run.state, failingTold: !!run.told && !!context.failing };
     },
   } as unknown as TaskTurns;
   const alerts: string[] = [];
@@ -110,6 +111,22 @@ test("the third failure in a row is said once, then weekly while it goes on; a r
   expect(s.notices()).toHaveLength(2);
   await s.at(march(14));
   expect(s.notices()).toHaveLength(3);
+});
+
+// A run that couldn't do its task has a report of its own: the third brought it and the notice, one after the other.
+test("a failure whose own report says how often it failed brings no notice as well; weekly as the notice", async () => {
+  const s = server();
+  s.task("Flat search");
+  s.fail();
+  s.run.told = true;
+  for (let d = 1; d <= 9; d++) await s.at(march(d));
+  expect(s.notices()).toHaveLength(0);
+  expect(s.contexts.map((c) => c.failing)).toEqual([undefined, undefined, 3, ...Array.from({ length: 6 }, () => undefined)]);
+  // A week on, a quiet one: the notice says it.
+  s.run.told = false;
+  await s.at(march(10));
+  expect(s.contexts.at(-1)!.failing).toBe(10);
+  expect(s.notices().map((n) => n.text.split(".")[0])).toEqual(["“Flat search” failed 10 times in a row"]);
 });
 
 test("a stopped run and one refused by the provider's limit count neither way; new instructions start again", async () => {

@@ -2345,11 +2345,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && services.schedules.isBriefOf(scheduleId, "")
         ? services.look.forBrief()
         : undefined,
-    finishWorkerPages: (id) => {
+    finishWorkerPages: (id, finished) => {
       const w = chats.worker(id);
       // A scheduled run's too: a page it left waiting on the user goes to the schedule's chat, where the answer lands.
       if (!chats.exists(w.chatId)) return;
-      if (w.state === "done") {
+      if (finished ?? w.state === "done") {
         const mine = browsers.list(id).map((b) => b.id);
         browsers.inherit(id, w.chatId, chats.askerOf(id));
         // A scheduled run's approval for a handed-over page is acted on in the schedule's chat, where the answer lands.

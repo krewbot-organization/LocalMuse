@@ -4,6 +4,7 @@ import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { RpcError } from "../core/errors.ts";
 import type { Author, Chat, Message, Part, ChatSearchHit, Worker } from "../protocol/models.ts";
+import { couldNot, resultSaid } from "../schedules/run-lines.ts";
 
 interface ChatRow {
   id: string;
@@ -985,7 +986,9 @@ export class ChatStore {
           ? "failed"
           : last?.error === STOPPED
             ? "stopped"
-            : "done";
+            : row.schedule_id && last && couldNot(textIn(last.parts))
+              ? "failed"
+              : "done";
     return {
       id: row.id,
       title: row.title,
@@ -1115,9 +1118,11 @@ function stepOf(parts: string): { doing?: string } {
   return line ? { doing: line } : {};
 }
 
+const textIn = (parts: string) => (JSON.parse(parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n");
+
 export function runResult(state: Worker["state"], last: { error: string | null; parts: string } | null): string {
-  const text = last ? (JSON.parse(last.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") || last.error || "" : "";
-  const said = /^\s*result:\s*(.+)$/im.exec(text)?.[1]?.trim().slice(0, 80);
+  const text = last ? textIn(last.parts) || last.error || "" : "";
+  const said = resultSaid(text)?.slice(0, 80);
   return state === "done" ? said || "done" : state === "stopped" ? "stopped" : `failed${said ? `: ${said}` : ""}`;
 }
 

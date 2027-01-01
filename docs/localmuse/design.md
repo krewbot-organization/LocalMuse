@@ -1874,6 +1874,12 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   it goes on. A run more than 3 hours late is told too, at most weekly (a task that runs several times a day: none
   for 24 hours). One notice a day for all of a chat's tasks, in the check-in's hours. Not for paused tasks, skipped
   dates or runs that waited for the model provider's limit. Checked in `server/test/unit/schedule-trouble.test.ts`.
+- **A run that ends without an error but couldn't do its task is a failed one.** It says so in its report's last line,
+  `Could do the task: no` (`RUN_ENDING` in `turn-runner.ts`, read in `run-lines.ts`): the person didn't get what the task
+  asks for, such as an expired sign-in or a named source out of reach. Nothing new, or a source that wasn't needed, is no
+  failure, and neither is a report without the line. Only its state, the count and the notice change: its report is told
+  as its `Tell the user` line says, every time, and a page it left open still goes to the chat. When the notice is due, that
+  report says how often it failed instead, so the person doesn't get both. Models can misjudge it, mostly when another source gave the answer.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
   An accepted report waits in the existing database until its batch enters the chat queue. Group by
   chat and person, and keep each report separate from the task that produced it. A restart during that

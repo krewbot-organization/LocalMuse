@@ -127,10 +127,20 @@ describe("background check-in", () => {
           `event board: “Board meeting” ${at("2026-11-10T14:00:00.000Z")} – ${at("2026-11-10T15:00:00.000Z")}`,
         );
         expect(req.lastUser).toContain("Open To-do items:");
-        return { tools: [{ name: "Bash", input: { command: "echo hi > /tmp/x" } }] };
+        // MEMORY.md is in its system prompt, and its instructions say so rather than sending it to read the file.
+        expect(JSON.stringify(req.body)).toContain("MEMORY.md, already in your instructions, has context about the user");
+        return {
+          tools: [
+            { name: "Bash", input: { command: "echo hi > /tmp/x" } },
+            { name: "Read", input: { file_path: "MEMORY.md" } },
+          ],
+        };
       },
       (req) => {
-        expect(req.toolResults[0]!.text).toContain("Not available in the background check-in");
+        const texts = req.toolResults.map((r) => r.text);
+        expect(texts.every((x) => x.includes("Not available in the background check-in"))).toBe(true);
+        // A bare file name isn't in the memory folder: the refusal says where its files are, and that MEMORY.md is already there.
+        expect(texts[0]).toContain(`(${t.app.services.paths.memory}/…, by whole path). MEMORY.md is already in your instructions.`);
         return { text: "Nothing urgent." };
       },
     );
