@@ -145,10 +145,16 @@ async function noted(by: "person" | "other", d = day(3)) {
 
 test("it closes when the one who promised did it, also in a mail that names no time; brought back, it stays", async () => {
   const thread = await noted("other");
+  // Nothing attached, and no link: forgotten.
   theirs("Here's the plan.", thread, undefined, 2000);
   says({ mail: "M1", promise: "P1", kept: true, quote: "Here's the plan." });
   await tick();
-  expect(list()).toMatchObject([{ state: "done", keptQuote: "Here's the plan." }]);
+  expect(t.fake.promisingRequests).toHaveLength(1);
+  expect(list()).toMatchObject([{ state: "open" }]);
+  theirs("Oh, here's the plan: https://files.example/plan", thread, undefined, 3000);
+  says({ mail: "M1", promise: "P1", kept: true, quote: "Oh, here's the plan: https://files.example/plan" });
+  await tick();
+  expect(list()).toMatchObject([{ state: "done", keptQuote: "Oh, here's the plan: https://files.example/plan" }]);
   const { promise } = await t.host.call("promises.setDone", { id: list()[0]!.id, done: false });
   expect(promise).toMatchObject({ state: "open" });
   expect(promise.keptQuote).toBeUndefined();

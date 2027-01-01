@@ -219,7 +219,12 @@ export class PromiseFinder {
       // Only whoever promised keeps it or puts it off, and only to the one it was promised to.
       if (promise.by !== h.by || !h.open.some((p) => p.id === promise.id)) return "refused";
       if (!promises.open().some((p) => p.id === promise.id)) return "refused";
-      if (f.kept) return (promises.setState(promise.id, "done", f.quote), "kept");
+      if (f.kept) {
+        // "Here's the quote", with nothing in it: forgotten, as happens.
+        if (HERE.test(h.words) && !h.files.length && !/https?:\/\//i.test(h.words)) return "refused";
+        promises.setState(promise.id, "done", f.quote);
+        return "kept";
+      }
     }
     const written = this.day(h.at);
     const quote = f.quote.replace(/\s+/g, " ").trim().slice(0, 300);
@@ -248,6 +253,10 @@ export class PromiseFinder {
     return withOffset(at, this.d.timeZone()).slice(0, 10);
   }
 }
+
+/** Words that come with a file or a link. */
+const HERE =
+  /(?<!\p{L})(?:here(?:['’]s| is| are| you go)|attached|enclosed|anbei|hier (?:ist|sind|kommt|kommen)|(?:im|in der) anhang|angehängt|voici|ci-joint\p{L}*|en pièce jointe|aquí (?:está|están|tienes|va|van)|adjunt\p{L}*|ecco\p{L}*|allegat\p{L}*|in allegato|segue|seguem|em anexo|aqui (?:está|estão|vai)|hierbij|bijgevoegd|bijlage|hier is|w załączniku|załączam|oto|bifoga\p{L}*|här (?:är|kommer))(?!\p{L})/iu;
 
 const addressOf = (s: string) => (/<([^<>]*)>\s*$/.exec(s)?.[1] ?? s).trim().toLowerCase();
 /** The name in front of the address; it's the sender's own choice, so a plain and short one. */
