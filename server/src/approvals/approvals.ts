@@ -637,11 +637,6 @@ export class Approvals {
     return !!turn && (turn.untrusted || !!turn.afterNotes);
   }
 
-  /** Chats whose latest turn did. */
-  outsideChats(): string[] {
-    return [...this.turns.keys()].filter((id) => this.writesFromOutside(id));
-  }
-
   /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */
   knownSite(chatId: string, host: string): boolean {
     return (

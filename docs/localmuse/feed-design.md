@@ -115,15 +115,15 @@ the after-chat memory pass also names what the person likes, in the same answer 
 code decides what counts (`server/src/feed/topics.ts`).
 
 - **Source:** only the owner's own messages of up to 500 characters, with the quote found in the message. Never a
-  reply, a mail, a page, a worker's or a task's chat, a guest, notes pasted from another assistant, or a message an
-  idea sent. A topic with a word the assistant used first, in any chat (within 14 days), doesn't count when the person
+  reply, a mail, a page, a worker's or a task's chat, a guest, notes pasted from another assistant, a post or mail
+  they quote, or a message an idea sent. A topic with a word the assistant used first, in any chat (within 14 days), doesn't count when the person
   answers.
 - **Counts** once it came up on 2 days, and not before the owner's 4th conversation (a chat on one day). It goes
   after 60 days without coming up. At most 5 together with the person's own lines, which come first.
 - **Never:** health, money, religion, politics, relationships (the model's own kind, plus a word list in the main
   languages over the topic and the words it's from); places, a local club, towns of the world's time zones, and names
   from a memory line that says where they live; names of people on the memory's pages, friends, and contacts (asked of the
-  Mac; a name waits until the Mac can answer); numbers, links and addresses. Unsure means no.
+  Mac; a name waits until the Mac can answer), also in "chess with Anna"; numbers, links and addresses. Unsure means no.
 - **"What I look for"** on top of the Feed lists the person's own lines and the topics (`feed.interests`), with Edit
   (`feed.addInterest`, `feed.removeInterest`); in a chat, `feed_interests`. A topic taken off never comes back, nor one
   that shares a main word with it. The person's own lines are only changed when they ask. Guests see the written lines
@@ -135,7 +135,8 @@ code decides what counts (`server/src/feed/topics.ts`).
 - **Searched for** only once one of the owner's apps has asked for that list, so the topics can be seen first. The
   person's own lines are searched for as before.
 - **A Feed line the assistant wrote** in MEMORY.md after its chat read something from outside isn't searched for,
-  unless the person's message named it. They can add it under Edit.
+  unless the person's message named it, also once it's reworded; what the line replaced goes on counting. It's told
+  apart when the reply ends, and before an edit or a pass saves the page. They can add it under Edit.
 - **What was remembered before** is looked through once: one call over at most 150 facts with the person's kept words,
   then the same checks. Facts from a chat that had read something from outside earlier that day, or in the 6 hours
   before, are left out. A failed call is tried again the next day, 3 times in all.

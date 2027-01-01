@@ -200,6 +200,61 @@ describe("a topic never counts", () => {
     expect(db.query("SELECT * FROM feed_topics").all()).toEqual([]);
   });
 
+  test("their home, however the line says it", () => {
+    for (const [line, topic] of [
+      ["Lives and works in Leeds", "Leeds rugby"],
+      ["Vive en Zaragoza", "Zaragoza baloncesto"],
+      ["Vive e lavora a Bologna", "Bologna basket"],
+      ["Wohnt und arbeitet in Köln", "Köln Karneval"],
+      ["Habite et travaille à Nantes", "Nantes handball"],
+      ["Lives in St. Albans", "Albans rugby"],
+      ["Lives in Brighton and Hove", "Hove cricket"],
+      ["Home city: Leeds", "Leeds rugby"],
+      ["lives in leeds", "Leeds rugby"],
+      ["Likes Chess and lives in Lodi", "Lodi cricket"],
+    ] as const) {
+      about = [`- ${line}`];
+      twice(topic, "sport", `I like ${topic}`);
+    }
+    expect(db.query("SELECT name FROM feed_topics").all()).toEqual([]);
+    about = ["- Home: Kreuzberg", "- Likes Chess and lives in Lodi"];
+    twice("Chess", "games", "I like chess");
+    twice("Home brewing", "hobby", "I like home brewing");
+    expect(shown().sort()).toEqual(["Chess", "Home brewing"]);
+  });
+
+  test("somebody they know, in any kind of topic and however it's written", async () => {
+    people = ["Marco Bianchi"];
+    loose = ["Giulia"];
+    twice("Chess with Marco", "games", "I love chess with Marco");
+    twice("chess with marco", "games", "I love chess with marco");
+    twice("Giulia's garden", "hobby", "I love Giulia's garden");
+    expect(db.query("SELECT name FROM feed_topics").all()).toEqual([]);
+    people = [];
+    contacts = async (name) => name === "Anna";
+    twice("Tennis with Anna", "sport", "I love tennis with Anna");
+    twice("Assassin's Creed", "games", "I love Assassin's Creed");
+    expect(shown()).toEqual([]);
+    await topics.checkContacts();
+    expect(shown()).toEqual(["Assassin's Creed"]);
+  });
+
+  test("words of a post they quote", () => {
+    const post = "> Padel open day on Saturday\n> Club Office\n\n";
+    now = START;
+    for (const at of [START, START + DAY]) {
+      topics.note([named("Padel", "sport", "Padel open day", say(`${post}What time does it end?`, at))]);
+      topics.note([named("Padel", "sport", "padel sounds fun", say(`${post}padel sounds fun`, at + 1000))]);
+    }
+    expect(db.query("SELECT name FROM feed_topics").all()).toEqual([]);
+  });
+
+  test("one like a topic that was taken off, also when it was there already", () => {
+    twice("Italian jazz", "music", "I like Italian jazz");
+    db.query("INSERT INTO feed_topics (id, name, kind, removed) VALUES ('x', 'Jazz piano', 'music', 1)").run();
+    expect(shown()).toEqual([]);
+  });
+
   test("their home under another word, or in another language", () => {
     about = ["- Home: Kreuzberg, Berlin"];
     twice("Kreuzberg street art", "art_design", "I like Kreuzberg street art");
@@ -253,6 +308,40 @@ describe("a topic never counts", () => {
     reply("How was chess?", START + DAY);
     topics.note([named("Chess", "games", "chess", say("chess was fun", START + 15 * DAY))]);
     expect(shown().sort()).toEqual(["Chess", "Classical guitar"]);
+  });
+
+  test("but it does after the assistant's everyday words, in another form of the word, and with ordinary names", () => {
+    now = START;
+    for (const text of [
+      "Done: 1 reminder set.",
+      "Want me to start now?",
+      "I'll plan that.",
+      "Should I run the check?",
+      "Here's the photo.",
+    ])
+      reply(text, START - DAY);
+    for (const [topic, kind, said] of [
+      ["Formula 1", "sport", "I love Formula 1"],
+      ["Star Wars", "film_tv", "I love Star Wars"],
+      ["Plants", "hobby", "I love plants"],
+      ["Running", "sport", "I love running"],
+      ["Photography", "hobby", "I love photography"],
+      ["Hiking", "hobby", "I hike every weekend"],
+      ["Baking", "food", "I bake every weekend"],
+      ["Trumpet", "music", "I play the trumpet"],
+      ["Cryptography", "science", "I love cryptography"],
+      ["Miles Davis", "music", "I love Miles Davis"],
+      ["Node.js", "industry", "I love Node.js"],
+      ["AC/DC", "music", "I love AC/DC"],
+    ] as const) {
+      db.run("DELETE FROM feed_topics");
+      twice(topic, kind, said);
+      expect(shown(), topic).toEqual([topic]);
+    }
+    db.run("DELETE FROM feed_topics");
+    topics.note([named("Planes", "hobby", "planes", say("I love planes", START))]);
+    topics.note([named("Plants", "hobby", "plants", say("I love plants", START + DAY))]);
+    expect(shown()).toEqual([]); // once each
   });
 
   test("when the assistant brought it up and they only answer", () => {

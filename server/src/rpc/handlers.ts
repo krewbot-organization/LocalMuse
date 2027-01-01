@@ -1264,11 +1264,16 @@ export function buildRouter(s: Services): RpcRouter {
   const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
   r.on("memory.get", ({ page: name }) => page(name).get());
   r.on("memory.set", async ({ page: name, text, revision }) => {
+    const before = s.memory.text();
     const info = await page(name).set(text, revision);
-    s.interests.edited();
+    s.interests.edited(before);
     return info;
   });
-  r.on("memory.undo", ({ page: name, revision }) => page(name).undo(revision));
+  r.on("memory.undo", async ({ page: name, revision }) => {
+    const info = await page(name).undo(revision);
+    s.interests.edited(""); // what the assistant added and they undid wasn't theirs to take out
+    return info;
+  });
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
   // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file
   // downloaded (GET /files/<path>) and deleted.

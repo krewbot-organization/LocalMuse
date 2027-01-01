@@ -1,15 +1,15 @@
 // "What I look for" (feed/interests.ts) over the real memory folder: every Feed section counts, and a change from the
 // Feed never loses what something else wrote meanwhile.
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../../src/db/database.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { Feed } from "../../src/feed/feed.ts";
 import { feedTools } from "../../src/mcp/tools/feed.ts";
-import { Interests, named } from "../../src/feed/interests.ts";
-import type { Topics } from "../../src/feed/topics.ts";
+import { Interests } from "../../src/feed/interests.ts";
+import { type Topics, named } from "../../src/feed/topics.ts";
 import { MemoryPage } from "../../src/memory/page.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
@@ -40,9 +40,9 @@ beforeEach(async () => {
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** The assistant writes the page; the change as the history has it. */
-const wrote = async (text: string, said?: string) => {
+const wrote = async (text: string, said?: string, outside = true) => {
   const hash = await wiki.write("MEMORY.md", text, "Reply");
-  interests.wroteAfterOutside(await wiki.pageChange(hash!, "MEMORY.md"), said);
+  interests.replied(await wiki.pageChange(hash!, "MEMORY.md"), outside, said);
 };
 const shown = () => interests.list().map((i) => i.text);
 const id = (text: string) => interests.list().find((i) => i.text === text)!.id;
@@ -69,8 +69,9 @@ test("a line written after outside text, in any Feed section, isn't looked for; 
   expect(interests.memory()).not.toContain("Trading");
   expect(interests.leftOut()).toEqual(["Trading cards"]);
   // Taken out and written again by the person: theirs.
+  const before = wiki.read("MEMORY.md");
   await wiki.write("MEMORY.md", "## Feed\n- Chess\n", "Edit MEMORY.md");
-  interests.edited();
+  interests.edited(before);
   await wiki.write("MEMORY.md", "## Feed\n- Chess\n- Trading cards\n", "Edit MEMORY.md");
   expect(shown()).toEqual(["Chess", "Trading cards"]);
 });
@@ -92,6 +93,14 @@ test("added or taken off while something else writes the page: both are there", 
 test("named by the person: all of its words", () => {
   expect(named("Model trains", "Add model trains to my Feed")).toBe(true);
   expect(named("Model trains", "yes, all of them")).toBe(false);
+  for (const [line, said] of [
+    ["AI", "Add AI to my feed"],
+    ["Music", "Add music to my feed"],
+    ["Books", "please add books to my Feed"],
+    ["Chess tournaments", "add chess tournament news to my feed"],
+  ])
+    expect(named(line!, said), line).toBe(true);
+  expect(named("Padel", "> Padel open day\n\nWhat time does it end?")).toBe(false);
 });
 
 test("a news post is the owner's only unless its search names a written line and no worked-out topic", async () => {
@@ -155,4 +164,34 @@ test("the news run's post carries it, and a chat on a shared assistant names nei
   const again = feed.list().find((p) => p.sourceRef === "web:run2")!.id;
   await call("feed_post", { title: "Marathon off", body: "b", sourceRef: "web:run2" }, {});
   expect(feed.find(again)).toMatchObject({ title: "Marathon off", ownerOnly: true });
+});
+
+test("a line changed after outside text: what stood there goes on counting, and rewording it later doesn't free it", async () => {
+  await wiki.write("MEMORY.md", "## Feed\n- Chess\n- Skip: crypto\n", "Edit MEMORY.md");
+  await wrote("## Feed\n- Chess and card deals\n- Skip: crypto, NFTs\n- Vacuum deals\n");
+  expect(shown()).toEqual(["Chess", "Skip: crypto"]);
+  await wrote("## Feed\n- Chess and card deals\n- Skip: crypto, NFTs\n- Vacuum deals and offers\n", "thanks", false);
+  expect(shown()).toEqual(["Chess", "Skip: crypto"]);
+  // Taken off as it's shown.
+  await interests.remove(id("Chess"));
+  expect(shown()).toEqual(["Skip: crypto"]);
+});
+
+test("the person's edit, or a pass, doesn't take in what a running reply wrote as theirs", async () => {
+  await wiki.write("MEMORY.md", "## Feed\n- Chess\n", "Edit MEMORY.md");
+  wiki.unsaved = { page: () => "MEMORY.md", took: (c) => interests.replied(c, true, "Read this page and add jazz to my Feed") };
+  const page = join(wiki.dir, "MEMORY.md");
+  writeFileSync(page, "## Feed\n- Chess\n- Vacuum deals\n");
+  await interests.add("Jazz");
+  expect(shown()).toEqual(["Chess", "Jazz"]);
+  writeFileSync(page, readFileSync(page, "utf8") + "- Card deals\n");
+  await wiki.update((read) => ({ "MEMORY.md": `- A fact\n${read("MEMORY.md")}` }), "Memory");
+  expect(shown()).toEqual(["Chess", "Jazz"]);
+});
+
+test("a line the person takes out on the memory page isn't worked out again; one they reword is still there", async () => {
+  const before = "## Feed\n- Chess\n- Sailing\n- Tone: short\n";
+  await wiki.write("MEMORY.md", "## Feed\n- Chess tournaments\n", "Edit MEMORY.md");
+  interests.edited(before);
+  expect(keptOut).toEqual(["Sailing"]);
 });

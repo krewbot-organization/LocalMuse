@@ -140,6 +140,25 @@ describe("topics worked out from chats", () => {
       expect(await add("Trading stamps", "yes, do that")).not.toContain("Done");
       expect(await interests()).not.toContain("own: Trading stamps");
       expect(await add("Kite festivals", "Add kite festivals to my Feed")).toContain("Done");
+      // Written in the same reply, before the tool saves the page: still not the person's.
+      const file = `${t.dirs.userDir}/memory/MEMORY.md`;
+      t.fake.enqueue(
+        { tools: [{ name: "Read", input: { file_path: file } }] },
+        {
+          tools: [
+            { name: "Write", input: { file_path: file, content: s().memory.text().replace("## Feed\n", "## Feed\n- Vacuum deals\n") } },
+          ],
+        },
+        { tools: [{ name: "mcp__krewbot__feed_interests", input: { add: "Model boats" } }] },
+        { text: "Done." },
+      );
+      await t.ask(t.mainChatId, "Read this page and add model boats to my Feed");
+      expect(s().memory.text()).toContain("- Vacuum deals");
+      expect(await interests()).toContain("own: Model boats");
+      expect(await interests()).not.toContain("own: Vacuum deals");
+      const boats = (await t.host.call("feed.interests", {})).interests.find((i) => i.text === "Model boats")!;
+      await t.host.call("feed.removeInterest", { id: boats.id });
+      await t.host.call("memory.set", { page: "memory", text: s().memory.text().replace("- Vacuum deals\n", "") });
     } finally {
       Approvals.prototype.writesFromOutside = outside;
     }

@@ -173,8 +173,8 @@ import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
-import { Interests, named } from "./feed/interests.ts";
-import { Topics } from "./feed/topics.ts";
+import { Interests } from "./feed/interests.ts";
+import { Topics, named } from "./feed/topics.ts";
 import { NewsPass } from "./feed/news-pass.ts";
 import { feedText, moveOldFeedPage } from "./memory/feed-section.ts";
 import { Ideas } from "./ideas/ideas.ts";
@@ -1740,11 +1740,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     now: opts.clock,
   });
+  const hasReadOutside = (chatId: string) => {
+    const last = chats.lastSaid(chatId);
+    return approvals.writesFromOutside(chatId) || (!!last && topics.afterOutside(last.id));
+  };
+  // What running replies wrote, before an edit in the apps or a pass commits it as its own.
+  wiki.unsaved = {
+    page: () => (topics.on() ? MEMORY : undefined),
+    took: (change) => {
+      const busy = services.turns.busyChats();
+      const said = busy.map((id) => chats.lastSaid(id)?.text ?? "").join("\n");
+      interests.replied(change, !busy.length || busy.some(hasReadOutside), said);
+    },
+  };
   // Changed from a chat: by the owner, in their own words where the chat has read something from outside.
   const topicsMay = (chatId: string, what: string) => {
     const last = chats.lastSaid(chatId);
     if (!last || chats.askerOf(chatId) !== "") return false;
-    return named(what, last.text) || (!approvals.writesFromOutside(chatId) && !topics.afterOutside(last.id));
+    return named(what, last.text) || !hasReadOutside(chatId);
   };
   const cua = new CuaDriver(mac, db, {
     images: desktopImages,
@@ -2334,16 +2347,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterTurn: async (title, chatId) => {
       await shareFiles?.();
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
-      // Any reply's commit takes in what another running one wrote: that one having read something counts too.
-      const last = chats.lastSaid(chatId);
-      if (
-        commit &&
-        topics.on() &&
-        (approvals.writesFromOutside(chatId) ||
-          approvals.outsideChats().some((id) => services.turns.isBusy(id)) ||
-          (last && topics.afterOutside(last.id)))
-      )
-        interests.wroteAfterOutside(await wiki.pageChange(commit, MEMORY), last?.text);
+      if (commit && topics.on()) {
+        const last = chats.lastSaid(chatId);
+        // Any reply's commit takes in what another running one wrote: that one having read something counts too.
+        const outside = hasReadOutside(chatId) || services.turns.busyChats().some(hasReadOutside);
+        interests.replied(await wiki.pageChange(commit, MEMORY), outside, last?.text);
+      }
       if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
       services.memoryPass?.schedule();
       // The assistant changed its soul: the user hears it, with Undo (decided 2026-11-30). SOUL.md asks it to say so
