@@ -124,7 +124,7 @@ test("a calendar event posted as app:<its id>, an address, is that event; anythi
         : Promise.reject(new AccountApiError(404, "Not found")),
   } as never;
   const sources = new CheckedFeedSources(cal, cal, { found: () => undefined } as never, new AppLinkLog());
-  expect(await sources.check(`app:${ID}`, "pass-1")).toEqual({
+  expect(await sources.check(`app:${ID}`, "pass-1")).toMatchObject({
     sourceType: "calendar",
     sourceRef: `cal:${ID}`,
     key: `cal:${ID}`,

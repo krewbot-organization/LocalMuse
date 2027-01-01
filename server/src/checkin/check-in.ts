@@ -2,11 +2,12 @@ import type { ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
-import type { CalendarEvent, MailSummary } from "../mail/types.ts";
+import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
 import { FIRST_HOUR, LAST_HOUR } from "../proactive/unasked.ts";
 import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
@@ -103,6 +104,8 @@ export interface CheckInDeps {
   renewals?(): Pick<Renewals, "due" | "told"> | undefined;
   /** Renewals a mailbox couldn't be asked about before are checked again, each morning. */
   retryRenewals?(day: string): Promise<void>;
+  /** Holds back posts that only repeat the calendar. */
+  calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** Mails about the person's own accounts (notices.ts): what has to be said at once. */
@@ -130,7 +133,7 @@ interface AccountChanges {
   account: Account;
   /** New inbox mail; `unknown` when Gmail's history expired (or there was no cursor yet). */
   mail: MailSummary[] | "unknown";
-  calendar: CalendarEvent[] | "unknown";
+  calendar: ChangedEvent[] | "unknown";
   cursors: { gmail?: string; calendar?: string };
 }
 
@@ -370,6 +373,15 @@ export class CheckIn {
     this.pass = pass;
     if (this.d.notices) this.d.notices.since = win.start;
     const endNumbers = this.d.tracking.numberFor(passId);
+    await this.d.calendarNews?.findOverlaps(
+      changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar : [])),
+      accounts.filter((a) => hasCalendar(a)),
+    );
+    const endCalendar = this.d.calendarNews?.begin(passId, {
+      events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
+      threads: new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
+      since: first ? started - 24 * HOUR : win.start,
+    });
     const endNews = this.d.tracking.newsFor(passId, news);
     const endRefused = this.d.refusedMail?.begin(passId) ?? (() => {});
     // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
@@ -411,6 +423,7 @@ export class CheckIn {
     endNumbers();
     endNews();
     endRefused();
+    const known = endCalendar?.() ?? 0;
     // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
     // offers the same changes (apps' too) again.
     if (!result.ok || this.interrupted) {
@@ -423,7 +436,13 @@ export class CheckIn {
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const covered = coveredDates(result.text);
     if (morning) await this.hold(today, [...onCalendar, ...coming.map((c) => c.id)], coming, covered, birthdays.length > 0);
-    log.info("check-in done", { morning, urgent: posted.length, feed: this.d.feed.countForPass(passId), tools: result.toolCalls.length });
+    log.info("check-in done", {
+      morning,
+      urgent: posted.length,
+      feed: this.d.feed.countForPass(passId),
+      known,
+      tools: result.toolCalls.length,
+    });
     return { ran: true, morning, ok: true, urgent: posted.length, posted: noticed || posted.length > 0 };
   }
 
@@ -768,7 +787,7 @@ export class CheckIn {
       else {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
         for (const e of c.calendar.slice(0, MAX_LISTED)) {
-          lines.push(`  - event ${e.id}: ${e.status === "cancelled" ? "CANCELLED" : `“${e.summary}” ${eventTimes(e, tz)}`}`);
+          lines.push(`  - event ${e.id}: ${eventChange(e, tz)}`);
         }
       }
       context.push(lines.join("\n"));
@@ -797,7 +816,7 @@ export class CheckIn {
   }
 }
 
-const MORNING = `This is the morning pass: also look over today's calendar and the open To-do items (due today, overdue, or not updated in days), and note anything that needs doing today. A Feed post about something unusual today is fine; don't post the routine schedule.
+const MORNING = `This is the morning pass: also look over today's calendar and the open To-do items (due today, overdue, or not updated in days), and note anything that needs doing today. Don't post what the calendar shows anyway.
 
 `;
 
@@ -839,7 +858,7 @@ export const CHECK_IN_TOOLS = new Set([
 const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own, not in a conversation; the user doesn't see this session. Look at what's new above (read threads and events with your mail and calendar tools when the summary isn't enough; MEMORY.md, already in your instructions, has context about the user) and keep the To-do list and the Feed current. Each item has one home; decide in this order:
 
 1. To-do: it goes wrong if nobody acts, or the user asked to be reminded (a reply that's needed, a payment or deadline, a document to sign, a conflict to resolve). Give it a due date when there is one and pass its source (gmail:<threadId> or cal:<eventId>). Mark it urgent only when it needs attention within hours (today); most things aren't urgent. Urgent ends by itself after that day: don't mark an old item again or move its date unless something new came in. Update or close existing items instead of adding duplicates; close items the news resolves.
-2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.
+2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). An event they can see in their calendar isn't news: post one only when it moved, was cancelled or is an invitation, or when it affects something else (\`affects\`). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.
 3. A mail about a subscription: a yearly plan renewing, a trial ending or a price going up goes only to note_renewal, never to track or the Feed, also not as a warning that it may be fake. If it's refused, leave it off. Monthly renewals: nothing.
 4. A mail that says something happened on one of the user's own accounts (its password or a way to recover it or sign in changed, a sign-in blocked or unusual or on a new device, a passkey added, a sign-in code, an app or site given access) goes only to note_account_notice, in any language, each such mail, also when it may be fake. Never to track or the Feed, and write no line about it.
 5. Otherwise nothing: newsletters, receipts, notifications, routine meetings already on the calendar. Doing nothing is a normal result.
@@ -848,6 +867,25 @@ const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own,
 - Don't send email or change the calendar unless the user's instructions ask for that; anything that needs approval is queued as usual.
 
 Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: ") and what you'd say to the user about it: one or two plain sentences, the way you'd talk to them, with who or what it's about, by when, and the next step. Keep each line to its own item. KrewBot leaves out what they've been told before and sends the rest. If nothing is urgent, finish with: Nothing urgent.`;
+
+/** What changed on an event, with how it was before where that's known. */
+function eventChange(e: ChangedEvent, tz: string): string {
+  const name = e.summary ? `“${oneLine(e.summary, 160)}” ` : "";
+  // Whoever sends an invitation writes its place.
+  const at = (x: { location?: string }) => (x.location ? ` at ${oneLine(x.location, 120)}` : "");
+  const times = e.was && `${eventTimes({ ...e, wall: undefined, ...e.was }, tz)}${at(e.was)}`;
+  const same = times === `${eventTimes(e, tz)}${at(e)}` && e.was?.status !== e.status;
+  const before = same ? `${e.was!.status}, now ${e.status}` : times;
+  if (e.status === "cancelled") return `CANCELLED${name ? ` ${name.trim()}` : ""}${times ? ` (was ${times})` : ""}`;
+  const now = `${name}${eventTimes(e, tz)}${at(e)}`;
+  const clash = e.overlaps
+    ? `; OVERLAPS ${e.overlaps.map((o) => `“${oneLine(o.summary, 80)}” ${eventTimes(o, tz)} [cal:${o.id}]`).join(" and ")}`
+    : "";
+  if (e.change === "new") return `${now} (new)${clash}`;
+  if (e.change) return `${now} (${before ? `was ${before}` : "moved"})${clash}`;
+  // Without a word about it, a model took a changed description for a move (trial 2027-01-01).
+  return `${now} (${before ? `was ${before}` : "something else in it changed; same time and place"})`;
+}
 
 function postLine(p: FeedPost): string {
   const state =

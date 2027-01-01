@@ -174,6 +174,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
+import { CalendarNews } from "./checkin/calendar-news.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { Interests } from "./feed/interests.ts";
 import { Topics, named } from "./feed/topics.ts";
@@ -1848,7 +1849,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     macAccess,
     webSearch: undefined as unknown as WebSearch,
     tracking,
-    feed: new Feed(db, events, tracking, chats, opts.clock),
+    feed: new Feed(db, events, tracking, chats, opts.clock, () => userTimeZone()),
     ideas: new Ideas(db, events, () => userTimeZone(), opts.clock),
     bugReports: new BugReports({
       db,
@@ -2740,6 +2741,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       .filter((a) => a.mailOrCalendar)
       .map((a) => a.name),
   );
+  const calendarNews = new CalendarNews({
+    look: (ref, turnId) => checkedSources.check(ref, turnId),
+    events: (accountId, from, to) =>
+      services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 5000 }),
+    now: opts.clock ?? Date.now,
+    appLink: (turnId, url) => appLinks.found(turnId, url),
+    openItems: () => services.tracking.openItems(),
+    meant: (id, turnId) => services.tracking.meantId(id, turnId),
+    timeZone: () => userTimeZone(),
+  });
   const refusedMail = new RefusedMail({
     items: () => services.tracking.list(),
     posts: () => services.feed.list(),
@@ -2825,7 +2836,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => connectors.mailAppFiles(),
     ),
     ...bugReportTools(services.bugReports),
-    ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay), refusedMail),
+    ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay, calendarNews), refusedMail),
     ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
@@ -3093,6 +3104,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     retryRenewals: (day) => renewals.retry(day),
     notices,
     refusedMail,
+    calendarNews,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)

@@ -100,9 +100,20 @@ export interface CalendarEvent {
   /** The organizer is this account (under any of its addresses). */
   organizerIsSelf?: boolean;
   status: string;
+  /** Marked as free: it takes no time. */
+  free?: boolean;
   /** Repeats: an answer to it covers every occurrence. */
   recurring?: boolean;
   htmlLink?: string;
+}
+
+/** An event that isn't as it was at the last look. */
+export interface ChangedEvent extends CalendarEvent {
+  /** "moved": another time, place or standing (also when how it was isn't known). Left out: something else in it changed. */
+  change?: "new" | "moved" | "cancelled";
+  was?: Pick<CalendarEvent, "start" | "end" | "wall" | "location" | "status">;
+  /** New or moved onto these (checkin/calendar-news.ts). */
+  overlaps?: CalendarEvent[];
 }
 
 /** An answer to a calendar invite. */
@@ -157,7 +168,7 @@ export interface AccountProvider {
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
   mailSummaries(ids: string[]): Promise<MailSummary[]>;
   /** Without a token: a full sync whose events callers ignore (they keep the token). */
-  calendarChanges(syncToken?: string): Promise<{ events: CalendarEvent[]; syncToken: string } | "expired">;
+  calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired">;
   listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]>;
   getEvent(eventId: string): Promise<CalendarEvent>;
   createEvent(e: NewEvent): Promise<CalendarEvent>;

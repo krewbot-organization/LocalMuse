@@ -19,7 +19,7 @@ const MAX_SEARCHED = 2_000_000_000;
 const MAX_KEY = 20_000;
 const MAX_RULE = 4000;
 
-class TooMuchWork extends Error {}
+export class TooMuchWork extends Error {}
 
 /** The work being counted now. */
 let left: { steps: number; until: number } | undefined;

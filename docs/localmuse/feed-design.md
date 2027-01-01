@@ -33,12 +33,26 @@ The rubric, in order:
 - **When unsure between Tracking and Feed, use Feed.** A wrong Feed post costs little, and the user can
   promote it with "Track this". Tracking has to stay curated.
 - **Posts must synthesize, not mirror.** Write "Dentist moved to Thu 15:00 (was Wed)", not "New email from
-  Dr. X". Don't post routine calendar events. Post only new, changed or unusual ones.
+  Dr. X". Don't post routine calendar events.
+- **A check-in's post about an event needs news** (`server/src/checkin/calendar-news.ts`), checked by the server: since the
+  last check-in it moved (time, place, confirmed), was cancelled, or came as somebody's invitation. Otherwise the post
+  names what the event `affects`, and that is checked too: another event less than an hour away (not all-day ones, a
+  cancelled one or the same one in a second calendar), a mail that's new in this check-in, or a To-do item due that day
+  that was open before the check-in began. Posts someone asks for in a chat aren't held to it.
+- **What the server can't check** is whether a new mail has to do with the event. For an app's calendar it goes by the
+  times the app gives (`created`, `updated`), so any edit counts as a change; without them it isn't news.
+- **What changed** comes from the cursor: each event's version and how it stood at the last look. Of a series it's the
+  single time that moved or was taken out, or the next one when all of it moved. One that's over or came into the 90 days
+  looked at isn't a change, except an invitation still to be answered. One that can't be read is left out.
+- **A clash is named by the server:** what a new or moved event now overlaps is in the check-in's list of changes, once
+  for a pair until one of them moves, and such an event may be posted. Left out: all-day events, those marked as free,
+  declined or cancelled, the same event in a second calendar, and events that only touch.
 - **Zero posts is a normal result.** Personal posts are capped at 3 per check-in, and news posts at 5 per
-  day (prompt rule plus a server cap).
+  day, the person's own (prompt rule plus a server cap).
 
 **Dedupe and updates (server-enforced):**
 
+- A shortened event id (`cal:ev0122` for `…/work/ev0122.ics`) is taken for the one event whose address ends in it.
 - Every post has a `source_ref`:
   - `gmail:<threadId>`;
   - `cal:<eventId>`;
@@ -75,8 +89,7 @@ The rubric, in order:
     a change and defeats the skip. `historyTypes=messageAdded` is from the API reference and not re-checked
     here.
   - On a 404 or 410, treat the run as "changed" and query a time window (`newer_than:3h`).
-  - The morning pass should **not** skip. It is the only pass that runs when nothing has changed, and it can
-    post "today at a glance" style items.
+  - The morning pass should **not** skip. It is the only pass that runs when nothing has changed.
 
 **Web search in OpenCode (verified, opencode.ai/docs/websearch):**
 

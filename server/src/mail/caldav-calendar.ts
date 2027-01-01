@@ -1,11 +1,11 @@
 // Calendars over CalDAV (decisions of 2026-11-08). An event's id is its
 // object URL. Changes for the check-in compare ETags over the coming months (the cursor holds them).
 import ICAL from "ical.js";
-import { eachEvent, oneEvent, parseEvent } from "./calendar-work.ts";
+import { eachEvent, oneEvent, parseEvent, TooMuchWork } from "./calendar-work.ts";
 import { localToInstant } from "../schedules/recurrence.ts";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import { randomUUID } from "node:crypto";
-import { AccountApiError, type CalendarEvent, type InviteAnswer, type NewEvent } from "./types.ts";
+import { AccountApiError, type CalendarEvent, type ChangedEvent, type InviteAnswer, type NewEvent } from "./types.ts";
 
 export interface CalDavLogin {
   serverUrl: string;
@@ -115,8 +115,8 @@ export class CalDavCalendar {
   private async object(c: DAVClient, url: string): Promise<{ calendar: DAVCalendar; object: DAVCalendarObject }> {
     for (const calendar of await this.calendars(c)) {
       if (!url.startsWith(new URL(calendar.url, this.login.serverUrl).pathname) && !url.startsWith(calendar.url)) continue;
-      const [object] = await c.fetchCalendarObjects({ calendar, objectUrls: [url] });
-      if (object?.data) return { calendar, object };
+      const object = await this.fetched(c, calendar, url);
+      if (object) return { calendar, object };
     }
     throw new AccountApiError(404, "No such event");
   }
@@ -201,35 +201,325 @@ export class CalDavCalendar {
     if (!res.ok && res.status !== 404) throw new AccountApiError(res.status, `The calendar refused to delete it (${res.status})`);
   }
 
-  /** Events added, changed or removed since the cursor (a JSON map of object URL → ETag). */
-  async calendarChanges(syncToken?: string): Promise<{ events: CalendarEvent[]; syncToken: string } | "expired"> {
-    let before: Record<string, string> | undefined;
+  /**
+   * Events added, changed or removed since the cursor, which holds each event's version (ETag) and how it stood. Only
+   * what has another version is read. One that only left the window (it's over) or came into it (it's 90 days ahead now)
+   * isn't a change, except an invitation still to be answered: nobody told of it while it was further away.
+   */
+  async calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired"> {
+    let before: Cursor | undefined;
     if (syncToken) {
       try {
-        before = (JSON.parse(syncToken) as { v: number; etags: Record<string, string> }).etags;
+        before = JSON.parse(syncToken) as Cursor;
       } catch {
         return "expired";
       }
     }
     const c = await this.client();
     const now = Date.now();
-    const objects = await this.objects(c, new Date(now - WINDOW_BACK_MS).toISOString(), new Date(now + WINDOW_AHEAD_MS).toISOString());
+    const window = { from: now - WINDOW_BACK_MS, to: now + WINDOW_AHEAD_MS };
+    const objects = await this.objects(c, new Date(window.from).toISOString(), new Date(window.to).toISOString());
     const selves = await this.selves(c);
     const etags = Object.fromEntries(objects.map((o) => [o.url, o.etag ?? hash(o.data)]));
-    const events: CalendarEvent[] = [];
-    if (before) {
-      const known = before;
-      const changed = objects.filter((o) => known[o.url] !== etags[o.url]);
-      const read = await eachEvent(changed, (o) => toEvents(o, selves).slice(0, 1));
-      events.push(...read.events);
-      // Still a change the next time.
-      for (const { url } of read.waiting) etags[url] = known[url] ?? "";
-      for (const url of Object.keys(before)) {
-        if (!(url in etags)) events.push({ id: url, summary: "", start: "", end: "", allDay: false, attendees: [], status: "cancelled" });
+    const seen: Record<string, Seen> = {};
+    const missing = new Set(Object.keys(before?.etags ?? {}).filter((url) => !(url in etags)));
+    // Where each event was, by its id in every calendar: first the ones that aren't there anymore.
+    const was = Object.entries(before?.seen ?? {}).sort(([a], [b]) => Number(missing.has(a)) - Number(missing.has(b)));
+    const byUid = new Map(was.flatMap(([url, e]) => (e.uid ? [[e.uid, url] as const] : [])));
+    // One that couldn't be read has no `seen`; a cursor from before that was kept has none at all.
+    const known = (o: DAVCalendarObject) => before?.etags[o.url] === etags[o.url] && !!before?.seen;
+    for (const o of objects) {
+      const old = known(o) && before!.seen![o.url];
+      if (old) seen[o.url] = old;
+    }
+    // One that can't be read isn't told, and is tried again when it changes.
+    const read = await eachEvent(
+      objects.filter((o) => !known(o)),
+      (o) => {
+        const r = readObject(o, selves);
+        if (!r) return [];
+        const { event } = r;
+        const one = { url: o.url, seen: r.seen, from: undefined as string | undefined, events: [] as ChangedEvent[] };
+        if (!before || before.etags[o.url] === etags[o.url]) return [one];
+        // Put into another calendar, or in two: told only when something else about it is new.
+        const from = r.seen.uid && byUid.get(r.seen.uid);
+        if (o.url in before.etags) one.events = differences(r, before.seen?.[o.url], selves, o, window);
+        else if (from) {
+          one.from = from;
+          one.events = differences(r, before.seen![from], selves, o, window).filter((e) => e.change);
+        } else {
+          const ahead = before.at === undefined ? undefined : before.at + WINDOW_AHEAD_MS;
+          const [first] = event.recurring ? toEvents(o, selves, window) : [event];
+          const shown = { ...event, ...(first ? timesOf(first) : {}) };
+          if (isInvitation(event, true) || ahead === undefined || ms(shown.start) < ahead) one.events = [{ ...shown, change: "new" }];
+        }
+        return [one];
+      },
+    );
+    const events = read.events.flatMap((r) => r.events);
+    for (const r of read.events) {
+      seen[r.url] = r.seen;
+      if (r.from) missing.delete(r.from);
+    }
+    const keep = (url: string) => {
+      etags[url] = before!.etags[url]!;
+      if (before!.seen?.[url]) seen[url] = before!.seen[url];
+    };
+    // Not got to: still a change the next time.
+    let newWaiting = false;
+    for (const { url } of before ? read.waiting : []) {
+      if (url in before!.etags) keep(url);
+      else {
+        delete etags[url];
+        newWaiting = true;
       }
     }
-    return { events, syncToken: JSON.stringify({ v: 1, etags }) };
+    // One that can't be read anymore: how it last stood.
+    for (const o of objects) {
+      const old = before?.seen?.[o.url];
+      if (old) seen[o.url] ??= old;
+    }
+    const elsewhere = missing.size ? await this.byUrl(c, [...missing]) : new Map<string, DAVCalendarObject>();
+    // Still there, so at another time than the months looked at: over, far ahead, or a series with long gaps.
+    const still = await eachEvent([...elsewhere], ([url, o]) => {
+      const old = before!.seen?.[url];
+      const etag = o.etag ?? hash(o.data);
+      const r = etag === before!.etags[url] ? undefined : readObject(o, selves);
+      const far = ms((r?.seen ?? old)?.start ?? "") >= window.to;
+      const one = { url, etag, seen: far ? (r?.seen ?? old) : undefined, events: [] as ChangedEvent[] };
+      // A series may have lost its only time in these months, or its rest.
+      if (r && (far || old?.repeats)) one.events = differences(r, old, selves, o, window).filter((e) => far || e.change);
+      return [one];
+    });
+    for (const r of still.events) {
+      events.push(...r.events);
+      // Told as moved far ahead, it isn't new when it comes near.
+      if (r.seen) [etags[r.url], seen[r.url]] = [r.etag, r.seen];
+    }
+    for (const [url] of still.waiting) keep(url);
+    const uids = new Set(Object.values(seen).map((e) => e.uid));
+    for (const url of missing) {
+      const old = before!.seen?.[url];
+      if (elsewhere.has(url) || (old?.uid && uids.has(old.uid))) continue;
+      // It may be one of the new ones.
+      if (newWaiting) {
+        keep(url);
+        continue;
+      }
+      // Never read, so nothing to say about it.
+      if (!old && before!.seen) continue;
+      if (old?.last && ms(old.last) <= now) continue;
+      const gone = { id: url, summary: old?.summary ?? "", start: old?.start ?? "", end: old?.end ?? "", allDay: false, attendees: [] };
+      // A series' first date says nothing about what's cancelled.
+      events.push({ ...gone, status: "cancelled", change: "cancelled", ...(old && !old.repeats ? { was: wasOf(old) } : {}) });
+    }
+    // "This and all future ones" changed: saved as a series that ends and a new one, and told as one that moved.
+    for (const e of events.filter((x) => x.recurring && x.change === "cancelled" && !x.was)) {
+      const next = events.find((x) => x.recurring && x.change === "new" && x.summary && x.summary === e.summary);
+      if (!next) continue;
+      next.change = "moved";
+      events.splice(events.indexOf(e), 1);
+    }
+    return { events, syncToken: JSON.stringify({ v: 2, at: now, etags, seen } satisfies Cursor) };
   }
+
+  /** The ones of these objects that are still on the server, whenever they are. */
+  private async byUrl(c: DAVClient, urls: string[]): Promise<Map<string, DAVCalendarObject>> {
+    const out = new Map<string, DAVCalendarObject>();
+    for (const calendar of await this.calendars(c)) {
+      const own = urls.filter((u) => u.startsWith(calendar.url));
+      for (let i = 0; i < own.length; i += AT_ONCE)
+        await Promise.all(
+          own.slice(i, i + AT_ONCE).map(async (url) => {
+            const o = await this.fetched(c, calendar, url);
+            if (o) out.set(url, o);
+          }),
+        );
+    }
+    return out;
+  }
+
+  /** One object, or undefined when it's gone: tsdav throws then, and for a whole list when only one of it is gone. */
+  private async fetched(c: DAVClient, calendar: DAVCalendar, url: string): Promise<DAVCalendarObject | undefined> {
+    try {
+      const [o] = await c.fetchCalendarObjects({ calendar, objectUrls: [url] });
+      return o?.data ? o : undefined;
+    } catch (err) {
+      if (/^Collection query failed: (?:404|410)\b/.test((err as Error).message)) return undefined;
+      throw err;
+    }
+  }
+}
+
+interface Cursor {
+  v: number;
+  etags: Record<string, string>;
+  /** Since v2: when it was made, and how each event stood. */
+  at?: number;
+  seen?: Record<string, Seen>;
+}
+type Times = Pick<CalendarEvent, "start" | "end" | "wall">;
+interface Seen extends Times {
+  /** The same in every calendar it's moved to. */
+  uid?: string;
+  summary: string;
+  location?: string;
+  status: string;
+  /** When its last time ends; left out for a series without an end. */
+  last?: string;
+  /** A series: its rule, the single times that differ from it, and those taken out, by the time the rule gives. */
+  repeats?: { rule: string; moved: Record<string, Single>; out: string[] };
+}
+type Single = Times & { location?: string; status: string };
+interface ReadObject {
+  event: CalendarEvent;
+  seen: Seen;
+  /** What the rule gives for the time at this key. */
+  plain(key: string): Single;
+}
+
+/** Kept in the cursor and shown to the model: other people write these. */
+const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 200);
+const ms = (at: string) => new Date(at).getTime();
+const timesOf = (e: Times): Times => ({ start: e.start, end: e.end, ...(e.wall ? { wall: e.wall } : {}) });
+const wasOf = (s: Single) => ({ ...timesOf(s), ...(s.location ? { location: s.location } : {}), status: s.status });
+const standing = (s: Single) => [s.start, s.end, s.location ?? "", s.status].join("\n");
+/** At most this many single times of one series are told. */
+const MAX_SINGLES = 5;
+
+/** Somebody else's event this account is asked to; `open`: and hasn't answered. */
+export function isInvitation(e: CalendarEvent, open = false): boolean {
+  const me = e.attendees.find((a) => a.self);
+  return !!e.organizer && !e.organizerIsSelf && !!me && (!open || !me.responseStatus || me.responseStatus === "needs-action");
+}
+
+/** An object's event and how it stands; undefined when there's none in it. */
+function readObject(o: DAVCalendarObject, selves: ReadonlySet<string>): ReadObject | undefined {
+  const event = toEvents(o, selves)[0];
+  if (!event) return undefined;
+  const all = parseEvent(o.data).getAllSubcomponents("vevent");
+  const master = new ICAL.Event(all.find((v) => !v.hasProperty("recurrence-id"))!);
+  const place = event.location ? { location: short(event.location) } : {};
+  const seen: Seen = {
+    ...{ summary: short(event.summary), ...timesOf(event), ...place, status: event.status },
+    ...(master.uid ? { uid: hash(master.uid) } : {}),
+  };
+  const plain = (key: string): Single => {
+    const length = ms(event.end) - ms(event.start);
+    const end = new Date(ms(key) + length).toISOString();
+    return { start: key, end: event.allDay ? end.slice(0, 10) : end, ...place, status: event.status };
+  };
+  if (!event.recurring) return { event, seen: { ...seen, last: event.end }, plain };
+  const moved: Record<string, Single> = {};
+  for (const v of all) {
+    if (!v.hasProperty("recurrence-id")) continue;
+    const e = new ICAL.Event(v);
+    const key = iso(e.recurrenceId);
+    const single: Single = {
+      ...{ start: iso(e.startDate), end: iso(e.endDate), ...wall(e.startDate, e.endDate) },
+      ...(e.location ? { location: short(e.location) } : place),
+      status: String(v.getFirstPropertyValue("status") ?? event.status).toLowerCase(),
+    };
+    if (standing(single) !== standing(plain(key))) moved[key] = single;
+  }
+  const out = master.component.getAllProperties("exdate").flatMap((p) => p.getValues().map((t) => iso(t as ICAL.Time)));
+  // Where it ends isn't when it is.
+  const rule = master.component
+    .getAllProperties("rrule")
+    .map((p) => p.toICALString().replace(/;(?:UNTIL|COUNT)=[^;]*|(?<=:)(?:UNTIL|COUNT)=[^;]*;?/gi, ""))
+    .join("\n");
+  const last = lastTime(master);
+  return { event, seen: { ...seen, ...(last ? { last } : {}), repeats: { rule, moved, out } }, plain };
+}
+
+/** When a series' last time ends; undefined without an end, or when it can't be told. */
+function lastTime(master: ICAL.Event): string | undefined {
+  const rules = master.component.getAllProperties("rrule").map((p) => p.getFirstValue() as ICAL.Recur);
+  if (rules.some((r) => !r.count && !r.until)) return undefined;
+  try {
+    const it = master.iterator();
+    let last: ICAL.Time | undefined;
+    let n = 0;
+    for (let next = it.next(); next; next = it.next()) {
+      if (++n > 5000) return undefined;
+      last = next;
+    }
+    return last && iso(master.getOccurrenceDetails(last).endDate);
+  } catch (err) {
+    if (err instanceof TooMuchWork) throw err;
+    return undefined;
+  }
+}
+
+/** A series that was going on and now is over: its rest was taken out. */
+const endedNow = (now: Seen, old: Seen | undefined) =>
+  !!old?.repeats && !!now.last && ms(now.last) <= Date.now() && !(old.last && ms(old.last) <= Date.now());
+
+/** What's different about an event with another version. Of a series: the times it's about, not its first date. */
+function differences(
+  now: ReadObject,
+  old: Seen | undefined,
+  selves: ReadonlySet<string>,
+  o: DAVCalendarObject,
+  window: { from: number; to: number },
+): ChangedEvent[] {
+  const { event, seen } = now;
+  const kind = (status: string) => (status === "cancelled" ? "cancelled" : "moved");
+  const from = Date.now();
+  const ahead = (to: number) => (event.recurring ? toEvents(o, selves, { from, to })[0] : undefined);
+  // A yearly one may have no time in these months.
+  const next = ahead(window.to) ?? ahead(from + 400 * 86_400_000);
+  const shown: CalendarEvent = { ...event, ...(next ? timesOf(next) : {}) };
+  // From before how it stood was kept: something changed, and that may be it.
+  if (!old) return [{ ...shown, change: kind(event.status) }];
+  if (endedNow(seen, old)) return [{ ...event, status: "cancelled", change: "cancelled" }];
+  if (standing(seen) !== standing(old) || (seen.repeats && old.repeats && seen.repeats.rule !== old.repeats.rule)) {
+    const by = ms(seen.start) - ms(old.start);
+    const was =
+      !event.recurring && !old.repeats
+        ? wasOf(old)
+        : next && old.repeats && Math.abs(by) < 7 * 86_400_000 && (by || seen.repeats?.rule === old.repeats.rule)
+          ? shifted(next, old, by)
+          : undefined;
+    return [{ ...shown, change: kind(event.status), ...(was ? { was } : {}) }];
+  }
+  if (!seen.repeats || !old.repeats) return [shown];
+  const [a, b] = [old.repeats, seen.repeats];
+  const singles: ChangedEvent[] = [];
+  for (const key of new Set([...Object.keys(a.moved), ...Object.keys(b.moved), ...b.out])) {
+    if (a.out.includes(key) && !a.moved[key]) {
+      // Taken out before and back at another time: how it was before that isn't kept.
+      const back = b.moved[key];
+      if (back && ms(back.end) >= window.from) singles.push({ ...single(event, back), change: kind(back.status) });
+      continue;
+    }
+    const before = a.moved[key] ?? now.plain(key);
+    // A time moved by an exception isn't taken out, also where the server lists it as both.
+    const gone = b.out.includes(key) || (!!seen.last && ms(key) > ms(seen.last));
+    const after = b.moved[key] ?? (gone ? { ...before, status: "cancelled" } : now.plain(key));
+    if (standing(before) === standing(after) || Math.max(ms(before.end), ms(after.end)) < window.from) continue;
+    singles.push({ ...single(event, after), change: kind(after.status), was: wasOf(before) });
+  }
+  singles.sort((x, y) => ms(x.start) - ms(y.start));
+  return singles.length ? singles.slice(0, MAX_SINGLES) : [shown];
+}
+
+/** One time of a series. */
+function single(event: CalendarEvent, at: Single): CalendarEvent {
+  const { location: _l, wall: _w, ...rest } = event;
+  return { ...rest, ...wasOf(at) };
+}
+
+/** A series' next time as it was before the whole series moved. */
+function shifted(next: CalendarEvent, old: Seen, by: number): Single {
+  const start = ms(next.start) - by;
+  const at = (t: number) => (next.allDay ? new Date(t).toISOString().slice(0, 10) : new Date(t).toISOString());
+  return {
+    start: at(start),
+    end: at(start + ms(old.end) - ms(old.start)),
+    ...(old.location ? { location: old.location } : {}),
+    status: old.status,
+  };
 }
 
 const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "DECLINED", maybe: "TENTATIVE" };
@@ -243,13 +533,16 @@ export function invitationReply(data: string, self: string | ReadonlySet<string>
   const email = typeof self === "string" ? self : "This account";
   const calendar = parseEvent(data);
   const events = calendar.getAllSubcomponents("vevent");
-  const organizer = address(events[0]?.getFirstPropertyValue("organizer"));
+  const organizer = person(events[0]?.getFirstProperty("organizer"));
   if (!organizer || selves.has(organizer)) throw new AccountApiError(400, "Not an invite from someone else");
   let found = 0;
   for (const e of events) {
     if (String(e.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED" && !e.hasProperty("recurrence-id"))
       throw new AccountApiError(400, "The event is cancelled");
-    const mine = e.getAllProperties("attendee").filter((a) => selves.has(address(a.getFirstValue())));
+    const all = e.getAllProperties("attendee").filter((a) => selves.has(person(a)));
+    // Listed by email and by the server's own address: the email is the one the organizer knows.
+    const byEmail = all.filter((a) => selves.has(address(a.getFirstValue())));
+    const mine = byEmail.length ? byEmail : all;
     if (mine.length > 1) throw new AccountApiError(400, `${email} is listed twice on the event`);
     const a = mine[0];
     if (!a) continue;
@@ -270,6 +563,13 @@ function address(v: unknown): string {
     .trim()
     .replace(/^mailto:/i, "")
     .toLowerCase();
+}
+
+/** The same for an ORGANIZER or ATTENDEE: some servers write their own address for a person and put the email beside it. */
+function person(p: ICAL.Property | null | undefined): string {
+  const value = address(p?.getFirstValue());
+  const email = p?.getParameter("email");
+  return !value.includes("@") && email ? address(email) : value;
 }
 
 function hash(data: string): string {
@@ -304,35 +604,64 @@ export function toEvents(
   const own = comp.getAllSubcomponents("vevent").find((v) => !v.hasProperty("recurrence-id"));
   if (!own) return [];
   const master = new ICAL.Event(own);
-  const attendees = master.attendees.map((a) => {
-    const email = String(a.getFirstValue()).replace(/^mailto:/i, "");
+  /** A single time of a series may have its own place, answer or standing. */
+  const about = (e: ICAL.Event) => {
+    const organizer = e.component.getFirstProperty("organizer");
     return {
-      email,
-      ...(selves.has(email.toLowerCase()) ? { self: true } : {}),
-      ...(a.getParameter("partstat") ? { responseStatus: String(a.getParameter("partstat")).toLowerCase() } : {}),
+      summary: e.summary ?? "",
+      allDay: e.startDate.isDate,
+      ...(e.location ? { location: e.location } : {}),
+      ...(e.description ? { description: e.description } : {}),
+      attendees: e.attendees.map((a) => {
+        const raw = String(a.getFirstValue()).replace(/^mailto:/i, "");
+        const email = raw.includes("@") ? raw : person(a);
+        return {
+          email,
+          ...(selves.has(email.toLowerCase()) ? { self: true } : {}),
+          ...(a.getParameter("partstat") ? { responseStatus: String(a.getParameter("partstat")).toLowerCase() } : {}),
+        };
+      }),
+      ...(e.organizer ? { organizer: String(e.organizer).replace(/^mailto:/i, "") } : {}),
+      ...(organizer && selves.has(person(organizer)) ? { organizerIsSelf: true } : {}),
+      status: String(e.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
+      ...(String(e.component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT" ? { free: true } : {}),
+      ...(master.isRecurring() ? { recurring: true } : {}),
     };
-  });
-  const base = {
-    summary: master.summary ?? "",
-    allDay: master.startDate.isDate,
-    ...(master.location ? { location: master.location } : {}),
-    ...(master.description ? { description: master.description } : {}),
-    attendees,
-    ...(master.organizer ? { organizer: String(master.organizer).replace(/^mailto:/i, "") } : {}),
-    ...(master.organizer && selves.has(address(master.organizer)) ? { organizerIsSelf: true } : {}),
-    status: String(master.component.getFirstPropertyValue("status") ?? "confirmed").toLowerCase(),
-    ...(master.isRecurring() ? { recurring: true } : {}),
   };
-  if (!master.isRecurring() || !range)
-    return [{ id: o.url, ...base, start: iso(master.startDate), end: iso(master.endDate), ...wall(master.startDate, master.endDate) }];
+  const base = about(master);
+  const first = () => ({
+    id: o.url,
+    ...base,
+    start: iso(master.startDate),
+    end: iso(master.endDate),
+    ...wall(master.startDate, master.endDate),
+  });
+  if (!master.isRecurring() || !range) return [first()];
   const out: CalendarEvent[] = [];
-  const it = master.iterator();
-  for (let next = it.next(); next && out.length < 500; next = it.next()) {
-    const at = next.toJSDate().getTime();
-    if (at > range.to) break;
-    const occ = master.getOccurrenceDetails(next);
-    if (occ.endDate.toJSDate().getTime() < range.from) continue;
-    out.push({ id: o.url, ...base, start: iso(occ.startDate), end: iso(occ.endDate), ...wall(occ.startDate, occ.endDate) });
+  const add = (item: ICAL.Event, start: ICAL.Time, end: ICAL.Time) => {
+    if (end.toJSDate().getTime() < range.from || start.toJSDate().getTime() > range.to) return;
+    out.push({ id: o.url, ...(item === master ? base : about(item)), start: iso(start), end: iso(end), ...wall(start, end) });
+  };
+  const done = new Set<string>();
+  try {
+    const it = master.iterator();
+    for (let next = it.next(); next && out.length < 500; next = it.next()) {
+      if (next.toJSDate().getTime() > range.to) break;
+      const occ = master.getOccurrenceDetails(next);
+      done.add(iso(occ.recurrenceId));
+      add(occ.item, occ.startDate, occ.endDate);
+    }
+  } catch (err) {
+    if (err instanceof TooMuchWork) throw err;
+    // Its first time, rather than no list at all.
+    if (!out.length) add(master, master.startDate, master.endDate);
+  }
+  // Moved here from a later date.
+  for (const v of comp.getAllSubcomponents("vevent")) {
+    if (out.length >= 500) break;
+    if (!v.hasProperty("recurrence-id")) continue;
+    const e = new ICAL.Event(v);
+    if (!done.has(iso(e.recurrenceId)) && e.recurrenceId.toJSDate().getTime() > range.to) add(e, e.startDate, e.endDate);
   }
   return out;
 }
