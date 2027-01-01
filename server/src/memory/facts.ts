@@ -42,6 +42,10 @@ export type NewFact = Pick<Fact, "type" | "confidence" | "text" | "quote" | "pag
 /** How far ahead a remembered date is mentioned. */
 export const MENTION_DAYS = 14;
 
+/** Line 1 of a page about somebody: "the user's sister". */
+const RELATION =
+  /(?<![\p{L}])(?:sister|brother|mother|father|mom|mum|dad|son|daughter|wife|husband|partner|girlfriend|boyfriend|friend|colleague|coworker|boss|neighbou?r|cousin|aunt|uncle|niece|nephew|grand\p{L}+|schwester|bruder|mutter|vater|sohn|tochter|frau|mann|freund\p{L}*|kolleg\p{L}*|chef|nachbar\p{L}*|sorella|fratello|madre|padre|figli[oa]|moglie|marito|amic[oa]|collega|s[oœ]ur|frère|mère|père|fils|fille|mari|ami|amie|collègue|herman[oa]|hij[oa]|espos[oa]|amig[oa])(?![\p{L}])/iu;
+
 export class Facts {
   constructor(
     private readonly db: Db,
@@ -100,27 +104,25 @@ export class Facts {
   }
 
   /**
-   * Names of the people around the person: what the pages with a relationship on them are called. `loose`: also every
-   * capitalised word in what's remembered about them, wherever it's kept.
+   * Names of the people around the person: what the pages about somebody are called (a relationship is on them, or line 1
+   * says who it is). "name": also pages called like a full name. "person": every page, and
+   * every capitalised word in what's remembered about the people around them, wherever it's kept.
    */
-  people(wiki: { read(page: string): string }, loose: boolean): string[] {
+  people(wiki: { pages(): Array<{ page: string; title: string }> }, topic: "person" | "name" | "other"): string[] {
     const rows = this.db.query("SELECT page, text FROM facts WHERE type = 'relationship' AND status = 'active'").all() as Array<{
       page: string;
       text: string;
     }>;
-    const pages = [...new Set(rows.map((r) => r.page))].filter((p) => p.startsWith("pages/"));
+    const related = new Set(rows.map((r) => r.page));
     return [
-      ...pages.flatMap((p) => {
-        const first = (
-          wiki
-            .read(p)
-            .split("\n")
-            .find((l) => l.trim()) ?? ""
-        ).replace(/^#+\s*/, "");
-        const also = /\bAlso:\s*(.+)$/i.exec(first)?.[1] ?? "";
-        return [first.split(":")[0]!, ...also.replace(/\.$/, "").split(/[,;]/)];
+      ...wiki.pages().flatMap(({ page, title }) => {
+        const names = [title.split(":")[0]!, ...(/\bAlso:\s*(.+)$/i.exec(title)?.[1] ?? "").replace(/\.$/, "").split(/[,;]/)];
+        const person = related.has(page) || RELATION.test(title.slice(title.indexOf(":") + 1));
+        // "Anna Rossi", with nothing on who she is.
+        const named = /^\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)+$/u.test(names[0]!.trim());
+        return person || topic === "person" || (topic === "name" && named) ? names : [];
       }),
-      ...(loose ? rows.flatMap((r) => r.text.match(/\p{Lu}[\p{L}\p{M}]+/gu) ?? []) : []),
+      ...(topic === "person" ? rows.flatMap((r) => r.text.match(/\p{Lu}[\p{L}\p{M}]+/gu) ?? []) : []),
     ].map((n) => n.trim());
   }
 

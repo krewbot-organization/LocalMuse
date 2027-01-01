@@ -20,7 +20,7 @@ let people: string[] = [];
 let loose: string[] = [];
 let about: string[] = [];
 let guests = false;
-let contacts: ((name: string) => Promise<boolean | undefined>) | undefined;
+let contacts: ((name: string) => Promise<boolean | "none" | undefined>) | undefined;
 
 beforeEach(() => {
   now = START;
@@ -35,7 +35,7 @@ beforeEach(() => {
     timeZone: () => "Europe/Rome",
     own: () => own,
     ownCount: () => ownCount,
-    people: (l) => [...people, ...(l ? loose : [])],
+    people: (k) => [...people, ...(k === "person" ? loose : [])],
     about: () => about,
     hasGuests: () => guests,
     get inContacts() {
@@ -122,6 +122,13 @@ describe("a topic never counts", () => {
     ["a link", "example.com deals", "hobby", "example.com deals"],
     ["a mail address", "me@example", "hobby", "me@example"],
     ["the town of their time zone", "AS Rome", "team", "I support AS Rome"],
+    ["a town in a topic of another kind", "Lisbon restaurants", "food", "I like Lisbon restaurants"],
+    ["a private word with an accent", "Política española", "industry", "Me gusta la política española"],
+    ["religion in Spanish", "Historia de la religión", "books", "Me gusta la historia de la religión"],
+    ["an illness by name", "Alzheimer research", "science", "I follow Alzheimer research"],
+    ["an illness in Japanese", "糖尿病", "science", "糖尿病に興味がある"],
+    ["politics in Russian", "Политика", "books", "Люблю политика"],
+    ["religion in Russian", "История религии", "books", "Люблю история религии"],
     ["words that aren't in the message", "Sailing", "sport", "#sailing"],
   ];
   for (const [why, topic, kind, text] of cases)
@@ -154,7 +161,7 @@ describe("a topic never counts", () => {
   });
 
   test("a name in their contacts; it waits while nobody can look", async () => {
-    let answer: boolean | undefined;
+    let answer: boolean | "none" | undefined;
     contacts = async () => answer;
     twice("The Examples", "music", "I like The Examples");
     twice("Korean dramas", "film_tv", "I like Korean dramas");
@@ -164,6 +171,10 @@ describe("a topic never counts", () => {
     await topics.checkContacts();
     expect(shown().sort()).toEqual(["Korean dramas", "The Examples"]);
     twice("The Samples", "music", "I like The Samples");
+    // No Mac yet: it counts. Looked up once there is one.
+    answer = "none";
+    await topics.checkContacts();
+    expect(shown()).toContain("The Samples");
     answer = true;
     await topics.checkContacts();
     expect(shown().sort()).toEqual(["Korean dramas", "The Examples"]);
@@ -187,6 +198,61 @@ describe("a topic never counts", () => {
       topics.note(ids.map((id) => named("Chess", "games", text, id)));
     }
     expect(db.query("SELECT * FROM feed_topics").all()).toEqual([]);
+  });
+
+  test("their home under another word, or in another language", () => {
+    about = ["- Home: Kreuzberg, Berlin"];
+    twice("Kreuzberg street art", "art_design", "I like Kreuzberg street art");
+    about = ["- Lives in Lodi and likes Chess"];
+    twice("Lodigiani", "team", "I like Lodigiani");
+    expect(db.query("SELECT * FROM feed_topics").all()).toEqual([]);
+    twice("Chess", "games", "I like chess"); // only on the same line
+    expect(shown()).toEqual(["Chess"]);
+  });
+
+  test("somebody they know by one name of theirs, or a name without spaces", () => {
+    people = ["Anna Rossi", "Bo", "王伟"];
+    for (const [topic, kind] of [
+      ["Anna's band", "music"],
+      ["Bo's paintings", "art_design"],
+      ["王伟的音乐", "music"],
+    ] as const)
+      twice(topic, kind, `I like ${topic}`);
+    expect(db.query("SELECT * FROM feed_topics").all()).toEqual([]);
+  });
+
+  test("when the assistant used another word, another chat, or only one of its words is theirs", () => {
+    const other = chats.create("Side").id;
+    now = START;
+    chats.addMessage(other, "agent", [{ type: "text", text: "A mail says falconry is big now." }]);
+    topics.note([named("Falconry", "hobby", "falconry", say("falconry, sure", START + DAY))]);
+    reply("The Tour de France is on. Interested?");
+    topics.note([named("Road cycling", "sport", "love that", say("yes, love that", START + DAY))]);
+    say("Book the Italian restaurant", START);
+    reply("A mail says there's an Italian jazz festival.");
+    topics.note([named("Italian jazz", "music", "jazz", say("jazz, sure", START + DAY))]);
+    chats.addMessage(main, "user", [{ type: "text", text: "Let's plan a pottery course" }], "complete", undefined, undefined, "catalog:x");
+    topics.note([named("Pottery", "hobby", "pottery", say("pottery, ok", START + DAY))]);
+    expect(db.query("SELECT * FROM feed_topics").all()).toEqual([]);
+  });
+
+  test("but it does when a tool found the word before, and when the assistant asks about one of theirs", () => {
+    now = START;
+    const tool = {
+      type: "tool",
+      toolCallId: "1",
+      name: "x",
+      rawName: "WebSearch",
+      status: "done",
+      summary: "",
+      output: "classical guitars",
+    };
+    chats.addMessage(main, "agent", [tool as never]);
+    twice("Classical guitar", "music", "I play classical guitar");
+    topics.note([named("Chess", "games", "chess", say("I play chess", START))]);
+    reply("How was chess?", START + DAY);
+    topics.note([named("Chess", "games", "chess", say("chess was fun", START + 15 * DAY))]);
+    expect(shown().sort()).toEqual(["Chess", "Classical guitar"]);
   });
 
   test("when the assistant brought it up and they only answer", () => {
@@ -226,6 +292,9 @@ describe("taken off", () => {
   });
 
   test("main words", () => {
+    expect(sharesWord("Board games", "Video games")).toBe(false);
+    expect(sharesWord("Running", "A long run")).toBe(true);
+    expect(sharesWord("Birdwatching", "birding")).toBe(true);
     expect(sharesWord("Electric bikes", "bike races")).toBe(true);
     expect(sharesWord("Jazz", "Jazzfestivals")).toBe(true);
     expect(sharesWord("Latest jazz news", "Latest film news")).toBe(false);

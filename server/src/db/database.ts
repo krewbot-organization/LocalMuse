@@ -766,6 +766,8 @@ export const MIGRATIONS: string[] = [
     at INTEGER NOT NULL,
     PRIMARY KEY (topic_id, chat_id, day)
   );
+  CREATE INDEX messages_at ON messages(created_at);
+  CREATE INDEX messages_chat_at ON messages(chat_id, created_at);
   `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */

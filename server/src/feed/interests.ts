@@ -3,13 +3,15 @@
 // searched for.
 import { RpcError } from "../core/errors.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { feedInterests, feedLines, withFeedEntries } from "../memory/feed-section.ts";
+import { type FeedEntry, feedEntries, withFeedEntries } from "../memory/feed-section.ts";
 import type { MemoryPage } from "../memory/page.ts";
 import type { FeedInterest } from "../protocol/models.ts";
 import { type Topics, mainWords } from "./topics.ts";
 
 /** Feed lines the assistant wrote after reading something from outside (kv, a JSON list): not searched for. */
 const FROM_OUTSIDE = "feed.linesFromOutside";
+/** When one of the owner's apps first asked for the list (kv): from then on they can see the topics. */
+const SHOWN = "feed.interestsShown";
 const MAX_KEPT = 200;
 
 const bare = (line: string) =>
@@ -28,31 +30,54 @@ export class Interests {
   /** MEMORY.md for the daily news: as it is, without the Feed lines that came from outside text. */
   memory(): string {
     const text = this.page.text();
-    const out = new Set(this.fromOutside());
+    const out = new Set(this.leftOutEntries(text).map((e) => e.line));
     if (!out.size) return text;
-    const feed = new Set(feedLines(text).filter((l) => out.has(bare(l))));
     return text
       .split("\n")
-      .filter((l) => !feed.has(l.trim()))
+      .filter((_, i) => !out.has(i))
       .join("\n");
+  }
+
+  private leftOutEntries(text: string): FeedEntry[] {
+    const out = new Set(this.topics().on() ? this.fromOutside() : []);
+    return out.size ? feedEntries(text).filter((e) => out.has(e.bare)) : [];
   }
 
   /** The lines left out, still on the page: the person can add them themselves. */
   leftOut(): string[] {
-    const out = new Set(this.fromOutside());
-    return feedLines(this.page.text())
-      .map(bare)
-      .filter((l) => out.has(l));
+    return this.leftOutEntries(this.page.text()).map((e) => e.text);
   }
 
-  /** Everything that's searched for, the person's own first. */
-  list(): FeedInterest[] {
+  /** How many things the person's own lines look for. */
+  count(): number {
+    return feedEntries(this.memory()).filter((e) => e.interest).length;
+  }
+
+  /** Everything the news goes by, the person's own first. `own`: only those (a guest isn't told what was worked out). */
+  list(own = false): FeedInterest[] {
+    const lines = [...new Set(feedEntries(this.memory()).map((e) => e.text))].map((text) => ({ id: ownId(text), text, own: true }));
+    if (own) return lines;
     return [
-      ...feedInterests(this.memory()).map((text) => ({ id: ownId(text), text, own: true })),
+      ...lines,
       ...this.topics()
         .list()
         .map(({ id, name }) => ({ id, text: name, own: false })),
     ];
+  }
+
+  /** The list for one of the owner's apps. */
+  show(): FeedInterest[] {
+    if (!kvGet(this.db, SHOWN)) kvSet(this.db, SHOWN, new Date().toISOString());
+    return this.list();
+  }
+
+  /** The topics the news may search for: none before the owner has an app that shows them. */
+  searched(): string[] {
+    return kvGet(this.db, SHOWN)
+      ? this.topics()
+          .list()
+          .map((t) => t.name)
+      : [];
   }
 
   /** The person adds one themselves: it goes into MEMORY.md, as if typed there. */
@@ -60,33 +85,51 @@ export class Interests {
     const line = bare(text.replace(/\s+/g, " ").replace(/^[#\s]+/, ""));
     if (!line || /^\(.*\)$/.test(line)) throw RpcError.invalidParams("Write what you'd like to see in your Feed.");
     this.setOutside(this.fromOutside().filter((l) => l !== line));
-    const now = this.page.text();
-    const next = withFeedEntries(now, [line]);
-    if (next !== now) await this.page.set(next);
+    await this.page.change((now) => withFeedEntries(now, [line]));
   }
 
   /** The person takes one off: a worked-out one doesn't come back, nor does one of their own as a worked-out one. */
   async remove(id: string): Promise<void> {
-    const own = feedInterests(this.page.text()).find((l) => ownId(l) === id);
-    if (!own) {
+    if (!id.startsWith("own:")) {
       if (!this.topics().remove(id)) throw RpcError.notFound("Interest");
       return;
     }
-    const lines = this.page.text().split("\n");
-    const feed = new Set(feedLines(this.page.text()).filter((l) => bare(l) === own));
-    await this.page.set(lines.filter((l) => !feed.has(l.trim())).join("\n"));
-    this.topics().keepOut(own);
+    let gone: FeedEntry | undefined;
+    await this.page.change((now) => {
+      const own = feedEntries(now).filter((e) => ownId(e.text) === id);
+      gone = own[0];
+      const lines = new Set(own.map((e) => e.line));
+      return now
+        .split("\n")
+        .filter((_, i) => !lines.has(i))
+        .join("\n");
+    });
+    if (!gone) throw RpcError.notFound("Interest");
+    if (gone.interest) this.topics().keepOut(gone.text);
   }
 
   /**
    * A reply changed MEMORY.md after its chat read something from outside: the Feed lines it added don't count, unless
    * the person's own message (`said`) names them.
    */
-  wroteAfterOutside(added: string[], said: string | undefined): void {
-    const feed = new Set(feedLines(this.page.text()).map(bare));
-    const words = new Set(mainWords(said ?? ""));
-    const from = added.map(bare).filter((l) => feed.has(l) && !mainWords(l).every((w) => words.has(w)));
+  wroteAfterOutside({ added, removed }: { added: string[]; removed: string[] }, said: string | undefined): void {
+    const before = new Set(removed.map(bare));
+    const entries = new Map(feedEntries(this.page.text()).map((e) => [e.bare, e]));
+    const from = added.map(bare).filter((l) => entries.has(l) && !before.has(l) && !named(l, said));
     if (from.length) this.setOutside([...new Set([...this.fromOutside(), ...from])]);
+  }
+
+  /** The person edited the page: a line they took out and write again later is theirs. */
+  edited(): void {
+    const there = new Set(feedEntries(this.page.text()).map((e) => e.bare));
+    const kept = this.fromOutside();
+    if (kept.some((l) => !there.has(l))) this.setOutside(kept.filter((l) => there.has(l)));
+  }
+
+  /** Forgotten for good: no trace of it here. */
+  forget(matches: (s: string) => boolean): void {
+    this.topics().forget(matches);
+    this.setOutside(this.fromOutside().filter((l) => !matches(l)));
   }
 
   private fromOutside(): string[] {
@@ -96,6 +139,12 @@ export class Interests {
   private setOutside(lines: string[]): void {
     kvSet(this.db, FROM_OUTSIDE, JSON.stringify(lines.slice(-MAX_KEPT)));
   }
+}
+
+/** The person's message names all of it. */
+export function named(text: string, said: string | undefined): boolean {
+  const words = new Set(mainWords(said ?? ""));
+  return mainWords(text).every((w) => words.has(w));
 }
 
 /** A line's id: its text, short and the same each time. */

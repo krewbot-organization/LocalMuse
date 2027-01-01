@@ -108,6 +108,45 @@ describe("topics worked out from chats", () => {
     expect(prompt).not.toContain("sister");
   }, 60_000);
 
+  test("no search for a topic before the owner's app has asked for the list; a guest's app doesn't count", async () => {
+    const { interests: list } = s();
+    s().db.query("DELETE FROM kv WHERE key = 'feed.interestsShown'").run();
+    expect(list.list().map((i) => i.text)).toContain("Road cycling");
+    const roleOf = s().account.roleOf;
+    s().account.roleOf = () => "guest";
+    try {
+      expect(await interests()).toEqual(["own: Sailing races"]);
+    } finally {
+      s().account.roleOf = roleOf;
+    }
+    expect(list.searched()).toEqual([]);
+    await interests();
+    expect(list.searched().sort()).toEqual(["Chess", "Road cycling"]);
+  }, 60_000);
+
+  test("in a chat that read something from outside, only what the person's own message names is added", async () => {
+    const outside = Approvals.prototype.writesFromOutside;
+    Approvals.prototype.writesFromOutside = () => true;
+    const add = async (what: string, said: string) => {
+      let back = "";
+      t.fake.enqueue({ tools: [{ name: "mcp__krewbot__feed_interests", input: { add: what } }] }, (req) => {
+        back = req.toolResults[0]!.text;
+        return { text: "Ok." };
+      });
+      await t.ask(t.mainChatId, said);
+      return back;
+    };
+    try {
+      expect(await add("Trading stamps", "yes, do that")).not.toContain("Done");
+      expect(await interests()).not.toContain("own: Trading stamps");
+      expect(await add("Kite festivals", "Add kite festivals to my Feed")).toContain("Done");
+    } finally {
+      Approvals.prototype.writesFromOutside = outside;
+    }
+    const kite = (await t.host.call("feed.interests", {})).interests.find((i) => i.text === "Kite festivals")!;
+    await t.host.call("feed.removeInterest", { id: kite.id });
+  }, 60_000);
+
   test("taken off in the Feed or in a chat, it stays away; their own line goes from MEMORY.md", async () => {
     const id = (text: string) => t.host.call("feed.interests", {}).then((r) => r.interests.find((i) => i.text === text)!.id);
     await t.host.call("feed.removeInterest", { id: await id("Chess") });

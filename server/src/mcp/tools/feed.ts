@@ -8,7 +8,7 @@ import { defineTool } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
 
 /** The Feed for the agent (design §11, feed-design.md §3): post, list and take down posts. */
-export function feedTools(feed: Feed, sources: FeedSources, interests: Interests, mayChange: (chatId: string) => boolean) {
+export function feedTools(feed: Feed, sources: FeedSources, interests: Interests, mayChange: (chatId: string, what: string) => boolean) {
   return [
     defineTool({
       name: "feed_post",
@@ -58,6 +58,8 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
     }),
     defineTool({
       name: "feed_interests",
+      alpha: () => interests.topics().on(),
+      available: () => interests.topics().on(),
       title: "What the Feed looks for",
       description:
         "What the daily news searches for: the user's own lines (MEMORY.md, under Feed) and topics worked out from their chats. When the user asks for it, `add` puts one in and `remove` takes one off for good.",
@@ -66,9 +68,9 @@ export function feedTools(feed: Feed, sources: FeedSources, interests: Interests
         remove: z.string().min(1).max(200).optional().describe("The one to take off, as the list words it"),
       },
       handler: async (ctx, { add, remove }) => {
-        if ((add || remove) && (!ctx.ownerTurn || !mayChange(ctx.chatId)))
+        if ((add || remove) && (!ctx.ownerTurn || [add, remove].some((x) => x && !mayChange(ctx.chatId, x))))
           return {
-            text: "Only the owner changes this, in a turn that read no mail or page: in the Feed, under What I look for, or in a new message to you that asks for it.",
+            text: "Only the owner changes this, in words of their own where the chat has read mail or pages: ask them to name what to add or take off.",
             isError: true,
           };
         if (add) await interests.add(add);

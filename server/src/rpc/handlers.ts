@@ -315,12 +315,17 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.markSeen", () => ({ lastSeenAt: s.feed.markSeen() }));
   r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
-  r.on("feed.interests", () => ({ interests: s.interests.list() }));
-  r.on("feed.addInterest", async ({ text }) => {
+  // A guest sees the written lines, as in the memory; what was worked out from the owner's chats is the owner's.
+  r.on("feed.interests", (_, { device }) => ({
+    interests: s.account.roleOf(device) === "guest" ? s.interests.list(true) : s.interests.show(),
+  }));
+  r.on("feed.addInterest", async ({ text }, { device }) => {
+    ownerOnly(device);
     await s.interests.add(text);
     return { interests: s.interests.list() };
   });
-  r.on("feed.removeInterest", async ({ id }) => {
+  r.on("feed.removeInterest", async ({ id }, { device }) => {
+    ownerOnly(device);
     await s.interests.remove(id);
     return { interests: s.interests.list() };
   });
@@ -1248,7 +1253,11 @@ export function buildRouter(s: Services): RpcRouter {
   // The memory pages, the cards at the end of Settings → KrewBot (design §7): SOUL, USER, MEMORY, and People & topics.
   const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
   r.on("memory.get", ({ page: name }) => page(name).get());
-  r.on("memory.set", ({ page: name, text, revision }) => page(name).set(text, revision));
+  r.on("memory.set", async ({ page: name, text, revision }) => {
+    const info = await page(name).set(text, revision);
+    s.interests.edited();
+    return info;
+  });
   r.on("memory.undo", ({ page: name, revision }) => page(name).undo(revision));
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
   // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file

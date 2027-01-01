@@ -13,6 +13,13 @@ import { withOffset } from "../schedules/recurrence.ts";
 
 const log = logger("topics");
 
+/** Without accents and capitals. */
+const plain = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+
 /** What a topic may be about. */
 export const TOPIC_KINDS = [
   "sport",
@@ -72,46 +79,64 @@ const GENERIC = new Set(
   ).split(" "),
 );
 
+/** Words that only say what kind of thing it is: they count where there's nothing else ("Board games": board). */
+const KIND_WORDS = new Set(
+  (
+    "music musik musica musique muziek game games gaming spiel spiele giochi gioco jeux jeu juegos film films movie movies kino cinema " +
+    "sport sports sportif deporte deportes book books buch bucher libri libro livres livre libros series serie show shows tv team teams"
+  ).split(" "),
+);
+
+/** Private subjects in languages written without spaces: anywhere in the text. */
+const NO_SPACES =
+  "糖尿|癌|病|医|醫|健康|うつ|妊娠|怀孕|宗教|教会|仏教|佛教|祈|政治|選挙|选举|選舉|借金|债|債|貸款|贷款|株式|股票|投資|投资|給料|工资|離婚|离婚|恋愛|恋爱";
+
 /**
  * Private subjects by the start of a word, in the main languages: the second net under the model's own kind. A topic
  * that holds one doesn't count, nor one taken from words that do ("running since my diagnosis").
  */
-const startsWith = (groups: string[]) => new RegExp(`(?<![\\p{L}])(?:${groups.join("|")})`, "iu");
+const startsWith = (groups: string[]) =>
+  new RegExp(`(?<![\\p{L}])(?:${plain(groups.join("|")).replaceAll("\\p{l}", "\\p{L}")})|${plain(NO_SPACES)}`, "u");
 const PRIVATE_WORDS = [
   // health
-  "health|diagnos|diseas|illness|cancer|tumou?r|diabet|depress|anxi|therap|medic|clinic|hospital|doctor|pregnan|fertil|surger|chemo|weight loss|diet|addict|alcohol|disorder|autis|adhd|hiv|asthma|migraine|epilep",
+  "health|alzheimer|parkinson|dementia|insulin|arthrit|psychiat|psycholog|demenz|demenza|demence|здоров|болезн|диабет|рак(?!\\p{L})|врач|беремен|депресс|diagnos|diseas|illness|cancer|tumou?r|diabet|depress|anxi|therap|medic|clinic|hospital|doctor(?! who)|pregnan|fertil|surger|surgic|chemo|weight loss|diet|addict|alcohol|disorder|autis|adhd|hiv|asthma|migraine|epilep",
   "gesundheit|krank|krebs|arzt|ärzt|schwanger|angst|klinik|diät|sucht|maladie|santé|médec|grossesse|dépress|enfermedad|salud|médic|embaraz|ansiedad|malatt|salute|medicin|gravidanz|ansia|dieta|doença|saúde|gravidez|ziekte|gezond|zwanger|chorob|zdrow|lekarz|ciąż",
   // money
-  "money|debt|loan|mortgage|invest|stock|shares?(?!\\p{L})|crypto|bitcoin|pension|salary|tax(?:es)?(?!\\p{L})|bankrupt|budget|geld|schuld|kredit|hypothek|aktie|börse|rente(?!\\p{L})|gehalt|steuer|argent(?!\\p{L})|dette|prêt(?!\\p{L})|bourse|impôt|salaire|dinero|deuda|préstamo|hipoteca|acciones|impuesto|debit[oi]|mutuo|prestito|azion[ei]|tasse|dívida|empréstimo|schuld|lening|hypotheek|belasting|dług|kredyt|podat",
+  "money|debt|loan|mortgage|invest(?!ig)|долг|кредит|ипотек|налог|stock|shares?(?!\\p{L})|crypto|bitcoin|pension|salary|tax(?:es)?(?!\\p{L})|bankrupt|budget|geld|schuld|kredit|hypothek|aktie|börse|rente(?!\\p{L})|gehalt|steuer|argent(?!\\p{L})|dette|prêt(?!\\p{L})|bourse|impôt|salaire|dinero|deuda|préstamo|hipoteca|acciones|impuesto|debit[oi]|mutuo|prestito|azion[ei]|tasse|dívida|empréstimo|schuld|lening|hypotheek|belasting|dług|kredyt|podat",
   // religion
-  "religio|church|mosque|synagog|bible|quran|koran|pray|islam|muslim|christian|catholic|jewish|judais|buddh|hindu|atheis|faith|kirche|glaube|gebet|moschee|bibel|église|prière|foi(?!\\p{L})|iglesia|oración|chiesa|preghier|fede(?!\\p{L})|igreja|oração|kerk|geloof|kości|modlitw|wiara",
+  "religi|relig|религи|церк|молитв|ислам|христиан|church|mosque|synagog|bible|quran|koran|pray|islam|muslim|christian|catholic|jewish|judais|buddh|hindu|atheis|faith|kirche|glaube|gebet|moschee|bibel|église|prière|foi(?!\\p{L})|iglesia|oración|chiesa|preghier|fede(?!\\p{L})|igreja|oração|kerk|geloof|kości|modlitw|wiara",
   // politics
-  "politi|election|parliament|president|senat|democrat|republican|socialis|communis|immigration|abortion|protest|wahl(?:en)?(?!\\p{L})|partei|élection|elecci|elezion|eleiç|verkiezing|wybor",
+  "politi|polityk|polityc|trump|biden|putin|government|regierung|gouvernement|gobierno|governo|minister|полит|выбор|правительств|election|parliament|president|senat|democrat|republican|socialis|communis|immigration|abortion|protest|wahl(?:en)?(?!\\p{L})|partei|élection|elecci|elezion|eleiç|verkiezing|wybor",
 ];
 /** Relationships: for the topic's own name only ("my wife and I play tennis" is about tennis). */
 const RELATIONSHIPS =
-  "dating|divorc|break-?up|marriage|wedding|girlfriend|boyfriend|husband|wife|sex|gay|lesbian|queer|transgender|lgbt|scheid|trennung|hochzeit|beziehung|rupture|mariage|divorci|boda(?!\\p{L})|matrimon|casament|huwelijk|rozw[oó]d|ślub";
+  "развод|dating|divorc|break-?up|marriage|wedding|girlfriend|boyfriend|husband|wife|sex|gay|lesbian|queer|transgender|lgbt|scheid|trennung|hochzeit|beziehung|rupture|mariage|divorci|boda(?!\\p{L})|matrimon|casament|huwelijk|rozw[oó]d|ślub";
 const PRIVATE_TOPIC = startsWith([...PRIVATE_WORDS, RELATIONSHIPS]);
 const PRIVATE_SAID = startsWith(PRIVATE_WORDS);
 
 /** A line that says where somebody lives, stays or is from. */
 const LIVES =
-  /(?<![\p{L}])(?:lives?|living in|home ?town|address|based in|moved to|grew up|born|raised|(?:is|am|are|'s|comes?|originally) from|wohn\p{L}*|lebt|adresse|aufgewachsen|geboren|habite|vit à|vive|vivo|abita|abito|indirizzo|nat[oa] a|cresciut[oa]|mora|moro|nacid[oa]|woont?|mieszka\p{L}*)(?![\p{L}])/iu;
+  /(?<![\p{L}])(?:lives?|living in|home ?town|home(?= ?:)|address|based in|moved to|grew up|born|raised|(?:is|am|are|'s|comes?|originally) from|wohn\p{L}*|lebt|zuhause|adresse|aufgewachsen|geboren|habite|vit à|vive|vivo|abita|abito|indirizzo|nat[oa] a|cresciut[oa]|mora|moro|nacid[oa]|woont?|mieszka\p{L}*)(?![\p{L}])/iu;
+
+/** Towns of the world's time zones: a topic that names one isn't searched for. */
+const TOWNS = new Set(Intl.supportedValuesOf("timeZone").map((z) => plain(z.split("/").at(-1)!.replaceAll("_", " "))));
+/** The part of a line about where somebody lives: "Lives in Cologne and likes chess" up to "and". */
+const homePart = (line: string) =>
+  line
+    .split(/[.;]|(?<![\p{L}])(?:and|und|et|e|ed|y|en|i)(?![\p{L}])/iu)
+    .filter((part) => LIVES.test(part))
+    .join(" ");
 
 /** The day in the person's time zone (YYYY-MM-DD). */
 const dayOf = (ms: number, tz: string) => withOffset(ms, tz).slice(0, 10);
-const plain = (s: string) =>
-  s
-    .normalize("NFKD")
-    .replace(/\p{M}+/gu, "")
-    .toLowerCase();
 const words = (s: string): string[] => plain(s).match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** The words that say what a topic is ("Italian jazz news": italian, jazz). */
 export function mainWords(name: string): string[] {
   const all = words(name);
   const main = all.filter((w) => !GENERIC.has(w) && (w.length > 2 || /\p{N}/u.test(w) || !/[a-z]/.test(w)));
-  return main.length ? main : all;
+  const own = main.filter((w) => !KIND_WORDS.has(w));
+  return own.length ? own : main.length ? main : all;
 }
 
 /** The same word, also in another form: bike/bikes, cycling/cyclist, Jazz/Jazzfestival. */
@@ -121,9 +146,11 @@ function sameWord(a: string, b: string): boolean {
   // Languages written without spaces: one holds the other.
   if (!/[a-z]/.test(short)) return short.length > 1 && long.includes(short);
   if (short.length >= 4 && long.startsWith(short)) return true;
+  // run/running, and bike/biking: only an ending is different.
+  if (short.length === 3 && long.startsWith(short) && /^\p{L}?(?:ing|ers?|s)$/u.test(long.slice(3))) return true;
   let n = 0;
   while (n < short.length && short[n] === long[n]) n++;
-  return n >= 5 && n >= long.length * 0.6;
+  return (n >= 5 && n >= long.length * 0.6) || (n >= 4 && n >= short.length - 3);
 }
 
 const holds = (text: string[], word: string) => text.some((w) => sameWord(w, word));
@@ -208,6 +235,16 @@ interface Row {
   checked: number;
 }
 
+/** A message as saidFirst reads it. */
+interface Spoken {
+  id: string;
+  author: string;
+  parts: string;
+  hidden: number;
+  idea_id: string | null;
+  sender: string | null;
+}
+
 /** A message, with what says whose it is. */
 interface Said {
   id: string;
@@ -234,14 +271,14 @@ export interface TopicsDeps {
   /** Somebody else uses this assistant too. */
   hasGuests(): boolean;
   /**
-   * Names of people they know: pages about a person, friends, their own. `loose`: also every name in what's remembered
-   * about the people around them, for a topic that is a person.
+   * Names of people they know: pages about a person, friends, their own. For a topic that may be a name, also pages that
+   * don't say what they're about; for one that is a person, also every name in what's remembered about people around them.
    */
-  people(loose: boolean): string[];
+  people(topic: "person" | "name" | "other"): string[];
   /** Lines of the memory about the person themselves (USER.md, MEMORY.md). */
   about(): string[];
-  /** Whether a name is in their contacts; undefined while nobody can say (their Mac is away). */
-  inContacts?(name: string): Promise<boolean | undefined>;
+  /** Whether a name is in their contacts: "none" when there are none to look in, undefined while their Mac is away. */
+  inContacts?(name: string): Promise<boolean | "none" | undefined>;
   now?: () => number;
 }
 
@@ -287,6 +324,7 @@ export class Topics {
         .query("INSERT OR IGNORE INTO feed_topic_mentions (topic_id, chat_id, day, at) VALUES (?, ?, ?, ?)")
         .run(row.id, m.chat_id, dayOf(m.created_at, this.d.timeZone()), m.created_at);
     }
+    this.said.clear();
   }
 
   /** Remembered facts a topic may come from: said by the owner, in a message that's still there and counts. */
@@ -296,6 +334,12 @@ export class Topics {
       const m = f.message_id && (f.asker === "" || (f.asker === null && !shared)) ? this.message(f.message_id) : null;
       return !!m && !this.badMessage(m, f.quote) && !this.readOutside(m);
     });
+  }
+
+  /** The chat of this message of theirs had read something from outside shortly before. */
+  afterOutside(messageId: string): boolean {
+    const m = this.message(messageId);
+    return !!m && this.readOutside(m);
   }
 
   private message(id: string) {
@@ -313,12 +357,14 @@ export class Topics {
     const all = words(t.topic);
     if (!all.length || t.topic.length > MAX_NAME || t.topic.split(" ").length > MAX_WORDS) return "form";
     if (/\d{3}|[@/\\<>{}[\]|]|www\.|\.\p{L}{2,}/iu.test(t.topic)) return "form";
-    if (PRIVATE_TOPIC.test(t.topic) || PRIVATE_SAID.test(t.quote)) return "private";
+    if (PRIVATE_TOPIC.test(plain(t.topic)) || PRIVATE_SAID.test(plain(t.quote))) return "private";
     if (this.namesPerson(t.topic, t.kind) || this.namesHome(t.topic)) return "person or place";
     const m = this.message(t.message_id);
     const bad = m ? this.badMessage(m, t.quote) : "message";
     if (!m || bad) return bad;
-    if (!this.saidFirst(t.topic, m)) return "the assistant brought it up";
+    // One of theirs already: an answer about it is about theirs.
+    if (!this.rows().some((r) => !r.removed && sameTopic(r.name, t.topic)) && !this.saidFirst(t.topic, m))
+      return "the assistant brought it up";
     if (from === "facts" && this.readOutside(m)) return "after outside text";
     if (this.rows().some((r) => r.removed && sharesWord(r.name, t.topic))) return "removed";
     return undefined;
@@ -335,27 +381,45 @@ export class Topics {
   }
 
   /**
-   * The person named it in this chat before anything there did: the assistant (from a mail it read, say) bringing it
-   * up and the person only answering isn't an interest. The model's word for it may not be in the message at all.
+   * The person brought it up themselves: a word of it is theirs, in this message or before, and none of its words was
+   * the assistant's first, in any chat (from a mail it read, say). Answering isn't an interest. Only what they could
+   * read counts, not what a tool found.
    */
-  private saidFirst(topic: string, m: { id: string; chat_id: string; created_at: number }): boolean {
+  private saidFirst(topic: string, m: Said): boolean {
     const main = mainWords(topic);
+    const first = new Map<string, boolean>();
     const rows = this.d.db
-      .query("SELECT author, parts FROM messages WHERE chat_id = ? AND id <= ? AND created_at >= ? ORDER BY id")
-      .iterate(m.chat_id, m.id, m.created_at - ECHO_MS) as Iterable<{ author: string; parts: string }>;
+      .query(
+        `SELECT m.id, m.author, m.parts, m.hidden, m.idea_id, m.sender, +m.chat_id chat_id FROM messages m JOIN chats c ON c.id = m.chat_id
+         WHERE m.created_at >= ? AND m.created_at <= ? AND m.id <= ? AND c.parent_chat_id IS NULL ORDER BY m.created_at, m.id`,
+      )
+      .iterate(m.created_at - ECHO_MS, m.created_at, m.id) as Iterable<Spoken>;
     for (const r of rows) {
-      const text = words(r.author === "user" ? textOf(r.parts) : r.parts.replace(/\\[nrt]/g, " "));
-      if (main.some((w) => holds(text, w))) return r.author === "user";
+      const text = this.spoken(r);
+      for (const w of main) if (!first.has(w) && holds(text, w)) first.set(w, r.author === "user" && !r.hidden && !r.idea_id && !r.sender);
+      if (first.size === main.length) break;
     }
-    return true;
+    return first.size > 0 && [...first.values()].every(Boolean);
+  }
+
+  /** The words of a message people can read, kept while one answer is checked. */
+  private readonly said = new Map<string, string[]>();
+  private spoken(r: Spoken): string[] {
+    let text = this.said.get(r.id);
+    if (!text) {
+      const shown = (JSON.parse(r.parts) as Part[]).filter((p) => p.type !== "tool");
+      text = [...new Set(words(shown.map((p) => (p.type === "text" ? p.text : JSON.stringify(p))).join("\n")))];
+      this.said.set(r.id, text);
+    }
+    return text;
   }
 
   /** The chat read something from outside earlier that day, or in the hours before. */
   private readOutside(m: { id: string; chat_id: string; created_at: number }): boolean {
     const day = dayOf(m.created_at, this.d.timeZone());
     const rows = this.d.db
-      .query("SELECT created_at, parts FROM messages WHERE chat_id = ? AND id < ? AND created_at >= ?")
-      .all(m.chat_id, m.id, m.created_at - 26 * 3600_000) as Array<{ created_at: number; parts: string }>;
+      .query("SELECT created_at, parts FROM messages WHERE chat_id = ? AND created_at >= ? AND created_at <= ? AND id < ?")
+      .all(m.chat_id, m.created_at - 26 * 3600_000, m.created_at, m.id) as Array<{ created_at: number; parts: string }>;
     return rows.some(
       (r) =>
         (r.created_at >= m.created_at - OUTSIDE_MS || dayOf(r.created_at, this.d.timeZone()) === day) &&
@@ -363,23 +427,28 @@ export class Topics {
     );
   }
 
-  private namesPerson(topic: string, kind: string): boolean {
-    const named = words(topic);
+  /** It names somebody they know: in full, or by one capitalised name of theirs ("Anna's band"). */
+  private namesPerson(topic: string, kind: string, people = this.d.people): boolean {
+    const all = words(topic);
+    const capitals = (topic.match(/\p{Lu}[\p{L}\p{M}]*/gu) ?? []).map(plain);
     const person = kind === "public_person";
-    return this.d.people(person).some((p) => {
-      const name = words(p).filter((w) => w.length > 2);
-      // A first name alone counts where the topic is a person.
-      return name.length > 0 && (person ? name.some((w) => named.includes(w)) : name.every((w) => named.includes(w)));
+    return people(person ? "person" : NAMES.has(kind) ? "name" : "other").some((p) => {
+      const name = words(p).filter((w) => w.length > 1);
+      if (!name.length) return false;
+      // Written without spaces, a name is part of a longer word.
+      if (name.every((w) => !/[a-z]/.test(w))) return name.every((w) => all.some((x) => x.includes(w)));
+      return name.every((w) => all.includes(w)) || name.some((w) => (person ? all : capitals).includes(w));
     });
   }
 
-  /** A word of it is in their time zone's city, or in a line that says where they live. */
-  private namesHome(topic: string): boolean {
+  /** It names a town of a time zone, or a word of a line that says where they live. */
+  private namesHome(topic: string, about = this.d.about()): boolean {
     const main = mainWords(topic);
-    const home = [this.d.timeZone().split("/").at(-1)!.replaceAll("_", " "), ...this.d.about().filter((l) => LIVES.test(l))]
-      .flatMap((l) => l.match(/\p{Lu}[\p{L}\p{M}]+/gu) ?? [])
-      .map(plain);
-    return main.some((w) => home.some((h) => h === w || (h.length > 4 && w.startsWith(h))));
+    const all = ` ${words(topic).join(" ")} `;
+    const home = about.flatMap((l) => homePart(l).match(/\p{Lu}[\p{L}\p{M}]+/gu) ?? []).map(plain);
+    // Milan and Milano: one starts with the other.
+    const same = (w: string, h: string) => h === w || (h.length > 3 && w.startsWith(h)) || (w.length > 3 && h.startsWith(w));
+    return [...TOWNS].some((t) => all.includes(` ${t} `)) || main.some((w) => home.some((h) => same(w, h)));
   }
 
   /** Conversations of the owner's: a chat on one day (by UTC: it only has to be about right). Stops at `max`. */
@@ -404,25 +473,32 @@ export class Topics {
          GROUP BY t.id HAVING COUNT(DISTINCT m.day) >= ? AND MAX(m.at) >= ? ORDER BY COUNT(DISTINCT m.day) DESC, MAX(m.at) DESC`,
       )
       .all(DAYS, this.now() - KEEP_MS) as Row[];
-    // Looked at again each time: a place or a person the memory has learned of since.
-    return people.filter((r) => !sharesWord(own, r.name) && !this.namesPerson(r.name, r.kind) && !this.namesHome(r.name));
+    // Looked at again each time: a place or a person the memory has learned of since. The memory is read once for all.
+    const known = new Map<string, string[]>();
+    const who: TopicsDeps["people"] = (k) => known.get(k) ?? known.set(k, this.d.people(k)).get(k)!;
+    const about = this.d.about();
+    return people.filter((r) => !sharesWord(own, r.name) && !this.namesPerson(r.name, r.kind, who) && !this.namesHome(r.name, about));
   }
 
   /** What the news searches for besides the person's own lines, as "What I look for" shows it. */
   list(): Array<{ id: string; name: string }> {
     return this.counting()
-      .filter((r) => r.checked || !mayBeKnown(r) || !this.d.inContacts)
+      .filter((r) => r.checked || !namesIn(r).length || !this.d.inContacts)
       .slice(0, Math.max(0, MAX_TOPICS - this.d.ownCount()))
       .map(({ id, name }) => ({ id, name }));
   }
 
-  /** Names that may also be somebody the person knows: looked up in their contacts once, and not used before. */
+  /** Names that may also be somebody the person knows: looked up in their contacts, and not used before. */
   async checkContacts(): Promise<void> {
     if (!this.d.inContacts) return;
-    for (const r of this.counting().filter((t) => !t.checked && mayBeKnown(t))) {
-      const known = await this.d.inContacts(r.name);
-      if (known) this.drop(r.id);
-      else if (known === false) this.d.db.query("UPDATE feed_topics SET checked = 1 WHERE id = ?").run(r.id);
+    for (const r of this.counting().filter((t) => t.checked !== CHECKED && namesIn(t).length)) {
+      const found: Array<boolean | "none" | undefined> = [];
+      for (const name of namesIn(r)) found.push(await this.d.inContacts(name));
+      if (found.includes(true)) this.drop(r.id);
+      else
+        this.d.db
+          .query("UPDATE feed_topics SET checked = ? WHERE id = ?")
+          .run(found.includes(undefined) ? 0 : found.includes("none") ? NO_CONTACTS : CHECKED, r.id);
     }
   }
 
@@ -456,12 +532,20 @@ export class Topics {
 
 /** Kinds whose topics may be names. */
 const NAMES: ReadonlySet<string> = new Set(["team", "music", "books", "art_design", "film_tv"]);
-/** A name that may be somebody's in their contacts: a person, or a band, a team or an author by name ("Korean dramas" isn't). */
-const mayBeKnown = (t: { name: string; kind: string }) =>
-  t.kind === "public_person" || (NAMES.has(t.kind) && t.name.split(" ").every((w) => !/^\p{Ll}/u.test(w)));
+/** feed_topics.checked: looked up, or there were no contacts to look in (asked again, a Mac may come). */
+const CHECKED = 1;
+const NO_CONTACTS = 2;
+/** The names in a topic that may be somebody's in their contacts: "Anna" of "Anna's band", not "Korean" of "Korean dramas". */
+function namesIn(t: { name: string; kind: string }): string[] {
+  if (t.kind === "public_person" || (NAMES.has(t.kind) && !/\p{Lu}|\p{Ll}/u.test(t.name))) return [t.name];
+  if (!NAMES.has(t.kind)) return [];
+  return [...t.name.matchAll(/\p{Lu}[\p{L}\p{M}]*(?: \p{Lu}[\p{L}\p{M}]*)*/gu)]
+    .filter((m) => m.index > 0 || m[0].includes(" ") || !/^ \p{Ll}/u.test(t.name.slice(m[0].length)))
+    .map((m) => m[0]);
+}
 /** KrewBot's own tools that answer with nothing from outside. Any other tool counts as having read something. */
 const OWN_TOOLS =
-  /^(?:track|list_tracking|update_tracking|feed_list|feed_remove|(?:create|list|update|delete)_schedules?|memory_forget|settings_get|settings_update|find_tools|krewbot_status|manual_read|ToolSearch)$/;
+  /^(?:track|list_tracking|update_tracking|feed_interests|feed_remove|memory_search|(?:create|list|update|delete)_schedules?|memory_forget|settings_get|settings_update|find_tools|krewbot_status|manual_read|ToolSearch)$/;
 /** Without the engines' prefixes (krewbot_status is a name of its own). */
 const bareName = (raw: string) => (raw === "krewbot_status" ? raw : raw.replace(/^mcp__krewbot__|^krewbot_/, ""));
 
