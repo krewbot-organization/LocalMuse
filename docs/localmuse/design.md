@@ -1783,9 +1783,12 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
 - **Questions the server has itself** (`questions.ts`): in its own words, without a model, by the same rules as a look's message, and
   before a look. First of them (`promises/ask.ts`): what somebody promised in a mail and whose day has passed. It's asked about once, from
-  the morning after until two days after the day, several in one message. Not when there's been anything about it since (an answer in the
-  thread, a file or a link, its words, or the person's own mail about it), not before all mail since was read, and not while guests are on the
-  assistant. The chat's agent learns what a yes means: a mail to draft, which asks before it's sent.
+  the morning after until two days after the day, several in one message. Right before it asks, the server looks in the mail
+  (`promises/arrived.ts`): every mailbox, all folders, what they wrote since and what the person wrote to them from that day on, and the
+  promise's own thread, where a colleague may have answered. It doesn't ask if anything about it came (in its words or subject, a file, a
+  link), if there were more than 8 such mails, or if something can't be read; then it looks again after two hours. Nothing is asked while
+  guests are on the assistant. The chat's agent learns what a yes means: a mail to draft, which asks before it's sent. In the answer it may
+  close only the promises the question was about.
 - **Links in a message:** only to a page the run opened on such a site; no site or email address from a mail stands in
   its text. The "(From …)" line has the sender's address, as code, so no app makes it a link.
 - **For the apps:** `server.info` has `proactive` where it's on, `settings.setProactive` switches it, `messages.tapped`
