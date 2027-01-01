@@ -8,6 +8,8 @@ import { type AccountNews, type PlanLinks, plansLine } from "./plan-links.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import type { MailBox } from "../mail/boxes.ts";
+import type { PromiseFinder } from "../promises/find.ts";
 import type { Answered } from "./answered.ts";
 import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
@@ -112,6 +114,10 @@ export interface CheckInDeps {
   calendarNews?: Pick<CalendarNews, "begin" | "findOverlaps">;
   /** To-dos from mails the person has answered themselves since (answered.ts). */
   answered?: Pick<Answered, "look">;
+  /** Notes who promised what by when (promises/find.ts). */
+  promises?: Pick<PromiseFinder, "look">;
+  /** The mail the server can read by itself now: accounts, and Gmail as an app. */
+  boxes?(): MailBox[];
   /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
   planLinks?(news: AccountNews[], passId: string): Promise<PlanLinks | undefined>;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
@@ -354,7 +360,10 @@ export class CheckIn {
     const win = this.window();
     const accounts = this.d.accounts.list().filter((a) => a.status === "ok");
     // Before the list is shown to the model, and before today's urgent ones are said.
-    await this.d.answered?.look(accounts.filter((a) => hasMail(a)).map((a) => a.id));
+    const boxes = this.d.boxes?.() ?? [];
+    await this.d.answered?.look(boxes);
+    // After it: what a To-do has already isn't noted as a promise too.
+    await this.d.promises?.look(boxes);
     const changes = (await Promise.all(accounts.map((a) => this.changesFor(a)))).filter((c): c is AccountChanges => !!c);
     const changed = changes.filter((c) => c.mail === "unknown" || c.mail.length > 0 || c.calendar === "unknown" || c.calendar.length > 0);
     // Mail and calendars through Composio: the server asks them first, so a quiet slot stays cheap.

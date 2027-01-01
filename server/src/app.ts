@@ -230,6 +230,10 @@ import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
+import { accountBox } from "./mail/boxes.ts";
+import { promiseTools } from "./mcp/tools/promises.ts";
+import { isWith, PromiseFinder } from "./promises/find.ts";
+import { Promises } from "./promises/promises.ts";
 import { LATE_TEXT } from "./mail/types.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
 import { Connections } from "./connections/connections.ts";
@@ -552,6 +556,8 @@ export interface Services {
   /** Conversations chats follow for replies. */
   follows: Follows;
   tracking: Tracking;
+  /** Who promised what by when: the owner's only. */
+  promises: Promises;
   feed: Feed;
   /** "What I look for": what the daily news searches for. */
   interests: Interests;
@@ -1689,6 +1695,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // filled in once the listeners are up (the helper needs the tailnet port)
 
   const tracking = new Tracking(db, events, chats, opts.clock, (ms) => dayOf(ms, userTimeZone()));
+  const promises = new Promises(db, events, opts.clock ?? Date.now, () => dayOf((opts.clock ?? Date.now)(), userTimeZone()));
   const relayPush: RelayPushDeps = {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),
@@ -1852,6 +1859,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     macAccess,
     webSearch: undefined as unknown as WebSearch,
     tracking,
+    promises,
     feed: new Feed(db, events, tracking, chats, opts.clock, () => userTimeZone()),
     ideas: new Ideas(db, events, () => userTimeZone(), opts.clock),
     bugReports: new BugReports({
@@ -2878,6 +2886,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
           : Promise.resolve(""),
     ),
     ...bugReportTools(services.bugReports),
+    ...promiseTools({
+      promises: services.promises,
+      // Alpha until it has been tried.
+      on: () => alphaOn(settingsFile.value, "proactive") && services.promises.shown(),
+      shared: () => interests.shared(),
+      said: (chatId) => {
+        const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
+        return last && { text: last.text, after: chats.replyBefore(chatId, last.id), earlier: chats.lastSaid(chatId, last.id)?.text ?? "" };
+      },
+      readOutside: (chatId) => approvals.writesFromOutside(chatId),
+      everReadOutside: (chatId) => approvals.outsideReadAt(chatId) > 0,
+      today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
+      now: opts.clock ?? Date.now,
+    }),
     ...withoutRefused(feedTools(services.feed, checkedSources, interests, topicsMay, calendarNews), refusedMail),
     ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
@@ -3118,12 +3140,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
     openItems: () => services.tracking.openItems(),
     post: (input, source, passId) => services.feed.post(input, source, passId),
   });
+  const finder = new PromiseFinder({
+    db,
+    // Alpha until it has been tried.
+    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true) && services.promises.shown(),
+    wanted: () => settingsFile.value.promises?.mail ?? true,
+    promises: services.promises,
+    openItems: () => services.tracking.openItems(),
+    runHidden: (t) => services.turns.runHidden(t),
+    model: fastModel,
+    mainChatId: () => chats.mainChatId(),
+    timeZone: () => userTimeZone(),
+    now: opts.clock ?? Date.now,
+  });
+  settingsFile.onChange((next, prev) => {
+    if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
+  });
   const answered = new Answered({
     db,
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive"),
-    api: services.accountsApi,
     tracking: services.tracking,
+    promisedTo: (from) => services.promises.open().some((p) => p.by === "person" && isWith(p, from)),
     runHidden: (t) => services.turns.runHidden(t),
     model: fastModel,
     mainChatId: () => chats.mainChatId(),
@@ -3195,6 +3233,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     weekAhead,
     answered,
+    promises: finder,
+    boxes: () => [
+      ...(services.connections.permission("imap", "read_email") === "allow"
+        ? services.accountsApi
+            .list()
+            .filter((a) => a.status === "ok" && hasMail(a))
+            .map((a) => accountBox(services.accountsApi, a.id))
+        : []),
+      ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
+    ],
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)

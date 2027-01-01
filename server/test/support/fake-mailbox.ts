@@ -155,11 +155,19 @@ export class FakeMailbox {
       const added = this.mail.filter((m) => m.seq > Number(cursor));
       return { messages: added.map((m) => ({ id: m.id, threadId: m.threadId })), historyId: String(this.seq) };
     },
-    mailSentSince: async (cursor) => ({
+    sentFolder: async () => "Sent",
+    mailSince: async (folder, cursor) => ({
       messages:
         cursor === undefined
           ? []
-          : this.own.filter((m) => m.seq > Number(cursor)).map((m) => ({ id: m.id, threadId: m.threadId, at: m.date })),
+          : (folder === "sent" ? this.own : this.mail)
+              .filter((m) => m.seq > Number(cursor))
+              .map((m) => ({
+                id: m.id,
+                threadId: m.threadId,
+                at: m.date,
+                starts: ![...this.own, ...this.mail].some((o) => o.threadId === m.threadId && o.seq < m.seq),
+              })),
       cursor: String(this.seq),
     }),
     mailSummaries: async (ids) => this.mail.filter((m) => ids.includes(m.id)).map((m) => this.summary(m)),
