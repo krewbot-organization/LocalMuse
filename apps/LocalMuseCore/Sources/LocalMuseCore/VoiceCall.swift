@@ -172,14 +172,14 @@ public enum BargeIn {
             let sentences = saying.map { BargeIn.numbers(BargeIn.words($0)).map { $0.word } }
             said = Set(sentences.joined())
             // Numbers as digits, whether heard as words or digits ("eighty nine", "89").
-            let heard = BargeIn.numbers(raw.map { $0.lowercased() })
-            let words = heard.map { $0.word }
+            let heardWords = BargeIn.numbers(raw.map { $0.lowercased() })
+            let words = heardWords.map { $0.word }
             var i = 0
             while i < words.count {
                 var n = 1
                 for m in [3, 2] where i + m <= words.count && said.contains(words[i..<(i + m)].joined()) { n = m; break }
                 tokens.append(words[i..<(i + n)].joined())
-                spans.append(heard[i..<(i + n)].reduce(0) { $0 + $1.span })
+                spans.append(heardWords[i..<(i + n)].reduce(0) { $0 + $1.span })
                 i += n
             }
             echo = tokens.map { $0.count >= 4 && said.contains($0) }
@@ -212,10 +212,12 @@ public enum BargeIn {
         var i = 0
         while i < words.count {
             if let tens = tensWords[words[i]], i + 1 < words.count, let ones = onesWords[words[i + 1]], ones > 0 {
-                out.append((String(tens + ones), 2))
+                out.append((word: String(tens + ones), span: 2))
                 i += 2
             } else {
-                out.append((tensWords[words[i]].map(String.init) ?? onesWords[words[i]].map(String.init) ?? words[i], 1))
+                let w = words[i]
+                let value: Int? = tensWords[w] ?? onesWords[w]
+                out.append((word: value.map { String($0) } ?? w, span: 1))
                 i += 1
             }
         }
