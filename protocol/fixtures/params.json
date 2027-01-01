@@ -106,6 +106,21 @@
     "id": "0mh8x2k1d0abcdefghijkl"
   },
   "tracking.list": {},
+  "tracking.closed": {},
+  "tracking.answerNotice": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "noticeId": "0mh8x2k1n0abcdefghijkl",
+    "mine": false
+  },
+  "tracking.answerTidy": {
+    "kind": "weekly",
+    "close": [
+      "0mh8x2k1d0abcdefghijkl"
+    ],
+    "keep": [
+      "0mh8x2k1e0abcdefghijkl"
+    ]
+  },
   "tracking.setDone": {
     "id": "0mh8x2k1d0abcdefghijkl",
     "done": true

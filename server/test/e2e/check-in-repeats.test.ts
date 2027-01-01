@@ -153,7 +153,7 @@ test("overdue and moved to today: silent when nothing came in, said when a newer
   const moved = (dueDate: string) => ({ id: only(), dueDate, status: "Lee still takes it today" });
   expect((await closing("2026-11-10T07:05", "Done.", moved("2026-11-10"))).said).toEqual([]);
   mail("m1");
-  expect((await closing("2026-11-11T07:05", "Done.", moved("2026-11-11"))).said).toHaveLength(1);
+  expect((await closing("2026-11-11T07:05", "Done.", { ...moved("2026-11-11"), urgent: true })).said).toHaveLength(1);
   mail("m2");
   expect((await closing("2026-11-11T09:05", "Done.")).said).toEqual([]);
 }, 90_000);

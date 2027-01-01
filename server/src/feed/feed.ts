@@ -61,6 +61,8 @@ export class Feed {
     if (tracked && passId.startsWith("news ")) return "The user has this page already: don't post it.";
     if (tracked) return `Already in To-do as "${tracked.title}" [${tracked.id}]: don't post it to the Feed too.`;
 
+    if (this.tracking.noticedThread(source.sourceRef)) return "It's in the account notices in To-do: don't post it to the Feed too.";
+
     const bySource = this.rowBySource(source.sourceRef);
     let target: Row | undefined;
     if (input.replaces) {

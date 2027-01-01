@@ -152,13 +152,15 @@ import { mailCalendarTools } from "./mcp/tools/mail-calendar.ts";
 import { Library } from "./library/library.ts";
 import { watchOutputs } from "./chats/made.ts";
 import { SystemFiles } from "./files/system-files.ts";
-import { Tracking } from "./tracking/tracking.ts";
+import { TAPPED, Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { stopProcesses, treeOf } from "./turns/process-tree.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { RefusedMail } from "./checkin/refused-mail.ts";
-import { type FoundMail, Renewals } from "./checkin/renewals.ts";
+import { AccountNotices } from "./checkin/notices.ts";
+import { type FoundMail, type Mailbox, Renewals } from "./checkin/renewals.ts";
+import { noticeTools } from "./mcp/tools/notices.ts";
 import { renewalTools, withoutRefused } from "./mcp/tools/renewals.ts";
 import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
@@ -1678,7 +1680,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // ---- tailscale ----
   // filled in once the listeners are up (the helper needs the tailnet port)
 
-  const tracking = new Tracking(db, events, chats, opts.clock);
+  const tracking = new Tracking(db, events, chats, opts.clock, (ms) => dayOf(ms, userTimeZone()));
   const relayPush: RelayPushDeps = {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),
@@ -2710,6 +2712,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         services.tracking,
         (item) => services.feed.sourceTracked(item),
         (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
+        // Also in a later turn: what it read since the question was asked is still before it.
+        (id) => approvals.writesFromOutside(id) || approvals.outsideReadAt(id) >= services.tracking.noticesSaidAt(),
       ),
       refusedMail,
     ),
@@ -2725,6 +2729,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       else if ("added" in back) refusedMail.lift(ctx.turnId, r.source);
       return back;
     }),
+    ...noticeTools((n) => notices.note(n)),
     ...unaskedTools((passId, m) => services.look.send(passId, m)),
     ...[...withoutRefused(friendTools(services.friends, services.feed), refusedMail), ...answerer.tools()].map((t) => ({
       ...t,
@@ -2884,47 +2889,61 @@ export async function startApp(opts: AppOptions): Promise<App> {
       .list()
       .filter((s) => !s.paused && !chats.askerOf(s.chatId))
       .map((s) => s.title);
+  const mailApps = () => connectors.mailAppSources("renewals", { background: true });
+  const mailboxes = (): Mailbox[] => [
+    ...(services.connections.permission("imap", "read_email") === "allow"
+      ? services.accountsApi
+          .list()
+          .filter((a) => a.status === "ok" && hasMail(a))
+          .map((a) => ({
+            ref: (m: FoundMail) => [m.threadId, m.id].filter(Boolean).map((id) => `gmail:${id}`),
+            search: async (query: string, max: number) => {
+              const r = await services.accountsApi.searchMail(a.id, query, max);
+              return { mails: r.messages, partial: r.unsearched.length > 0 };
+            },
+            read: async (m: FoundMail) => {
+              const { messages } = await services.accountsApi.readThread(a.id, m.threadId!, m.id);
+              const mail = messages.find((x) => x.id === m.id);
+              if (!mail || mail.body === LATE_TEXT) throw new Error("the mail's text didn't come in time");
+              return mail.body;
+            },
+          }))
+      : []),
+    ...mailApps().flatMap((s) =>
+      s.search && s.readText
+        ? [
+            {
+              ref: (m: FoundMail) => [m.threadId, m.id].filter(Boolean).map((id) => `app:https://mail.google.com/mail/#all/${id}`),
+              search: async (query: string, max: number) => {
+                const found = await s.search!(query, max);
+                if (!found) throw new Error(`${s.label}'s answer made no sense`);
+                return { mails: found, partial: false };
+              },
+              read: (m: FoundMail) => s.readText!(m.id ?? ""),
+            },
+          ]
+        : [],
+    ),
+  ];
+  /** Mail the check-in may have read that `mailboxes` can't search: an app or account that needs the person, or Outlook. */
+  const mailSkipped = () =>
+    services.accountsApi
+      .list()
+      .some((a) => hasMail(a) && (a.status !== "ok" || services.connections.permission("imap", "read_email") !== "allow")) ||
+    mailApps().some((s) => !s.search || !s.readText);
   const renewals = new Renewals({
     db,
-    mailboxes: () => [
-      ...(services.connections.permission("imap", "read_email") === "allow"
-        ? services.accountsApi
-            .list()
-            .filter((a) => a.status === "ok" && hasMail(a))
-            .map((a) => ({
-              ref: (m: FoundMail) => [m.threadId, m.id].filter(Boolean).map((id) => `gmail:${id}`),
-              search: async (query: string, max: number) => {
-                const r = await services.accountsApi.searchMail(a.id, query, max);
-                return { mails: r.messages, partial: r.unsearched.length > 0 };
-              },
-              read: async (m: FoundMail) => {
-                const { messages } = await services.accountsApi.readThread(a.id, m.threadId!, m.id);
-                const mail = messages.find((x) => x.id === m.id);
-                if (!mail || mail.body === LATE_TEXT) throw new Error("the mail's text didn't come in time");
-                return mail.body;
-              },
-            }))
-        : []),
-      ...connectors.mailAppSources("renewals", { background: true }).flatMap((s) =>
-        s.search && s.readText
-          ? [
-              {
-                ref: (m: FoundMail) => [m.threadId, m.id].filter(Boolean).map((id) => `app:https://mail.google.com/mail/#all/${id}`),
-                search: async (query: string, max: number) => {
-                  const found = await s.search!(query, max);
-                  if (!found) throw new Error(`${s.label}'s answer made no sense`);
-                  return { mails: found, partial: false };
-                },
-                read: (m: FoundMail) => s.readText!(m.id ?? ""),
-              },
-            ]
-          : [],
-      ),
-    ],
-    track: (input) => services.tracking.track(chats.mainChatId(), input).item,
+    mailboxes,
+    track: (input) => services.tracking.track(chats.mainChatId(), input, { turnId: "renewals", auto: true }).item,
     todo: (id) => services.tracking.list().find((i) => i.id === id),
     scheduled: scheduledTitles,
     used: (source) => unasked.used(source),
+  });
+  const notices = new AccountNotices({
+    mailboxes: () => ({ boxes: mailboxes(), skipped: mailSkipped() }),
+    tracking: services.tracking,
+    chatId: () => chats.mainChatId(),
+    now: opts.clock ?? Date.now,
   });
   const birthdays = new CalendarBirthdays({
     db,
@@ -3006,6 +3025,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (alphaOn(settingsFile.value, "proactive")) kvSet(db, "checkIn.changedAt", String((opts.clock ?? Date.now)()));
     },
     retryRenewals: (day) => renewals.retry(day),
+    notices,
     refusedMail,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
@@ -3125,7 +3145,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
   });
   services.tracking.onUrgent((item, turnId) => {
-    if (!services.checkIn.tells(item, turnId)) return;
+    const tells = services.checkIn.tells(item, turnId);
+    // Their own answer made it: they know.
+    if (turnId === TAPPED || !tells) return;
     events.publish({
       type: "alert",
       chatId: services.tracking.chatOf(item.id),

@@ -73,6 +73,9 @@ timeout).
 
 - **The To-do list** holds open loops that need action from the user or from you; **the Feed** things worth
   knowing with nothing to do.
+- **Urgent** ends by itself after the day it's needed; the item stays. Mails about the user's own accounts (a new
+  passkey, a sign-in, a changed password) are one To-do question, "Were these you?": only the user answers it, there or by
+  telling you. Now and then To-do asks whether old items may go; closed ones can be brought back for 30 days.
 - **The background check-in** runs during the day on the fast model. It reads what's new in mail, calendars
   and the apps it may read, and updates the To-do list and the Feed. It messages the main chat only for urgent
   things. It may only read and organize: search and read mail, save drafts, list the calendar, the To-do list,

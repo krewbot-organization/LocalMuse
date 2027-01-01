@@ -186,7 +186,7 @@ export function refKey(ref: string): string {
 }
 
 /** Mail anyone can have: the site says nothing about the sender. */
-const ANYONES = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|aol|gmx|proton|protonmail|web|libero|mail)\.[a-z.]{2,6}$/;
+export const ANYONES = /^(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|aol|gmx|proton|protonmail|web|libero|mail)\.[a-z.]{2,6}$/;
 
 /** How many of these a text shares with that mail: its sender (address or site), the service's name, the price. */
 function likenessTo(r: Pick<NewRenewal, "sender" | "service" | "price">): (text: string) => number {
