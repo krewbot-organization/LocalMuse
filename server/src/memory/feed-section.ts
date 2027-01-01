@@ -53,6 +53,54 @@ export function feedText(memoryMd: string): string {
   return out.join("\n");
 }
 
+/** One thing the person wrote there. */
+export interface FeedEntry {
+  /** Its line in the page (0-based). */
+  line: number;
+  /** The line without its bullet. */
+  bare: string;
+  /** With what it stands under: "crypto" under "- Skip:" is "Skip: crypto". */
+  text: string;
+  /** Something to look for, not how to write or what to skip. */
+  interest: boolean;
+}
+
+const HOW = /^(?:tone|style|skip|avoid|language)\b[^:]{0,20}:/i;
+
+/** The same lines as feedText, one by one: what they are, and where they stand. Labels and "(none yet)" aren't entries. */
+export function feedEntries(memoryMd: string): FeedEntry[] {
+  const out: FeedEntry[] = [];
+  let level = 0;
+  let under: Array<{ indent: number; label: string }> = [];
+  memoryMd.split("\n").forEach((line, i) => {
+    const heading = /^\s*(#+)(?:\s+(.*))?$/.exec(line);
+    const at = heading ? heading[1]!.length : 0;
+    if (FEED_HEADING.test(line) && (!level || at <= level)) {
+      level = at || 1;
+      under = [];
+      return;
+    }
+    if (at && at <= level) level = 0;
+    if (!level || !line.trim()) return;
+    if (heading) {
+      const label = (heading[2] ?? "").trim();
+      under = HOW.test(`${label}:`) ? [{ indent: -1, label }] : [];
+      return;
+    }
+    const indent = line.length - line.trimStart().length;
+    const bare = line
+      .trim()
+      .replace(/^[-*]\s*/, "")
+      .trim();
+    under = under.filter((u) => u.indent < indent);
+    if (!bare || /^\(.*\)$/.test(bare)) return;
+    if (bare.endsWith(":")) return void under.push({ indent, label: bare.slice(0, -1) });
+    const text = [...under.map((u) => u.label), bare].join(": ");
+    out.push({ line: i, bare, text, interest: !HOW.test(text) });
+  });
+  return out;
+}
+
 /** Every line of the Feed section before is still in the Feed section after (reordered is fine). */
 export function keepsFeed(before: string, after: string): boolean {
   const kept = new Set(feedLines(after));

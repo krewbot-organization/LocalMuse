@@ -1526,6 +1526,14 @@ public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// One Feed card: something worth knowing, tied to one real source.
+/// One line of "What I look for" on top of the Feed.
+public struct FeedInterest: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var text: String
+    /// The person's own line; false: worked out from their chats.
+    public var own: Bool
+}
+
 public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     /// friend: a check-in's suggestion to ask a friend; its sourceUrl is a FriendAskLink.
     public enum SourceType: String, Codable, Sendable, OpenEnum { case gmail, calendar, web, app, friend, unknown }

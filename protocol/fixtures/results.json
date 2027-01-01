@@ -1894,6 +1894,48 @@
       "closedAt": 1762540000000
     }
   },
+  "feed.interests": {
+    "interests": [
+      {
+        "id": "own:1q2w3e4r5t",
+        "text": "Sailing races",
+        "own": true
+      },
+      {
+        "id": "0mw7topic01",
+        "text": "Board games",
+        "own": false
+      }
+    ]
+  },
+  "feed.addInterest": {
+    "interests": [
+      {
+        "id": "own:1q2w3e4r5t",
+        "text": "Sailing races",
+        "own": true
+      },
+      {
+        "id": "0mw7topic01",
+        "text": "Board games",
+        "own": false
+      }
+    ]
+  },
+  "feed.removeInterest": {
+    "interests": [
+      {
+        "id": "own:1q2w3e4r5t",
+        "text": "Sailing races",
+        "own": true
+      },
+      {
+        "id": "0mw7topic01",
+        "text": "Board games",
+        "own": false
+      }
+    ]
+  },
   "ideas.list": {
     "ideas": [
       {

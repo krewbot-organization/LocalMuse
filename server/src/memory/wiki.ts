@@ -208,6 +208,7 @@ export class Wiki {
 
   write(name: string, content: string, commitMessage: string, beforeWrite?: () => void): Promise<string | undefined> {
     return this.serialized(async () => {
+      await this.takeUnsaved();
       beforeWrite?.();
       writeInside(this.dir, name, content);
       return this.commitNow(commitMessage, name);
@@ -223,6 +224,7 @@ export class Wiki {
     commitMessage: string,
   ): Promise<string | undefined> {
     return this.serialized(async () => {
+      await this.takeUnsaved();
       const pages = change((name) => this.read(name));
       if (!pages) return undefined;
       for (const [name, content] of Object.entries(pages)) {
@@ -373,17 +375,31 @@ export class Wiki {
 
   /** The lines a commit added and removed in one page. */
   pageChange(hash: string, name: string): Promise<{ added: string[]; removed: string[] }> {
-    return this.serialized(async () => {
-      if (this.historyOff) return { added: [], removed: [] };
-      const out = await this.git("show", "--format=", "-U0", hash, "--", name);
-      const lines = out.split("\n");
-      const pick = (sign: string) =>
-        lines
-          .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
-          .map((l) => l.slice(1).trim())
-          .filter(Boolean);
-      return { added: pick("+"), removed: pick("-") };
-    });
+    return this.serialized(() => this.changeNow(hash, name));
+  }
+
+  /**
+   * Told what a reply had written in a page and not committed yet, before somebody else's edit or a pass commits it
+   * along with its own: `page` undefined, nobody asks.
+   */
+  unsaved?: { page(): string | undefined; took(change: { added: string[]; removed: string[] }): void };
+
+  private async takeUnsaved(): Promise<void> {
+    const page = this.unsaved?.page();
+    const hash = page && (await this.commitNow("Reply", page));
+    if (hash) this.unsaved!.took(await this.changeNow(hash, page));
+  }
+
+  private async changeNow(hash: string, name: string): Promise<{ added: string[]; removed: string[] }> {
+    if (this.historyOff) return { added: [], removed: [] };
+    const out = await this.git("show", "--format=", "-U0", hash, "--", name);
+    const lines = out.split("\n");
+    const pick = (sign: string) =>
+      lines
+        .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
+        .map((l) => l.slice(1).trim())
+        .filter(Boolean);
+    return { added: pick("+"), removed: pick("-") };
   }
 
   /** Check ownership and restore under the same lock as every other wiki write. */

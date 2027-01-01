@@ -71,6 +71,7 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   "connections.list",
   "browsers.list",
   "feed.list",
+  "feed.interests", // read with the Feed
   "spaces.list",
   // Settings → Privacy & Security reads the Mac's permissions each time it opens
   "mac.permissions",

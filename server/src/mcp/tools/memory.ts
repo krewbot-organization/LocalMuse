@@ -11,7 +11,13 @@ import { widen } from "../../search/search-words.ts";
 
 /** Memory's tools (design §7): search over facts, and forget. */
 /** `forgotten`: after a forget, the after-chat pass skips what it hasn't read yet (it could hold the words again). */
-export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approvals: Approvals, forgotten: () => void) {
+export function memoryTools(
+  facts: Facts,
+  wiki: Wiki,
+  chats: ChatStore,
+  approvals: Approvals,
+  forgotten: (matches: (s: string) => boolean) => void,
+) {
   return [
     defineTool({
       name: "memory_search",
@@ -73,7 +79,7 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
             const gone = facts.forget(matches, wiki.pagesAbout(matches));
             const clean = await wiki.forget(matches);
             const unindexed = chats.unindex(matches);
-            forgotten();
+            forgotten(matches);
             return {
               text: clean
                 ? `Forgotten: ${count(gone, "fact")}, the memory lines and their history, and ${count(unindexed, "chat message")} from search. Confirm it in a few words without naming what was forgotten: a reply that names it puts it back in chat search.`
