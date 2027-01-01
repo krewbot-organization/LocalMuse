@@ -3085,7 +3085,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     engineSearches: () => !!settings.model.provider && PROVIDERS[settings.model.provider].engine === "claude",
     feed: services.feed,
     memory: () => wiki.read(MEMORY),
-    systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),
     searches: searchLog,
     chats,
     runHidden: (t) => services.turns.runHidden(t),

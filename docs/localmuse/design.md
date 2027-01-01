@@ -1065,7 +1065,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
       a pass, an edit, Undo) keeps it current; it's excluded from git.
   - **Every prompt** gets SOUL, USER, MEMORY, NOW and the top 30 index lines (~6k tokens), most stable first
     (SOUL, the built-in instructions, USER, then MEMORY, NOW, the index) so prompt caching keeps the prefix. The
-    check-in's and the news pass's prompts (`jobSystemPrompt`) get the same. Friend sessions get no memory.
+    check-in's prompt (`jobSystemPrompt`) gets the same. The news pass gets only the Feed section's lines. Friend
+    sessions get no memory.
   - **Facts** are rows in the server's database (so backups and live migration carry them), after Muse's
     `memory.claims`: `facts(id, at, type, confidence, text, quote, chat_id, message_id, page, replaces, status,
     valid_until, reinforced_at)` with an FTS5 table over `text`. Types: fact, preference, event, relationship,
@@ -1784,11 +1785,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   - The server matches changed mail and events to existing posts.
   - Posts are refused if the item is already in Tracking. "Track this" moves it there.
 - **Daily news pass** after the morning check-in:
-  - **Tools:** web search, the Feed tools, and read-only access to the Feed instructions and "about me". No
-    email, no wiki writes, no shell, no fetching full articles.
+  - **Gets only what it needs:** the lines of MEMORY.md's Feed section, the day, and earlier news posts with the
+    person's reactions to them.
+  - **Tools:** web search, and posting and removing news. No email, no memory, no shell, no fetching full articles.
   - Its request lists only those tools, none of the engine's own, except with Claude Code, whose WebSearch it uses,
     and on the free models (`passesListTools`).
-  - **Topics:** only those in the Feed instructions.
+  - **Topics:** only those in the Feed section.
+  - **News** is from the last 7 days or about a day still ahead, and says only what the linked page's search result says.
   - **Limits:** at most 5 searches and 5 news posts a day, with a step limit, on the fast model.
   - There is no "run now" button.
 - **Web search:**

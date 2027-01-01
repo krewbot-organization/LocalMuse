@@ -1,6 +1,8 @@
 // Web search and the daily news pass (feed-design.md, approved changes) end to end: real servers on both
 // engines; the model (and Anthropic's server-side search) is the scripted fake, Tavily a tiny fake.
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -201,21 +203,31 @@ describe("daily news pass", () => {
   }, 60_000);
 
   test("searches the interests, posts what it found, within its limits and tools; once a day", async () => {
-    await t.app.services.memory.set("# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n- grippers\n");
+    await t.app.services.memory.set(
+      "# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n- grippers\n\n## Home\n- Lives in Quillhaven\n",
+    );
+    writeFileSync(join(t.app.services.wiki.dir, "USER.md"), "# USER.md\n- Called Zebedee\n");
+    writeFileSync(join(t.app.services.wiki.dir, "NOW.md"), "# NOW.md\n- Waiting for the xylophone\n");
+    // A post from a mail, and the same one marked "less like this": neither is news.
+    const add = (id: string, title: string, feedback: string | null) =>
+      t.app.services.db
+        .query(
+          "INSERT INTO feed_posts (id, title, body, source_type, source_ref, pass_id, feedback, created_at, updated_at) VALUES (?, ?, 'b', 'gmail', ?, 'check-in', ?, ?, ?)",
+        )
+        .run(id, title, `gmail:${id}`, feedback, now, now);
+    add("mail-post", "Zumba class moved", null);
+    add("mail-post-2", "Ukulele lesson paid", "less");
     t.fake.searchResults = () => RESULTS;
     t.fake.enqueue(
       (req) => {
         expect(req.body.model).toBe("claude-haiku-5-5");
         expect(req.lastUser).toContain("[KrewBot news pass]");
-        // The interests come from MEMORY.md's Feed section, in its system prompt, not copied into the message.
-        expect(req.lastUser).toContain("build queries only from the Feed section of MEMORY.md");
-        expect(req.lastUser).not.toContain("humanoid robots");
-        // Its own prompt: SOUL.md and MEMORY.md, not the chat's instructions (decided 2026-11-30).
-        const system = JSON.stringify(req.body.system);
-        expect(system).toContain("You're not a chatbot.");
-        expect(system).toContain("Works on robot hands");
-        expect(system).toContain("## Feed\\n- humanoid robots\\n- grippers");
-        expect(system).not.toContain("## The browser");
+        expect(req.lastUser).toContain("as they're written down:\n- humanoid robots\n- grippers\n");
+        // Only what it needs: nothing else from memory, no posts from mail, no place, anywhere in the request.
+        const sent = JSON.stringify(req.body);
+        for (const other of ["robot hands", "Quillhaven", "Zebedee", "xylophone", "Zumba", "Ukulele", "You're not a chatbot"])
+          expect(sent).not.toContain(other);
+        expect(req.lastUser).not.toContain(`(${tz})`);
         expect(req.lastUser).toContain("“Gripper benchmark out” [web:robots.example.org/gripper-benchmark]");
         return { tools: [search("humanoid robots")] };
       },
@@ -225,6 +237,8 @@ describe("daily news pass", () => {
           { name: "Read", input: { file_path: "/etc/hosts" } },
           { name: "WebFetch", input: { url: "https://example-news.com/robotics/figure", prompt: "summary" } },
           { name: "mcp__krewbot__mail_search", input: { query: "bank" } },
+          // The whole Feed, posts from mail included.
+          { name: "mcp__krewbot__feed_list", input: {} },
         ],
       },
       (req) => {

@@ -198,12 +198,21 @@ export class Feed {
     return (this.db.query("SELECT * FROM feed_posts ORDER BY updated_at DESC LIMIT ?").all(limit) as Row[]).map(toPost);
   }
 
-  /** The user's latest reactions: posts they marked "less like this" or moved to Tracking. */
-  signals(limit = 20): FeedPost[] {
+  /** Recent news posts of any status (never one from mail, the calendar or an app). */
+  recentNews(limit = 30): FeedPost[] {
+    return (this.db.query("SELECT * FROM feed_posts WHERE source_type = 'web' ORDER BY updated_at DESC LIMIT ?").all(limit) as Row[]).map(
+      toPost,
+    );
+  }
+
+  /** The user's latest reactions: posts they marked "less like this" or moved to Tracking; of one kind when given. */
+  signals(limit = 20, type?: FeedPost["sourceType"]): FeedPost[] {
     return (
       this.db
-        .query("SELECT * FROM feed_posts WHERE feedback IS NOT NULL OR status = 'tracked' ORDER BY updated_at DESC LIMIT ?")
-        .all(limit) as Row[]
+        .query(
+          "SELECT * FROM feed_posts WHERE (feedback IS NOT NULL OR status = 'tracked') AND (?1 IS NULL OR source_type = ?1) ORDER BY updated_at DESC LIMIT ?2",
+        )
+        .all(type ?? null, limit) as Row[]
     ).map(toPost);
   }
 
