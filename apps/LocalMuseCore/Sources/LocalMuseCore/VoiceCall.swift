@@ -125,46 +125,84 @@ public enum CheckIn {
 // MARK: - Cutting in
 
 public enum BargeIn {
-    /// Whether words heard while the assistant speaks are the user cutting in: an explicit stop or two or more words, and
-    /// not mostly the words it's saying. At a call's start, before echo cancellation has adapted, the microphone
-    /// hears the assistant's own voice and it cut itself off (TestFlight 2026-12-02).
+    /// Whether words heard while the assistant speaks are the user cutting in: an explicit stop or two or more of the
+    /// user's own words. At a call's start, before echo cancellation has adapted, the microphone hears the assistant's
+    /// own voice and it cut itself off (TestFlight 2026-12-02). Its echo is whole words of what it's saying, in order: a
+    /// short word of the user's ("no", "on") isn't its echo for being inside one of its words.
     public static func isUser(_ heard: String, saying: [String]) -> Bool {
-        let words = Self.words(heard)
-        let sentences = saying.map(Self.words)
-        let said = Set(sentences.joined())
+        let h = Heard(heard, saying: saying)
         // A short stop command can follow a fragment of our own playback.
-        if words.last == "stop", !said.contains("stop") { return true }
-        guard words.count >= 2 else { return false }
-        let echoed = words.filter { Self.echoes($0, said: said, saying: sentences) }.count
-        if echoed * 2 < words.count { return true }
+        if h.tokens.last == "stop", !h.said.contains("stop") { return true }
+        guard h.tokens.count >= 2, h.novel >= 2 else { return false }
+        if h.echoed * 2 < h.tokens.count { return true }
+        // A microphone can catch the start of playback and then the user's words in the same partial ("we can" +
+        // "change the subject"): what follows a run of its own words counts on its own.
+        return h.lead >= 2 && h.novel * 2 > h.tokens.count - h.lead
+    }
 
-        // A microphone can catch the start of playback and then the user's words in
-        // the same partial ("we can" + "change the subject"). Ignore an exact run of
-        // playback words only when the remainder has at least two new words.
-        let novel = words.count - echoed
-        guard novel >= 2 else { return false }
-        let prefix = words.prefix(while: said.contains)
-        guard prefix.count >= 2, novel * 2 > words.count - prefix.count else { return false }
-        return sentences.contains { sentence in
-            sentence.indices.contains { sentence[$0...].starts(with: prefix) }
+    /// Whether what's heard is the assistant's own words (its echo), not something the user said over it: all of it,
+    /// or all but one misheard word among three or more of its own.
+    public static func isEcho(_ heard: String, saying: [String]) -> Bool {
+        let h = Heard(heard, saying: saying)
+        return h.novel == 0 || (h.novel == 1 && h.echoed >= 3)
+    }
+
+    /// What the user said: the heard text without the run of the assistant's own words it starts with.
+    public static func withoutEcho(_ heard: String, saying: [String]) -> String {
+        let h = Heard(heard, saying: saying)
+        guard h.leadWords > 0, h.leadWords < h.raw.count else { return heard }
+        return String(heard[h.raw[h.leadWords].startIndex...])
+    }
+
+    /// The heard words, with a word of the assistant's split by recognition joined again ("to morrow"), each marked
+    /// its echo or not.
+    private struct Heard {
+        let raw: [Substring]
+        let said: Set<String>
+        var tokens: [String] = []
+        /// How many heard words each token is.
+        var spans: [Int] = []
+        var echo: [Bool] = []
+        /// Tokens at the start that are a run of one of its sentences, in order.
+        var lead = 0
+
+        init(_ heard: String, saying: [String]) {
+            raw = heard.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+            let sentences = saying.map(BargeIn.words)
+            said = Set(sentences.joined())
+            let words = raw.map { $0.lowercased() }
+            var i = 0
+            while i < words.count {
+                var n = 1
+                for m in [3, 2] where i + m <= words.count && said.contains(words[i..<(i + m)].joined()) { n = m; break }
+                tokens.append(words[i..<(i + n)].joined())
+                spans.append(n)
+                i += n
+            }
+            echo = tokens.map { $0.count >= 4 && said.contains($0) }
+            for k in tokens.indices.dropLast() where sentences.contains(where: { Self.follows(tokens[k], tokens[k + 1], in: $0) }) {
+                echo[k] = true
+                echo[k + 1] = true
+            }
+            lead = sentences.map { Self.run(tokens, in: $0) }.max() ?? 0
+        }
+
+        var echoed: Int { echo.filter { $0 }.count }
+        var novel: Int { tokens.count - echoed }
+        /// Heard words in the leading run.
+        var leadWords: Int { lead >= 2 ? spans.prefix(lead).reduce(0, +) : 0 }
+
+        static func follows(_ a: String, _ b: String, in s: [String]) -> Bool {
+            s.indices.dropLast().contains { s[$0] == a && s[$0 + 1] == b }
+        }
+
+        /// How many of `t` from the start are a run of `s`.
+        static func run(_ t: [String], in s: [String]) -> Int {
+            s.indices.map { j in zip(t, s[j...]).prefix(while: { $0 == $1 }).count }.max() ?? 0
         }
     }
 
-    /// Whether what's heard is mostly the assistant's own words (its echo), not something the user said over it.
-    public static func isEcho(_ heard: String, saying: [String]) -> Bool {
-        let words = Self.words(heard)
-        let sentences = saying.map(Self.words)
-        let said = Set(sentences.joined())
-        return words.filter { Self.echoes($0, said: said, saying: sentences) }.count * 2 >= words.count
-    }
-
-    /// A word of the assistant's own, or a piece of one: recognition can split its echo ("tomorrow" heard as "to
-    /// morrow"), and the pieces mustn't count as the user's words.
-    private static func echoes(_ word: String, said: Set<String>, saying: [[String]]) -> Bool {
-        said.contains(word) || saying.contains { $0.joined().contains(word) }
-    }
-
-    private static func words(_ s: String) -> [String] {
+    static func words(_ s: String) -> [String] {
         s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
     }
 }

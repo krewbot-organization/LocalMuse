@@ -110,8 +110,12 @@ public final class VoiceCallController {
     private var waitingForReply = false
     /// This call, among all calls this run: a result of an earlier one (a late send, a slow start) changes nothing.
     private var callNumber = 0
-    /// The assistant's voice is lowered for the caller's (DoubleTalk) until then, unless words stop it first.
+    /// The assistant's voice is paused or lowered for the caller's (DoubleTalk) until then, unless words stop it first.
     private var duckedUntil: Date?
+    /// It paused for a voice this reply: a voice again only lowers it, so a TV doesn't keep stopping it.
+    private var pausedThisReply = false
+    /// What it was saying when the caller cut in: the words they said over it don't start with its echo.
+    private var cutOver: [String] = []
     /// Said while the assistant spoke, too short to cut in ("yes"): sent once it's done.
     private var saidOver: String?
     private var timings = CallTimings()
@@ -337,11 +341,17 @@ public final class VoiceCallController {
             saying = Array((saying + [sentence]).suffix(3))
             timings.playbackStarted(gap: gap, at: Date())
         case .voiceOver:
-            // Maybe the caller cutting in: the assistant gets quieter at once, so its words are heard, and stops only
-            // on them (a cough or the TV just dips it for a second).
+            // Maybe the caller cutting in: the assistant pauses at once, so their words are heard without its echo, and
+            // stops only on them; a cough or the TV and it goes on where it paused. Once a reply, then only quieter.
             guard phase == .speaking, !muted, duckedUntil == nil else { return }
-            audio?.duck(true)
-            duckedUntil = Date().addingTimeInterval(1) // not pushed back by more voice: a TV mustn't keep it low
+            if pausedThisReply {
+                audio?.duck(true)
+                duckedUntil = Date().addingTimeInterval(1) // not pushed back by more voice: a TV mustn't keep it low
+            } else {
+                audio?.hold(true)
+                pausedThisReply = true
+                duckedUntil = Date().addingTimeInterval(1.5)
+            }
             timings.voice(at: Date())
         case .partial(let text):
             guard !muted else { return }
@@ -349,18 +359,23 @@ public final class VoiceCallController {
             if phase != .speaking { timings.partial(at: Date()) } // over the reply it may be the echo
             // Talking over the assistant stops it; its own voice coming back doesn't.
             if phase == .speaking, BargeIn.isUser(text, saying: saying) { bargeIn() }
-        case .turn(let text):
+        case .turn(var text):
             guard !muted else { return }
             heard = ""
             // A final can arrive without a usable partial.
             if phase == .speaking {
                 guard BargeIn.isUser(text, saying: saying) else {
-                    // Too short to cut in ("yes"), and not its own echo: said once it's done speaking.
-                    if !BargeIn.isEcho(text, saying: saying) { saidOver = text }
+                    // Too short to cut in ("yes"), and not its own echo: said once it's done speaking, never dropped.
+                    if !BargeIn.isEcho(text, saying: saying) {
+                        let said = BargeIn.withoutEcho(text, saying: saying)
+                        saidOver = saidOver.map { $0 + " " + said } ?? said
+                    }
                     return
                 }
                 bargeIn()
             }
+            text = BargeIn.withoutEcho(text, saying: cutOver)
+            cutOver = []
             saidOver = nil
             logTimings() // the turn before: its reply and how it ended
             timings.turn(at: Date())
@@ -388,6 +403,7 @@ public final class VoiceCallController {
     }
 
     private func bargeIn() {
+        cutOver = saying
         audio?.stopSpeaking()
         timings.stopped(at: Date())
         duckedUntil = nil
@@ -402,6 +418,7 @@ public final class VoiceCallController {
         guard duckedUntil != nil else { return }
         duckedUntil = nil
         audio?.duck(false)
+        audio?.hold(false)
         timings.voiceIgnored()
     }
 
@@ -413,6 +430,7 @@ public final class VoiceCallController {
     /// Everything said is a message to the assistant, a yes too: approvals are only tapped.
     private func userSaid(_ text: String) {
         guard let session, let chatId, let audio else { return }
+        pausedThisReply = false
         waitingForReply = true
         phase = .thinking
         audio.setWorking(true)

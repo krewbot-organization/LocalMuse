@@ -299,6 +299,18 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     public func duck(_ on: Bool) { player.volume = on ? 0.25 : 1 }
 
+    /// Pause the assistant's voice while the caller may be cutting in, or go on where it paused. Paused, nothing plays
+    /// that a voice could be louder than.
+    @MainActor
+    public func hold(_ on: Bool) {
+        if on {
+            player.pause()
+            lock.withLock { _far = [] }
+        } else if !player.isPlaying {
+            player.play()
+        }
+    }
+
     /// The tap's check: a voice over the playback, said at most every quarter second while it lasts.
     private func voiceOver(near: Float) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime

@@ -52,6 +52,31 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(BargeIn.isUser("stopping", saying: saying))
     }
 
+    /// Everyday short interruptions stop a long reply, early or late, with or without its echo in front, and as Apple's
+    /// recognition writes them too. Its own short words inside longer ones ("no" in "noon", "on" in "Lisbon") aren't
+    /// its echo.
+    func testShortInterruptionsStopALongReply() {
+        let reply = [
+            "Sure, here is what I found for your trip to Lisbon next week.",
+            "The cheapest flight leaves on Tuesday at seven in the morning and costs eighty nine euros.",
+            "There is also a later one at noon that is a bit more expensive but has more legroom.",
+        ]
+        let early = "sure here is what I found for your trip"
+        let late = "a bit more expensive but has more legroom"
+        for said in ["no wait", "hold on", "hold on a second", "can you stop", "hang on", "no no no", "wait a moment", "Hold on, wait."] {
+            for heard in [said, "\(early) \(said)", "\(late) \(said)"] {
+                XCTAssertTrue(BargeIn.isUser(heard, saying: reply), heard)
+                XCTAssertFalse(BargeIn.isEcho(heard, saying: reply), heard)
+            }
+            XCTAssertEqual(BargeIn.withoutEcho("\(late) \(said)", saying: reply), said, "sent without its echo")
+        }
+        for echo in [early, late, "the cheapest flight leaves on Tuesday", "eighty nine euros", "at noon", "Lisbon"] {
+            XCTAssertFalse(BargeIn.isUser(echo, saying: reply), echo)
+            XCTAssertTrue(BargeIn.isEcho(echo, saying: reply), echo)
+        }
+        XCTAssertEqual(BargeIn.withoutEcho("hold on", saying: []), "hold on")
+    }
+
     func testInterruptionAfterAnEchoedPhrase() {
         let reply = ["We can take the train to the park."]
         XCTAssertTrue(BargeIn.isUser("we can change the subject", saying: reply))
