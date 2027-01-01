@@ -1832,7 +1832,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   each check-in the server looks at what was sent and what came in since. A mail goes on only if it names a day or time
   (`checkin/time-words.ts`) or may settle a promise that's open. Others' count only in a thread the person has written in to them.
   The fast model reads the writer's own words in a run without tools, and the server keeps a promise only if its sentence stands
-  there and names the day. At most one run a check-in and 8 a day, 30 mails each. A mail keeps a promise only when it's in the promise's thread, brings a file or a link, or names what was promised. They're in a table of their own, not on the To-do list: a guest's
+  there and names the day. At most one run a check-in and 8 a day, 30 mails each. A mail keeps a promise only when it names what was promised, or when it brings a file or a link or is in the promise's thread and the other side has written of nothing else there since. They're in a table of their own, not on the To-do list: a guest's
   device gets none (`promises.list`), and no background run reads them. Nothing is noted before one of the owner's apps has asked for the
   list. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
   has no guests, and never in a reply that has read mail or pages. An own one is in Now (`now`) from the day before until two days after. One closes when

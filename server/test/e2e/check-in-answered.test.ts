@@ -330,6 +330,29 @@ test("a run that throws counts as a try too", async () => {
   t.app.services.tracking.dismiss(id);
 }, 90_000);
 
+test("a model that doesn't answer is asked once a check-in, however many people were answered", async () => {
+  const a = asked("Confirm the stage");
+  answer(a.threadId, "Yes, the stage is fine.");
+  const b = asked("Confirm the sound");
+  box.mail.find((m) => m.threadId === b.threadId)!.from = "Bob <bob@home.com>";
+  answer(b.threadId, "Yes, the sound is fine.", "Bob <bob@home.com>");
+  const turns = t.app.services.turns;
+  const run = turns.runHidden;
+  let runs = 0;
+  turns.runHidden = async (h) => {
+    if (!h.passId?.startsWith("answered")) return run.call(turns, h);
+    runs++;
+    throw new Error("down");
+  };
+  await tick();
+  turns.runHidden = run;
+  expect(runs).toBe(1);
+  // Back again: both.
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(2);
+  for (const { id } of [a, b]) t.app.services.tracking.dismiss(id);
+}, 60_000);
+
 test("a thread that can't be read is tried three times, and the check-in goes on", async () => {
   const { threadId, id } = asked();
   answer(threadId, "Yes, the venue is fine.");

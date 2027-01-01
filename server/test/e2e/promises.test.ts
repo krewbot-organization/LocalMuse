@@ -260,28 +260,76 @@ test("kept in plain words in its thread; another promise about the same subject 
   says({ mail: "M1", promise: "P1", kept: true, quote: "Here's the plan." });
   await tick();
   expect(list().map((p) => p.state)).toEqual(["open", "open"]);
-  theirs("Just sent it over, sorry for the delay.", thread, undefined, 3000);
-  says({ mail: "M1", promise: "P1", kept: true, quote: "Just sent it over, sorry for the delay." });
-  await tick();
-  expect(list()).toMatchObject([
-    { what: "Bring the signed plan", state: "open" },
-    { what: "Send the plan", state: "done" },
-  ]);
+  // With two of theirs open there, "it" may be either.
+  const sent = async () => {
+    theirs("Just sent it over, sorry for the delay.", thread, undefined, 1000);
+    says({ mail: "M1", promise: "P1", kept: true, quote: "Just sent it over, sorry for the delay." });
+    await tick();
+    return list().map((p) => p.state);
+  };
+  expect(await sent()).toEqual(["open", "open"]);
+  const [, signed] = list();
+  t.app.services.promises.setState(signed!.id, "done");
+  expect(await sent()).toEqual(["done", "done"]);
 }, 60_000);
 
-test("after a failed run, one writer at a time", async () => {
+test('"yes, done" keeps nothing when it may answer something else', async () => {
+  const wrote: Array<[string, string, string]> = [
+    ["Great, thanks!", "Just sent it.", "done"],
+    ["Where's the plan?", "Just sent it.", "done"],
+    ["Great. Did you transfer the deposit?", "Yes, done this morning.", "open"],
+    ["Thanks for the plan so far. Have you called Bob?", "Yes, all done!", "open"],
+    ["Could you scan the receipt?", "Sure: https://files.example/scan1", "open"],
+    ["Could you scan the receipt?", "Sure, and the plan is at https://files.example/scan2", "done"],
+  ];
+  for (const [asks, answers, state] of wrote) {
+    const d = day(3);
+    const thread = mine(`I'll send the plan on ${d}.`);
+    says({ mail: "M1", what: "Send the plan", day: d, quote: `I'll send the plan on ${d}.` });
+    await tick();
+    theirs(asks, thread, undefined, 1000);
+    mine(answers, thread, undefined, 2000);
+    t.fake.promising = ({ lastUser }) => {
+      const id = /"id":"(M\d+)","from":"the user"/.exec(lastUser)?.[1];
+      return { text: JSON.stringify(id ? [{ mail: id, promise: "P1", kept: true, quote: answers }] : []) };
+    };
+    await tick();
+    expect(list(), `${asks} ${answers}`).toMatchObject([{ what: "Send the plan", state }]);
+    t.app.services.promises.forget("mail");
+  }
+}, 90_000);
+
+test("mails that couldn't be read once are read together, whoever they're from", async () => {
   const d = day(3);
-  theirs(`I'll call on ${d}.`, mine("Hi", undefined, "Bob <bob@home.com>", -1000), "Bob <bob@home.com>");
-  mine(`I'll send it on ${d}.`, undefined, undefined, 1000);
-  t.fake.promising = () => ({ text: "Sorry?" });
+  const { provider } = box;
+  const readThread = provider.readThread;
+  mine(`I'll send it on ${d}.`);
+  mine(`I'll call on ${d}.`, undefined, "Bob <bob@home.com>");
+  provider.readThread = async () => {
+    throw new Error("down");
+  };
   await tick();
-  says({ mail: "M1", what: "Call", day: d, quote: `I'll call on ${d}.` });
+  provider.readThread = readThread;
+  expect(t.fake.promisingRequests).toHaveLength(0);
   await tick();
-  const last = t.fake.promisingRequests.at(-1)!.lastUser;
-  expect(last).toContain("I'll call on");
-  expect(last).not.toContain("I'll send it on");
-  await tick();
-  expect(t.fake.promisingRequests.at(-1)!.lastUser).toContain("I'll send it on");
+  expect(t.fake.promisingRequests).toHaveLength(1);
+  const { lastUser } = t.fake.promisingRequests[0]!;
+  expect(lastUser).toContain("I'll send it on");
+  expect(lastUser).toContain("I'll call on");
+}, 60_000);
+
+test("after a failed run, half of the writers, then one at a time", async () => {
+  const d = day(3);
+  for (const who of ["ann", "ben", "cem", "dia"]) mine(`I'll call ${who} on ${d}.`, undefined, `${who} <${who}@home.com>`);
+  const inLast = () => ["ann", "ben", "cem", "dia"].filter((w) => t.fake.promisingRequests.at(-1)!.lastUser.includes(`I'll call ${w}`));
+  const seen: string[][] = [];
+  // Whatever has Ben's mail in it fails.
+  t.fake.promising = ({ lastUser }) => ({ text: lastUser.includes("I'll call ben") ? "Sorry?" : "[]" });
+  for (let i = 0; i < 6; i++) {
+    await tick();
+    seen.push(inLast());
+  }
+  expect(seen).toEqual([["ann", "ben", "cem", "dia"], ["ann", "ben"], ["ann"], ["ben"], ["cem"], ["dia"]]);
 }, 60_000);
 
 test("a mail keeps only what it's about, and only its writer's", async () => {

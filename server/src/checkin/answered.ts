@@ -27,6 +27,8 @@ const KEEP = 300;
 /** Threads read in one check-in, and for how long in all; the rest comes with the next. */
 const MAX_READS = 10;
 const BUDGET_MS = 45_000;
+/** No new run is started after this. */
+const RUNS_MS = 60_000;
 const SENT_MS = 15_000;
 /** A longer answer is left alone rather than judged by its beginning. */
 const MAX_WORDS = 4000;
@@ -97,7 +99,10 @@ export class Answered {
         if (f) found.push(f);
       }
       // The other one's words go along, so each of them has a run of their own: nobody's mail speaks for another's To-do.
-      for (const asker of new Set(found.map((f) => f.asker))) await this.read(found.filter((f) => f.asker === asker));
+      // A model that doesn't answer isn't asked again and again; the rest waits for the next check-in.
+      const until = Date.now() + RUNS_MS;
+      for (const asker of new Set(found.map((f) => f.asker)))
+        if (Date.now() > until || !(await this.read(found.filter((f) => f.asker === asker)))) break;
       const all = JSON.parse(kvGet(this.d.db, SENT) ?? "[]") as Sent[];
       const tries = new Map(sent.map((m) => [key(m), m.tries]));
       kvSet(this.d.db, SENT, JSON.stringify(all.map((m) => ({ ...m, tries: tries.get(key(m)) ?? m.tries }))));
@@ -192,7 +197,8 @@ export class Answered {
     return { item, mail, words, files: own.files, asker, asked };
   }
 
-  private async read(found: Found[]): Promise<void> {
+  /** False: the model didn't answer. */
+  private async read(found: Found[]): Promise<boolean> {
     const tz = this.d.timeZone();
     const day = (at: number) => withOffset(at, tz).slice(0, 10);
     const run = this.d.runHidden({
@@ -226,6 +232,7 @@ export class Answered {
       else if (change) closed++;
     }
     log.info("looked at answers", { ok: result.ok, items: found.length, closed, moved });
+    return result.ok;
   }
 
   /** What of a reading counts. */
