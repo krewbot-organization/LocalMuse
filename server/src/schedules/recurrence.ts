@@ -6,12 +6,13 @@ export type When = { at: string } | { cron: string; skip?: string[] };
 /** A skip entry: one local date (2026-12-24) or an inclusive range (2026-12-21/2027-01-03). */
 const SKIP = /^(\d{4}-\d{2}-\d{2})(?:\/(\d{4}-\d{2}-\d{2}))?$/;
 
-/** Whether a local date (YYYY-MM-DD) falls on one of the schedule's skip dates or ranges. */
-function skipped(skip: string[] | undefined, day: string): boolean {
-  return !!skip?.some((s) => {
+/** The last day of the skip date or range that a local date (YYYY-MM-DD) falls on; undefined when it isn't skipped. */
+function skippedUntil(skip: string[] | undefined, day: string): string | undefined {
+  for (const s of skip ?? []) {
     const m = SKIP.exec(s);
-    return !!m && day >= m[1]! && day <= (m[2] ?? m[1]!);
-  });
+    if (m && day >= m[1]! && day <= (m[2] ?? m[1]!)) return m[2] ?? m[1]!;
+  }
+  return undefined;
 }
 
 interface LocalTime {
@@ -231,9 +232,17 @@ export function nextRun(when: When, tz: string, afterMs: number): number | undef
   }
   const c = parseCron(when.cron);
   const limit = afterMs + 5 * 366 * 86_400_000;
-  for (let t = nextCron(c, afterMs, tz); t !== undefined && t < limit; t = nextCron(c, t, tz)) {
+  let t = nextCron(c, afterMs, tz);
+  while (t !== undefined && t < limit) {
     const d = localTime(t, tz);
-    if (!skipped(when.skip, `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`)) return t;
+    const until = skippedUntil(when.skip, `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`);
+    if (!until) return t;
+    // On to the day after.
+    const [year, month, day] = until.split("-").map(Number) as [number, number, number];
+    const last = Math.min(day, month > 12 ? 31 : new Date(Date.UTC(year, month, 0)).getUTCDate());
+    const after = Date.UTC(year, Math.min(month, 12) - 1, last + 1);
+    if (after > limit + 86_400_000) return undefined;
+    t = nextCron(c, Math.max(t, localToInstant(`${new Date(after).toISOString().slice(0, 10)}T00:00`, tz) - 1), tz);
   }
   return undefined;
 }

@@ -187,3 +187,12 @@ test("calendar_cancel keeps its card for the person's own event, not for one Kre
     "it was Thu 14 Jan, 19:30 – 21:00 before",
   );
 });
+
+test("a daily series that began years ago is in this week's events", () => {
+  const data =
+    "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:walk\r\nSUMMARY:Walk\r\nDTSTART:20190105T100000Z\r\nDTEND:20190105T110000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  const week = { from: Date.UTC(2027, 0, 4), to: Date.UTC(2027, 0, 11) };
+  expect(toEvents({ url: "/walk", data }, "me@example.com", week).map((e) => e.start.slice(0, 10))).toEqual(
+    [4, 5, 6, 7, 8, 9, 10].map((d) => `2027-01-${String(d).padStart(2, "0")}`),
+  );
+});
