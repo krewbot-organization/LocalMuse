@@ -30,10 +30,11 @@ export const HOSTED_MAX_BROWSERS = 2;
 export const CRASHED = "its page crashed, most likely out of memory";
 /**
  * A second page lost to memory in the same chat (a close for memory or a crash inside the browser's memory cap, owner,
- * 2026-12-27/28): no more reopening, finish without it.
+ * 2026-12-27/28): that page isn't reopened, and the rest of the task goes on without it.
  */
 const FINISH_WITHOUT =
-  "Don't open this page again: finish the task without it, and tell the user what you couldn't do or check because of it";
+  "Don't open this page again in this task. Only this page: go on with the rest of the task without it (other pages are fine, " +
+  "with as few tabs as you can), and at the end tell the user what you couldn't do or check because of it";
 /** Pages of a chat crashing within this of each other crashed together: one loss to memory, not several. */
 export const CRASH_TOGETHER_MS = 5_000;
 export const CRASHED_AGAIN = `its page crashed again in this task, most likely out of memory. ${FINISH_WITHOUT}`;

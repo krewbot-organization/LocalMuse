@@ -1,4 +1,4 @@
-// "Always allow sending these details to any site" (owner 2026-12-05: contest entries on hgtv.com and
+// "Always allow sending these details to any site" (owner 2026-12-05: entry forms on a site and
 // the like; "make sure it's not false positives"). The form check, the card's choice, and the call that then goes
 // without a card on another site.
 import { describe, expect, test } from "bun:test";
@@ -17,19 +17,19 @@ import type { McpCallContext, ToolResult } from "../../src/mcp/endpoint.ts";
 const typed = (name: string, value: string, type = "text"): Field => ({ name, value, type, changed: true });
 const box = (label: string, changed = true): Field => ({ name: "box", value: "on", type: "checkbox", changed, label });
 
-/** hgtv.com's sweepstakes entry, as the owner's card showed it (2026-12-05). */
-function hgtv(extra: Field[] = [], over: Partial<ElementInfo> = {}): ElementInfo {
+/** A sign-up form for a prize draw, with made-up details. */
+function entryForm(extra: Field[] = [], over: Partial<ElementInfo> = {}): ElementInfo {
   return {
     name: "Enter",
     tag: "button",
     context: "",
     submits: true,
     method: "post",
-    action: "https://www.hgtv.com/sweeps/enter",
+    action: "https://promos.example.com/enter",
     fields: [
       { name: "formId", value: "435943", hidden: true },
       { name: "campaignId", value: "356771", hidden: true },
-      { name: "source", value: "hgtv", hidden: true },
+      { name: "source", value: "example", hidden: true },
       typed("name_Firstname", "Ann"),
       typed("name_Lastname", "Example"),
       typed("email", "ann@example.com", "email"),
@@ -45,41 +45,41 @@ function hgtv(extra: Field[] = [], over: Partial<ElementInfo> = {}): ElementInfo
 }
 
 describe("which forms the rule can cover", () => {
-  test("hgtv's entry: the three details typed; the page's hidden fields don't count", () => {
-    expect(formDetails(hgtv())).toEqual(["Ann", "Example", "ann@example.com"]);
+  test("an entry form: the three details typed; the page's hidden fields don't count", () => {
+    expect(formDetails(entryForm())).toEqual(["Ann", "Example", "ann@example.com"]);
   });
 
   test("a box that agrees to the rules or confirms age is fine; one that opts in to anything isn't", () => {
-    expect(formDetails(hgtv([box("I agree to the Official Rules")]))).toBeDefined();
-    expect(formDetails(hgtv([box("I am 18 years of age or older")]))).toBeDefined();
+    expect(formDetails(entryForm([box("I agree to the Official Rules")]))).toBeDefined();
+    expect(formDetails(entryForm([box("I am 18 years of age or older")]))).toBeDefined();
     for (const label of [
       "Newsletter Offers",
-      "Yes, send me special offers from HGTV and its partners",
+      "Yes, send me special offers from Example Co and its partners",
       "I agree to the Official Rules and to receive emails",
       "Sign me up for SMS alerts",
       "Subscribe to updates",
       "", // no label: can't be told
       "Check this box",
     ])
-      expect(formDetails(hgtv([box(label)])), label).toBeUndefined();
+      expect(formDetails(entryForm([box(label)])), label).toBeUndefined();
   });
 
   test("a box the page ticked itself still has to be an agreement (a pre-ticked newsletter is an opt-in)", () => {
-    expect(formDetails(hgtv([box("Newsletter Offers", false)]))).toBeUndefined();
+    expect(formDetails(entryForm([box("Newsletter Offers", false)]))).toBeUndefined();
   });
 
   test("anything else of the agent's asks: a choice, an answer in its words, a password, an unnamed field", () => {
-    expect(formDetails(hgtv([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
-    expect(formDetails(hgtv([{ name: "why", value: "I love it", type: "textarea", changed: true }]))).toBeUndefined();
-    expect(formDetails(hgtv([], { password: true }))).toBeUndefined();
-    expect(formDetails(hgtv([], { unnamed: 1 }))).toBeUndefined();
+    expect(formDetails(entryForm([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
+    expect(formDetails(entryForm([{ name: "why", value: "I love it", type: "textarea", changed: true }]))).toBeUndefined();
+    expect(formDetails(entryForm([], { password: true }))).toBeUndefined();
+    expect(formDetails(entryForm([], { unnamed: 1 }))).toBeUndefined();
     // A field read without its type (before the details rule): nothing known.
-    expect(formDetails(hgtv([{ name: "x", value: "y" }]))).toBeUndefined();
+    expect(formDetails(entryForm([{ name: "x", value: "y" }]))).toBeUndefined();
   });
 
   test("defaults the page put there are its own; a choice it made and the agent left alone doesn't ask", () => {
-    expect(formDetails(hgtv([{ name: "country", value: "US", type: "select-one", changed: false }]))).toBeDefined();
-    expect(formDetails(hgtv([{ name: "ref", value: "sistersite", type: "text", changed: false }]))).toEqual([
+    expect(formDetails(entryForm([{ name: "country", value: "US", type: "select-one", changed: false }]))).toBeDefined();
+    expect(formDetails(entryForm([{ name: "ref", value: "sistersite", type: "text", changed: false }]))).toEqual([
       "Ann",
       "Example",
       "ann@example.com",
@@ -87,14 +87,14 @@ describe("which forms the rule can cover", () => {
   });
 
   test("paying, speaking and destroying keep their own cards", () => {
-    expect(formDetails(hgtv([], { name: "Pay now" }))).toBeUndefined();
-    expect(formDetails(hgtv([], { name: "Post" }))).toBeUndefined();
-    expect(formDetails(hgtv([], { name: "Delete account" }))).toBeUndefined();
+    expect(formDetails(entryForm([], { name: "Pay now" }))).toBeUndefined();
+    expect(formDetails(entryForm([], { name: "Post" }))).toBeUndefined();
+    expect(formDetails(entryForm([], { name: "Delete account" }))).toBeUndefined();
   });
 
   test("not a form submit, or nothing typed: no details", () => {
-    expect(formDetails(hgtv([], { submits: false }))).toBeUndefined();
-    expect(formDetails(hgtv([], { fields: [{ name: "formId", value: "1", hidden: true }] }))).toBeUndefined();
+    expect(formDetails(entryForm([], { submits: false }))).toBeUndefined();
+    expect(formDetails(entryForm([], { fields: [{ name: "formId", value: "1", hidden: true }] }))).toBeUndefined();
   });
 
   test("agreesOnly", () => {
@@ -103,11 +103,11 @@ describe("which forms the rule can cover", () => {
   });
 });
 
-// Hosted 2026-12-20 and 12-21, a contest entry from a scan: its state was picked from a list, and it asked every time.
+// Hosted 2026-12-20 and 12-21, an entry form from a scan: its state was picked from a list, and it asked every time.
 const pick = (name: string, value: string, label = ""): Field => ({ name, value, type: "select-one", changed: true, label });
 /** A game show's spin-to-win entry, with made-up details. */
 function spin(extra: Field[] = []): ElementInfo {
-  const info = hgtv([
+  const info = entryForm([
     typed("mailing_address", "12 Example St, Apt 3"),
     typed("city", "Springfield"),
     pick("state", "NY", "State *"),
@@ -135,16 +135,16 @@ const SPUN = ["Ann", "Example", "ann@example.com", "12 Example St, Apt 3", "Spri
 describe("a choice picked from a list", () => {
   test("a state picked from a list is a detail like the rest", () => {
     expect(formDetails(spin())).toEqual(SPUN);
-    expect(formDetails(hgtv([pick("country", "United States", "Country")]))).toContain("United States");
+    expect(formDetails(entryForm([pick("country", "United States", "Country")]))).toContain("United States");
   });
 
   test("a list that opts in, answers yes or no, or holds only a number still asks", () => {
-    expect(formDetails(hgtv([pick("news", "Weekly", "Send me the newsletter")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("partner_offers", "Monthly")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("member", "Yes", "Are you an Inner Circle member?")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("rooms", "3", "Rooms")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("qty", "2")]))).toBeUndefined();
-    expect(formDetails(hgtv([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("news", "Weekly", "Send me the newsletter")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("partner_offers", "Monthly")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("member", "Yes", "Are you an Inner Circle member?")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("rooms", "3", "Rooms")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("qty", "2")]))).toBeUndefined();
+    expect(formDetails(entryForm([{ name: "plan", value: "b", type: "radio", changed: true, label: "Plan B" }]))).toBeUndefined();
   });
 });
 
@@ -152,7 +152,7 @@ describe("the card and the call", () => {
   function setup() {
     const db = openDatabase(":memory:");
     const events = new EventHub(db);
-    const chat = new ChatStore(db, events).create("contests");
+    const chat = new ChatStore(db, events).create("entries");
     return { approvals: new Approvals(db, events), chat };
   }
   const page = (url: string) => ({ url: () => url }) as unknown as Tab;
@@ -162,10 +162,10 @@ describe("the card and the call", () => {
     const { approvals, chat } = setup();
     let sent = 0;
     const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
-    const enter = (url: string, info = hgtv()) =>
+    const enter = (url: string, info = entryForm()) =>
       withApproval(approvals, ctx(chat.id), "browser_click", { url, info }, "Click “Enter”", act, actionKind(page(url), info));
 
-    expect((await enter("https://www.hgtv.com/sweeps")).text).toContain("queued as #");
+    expect((await enter("https://promos.example.com/draw")).text).toContain("queued as #");
     const card = approvals.list(true)[0]!;
     expect(card.offersDetails).toEqual(["Ann", "Example", "ann@example.com"]);
     expect(card.offersAlways).toBe(true); // this site, as before
@@ -173,21 +173,21 @@ describe("the card and the call", () => {
     expect(approvals.alwaysList().map((a) => a.label)).toContain("Send “ann@example.com” in forms on any site");
 
     // Another site, the same details in another case: no card.
-    const other = hgtv();
+    const other = entryForm();
     other.fields = other.fields.map((f) => (f.name === "email" ? { ...f, value: " Ann@Example.com " } : f));
-    expect((await enter("https://www.foodnetwork.com/sweeps", other)).text).toBe("entered");
+    expect((await enter("https://offers.example.net/draw", other)).text).toBe("entered");
 
     // A phone that isn't saved: it asks, and its card offers all four.
-    expect((await enter("https://www.travelchannel.com/win", hgtv([typed("phone", "5551234567", "tel")]))).text).toContain("queued as #");
+    expect((await enter("https://win.example.org/win", entryForm([typed("phone", "5551234567", "tel")]))).text).toContain("queued as #");
     expect(approvals.list(true)[0]!.offersDetails).toContain("5551234567");
 
     // A newsletter box ticked: it asks, and offers no details.
-    expect((await enter("https://www.diy.com/win", hgtv([box("Newsletter Offers")]))).text).toContain("queued as #");
+    expect((await enter("https://shop.example.org/win", entryForm([box("Newsletter Offers")]))).text).toContain("queued as #");
     expect(approvals.list(true)[0]!.offersDetails).toBeUndefined();
 
     // Back to Ask on the email: the next entry asks again.
     approvals.backToAsk("browser-details", "ann@example.com");
-    expect((await enter("https://www.cookingchannel.com/win")).text).toContain("queued as #");
+    expect((await enter("https://prizes.example.net/win")).text).toContain("queued as #");
     expect(sent).toBe(1);
   });
 
@@ -209,7 +209,7 @@ describe("the spin-to-win entry from a scan", () => {
   function setup() {
     const db = openDatabase(":memory:");
     const events = new EventHub(db);
-    const chat = new ChatStore(db, events).create("Morning contest entry pass");
+    const chat = new ChatStore(db, events).create("Morning entry pass");
     return { approvals: new Approvals(db, events), chat };
   }
   const page = (url: string) => ({ url: () => url }) as unknown as Tab;
@@ -296,14 +296,14 @@ describe("a waiting card that the rules allow now", () => {
   });
 });
 
-// Owner 2026-12-21: scans never tick opt-ins (no card: untick, or skip the contest), and the date of birth gets an Always
+// Owner 2026-12-21: scans never tick opt-ins (no card: untick, or skip that entry), and the date of birth gets an Always
 // for every site's forms ("Always share this information as an action in the card to enable dob sharing always").
 describe("opt-ins and the date of birth on a scan's entry", () => {
   const optin = (name: string, label = ""): Field => ({ name, value: "1", type: "checkbox", changed: true, label });
   function setup(scheduled: boolean) {
     const db = openDatabase(":memory:");
     const events = new EventHub(db);
-    const chat = new ChatStore(db, events).create("Morning contest entry pass");
+    const chat = new ChatStore(db, events).create("Morning entry pass");
     if (scheduled) db.query("UPDATE chats SET schedule_id = 's1' WHERE id = ?").run(chat.id);
     return { approvals: new Approvals(db, events), chat };
   }
@@ -313,21 +313,23 @@ describe("opt-ins and the date of birth on a scan's entry", () => {
     withApproval(approvals, ctx(chatId), "browser_click", { url, info }, "Click “Enter”", act, actionKind(page(url), info));
 
   test("which ticked boxes opt in: by their label, or by their name when they have none", () => {
-    expect(optIns(hgtv([optin("optin1"), optin("optin3")]))).toEqual(["optin1", "optin3"]);
-    expect(optIns(hgtv([box("Yes, send me offers from our partners")]))).toEqual(["Yes, send me offers from our partners"]);
-    expect(optIns(hgtv([box("I agree to the Official Rules"), box("Newsletter", false)]))).toEqual([]);
+    expect(optIns(entryForm([optin("optin1"), optin("optin3")]))).toEqual(["optin1", "optin3"]);
+    expect(optIns(entryForm([box("Yes, send me offers from our partners")]))).toEqual(["Yes, send me offers from our partners"]);
+    expect(optIns(entryForm([box("I agree to the Official Rules"), box("Newsletter", false)]))).toEqual([]);
   });
 
   test("a scan's entry with an opt-in ticked is refused with no card; in a chat the person started it asks", async () => {
     let sent = 0;
     const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
     const scan = setup(true);
-    const r = await run(scan.approvals, scan.chat.id, "https://promos.example.com/enter", hgtv([optin("optin1")]), act);
+    const r = await run(scan.approvals, scan.chat.id, "https://promos.example.com/enter", entryForm([optin("optin1")]), act);
     expect(r.isError).toBe(true);
     expect(r.text).toContain("Untick it");
+    // Neutral, and only this one is left out: the run goes on with the rest of its task.
+    expect(r.text).toContain("leave this one out, go on with the rest of the task");
     expect(scan.approvals.list(true)).toEqual([]);
     const chat = setup(false);
-    expect((await run(chat.approvals, chat.chat.id, "https://promos.example.com/enter", hgtv([optin("optin1")]), act)).text).toContain(
+    expect((await run(chat.approvals, chat.chat.id, "https://promos.example.com/enter", entryForm([optin("optin1")]), act)).text).toContain(
       "queued as #",
     );
     expect(sent).toBe(0);
@@ -338,7 +340,7 @@ describe("opt-ins and the date of birth on a scan's entry", () => {
     let sent = 0;
     const act = async (): Promise<ToolResult> => (sent++, { text: "entered" });
     const entry = () =>
-      hgtv([
+      entryForm([
         pick("date_of_birth_month", "08", "Month"),
         pick("date_of_birth_year", "1990", "Year"),
         box("I have read and understand the Official Rules, Terms of Use, and Privacy Policy."),
@@ -410,23 +412,23 @@ describe("what the scan fixes don't loosen", () => {
       typed("license", "D1234567"),
       typed("ssnLast4", "1234"),
     ])
-      expect([f.name, formDetails(hgtv([f]))]).toEqual([f.name, undefined]);
+      expect([f.name, formDetails(entryForm([f]))]).toEqual([f.name, undefined]);
   });
 
   test("a date of birth by any of its usual names is the date of birth, not a detail", () => {
     for (const name of ["birthYear", "dobDay", "bday", "b_day", "geburtsdatum", "fecha_nacimiento", "date-naissance"]) {
-      expect([name, sensitiveSent(hgtv([pick(name, "August")]))]).toEqual([name, ["date of birth"]]);
-      expect([name, formDetails(hgtv([pick(name, "August")]))]).toEqual([name, ["Ann", "Example", "ann@example.com"]]);
+      expect([name, sensitiveSent(entryForm([pick(name, "August")]))]).toEqual([name, ["date of birth"]]);
+      expect([name, formDetails(entryForm([pick(name, "August")]))]).toEqual([name, ["Ann", "Example", "ann@example.com"]]);
     }
   });
 
   test("a list's answer isn't a detail; its option as shown is", () => {
-    expect(formDetails(hgtv([pick("freq", "Weekly", "How often should we email you?")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("src", "Facebook", "How did you hear about us?")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("consent", "Yes please")]))).toBeUndefined();
-    expect(formDetails(hgtv([pick("consent", "Sí")]))).toBeUndefined();
-    expect(formDetails(hgtv([{ ...pick("state", "33", "State"), text: "New York" }]))).toContain("New York");
-    expect(formDetails(hgtv([pick("entry[state_id]", "New York"), pick("country_id", "United States")]))).toContain("United States");
+    expect(formDetails(entryForm([pick("freq", "Weekly", "How often should we email you?")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("src", "Facebook", "How did you hear about us?")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("consent", "Yes please")]))).toBeUndefined();
+    expect(formDetails(entryForm([pick("consent", "Sí")]))).toBeUndefined();
+    expect(formDetails(entryForm([{ ...pick("state", "33", "State"), text: "New York" }]))).toContain("New York");
+    expect(formDetails(entryForm([pick("entry[state_id]", "New York"), pick("country_id", "United States")]))).toContain("United States");
   });
 
   test("an Always set through an app's own level approves a waiting card once", () => {

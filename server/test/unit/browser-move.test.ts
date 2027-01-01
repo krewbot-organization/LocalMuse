@@ -508,10 +508,14 @@ test("memory, the machine itself really short (below 200 MB available): the leas
   expect(() => b.forAgent(old, "run")).toThrow(`Browser ${old} was closed: ${LOW_MEMORY}. If the task still needs it, open the page again`);
   expect(wd.w.heartbeatClaims()).toEqual({ memoryPressure: true });
   expect(b.forAgent(recent, "run").url()).toBe("https://light.test/");
-  // The second close in the same run: finish without it, and tell the person what's missing.
+  // The second close in the same run: that page stays closed, the rest of the task goes on, and the person hears what's
+  // missing. Only the page: "finish the task without it" could be read as ending the whole task, with the rest
+  // of its list not done.
   await wd.fire();
   expect(() => b.forAgent(recent, "run")).toThrow(`Browser ${recent} was closed: ${LOW_MEMORY_AGAIN}.`);
-  expect(LOW_MEMORY_AGAIN).toContain("Don't open this page again: finish the task without it, and tell the user what you couldn't do");
+  expect(LOW_MEMORY_AGAIN).toContain("Don't open this page again in this task. Only this page: go on with the rest of the task");
+  expect(LOW_MEMORY_AGAIN).toContain("tell the user what you couldn't do");
+  expect(CRASHED_AGAIN).toContain("Only this page: go on with the rest of the task");
   // Another chat's first close is a first close.
   const other = (await b.openPage("other", "https://heavy.test/")).id;
   await wd.fire();
@@ -917,7 +921,7 @@ test("memory, the browser machine doesn't start: the held step goes on here at o
   await b.stop();
 });
 
-test("a page crash inside the cap counts like a close for memory: it may be opened again once, the second says finish without it", async () => {
+test("a page crash inside the cap counts like a close for memory: it may be opened again once, the second says go on without that page", async () => {
   const { b, m, locals, clock } = setup();
   m.credit = false;
   const one = (await b.openPage("run", "https://heavy.test/1")).id;
@@ -933,7 +937,8 @@ test("a page crash inside the cap counts like a close for memory: it may be open
     said = String(err);
   }
   expect(said).toContain(`Browser ${two} was closed: ${CRASHED_AGAIN}.`);
-  expect(said).toContain("finish the task without it, and tell the user what you couldn't do or check");
+  expect(said).toContain("go on with the rest of the task without it");
+  expect(said).toContain("tell the user what you couldn't do or check");
   expect(said).not.toContain("open the page again, with as few tabs");
   // Per task: after the chat's reply a crash is a first one again; a close for memory and a crash count together.
   await b.closeFinished("run");
