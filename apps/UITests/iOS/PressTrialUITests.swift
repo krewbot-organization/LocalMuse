@@ -57,7 +57,7 @@ final class PressTrialUITests: XCTestCase {
     /// The list beside the chat on a large iPhone on its side: what's open and what looks chosen after each step.
     func testWide() throws {
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
-        for variant in ["now", "fixed"] {
+        for variant in ["plain", "now", "fixed"] {
             XCUIDevice.shared.orientation = .portrait
             let app = try launch(variant)
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -76,15 +76,11 @@ final class PressTrialUITests: XCTestCase {
             }
             func press(_ t: String, _ seconds: Double) { cell(t).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: seconds) }
             say("start")
-            press("Vendors", 0.4); say("press 1")
-            press("Vendors", 0.05); say("tap after a press")
-            press("Vendors", 0.05); say("tap again")
-            press("Mac requests", 0.05); say("tap another")
-            press("Vendors", 0.05); say("tap back")
-            press("Mac requests", 0.4); say("press another")
-            press("Mac requests", 0.05); say("tap it")
-            press("Vendors", 1); say("long press")
-            press("Vendors", 0.05); say("tap after the menu")
+            cell("Vendors").tap(); say("tap")
+            press("Mac requests", 0.1); say("tap another")
+            press("Vendors", 0.4); say("press")
+            press("Vendors", 0.1); say("tap after a press")
+            press("Settings", 0.1); say("tap Settings")
             app.terminate()
         }
     }
