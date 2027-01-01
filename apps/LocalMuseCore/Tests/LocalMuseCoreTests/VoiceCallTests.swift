@@ -98,6 +98,51 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(BargeIn.withoutEcho("book it for Friday", saying: ["Should I book it?"]), "book it for Friday")
     }
 
+    func testAPhoneCallOrANewRouteKeepsTheReplyAndSaysTheCutSentenceAgain() {
+        var b = AudioBreak()
+        XCTAssertNil(b.resume(), "never off: nothing to say again")
+        XCTAssertTrue(b.stop(saying: "The table is at eight.", waiting: ["It's for two."], held: false))
+        XCTAssertTrue(b.off)
+        // A second notice of the same break (CallKit's hold, then its session) keeps what the first one kept.
+        XCTAssertFalse(b.stop(saying: nil, waiting: [], held: true))
+        let back = b.resume()
+        XCTAssertEqual(back?.say, ["The table is at eight.", "It's for two."])
+        XCTAssertEqual(back?.held, false)
+        XCTAssertFalse(b.off)
+        XCTAssertNil(b.resume(), "back once")
+
+        // Paused when it went off (the caller was cutting in): it stays paused when it's back.
+        XCTAssertTrue(b.stop(saying: "Shall I book it?", waiting: [], held: true))
+        XCTAssertEqual(b.resume()?.held, true)
+
+        // Nothing playing: nothing to say again.
+        XCTAssertTrue(b.stop(saying: nil, waiting: [], held: false))
+        XCTAssertEqual(b.resume()?.say, [])
+
+        // Cut while off: nothing is said again, and it's still off until the audio is back.
+        XCTAssertTrue(b.stop(saying: "The table is at eight.", waiting: ["It's for two."], held: true))
+        b.forget()
+        XCTAssertTrue(b.off)
+        let cut = b.resume()
+        XCTAssertEqual(cut?.say, [])
+        XCTAssertEqual(cut?.held, false)
+
+        // A pause that ended while off (the caller said nothing more): it plays on when it's back.
+        XCTAssertTrue(b.stop(saying: "Shall I book it?", waiting: [], held: true))
+        b.unhold()
+        XCTAssertEqual(b.resume()?.held, false)
+
+        // A route change, then a phone call taking the audio: only the call's giving it back brings it back.
+        b.take()
+        XCTAssertFalse(b.taken, "not off: nothing was taken")
+        XCTAssertTrue(b.stop(saying: nil, waiting: ["It's for two."], held: false))
+        XCTAssertFalse(b.taken)
+        b.take()
+        XCTAssertTrue(b.taken)
+        XCTAssertEqual(b.resume()?.say, ["It's for two."])
+        XCTAssertFalse(b.taken)
+    }
+
     /// A voice pauses the reply once; words stop it, with what was said over it before; without words it goes on.
     func testCutInPausesOnceAndKeepsEveryWord() {
         let t = Date(timeIntervalSince1970: 0)
