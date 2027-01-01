@@ -82,8 +82,8 @@ export const NOT_REACHED_MAX = 20;
 export const NOT_REACHED_CHARS = 40;
 /** Words in one name at most: a name, not a sentence. */
 const NOT_REACHED_WORDS = 6;
-/** "none", "nothing (all 9 done)", "n/a", "all done", "-": no item. */
-const NONE = /^(?:none|nothing|no\s+items?|n\/?a|all\b|-+\s*$)/i;
+/** The whole line says there's none: "none", "nothing (all 9 done)", "n/a", "all done", "-". A list never does. */
+const NONE = /^(?:(?:none|nothing|no\s+items?|n\/a|all\s+(?:items?\s+)?(?:done|reached|tried))\b[^;]*|-+)$/i;
 
 /**
  * The items of a `Not reached: a; b; c` line, as short names for the next run's brief. They came from a run that may
@@ -99,7 +99,7 @@ export function notReachedItems(said: string): string[] {
       .replace(/[^\p{L}\p{N} .,&'()/#:+-]/gu, " ")
       .replace(/\s+/g, " ")
       .replace(/^[\s.,:;-]+|[\s.,:;-]+$/g, "");
-    if (!item || NONE.test(item)) continue;
+    if (!item) continue;
     const words = item.split(" ");
     const short = words.length > NOT_REACHED_WORDS ? `${words.slice(0, NOT_REACHED_WORDS).join(" ")}…` : item;
     const cut = short.length > NOT_REACHED_CHARS ? `${short.slice(0, NOT_REACHED_CHARS - 1).trimEnd()}…` : short;

@@ -2,7 +2,7 @@
 // the real browser. How many items one run does before it ends, why it ends, and what it names as not reached. Two
 // closes for memory can be made to happen partway (the memory watchdog's, as a short machine does).
 //   KREWBOT_LIVE_TOKEN_FILE=/path/to/token KREWBOT_LIVE_LIST_MODEL=<model id> bun test test/live/list-run-live.test.ts
-// Options: KREWBOT_LIVE_LIST_CLOSES=3,6 (after which entries a browser closes for memory; empty: none),
+// Options: KREWBOT_LIVE_LIST_CLOSES=3,6 (after which entries a browser closes for memory; default none),
 // KREWBOT_LIVE_LIST_FORMS=15, KREWBOT_LIVE_LIST_LEFT='["Form 12"]' (what the run before named as not reached).
 // Prints one RESULT line.
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -13,7 +13,7 @@ import { until } from "../support/wait.ts";
 const tokenFile = process.env.KREWBOT_LIVE_TOKEN_FILE;
 const live = tokenFile ? test : test.skip;
 const FORMS = Number(process.env.KREWBOT_LIVE_LIST_FORMS ?? 15);
-const CLOSES = (process.env.KREWBOT_LIVE_LIST_CLOSES ?? "3,6").split(",").filter(Boolean).map(Number);
+const CLOSES = (process.env.KREWBOT_LIVE_LIST_CLOSES ?? "").split(",").filter(Boolean).map(Number);
 const LEFT = process.env.KREWBOT_LIVE_LIST_LEFT;
 const RUN_MS = Number(process.env.KREWBOT_LIVE_LIST_MS ?? 12 * 60_000);
 
