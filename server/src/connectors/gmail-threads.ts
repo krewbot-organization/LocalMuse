@@ -40,7 +40,8 @@ export function gmailBox(id: string, run: Run, now: () => number): MailBox {
     const mails = [first];
     for (const other of ids) mails.push(await read(other));
     // A mail that answers one that isn't here: an old one, one with another subject, one that was deleted.
-    const here = new Set(mails.map((m) => m.messageId));
+    // What the thread's first mail here answers was before the person was in it.
+    const here = new Set([...mails.map((m) => m.messageId), ...mails.filter((m) => m.id === threadId).flatMap((m) => m.answers)]);
     if (mails.some((m) => m.answers.some((a) => !here.has(a)))) throw new Unread("a mail of the thread is missing");
     // An archived mail may have no labels. This one was sent or is in the inbox, so it has: otherwise they'd be elsewhere.
     if (!first.labelled) throw new Unread("the mails have no labels");

@@ -10,7 +10,7 @@
 // Each mail is looked at once per item. Nothing is said about it; a closed item can be brought back.
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { sharesWord } from "../feed/topics.ts";
+import { mentions, onlyThanks } from "../core/said.ts";
 import { type MailBox, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
@@ -167,9 +167,12 @@ export class Answered {
     const several = rest.some((m) => m.sent && m.at > since && m.at < mail.at);
     const bodies = (sent: boolean) => rest.filter((m) => m.sent === sent).map((m) => m.body);
     const words = answers && !later && !several ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
-    // They wrote more than once before this answer: it may be to something else.
-    const before = rest.filter((m) => !m.sent && m.at < mail.at).sort((a, b) => a.at - b.at);
-    const asked = before.length > 1 ? before.map((m) => askedIn(m, rest)) : undefined;
+    // They wrote more than once since the person's last mail from before the item: the answer may be to something else.
+    const made = Math.min(item.createdAt, mail.at);
+    const last = Math.max(0, ...rest.filter((m) => m.sent && m.at < made).map((m) => m.at));
+    const before = rest.filter((m) => !m.sent && m.at > last && m.at < mail.at).sort((a, b) => a.at - b.at);
+    const wrote = before.map((m) => askedIn(m, rest)).filter((w) => w === undefined || !onlyThanks(w));
+    const asked = wrote.length > 1 ? wrote : undefined;
     const sure = !asked || (asked.every((a) => a !== undefined) && !!words && names(words, item.title, before[0]!.from));
     if (!words || words.length > MAX_WORDS || !sure || (asked?.join("").length ?? 0) > MAX_WORDS) {
       this.d.tracking.noteAnswer(item.id, mail.at);
@@ -231,11 +234,11 @@ const askedIn = (m: ThreadMail, rest: ThreadMail[]) => {
   const others = (sent: boolean) => rest.filter((o) => o !== m && o.sent === sent).map((o) => o.body);
   return ownWords(m.body, others(true), others(false));
 };
-/** Whether the answer has a word of what the item is about: not its verb in front, nor the other one's name. */
+/** Whether the answer names what the item is about; the other one's own name doesn't count. */
 const names = (words: string, title: string, asker: string) => {
-  const name = asker.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const about = title.split(/\s+/).slice(1).filter((w) => !name.some((n) => w.toLowerCase().replace(/['’]s\b/, "").replace(/[^\p{L}\p{N}]/gu, "") === n)); // prettier-ignore
-  return about.some((w) => /\p{L}{3}/u.test(w) && sharesWord(w, words));
+  const name: string[] = asker.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const isName = (w: string) => name.includes(w.toLowerCase().replace(/['’]s\b/, "").replace(/[^\p{L}\p{N}]/gu, "")); // prettier-ignore
+  return mentions(words, title.split(/\s+/).filter((w, i) => !i || !isName(w)).join(" ")); // prettier-ignore
 };
 const key = (m: Sent) => `${m.account} ${m.id}`;
 /** The address itself, not one somebody put into the name before it. */

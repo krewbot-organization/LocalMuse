@@ -45,15 +45,15 @@ const go = async (weekday: number, time: string) => {
   await s().checkIn.tick();
 };
 /** On Monday somebody promises `what` by Wednesday; the thread it's in. */
-async function promised(what = "Send the quote", from = ANNA) {
+async function promised(what = "Send the quote", from = ANNA, hour = 9) {
   const threadId = `<w${week}-${++n}@acme.com>`;
-  now = on(0, "08:00");
+  now = on(0, `${String(hour - 1).padStart(2, "0")}:10`);
   mine(threadId, "Hello there", from);
   now += 1000;
   const line = `I'll ${what[0]!.toLowerCase()}${what.slice(1)} on ${day(2)}.`;
   theirs(threadId, line, from);
   t.fake.promising = () => ({ text: JSON.stringify([{ mail: "M1", what, day: day(2), quote: line }]) });
-  await go(0, "09:05");
+  await go(0, `${String(hour).padStart(2, "0")}:05`);
   expect(
     s()
       .promises.open()
@@ -157,7 +157,7 @@ test("it waits until all mail was read, two days at most, and never with a guest
 
 test("several are one message; it counts toward the day's number", async () => {
   await promised();
-  await promised("Return the key", "Bob <bob@home.com>");
+  await promised("Return the key", "Bob <bob@home.com>", 11);
   await go(3, "09:05");
   noLook();
   const text = await asked();

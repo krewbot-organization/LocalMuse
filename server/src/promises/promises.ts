@@ -5,6 +5,7 @@ import { newId } from "../core/ids.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { addDays } from "../memory/facts.ts";
+import { mentions } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
 import type { NotedPromise } from "../protocol/models.ts";
 import { RpcError } from "../core/errors.ts";
@@ -104,23 +105,24 @@ export class Promises {
   }
 
   /**
-   * Notes one, unless it's there already, also one the person has closed or removed: from the same mail, or the same
+   * Notes one and gives its id, unless it's there already, also one the person has closed or removed: from the same mail, or the same
    * promise once from mail and once told in a chat, or in the same mail read from two accounts.
    */
-  add(p: NewPromise): boolean {
+  add(p: NewPromise): string | undefined {
     const sameDay = this.db.query("SELECT * FROM promises WHERE by = ? AND day = ?").all(p.by, p.day) as Row[];
-    const told = (r: Row) => (p.from === "chat" || r.origin === "chat") && sharesWord(r.who, p.who) && sharesWord(r.what, p.what);
+    const told = (r: Row) => (p.from === "chat" || r.origin === "chat") && sharesWord(r.who, p.who) && mentions(r.what, p.what);
     const same = (r: Row) =>
-      !!p.mailId && ((r.mail_id === p.mailId && sharesWord(r.what, p.what)) || (r.address === p.address && r.quote === p.quote));
-    if (sameDay.some((r) => same(r) || told(r))) return false;
+      !!p.mailId && ((r.mail_id === p.mailId && mentions(r.what, p.what)) || (r.address === p.address && r.quote === p.quote));
+    if (sameDay.some((r) => same(r) || told(r))) return undefined;
+    const id = newId();
     this.db
       .query(
         `INSERT INTO promises (id, by, who, address, what, day, quote, written_at, origin, source_ref, mail_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(newId(), p.by, p.who, p.address, p.what, p.day, p.quote, p.writtenAt, p.from, p.sourceRef, p.mailId, this.now());
+      .run(id, p.by, p.who, p.address, p.what, p.day, p.quote, p.writtenAt, p.from, p.sourceRef, p.mailId, this.now());
     this.events.publish({ type: "promises.changed" });
-    return true;
+    return id;
   }
 
   /** The one who promised named another day. */
