@@ -19,9 +19,14 @@ const event = (id: string, start: string, more: Partial<CalendarEvent> = {}): Ca
   ...more,
 });
 
-function setUp(events: CalendarEvent[], changed: ChangedEvent[] = [], threads: string[] | undefined = []) {
+const ACCOUNT = { id: "1", email: "me@example.com", status: "ok" } as never;
+const ME = { attendees: [{ email: "me@example.com", self: true }] };
+const items: Array<{ id: string; dueDate?: string }> = [];
+
+function setUp(events: CalendarEvent[], changed: ChangedEvent[] = [], threads: string[] = [], listed = events) {
+  items.splice(0, items.length, { id: "item-1", dueDate: "2026-11-10" }, { id: "item-2", dueDate: "2026-11-12" }, { id: "item-3" });
   const api = {
-    list: () => [{ id: "1", email: "me@example.com", status: "ok" }],
+    list: () => [ACCOUNT],
     getEvent: async (_a: string, id: string) => {
       const e = events.find((x) => x.id === id);
       if (!e) throw new AccountApiError(404, "No such event");
@@ -35,43 +40,48 @@ function setUp(events: CalendarEvent[], changed: ChangedEvent[] = [], threads: s
   const news = new CalendarNews({
     look: (ref, turnId) => sources.check(ref, turnId),
     appLink: (turnId, url) => links.found(turnId, url),
-    openItems: () => [{ id: "item-1", dueDate: "2026-11-10" }, { id: "item-2", dueDate: "2026-11-12" }, { id: "item-3" }] as never,
+    events: async () => listed,
+    now: () => Date.parse("2026-11-10T08:00:00Z"),
+    openItems: () => [...items] as never,
     meant: (id) => ({ T1: "item-1", T2: "item-2", T3: "item-3" })[id] ?? id,
     timeZone: () => "America/New_York",
   });
-  const end = news.begin(RUN, { events: changed, threads: threads && new Set(threads), since: SINCE });
+  const end = news.begin(RUN, { events: changed.map((e) => ({ ...e, account: ACCOUNT })), threads: new Set(threads), since: SINCE });
   const post = async (ref: string, affects?: string, turnId = RUN) => {
     const source = await sources.check(ref, turnId);
     if (typeof source === "string") throw new Error(source);
     return (await news.refusal(turnId, source, affects)) ?? "posted";
   };
-  return { post, end, links, sources };
+  return { post, end, links, sources, news };
 }
 
 test("an event as it is in the calendar isn't posted; one that moved, was cancelled or is an invitation is", async () => {
-  const [market, dentist, call, own, invite, notes] = [
+  const [market, dentist, call, own, invite, notes, colleague] = [
     event("market", "15:00"),
     event("dentist", "16:00"),
     event("call", "17:00", { status: "cancelled" }),
     event("own", "18:00", { organizer: "me@example.com", organizerIsSelf: true }),
-    event("invite", "19:00", { organizer: "anna@acme.com" }),
+    event("invite", "19:00", { organizer: "anna@acme.com", ...ME }),
     event("notes", "20:00"),
+    event("colleague", "20:00", { organizer: "anna@acme.com" }), // in a shared calendar
   ];
   const { post, end } = setUp(
-    [market, dentist, call, own, invite, notes],
+    [market, dentist, call, own, invite, notes, colleague],
     [
       { ...dentist, change: "moved" },
       { ...call, change: "cancelled" },
       { ...own, change: "new" },
       { ...invite, change: "new" },
+      { ...colleague, change: "new" },
       notes, // something else in it changed
     ],
   );
-  for (const e of [market, own, notes]) expect(await post(`cal:${e.id}`), e.summary).toContain("The calendar shows this already");
+  for (const e of [market, own, notes, colleague])
+    expect(await post(`cal:${e.id}`), e.summary).toContain("The calendar shows this already");
   for (const e of [dentist, call, invite]) expect(await post(`cal:${e.id}`), e.summary).toBe("posted");
   // Asked for in a chat, anything goes.
   expect(await post(`cal:${market.id}`, undefined, "chat turn")).toBe("posted");
-  expect(end()).toBe(3);
+  expect(end()).toBe(4);
 });
 
 test("one that didn't change, for what it affects: checked, not taken on trust", async () => {
@@ -114,7 +124,7 @@ test("an app's calendar: by when the app says it was made and changed; not said,
         item("same", { created: before, updated: before, organizer: { self: true } }),
         item("moved", { created: before, updated: after, organizer: { self: true } }),
         item("own", { created: after, updated: after, organizer: { self: true } }),
-        item("invite", { created: after, updated: after, organizer: { email: "anna@acme.com" } }),
+        item("invite", { created: after, updated: after, organizer: { email: "anna@acme.com" }, attendees: [{ self: true }] }),
         item("unsaid", {}),
       ],
     }),
@@ -141,4 +151,77 @@ test("a shortened event id is the one event it fits; with two it's refused", asy
   for (const id of ["ev0122", "ev0122.ics"])
     expect(await sources.check(`cal:${id}`, RUN)).toMatchObject({ sourceRef: `cal:${BASE}ev0122.ics`, key: `cal:${BASE}ev0122.ics` });
   for (const id of ["ev0110", "ev01", "0122"]) expect(await sources.check(`cal:${id}`, RUN), id).toContain("no calendar event");
+});
+
+test("a deleted event is posted from what the check-in was told; only in that check-in", async () => {
+  const call = { ...event("call", "17:00", { status: "cancelled" }), change: "cancelled" as const };
+  const { news } = setUp([], [call, { ...event("lunch", "12:00"), change: "moved" }]);
+  for (const ref of [`cal:${call.id}`, "cal:call"]) expect(news.gone(RUN, ref), ref).toMatchObject({ sourceRef: `cal:${call.id}` });
+  for (const ref of ["cal:lunch", "cal:other", "gmail:call"]) expect(news.gone(RUN, ref), ref).toBeUndefined();
+  expect(news.gone("chat turn", "cal:call")).toBeUndefined();
+});
+
+test("a series counts at its times near the other, all-day events by the person's day, one without a time zone where they are", async () => {
+  const yoga = event("yoga", "12:00", { start: "2026-09-01T12:00:00Z", end: "2026-09-01T13:00:00Z", recurring: true });
+  const today = { ...yoga, start: "2026-11-10T12:00:00Z", end: "2026-11-10T13:00:00Z" };
+  const later = { ...yoga, start: "2027-02-02T12:00:00Z", end: "2027-02-02T13:00:00Z" };
+  const dentist = event("dentist", "13:00");
+  const day = event("trip", "00:00", { start: "2026-11-10", end: "2026-11-11", allDay: true });
+  const floating = event("run", "15:00", { wall: { start: "2026-11-10T15:00:00", end: "2026-11-10T16:00:00" } });
+  const school = event("school", "20:30");
+  const all = [yoga, dentist, day, floating, school];
+  const { post } = setUp(all, [], [], [today, later, dentist, day, floating, school]);
+  items.push({ id: "item-9", dueDate: "2026-11-09" });
+  const ok = async (a: CalendarEvent, x: string) => (await post(`cal:${a.id}`, x)) === "posted";
+  for (const x of [`cal:${yoga.id}`, "cal:yoga"]) expect(await ok(dentist, x), x).toBe(true);
+  expect(await ok(yoga, "T1")).toBe(true);
+  expect(await ok(yoga, "T2")).toBe(false);
+  expect(await ok(day, "T1")).toBe(true);
+  expect(await ok(floating, `cal:${school.id}`)).toBe(true); // 15:00 and 15:30 in New York
+  expect(await ok(floating, `cal:${dentist.id}`)).toBe(false);
+});
+
+test("what doesn't count as affected: a copy, a cancelled event, an item the check-in added, what's due the day before", async () => {
+  const market = event("market", "15:00");
+  const copy = { ...market, id: "https://dav.example/me/home/copy.ics" };
+  const off = event("off", "15:00", { status: "cancelled" });
+  const day = event("trip", "00:00", { start: "2026-11-10", end: "2026-11-11", allDay: true });
+  const { post } = setUp([market, copy, off, day]);
+  items.push({ id: "item-9", dueDate: "2026-11-10" }); // after it began
+  for (const x of [`cal:${copy.id}`, `cal:${off.id}`, "item-9"]) expect(await post(`cal:${market.id}`, x), x).not.toBe("posted");
+  const second = setUp([day]);
+  expect(await second.post(`cal:${day.id}`, "T2")).not.toBe("posted");
+});
+
+test("an app's calendar: times it can't read, a shorter second answer, whose event it is, a thread's newest mail", async () => {
+  const { post, links } = setUp([]);
+  const outlook = { slug: "outlook", name: "Outlook", toolkit: "outlook" };
+  const [before, after] = ["2026-11-01T10:00:00Z", "2026-11-10T09:00:00Z"];
+  const url = (id: string) => `https://outlook.office365.com/owa/?itemid=${id}&path=/calendar/item`;
+  const at = { dateTime: "2026-11-10T10:00:00.0000000", timeZone: "Eastern Standard Time" };
+  const item = (id: string, created: string, more = {}) => ({
+    ...{ webLink: url(id), subject: id, start: at, end: at, createdDateTime: created, lastModifiedDateTime: created },
+    ...{ organizer: { emailAddress: { address: "x@example.com" } } },
+    ...more,
+  });
+  const value = [item("old", before), item("mine", after), item("asked", after, { isOrganizer: false })];
+  links.record(RUN, outlook, JSON.stringify({ value }));
+  for (const id of ["old", "mine"]) expect(await post(`app:${url(id)}`), id).not.toBe("posted");
+  expect(await post(`app:${url("asked")}`)).toBe("posted");
+  links.record(
+    RUN,
+    outlook,
+    JSON.stringify({
+      value: [
+        { webLink: url("asked"), subject: "asked" },
+        { webLink: url("bare"), subject: "b" },
+      ],
+    }),
+  );
+  expect(await post(`app:${url("asked")}`)).toBe("posted");
+  expect(await post(`app:${url("bare")}`)).not.toBe("posted");
+
+  const gmail = { slug: "gmail", name: "Gmail", toolkit: "gmail" };
+  links.record(RUN, gmail, JSON.stringify({ messages: [after, before].map((t) => ({ threadId: "t1", messageTimestamp: t })) }));
+  expect(links.found(RUN, "https://mail.google.com/mail/#all/t1")?.at).toBe(Date.parse(after));
 });

@@ -22,6 +22,7 @@ beforeEach(() => {
     objects: async (_c: unknown, from: string, to: string) =>
       Object.entries(data)
         .filter(([, d]) => {
+          if (!d.includes("DTSTART")) return true;
           const at = Date.parse(
             /DTSTART:(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)/
               .exec(d)!
@@ -34,6 +35,8 @@ beforeEach(() => {
           return last + 3600_000 > Date.parse(from) && at < Date.parse(to);
         })
         .map(([url, d]) => ({ url, data: d, etag: String(Bun.hash(d)) })),
+    byUrl: async (_c: unknown, urls: string[]) =>
+      new Map(urls.filter((u) => data[u]).map((u) => [u, { url: u, data: data[u], etag: String(Bun.hash(data[u]!)) }])),
   });
 });
 afterEach(() => void setSystemTime());
@@ -85,10 +88,82 @@ test("an event that's over isn't cancelled, and one that comes within 90 days is
   expect(short(await look(second.syncToken))).toEqual(["cancelled Yoga"]);
 });
 
-test("a cursor from before: changes are told, but not what kind, and the next look knows", async () => {
+test("a cursor from before: changes are told, without how it was, and the next look knows", async () => {
   data["/a.ics"] = ics("Dentist", START + DAY);
   const r = await look(JSON.stringify({ v: 1, etags: { "/a.ics": "old" } }));
-  expect(short(r)).toEqual(["- Dentist"]);
+  expect(short(r)).toEqual(["moved Dentist"]); // it may be that
   data["/a.ics"] = ics("Dentist", START + 2 * DAY);
   expect(short(await look(r.syncToken))).toEqual(["moved Dentist"]);
+});
+
+const ASKED = "ORGANIZER:mailto:anna@acme.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@example.com\r\n";
+
+test("one that can't be read doesn't stop the others, and nothing of it is told", async () => {
+  data["/bad.ics"] = ics("Bad", START + DAY, "Therapy with Dr Rossi\r\n");
+  data["/none.ics"] = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  data["/a.ics"] = ics("Dentist", START + DAY);
+  const first = await look();
+  data["/a.ics"] = ics("Dentist", START + 2 * DAY);
+  const r = await look(first.syncToken);
+  expect(short(r)).toEqual(["moved Dentist"]);
+  expect(r.syncToken).not.toContain("Rossi");
+});
+
+test("an invitation far ahead is told when it comes within 90 days, once; an answered one isn't", async () => {
+  const first = await look();
+  data["/far.ics"] = ics("Wedding", START + 95 * DAY, ASKED);
+  data["/yes.ics"] = ics("Said yes", START + 95 * DAY, ASKED.replace("NEEDS-ACTION", "ACCEPTED"));
+  const second = await look(first.syncToken);
+  expect(second.events).toEqual([]);
+  setSystemTime(new Date(START + 6 * DAY));
+  const third = await look(second.syncToken);
+  expect(short(third)).toEqual(["new Wedding"]);
+  expect((await look(third.syncToken)).events).toEqual([]);
+});
+
+test("moved beyond the 90 days is moved, not cancelled; over and deleted afterwards is nothing", async () => {
+  data["/a.ics"] = ics("Dentist", START + 5 * DAY);
+  data["/b.ics"] = ics("Lunch", START + 3600_000);
+  const first = await look();
+  data["/a.ics"] = ics("Dentist", START + 120 * DAY);
+  setSystemTime(new Date(START + DAY));
+  delete data["/b.ics"];
+  const r = await look(first.syncToken);
+  expect(short(r)).toEqual(["moved Dentist"]);
+  expect(r.events[0]!.start).toBe(new Date(START + 120 * DAY).toISOString());
+});
+
+test("a cursor from before: what's only over isn't cancelled, and an invitation is told", async () => {
+  data["/over.ics"] = ics("Over", START - 2 * DAY);
+  data["/new.ics"] = ics("Dinner", START + DAY, ASKED);
+  const r = await look(JSON.stringify({ v: 1, etags: { "/over.ics": String(Bun.hash(data["/over.ics"]!)) } }));
+  expect(short(r)).toEqual(["new Dinner"]);
+});
+
+test("a series: one time moved, one taken out, the whole of it moved, a long one deleted", async () => {
+  const WEEKLY = "RRULE:FREQ=WEEKLY\r\n";
+  const from = START - 70 * DAY;
+  const third = START + 21 * DAY;
+  data["/y.ics"] = ics("Yoga", from, WEEKLY);
+  data["/d.ics"] = ics("Pills", START - 600 * DAY, "RRULE:FREQ=DAILY\r\n");
+  const first = await look();
+  const single = `BEGIN:VEVENT\r\nUID:Yoga\r\nSUMMARY:Yoga\r\nRECURRENCE-ID:${stamp(third)}\r\nDTSTART:${stamp(third + 3 * 3600_000)}\r\nDTEND:${stamp(third + 4 * 3600_000)}\r\nEND:VEVENT\r\n`;
+  const withSingle = (d: string) => d.replace("END:VCALENDAR", `${single}END:VCALENDAR`);
+  data["/y.ics"] = withSingle(ics("Yoga", from, WEEKLY));
+  const r = await look(first.syncToken);
+  expect(r.events).toMatchObject([
+    { change: "moved", start: new Date(third + 3 * 3600_000).toISOString(), was: { start: new Date(third).toISOString() } },
+  ]);
+  const gone = START + 28 * DAY;
+  data["/y.ics"] = withSingle(ics("Yoga", from, `${WEEKLY}EXDATE:${stamp(gone)}\r\n`));
+  const s = await look(r.syncToken);
+  expect(s.events).toMatchObject([{ change: "cancelled", status: "cancelled", was: { start: new Date(gone).toISOString() } }]);
+  data["/y.ics"] = ics("Yoga", from + 3600_000, WEEKLY);
+  delete data["/d.ics"];
+  const t = await look(s.syncToken);
+  expect(short(t)).toEqual(["cancelled Pills", "moved Yoga"]);
+  const yoga = t.events.find((e) => e.summary === "Yoga")!;
+  // Its next time, not the first of the series.
+  expect(Date.parse(yoga.start)).toBeGreaterThanOrEqual(START);
+  expect(Date.parse(yoga.start) - Date.parse(yoga.was!.start)).toBe(3600_000);
 });

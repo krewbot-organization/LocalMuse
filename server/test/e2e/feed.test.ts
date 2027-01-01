@@ -267,6 +267,8 @@ describe("feed", () => {
     box.addEvent({ id: "market", summary: "Design market", start: `${day}T10:30:00-05:00`, end: `${day}T12:00:00-05:00` });
     box.addEvent({ id: "vet", summary: "Vet", start: `${day}T15:00:00-05:00`, end: `${day}T15:30:00-05:00` });
     box.touchEvent({ id: "vet", summary: "Vet", start: `${day}T16:00:00-05:00`, end: `${day}T16:30:00-05:00` });
+    box.addEvent({ id: "piano", summary: "Piano", start: `${day}T17:00:00-05:00`, end: `${day}T18:00:00-05:00` });
+    box.deleteEvent("piano");
     let prompt = "";
     t.fake.enqueue(
       (req) => {
@@ -275,11 +277,12 @@ describe("feed", () => {
           tools: [
             feedPost("Design market today 10:30", "It's on today.", "cal:market"),
             feedPost("Vet moved to 16:00", "It was 15:00.", "cal:vet"),
+            feedPost("Piano is off", "It was at 17:00.", "cal:piano"),
           ],
         };
       },
       (req) => {
-        expect(req.toolResults.map((r) => r.isError)).toEqual([true, false]);
+        expect(req.toolResults.map((r) => r.isError)).toEqual([true, false, false]);
         expect(req.toolResults[0]!.text).toContain("The calendar shows this already");
         return { text: "Nothing urgent." };
       },

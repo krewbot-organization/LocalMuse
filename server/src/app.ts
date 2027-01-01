@@ -2677,6 +2677,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   );
   const calendarNews = new CalendarNews({
     look: (ref, turnId) => checkedSources.check(ref, turnId),
+    events: (accountId, from, to) =>
+      services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 5000 }),
+    now: opts.clock ?? Date.now,
     appLink: (turnId, url) => appLinks.found(turnId, url),
     openItems: () => services.tracking.openItems(),
     meant: (id, turnId) => services.tracking.meantId(id, turnId),

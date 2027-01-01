@@ -7,7 +7,7 @@ import { defineTool } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
 
 /** The Feed for the agent (design §11, feed-design.md §3): post, list and take down posts. */
-export function feedTools(feed: Feed, sources: FeedSources, calendarNews?: Pick<CalendarNews, "refusal">) {
+export function feedTools(feed: Feed, sources: FeedSources, calendarNews?: Pick<CalendarNews, "refusal" | "gone">) {
   return [
     defineTool({
       name: "feed_post",
@@ -36,7 +36,8 @@ export function feedTools(feed: Feed, sources: FeedSources, calendarNews?: Pick<
       handler: async (ctx, { sourceRef, affects, ...input }) => {
         if (ctx.turnId.startsWith("news ") && !sourceRef.trim().startsWith("web:"))
           return { text: "News comes from web:<url>, a page from your own web search results.", isError: true };
-        const source = await sources.check(sourceRef.trim(), ctx.turnId);
+        const looked = await sources.check(sourceRef.trim(), ctx.turnId);
+        const source = typeof looked === "string" ? (calendarNews?.gone(ctx.turnId, sourceRef.trim()) ?? looked) : looked;
         if (typeof source === "string") return { text: source, isError: true };
         const known = await calendarNews?.refusal(ctx.turnId, source, affects?.trim() || undefined);
         if (known) return { text: known, isError: true };

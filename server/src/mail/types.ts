@@ -107,9 +107,9 @@ export interface CalendarEvent {
 
 /** An event that isn't as it was at the last look. */
 export interface ChangedEvent extends CalendarEvent {
-  /** "moved": another time, place or standing. Left out: something else in it changed, or what it was isn't known. */
+  /** "moved": another time, place or standing (also when how it was isn't known). Left out: something else in it changed. */
   change?: "new" | "moved" | "cancelled";
-  was?: Pick<CalendarEvent, "start" | "end" | "location">;
+  was?: Pick<CalendarEvent, "start" | "end" | "wall" | "location">;
 }
 
 /** An answer to a calendar invite. */

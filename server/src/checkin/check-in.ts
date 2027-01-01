@@ -369,11 +369,8 @@ export class CheckIn {
     this.pass = pass;
     const endNumbers = this.d.tracking.numberFor(passId);
     const endCalendar = this.d.calendarNews?.begin(passId, {
-      events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar : [])),
-      threads:
-        changes.length < accounts.length || changes.some((c) => c.mail === "unknown" || c.mail.length >= MAX_LISTED)
-          ? undefined
-          : new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
+      events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar.map((e) => ({ ...e, account: c.account })) : [])),
+      threads: new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
       since: first ? started - 24 * HOUR : win.start,
     });
     const endRefused = this.d.refusedMail?.begin(passId) ?? (() => {});
@@ -840,10 +837,12 @@ Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: "
 
 /** What changed on an event, with how it was before where that's known. */
 function eventChange(e: ChangedEvent, tz: string): string {
-  const name = e.summary ? `“${e.summary}” ` : "";
-  const before = e.was && `${eventTimes({ ...e, ...e.was, wall: undefined }, tz)}${e.was.location ? ` at ${e.was.location}` : ""}`;
+  const name = e.summary ? `“${oneLine(e.summary, 160)}” ` : "";
+  // Whoever sends an invitation writes its place.
+  const at = (x: { location?: string }) => (x.location ? ` at ${oneLine(x.location, 120)}` : "");
+  const before = e.was && `${eventTimes({ ...e, wall: undefined, ...e.was }, tz)}${at(e.was)}`;
   if (e.status === "cancelled") return `CANCELLED${name ? ` ${name.trim()}` : ""}${before ? ` (was ${before})` : ""}`;
-  const now = `${name}${eventTimes(e, tz)}${e.location ? ` at ${e.location}` : ""}`;
+  const now = `${name}${eventTimes(e, tz)}${at(e)}`;
   return e.change === "new" ? `${now} (new)` : before ? `${now} (was ${before})` : now;
 }
 

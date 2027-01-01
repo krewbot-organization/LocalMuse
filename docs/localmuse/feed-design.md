@@ -36,11 +36,14 @@ The rubric, in order:
   Dr. X". Don't post routine calendar events.
 - **A check-in's post about an event needs news** (`server/src/checkin/calendar-news.ts`), checked by the server: since the
   last check-in it moved (time, place, confirmed), was cancelled, or came as somebody's invitation. Otherwise the post
-  names what the event `affects`, and that is checked too: another event less than an hour away (not all-day ones), a
-  mail that's new in this check-in, or an open To-do item due that day. For an app's calendar it goes by the times the
-  app gives (`created`, `updated`); without them it isn't news. Posts someone asks for in a chat aren't held to it.
-- **What changed** comes from the cursor: how each event stood at the last look. One that's over or came into the 90 days
-  looked at isn't a change.
+  names what the event `affects`, and that is checked too: another event less than an hour away (not all-day ones, a
+  cancelled one or the same one in a second calendar), a mail that's new in this check-in, or a To-do item due that day
+  that was open before the check-in began. Posts someone asks for in a chat aren't held to it.
+- **What the server can't check** is whether a new mail has to do with the event. For an app's calendar it goes by the
+  times the app gives (`created`, `updated`), so any edit counts as a change; without them it isn't news.
+- **What changed** comes from the cursor: each event's version and how it stood at the last look. Of a series it's the
+  single time that moved or was taken out, or the next one when all of it moved. One that's over or came into the 90 days
+  looked at isn't a change, except an invitation still to be answered. One that can't be read is left out.
 - **Zero posts is a normal result.** Personal posts are capped at 3 per check-in, and news posts at 5 per
   day, the person's own (prompt rule plus a server cap).
 

@@ -81,6 +81,7 @@ export interface AppLink {
 }
 
 export interface AppEvent {
+  /** NaN when the app's answer doesn't say it in a way that can be read; all day: that date at midnight UTC. */
   start: number;
   end: number;
   allDay: boolean;
@@ -88,6 +89,8 @@ export interface AppEvent {
   updated?: number;
   /** Somebody else's, sent to them. */
   invited?: boolean;
+  cancelled?: boolean;
+  name?: string;
 }
 
 export class AppLinkLog {
@@ -112,8 +115,13 @@ export class AppLinkLog {
     const keep = (raw: string, item: Record<string, unknown>) => {
       const link = checked(raw, domains);
       if (!link || links!.size >= MAX_LINKS) return;
-      const event = eventOf(item);
-      const at = event ? undefined : timeOf(item.messageTimestamp ?? item.receivedDateTime ?? item.internalDate);
+      const known = links!.get(link.href);
+      const read = eventOf(item, app.toolkit === "googlecalendar" || (app.toolkit === "outlook" && /calendar/i.test(link.href)));
+      // A shorter answer about the same event (only its name and link) takes nothing away.
+      const event = known?.event && !(read && read.start >= 0) ? known.event : read;
+      // A thread's messages share its link: the newest counts.
+      const came = event ? undefined : timeOf(item.messageTimestamp ?? item.receivedDateTime ?? item.internalDate);
+      const at = came === undefined ? known?.at : Math.max(came, known?.at ?? came);
       links!.set(link.href, {
         ...{ url: link.href, app: app.name, host: link.host },
         ...(event ? { event } : {}),
@@ -175,16 +183,22 @@ function timeOf(v: unknown): number | undefined {
   return Number.isNaN(at) ? undefined : at;
 }
 
-function eventOf(item: Record<string, unknown>): AppEvent | undefined {
-  const [start, end] = [timeOf(item.start), timeOf(item.end)];
-  if (start === undefined || end === undefined) return undefined;
+/** The item as an event; `always`: the link is a calendar's, so it is one even when its times can't be read. */
+function eventOf(item: Record<string, unknown>, always: boolean): AppEvent | undefined {
+  const [start, end] = [timeOf(item.start) ?? NaN, timeOf(item.end) ?? NaN];
+  if (!always && (Number.isNaN(start) || Number.isNaN(end))) return undefined;
   const [created, updated] = [timeOf(item.created ?? item.createdDateTime), timeOf(item.updated ?? item.lastModifiedDateTime)];
   const organizer = item.organizer as { self?: unknown } | undefined;
+  const asked = Array.isArray(item.attendees) && item.attendees.some((a) => (a as { self?: unknown } | null)?.self === true);
+  const name = item.summary ?? item.subject;
   return {
-    ...{ start, end, allDay: item.isAllDay === true || !!(item.start as { date?: unknown }).date },
+    ...{ start, end, allDay: item.isAllDay === true || !!(item.start as { date?: unknown } | undefined)?.date },
     ...(created !== undefined ? { created } : {}),
     ...(updated !== undefined ? { updated } : {}),
-    ...(organizer && typeof organizer === "object" && organizer.self !== true && item.isOrganizer !== true ? { invited: true } : {}),
+    // Outlook says whose it is; Google marks the person among the guests.
+    ...(item.isOrganizer === false || (asked && organizer?.self !== true) ? { invited: true } : {}),
+    ...(item.status === "cancelled" || item.isCancelled === true ? { cancelled: true } : {}),
+    ...(typeof name === "string" ? { name } : {}),
   };
 }
 

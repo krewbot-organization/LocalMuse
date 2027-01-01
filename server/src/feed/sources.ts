@@ -16,8 +16,9 @@ export interface CheckedSource {
   searchQuery?: string;
   /** The one name of a mail thread or event, whichever of its ids was given. */
   key?: string;
-  /** The event, for one from a calendar account. */
+  /** The event, for one from a calendar account, and that account. */
   event?: CalendarEvent;
+  account?: Account;
   /** A mail thread's sender, by address: a name can say anything. */
   address?: string;
 }
@@ -92,7 +93,7 @@ export class CheckedFeedSources implements FeedSources {
             address: addressIn(t.from),
           };
         }
-        return eventSource(a.email, sourceRef, await this.api.getEvent(a.id, id));
+        return eventSource(a, sourceRef, await this.api.getEvent(a.id, id));
       } catch (err) {
         if (!(err instanceof AccountApiError && [400, 404, 504].includes(err.status))) throw err;
         // Not found, but not everywhere was looked: it may be another account's or an app's.
@@ -102,7 +103,7 @@ export class CheckedFeedSources implements FeedSources {
     if (viaApp) return fromApp(viaApp);
     if (kind === "cal") {
       const found = await this.byShortId(accounts, id);
-      if (found) return eventSource(found.email, `cal:${found.event.id}`, found.event);
+      if (found) return eventSource(found.account, `cal:${found.event.id}`, found.event);
     }
     if (failed) throw failed;
     return `There's no ${kind === "gmail" ? "mail thread" : "calendar event"} "${id}" in the connected accounts.`;
@@ -112,14 +113,18 @@ export class CheckedFeedSources implements FeedSources {
    * The event whose address ends in this: a model often gives only the file's name ("ev0122" for …/work/ev0122.ics).
    * Only when a single one of the events around now does.
    */
-  private async byShortId(accounts: Account[], id: string): Promise<{ email: string; event: CalendarEvent } | undefined> {
+  private async byShortId(accounts: Account[], id: string): Promise<{ account: Account; event: CalendarEvent } | undefined> {
     const short = lastPart(id);
     if (short.length < 3 || id.replace(/\.ics$/i, "") !== short) return undefined;
     const range = { from: new Date(Date.now() - DAY).toISOString(), to: new Date(Date.now() + 90 * DAY).toISOString(), max: 5000 };
-    const found = new Map<string, { email: string; event: CalendarEvent }>();
-    for (const a of accounts)
-      for (const event of await this.api.listEvents(a.id, range))
-        if (lastPart(event.id) === short) found.set(event.id, { email: a.email, event });
+    const found = new Map<string, { account: Account; event: CalendarEvent }>();
+    for (const account of accounts) {
+      // One that can't be listed may have another that fits.
+      const events = await this.api.listEvents(account.id, range).catch(() => undefined);
+      if (!events) return undefined;
+      // A series is listed once for each of its times.
+      for (const event of events) if (lastPart(event.id) === short && !found.has(event.id)) found.set(event.id, { account, event });
+    }
     return found.size === 1 ? found.values().next().value : undefined;
   }
 
@@ -152,20 +157,21 @@ export class CheckedFeedSources implements FeedSources {
 }
 
 const DAY = 86_400_000;
-const lastPart = (id: string) =>
+export const lastPart = (id: string) =>
   id
     .replace(/\/+$/, "")
     .split("/")
     .at(-1)!
     .replace(/\.ics$/i, "");
 
-const eventSource = (email: string, sourceRef: string, event: CalendarEvent): CheckedSource => ({
+export const eventSource = (account: Account, sourceRef: string, event: CalendarEvent): CheckedSource => ({
   sourceType: "calendar",
   sourceRef,
   ...(event.htmlLink ? { sourceUrl: event.htmlLink } : {}),
-  sourceLabel: email,
+  sourceLabel: account.email,
   key: `cal:${event.id}`,
   event,
+  account,
 });
 
 /** "Anna Rossi <anna@acme.com>" → "anna@acme.com": the last one, since a name can hold another. */

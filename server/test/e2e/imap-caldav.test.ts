@@ -413,6 +413,23 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
     expect(changes).not.toBe("expired");
     if (changes === "expired") return;
     expect(changes.events.map((e) => e.summary)).toContain("Dentist");
+
+    // Moved beyond the months it looks at: still on the server, so moved. Deleted: cancelled.
+    const looked = async (token: string) => {
+      const r = await api.calendarChanges(id, token);
+      if (r === "expired") throw new Error("expired");
+      return r;
+    };
+    const { id: dentist } = changes.events.find((e) => e.summary === "Dentist")!;
+    const far = new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10);
+    await api.moveEvent(id, dentist, `${far}T14:00:00.000Z`, `${far}T15:00:00.000Z`, "UTC");
+    const moved = await looked(changes.syncToken);
+    expect(moved.events).toMatchObject([{ id: dentist, change: "moved", start: `${far}T14:00:00.000Z` }]);
+    await api.moveEvent(id, dentist, `${day}T14:00:00.000Z`, `${day}T15:00:00.000Z`, "UTC");
+    const back = await looked(moved.syncToken);
+    await api.cancelEvent(id, dentist);
+    expect(await api.getEvent(id, dentist).catch((err) => (err as { status?: number }).status)).toBe(404);
+    expect((await looked(back.syncToken)).events).toMatchObject([{ id: dentist, summary: "Dentist", change: "cancelled" }]);
   }, 60_000);
 
   test("answering an invite: refused where the server wouldn't tell the organizer; through one that does, only my answer changes", async () => {
