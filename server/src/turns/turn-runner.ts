@@ -56,6 +56,12 @@ import {
   SILENT_RETRIES,
   STUCK_AFTER_MS,
   STUCK_CHECK_MS,
+  CAPPED,
+  cappedNote,
+  cappedResult,
+  RUN_CAP_GRACE_MS,
+  RUN_CAP_MS,
+  RunClock,
   TaskWatch,
   retryLine,
   type CpuReader,
@@ -178,7 +184,17 @@ export interface TurnEnvironment {
    * Stuck-task detection (turns/stuck.ts): on when `on()` says so (hosted). Tests shorten the times and stand
    * in for the CPU reading.
    */
-  stuck?: { on(): boolean; cpu: CpuReader; afterMs?: number; checkEveryMs?: number; silentAfterMs?: number; silentRetries?: number };
+  stuck?: {
+    on(): boolean;
+    cpu: CpuReader;
+    afterMs?: number;
+    checkEveryMs?: number;
+    silentAfterMs?: number;
+    silentRetries?: number;
+    /** A scheduled run's working time cap and the grace for a step under way (RUN_CAP_MS, RUN_CAP_GRACE_MS). */
+    runCapMs?: number;
+    runCapGraceMs?: number;
+  };
   /** Conversation telemetry (design §21): each turn becomes a trace while the user hasn't turned it off. */
   telemetry?: Telemetry;
   /** What a trace says about the setup (its tags and metadata): the model provider and the version. */
@@ -210,6 +226,10 @@ interface Watched {
   repeated?: boolean;
   /** Its last words after that stop: no tool runs, and a call stops it again. */
   wordsOnly?: boolean;
+  /** A scheduled run's working time (RunClock) and whether it waits on the person's decision now. */
+  cap?: { clock: RunClock; paused(): boolean };
+  /** Stopped at the cap; `step`: what was under way then. */
+  capped?: { step?: string };
 }
 
 /** A turn with no chat transcript (design §11: the background check-in runs as a hidden session). */
@@ -367,7 +387,7 @@ const RESULT_WINDOW_MS = 60_000;
 /** A followed conversation's wake with nothing for the person: its answer is never shown. */
 const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
-  "A run has no time limit: do all of what the task asks. Working through a list, go on until every item is done; " +
+  "A run has up to two hours of working time: do all of what the task asks. Working through a list, go on until every item is done; " +
   "an item that fails twice, leave out, note in your report and go on with the next. " +
   "End your report with three lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
@@ -993,6 +1013,7 @@ export class TurnRunner {
 
   /** What a watched task that was stopped says, or undefined when it wasn't. */
   private stoppedNote(w: Watched | undefined): string | undefined {
+    if (w?.capped) return cappedNote(this.env.stuck?.runCapMs ?? RUN_CAP_MS, w.capped.step);
     if (w?.silent) return SILENT_NOTE;
     if (w?.repeated) return REPEAT_NOTE;
     return w?.stuckOn ? stuckNote(w.stuckOn, this.stuckAfterMs) : undefined;
@@ -1011,7 +1032,14 @@ export class TurnRunner {
     const stuck = this.env.stuck;
     if (!stuck) return;
     for (const w of this.watched) {
-      if (w.stuckOn || w.silent) continue;
+      if (w.stuckOn || w.silent || w.capped) continue;
+      const running = w.watch.running();
+      if (w.cap?.clock.look(Date.now(), w.cap.paused(), running.length)) {
+        w.capped = running.length ? { step: running.join("; ") } : {};
+        log.warn("stopping a scheduled run at its time cap", { during: running.length });
+        w.stop();
+        continue;
+      }
       if (w.hold?.()) w.watch.sign(Date.now());
       if (w.watch.silentFor(Date.now()) >= (stuck.silentAfterMs ?? SILENT_AFTER_MS)) {
         w.silent = true;
@@ -1825,7 +1853,7 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
-    { fails = 0, failing, late, dueAt, missed, carries }: RunContext = {},
+    { fails = 0, failing, late, dueAt, missed, carries, repeats }: RunContext = {},
   ) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId, dueAt, missed });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
@@ -1859,21 +1887,30 @@ export class TurnRunner {
     const report = lines.report;
     // Stopped for repeating a failing call (turns/repeats.ts): its row says so.
     const repeated = reply?.status === "error" && reply.error === REPEAT_NOTE;
+    // Stopped at the time cap (turns/stuck.ts RUN_CAP_MS): said to the person, whatever runs before it did.
+    const capped = reply?.status === "error" && reply.error?.startsWith(CAPPED) ? reply.error : undefined;
+    const cappedStep = capped && /It was stopped during a step/.test(capped) ? "step" : undefined;
     // Its Schedules row (chat-store runResult's, or the stop's).
-    const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
+    const result = repeated
+      ? REPEAT_RESULT
+      : capped
+        ? cappedResult(this.env.stuck?.runCapMs ?? RUN_CAP_MS, cappedStep)
+        : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
     // tell stays quiet too. An error reports unless the run before it failed too: Schedules says when it keeps failing.
     const quiet =
       ((!first || watch) && finished && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
-      (ended.state === "failed" && !finished && !first && fails > 0);
+      (ended.state === "failed" && !finished && !first && fails > 0 && !capped);
     // It ends only once its finding is told, never on a quiet run or an error.
     const found = ends && !quiet && finished && lines.found;
-    const told = finished
-      ? `The scheduled task "${title}" ${ended.state === "failed" ? "couldn't do its job" : "finished"} (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
-      : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
+    const told = capped
+      ? `The scheduled task "${title}" was ${capped[0]!.toLowerCase()}${capped.slice(1)}${repeats ? " Its next run starts from the beginning." : ""} Tell the user this plainly and briefly${cappedStep ? ", and keep that the step's outcome is unknown, naming the step, so they can check it" : ""}.`
+      : finished
+        ? `The scheduled task "${title}" ${ended.state === "failed" ? "couldn't do its job" : "finished"} (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
+        : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     // Said here, not by a notice right after it. A quiet run's or an error's is said by the notice (tellTrouble).
-    const failingTold = !!failing && ended.state === "failed" && finished && !quiet && this.chats.exists(chatId);
+    const failingTold = !!failing && ended.state === "failed" && (finished || !!capped) && !quiet && this.chats.exists(chatId);
     const note = [told, failingTold && `It couldn't do its job ${failing} times in a row: say so.`, late].filter(Boolean).join("\n");
     return {
       result,
@@ -2203,6 +2240,12 @@ export class TurnRunner {
     const onTurnStop = () => attemptCtl.abort();
     signal.addEventListener("abort", onTurnStop);
     const watched = this.watch(() => attemptCtl.abort());
+    // A scheduled run's working time is capped; not while a step of it waits for the person's decision.
+    if (watched && worker && this.chats.worker(chatId).scheduleId)
+      watched.cap = {
+        clock: new RunClock(Date.now(), this.env.stuck?.runCapMs ?? RUN_CAP_MS, this.env.stuck?.runCapGraceMs ?? RUN_CAP_GRACE_MS),
+        paused: () => this.approvals.awaited(chatId),
+      };
     const outputs = this.env.watchOutputs?.(chatId);
     const sink: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => stream.text(key, text),
@@ -2443,6 +2486,9 @@ export class TurnRunner {
         // started has no message to send again: a stuck card offers Retry.
         if (asked.length) stream.finish("error", SILENT_NOTE);
         else this.endSilentSystemTurn(chatId, stream);
+      } else if (watched?.capped && !outcome.ok) {
+        // A scheduled run stopped at its time cap: a failed run, its reply says so (runScheduled tells it).
+        stream.finish("error", this.stoppedNote(watched));
       } else if (watched?.repeated) {
         // Stopped for repeating a failing call: a run of a worker or schedule failed; a chat's reply ends with the
         // model's own words, or the note. A new message starts afresh.
@@ -2526,6 +2572,16 @@ export class TurnRunner {
    */
   private async counted(w: Watched | undefined, g: GuardRequest, next: () => Promise<GuardDecision>): Promise<GuardDecision> {
     if (w?.wordsOnly) return { decision: "deny", reason: WORDS_ONLY };
+    // A scheduled run whose working time is up starts no new step. Nothing else under way: it's stopped here, between
+    // two; a step still running (calls can run side by side) is let finish, and the look stops it (lookAtWatched).
+    if (w?.cap?.clock.over || w?.capped) {
+      if (!w.capped && !w.watch.running(g.toolCallId).length) {
+        w.capped = {};
+        log.warn("stopping a scheduled run at its time cap", { during: 0 });
+        w.stop();
+      }
+      return { decision: "deny", reason: cappedNote(this.env.stuck?.runCapMs ?? RUN_CAP_MS) };
+    }
     const refusal = w && g.input !== undefined ? w.repeats.refusal(g.toolCallId, g.rawName, g.input) : undefined;
     if (refusal) return { decision: "deny", reason: refusal };
     if (w && g.input !== undefined) w.repeats.started(g.toolCallId, g.rawName, g.input);

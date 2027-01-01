@@ -1,4 +1,5 @@
 import type { ChatStore } from "../chats/chat-store.ts";
+import { CAPPED_RESULT } from "../turns/stuck.ts";
 import { RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
@@ -138,6 +139,8 @@ export interface RunContext {
   missed?: number;
   /** A repeating task's run (not a watch's or the morning brief's): it may name items not reached, for the next run. */
   carries?: boolean;
+  /** A repeating task's (a watch's and the brief's too): it has a next run. */
+  repeats?: boolean;
 }
 
 /** Added to the morning brief's runs, whatever its prompt says (about 60 tokens, only in those runs). */
@@ -800,6 +803,7 @@ export class Schedules {
             dueAt,
             missed,
             carries,
+            repeats: "cron" in s.when,
             ...(dueAt !== undefined && "at" in s.when && this.now() - dueAt > LATE_TOLD_MS
               ? { late: `It was due ${dateTime(dueAt, s.timeZone)} and ran late: say so.` }
               : {}),
@@ -809,7 +813,8 @@ export class Schedules {
         // A run that read something from outside: what it said reaches the next runs (earlier runs, reports).
         if (untrusted) this.db.query("UPDATE schedules SET untrusted = untrusted | 2 WHERE id = ?").run(s.id);
         // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
-        const limited = this.limitLiftsAt() !== undefined && !finished && result.startsWith("failed");
+        // Stopped at its time cap (turns/stuck.ts) isn't a refusal by the provider: not run again when a limit lifts.
+        const limited = this.limitLiftsAt() !== undefined && !finished && result.startsWith("failed") && !result.startsWith(CAPPED_RESULT);
         if (!opts.now && limited && !run.ownDelete && current()) this.oweForLimit(s.id);
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.
