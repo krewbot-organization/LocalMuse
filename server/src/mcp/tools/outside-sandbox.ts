@@ -24,10 +24,13 @@ import { parseShell } from "../../permissions/shell-parse.ts";
 import { expandHome } from "../../permissions/policy.ts";
 import { withApproval } from "../approval.ts";
 import { copyInside } from "../../core/no-links.ts";
+import { logger } from "../../core/log.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
 import { disclaimed } from "../../runtime/disclaim.ts";
 
 export { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL };
+
+const log = logger("outside-sandbox");
 
 /** How long one command may run, and how much of its output the agent gets back (head and tail). */
 const LIMIT_MS = 15 * 60_000;
@@ -153,8 +156,12 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
       input: {
         path: z.string().min(1).max(1000).describe("The file's full path, e.g. ~/Documents/report.pdf"),
         reason: z.string().min(1).max(300).describe("One line for the card: what you'll do with it"),
+        just_read: z
+          .boolean()
+          .optional()
+          .describe("true when you only look at it now: the copy is deleted when your answer is finished (a worker needs its own)"),
       },
-      handler: async (ctx, { path, reason }): Promise<ToolResult> => {
+      handler: async (ctx, { path, reason, just_read }): Promise<ToolResult> => {
         const g = d.guard();
         const expanded = expandHome(path, g.policy.home);
         const given = normalize(isAbsolute(expanded) ? expanded : resolve(d.cwd, expanded));
@@ -180,9 +187,11 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
         const act = async (): Promise<ToolResult> => {
           const data = readSame(file, stat);
           if (!data) return { text: `${file} changed since it was approved: ask again.`, isError: true };
-          const copy = copyInto(d.cwd, data, basename(file));
+          const copy = copyInto(d.cwd, data, basename(file), just_read ? readFolder(ctx.chatId) : "files");
           if (!copy) return { text: "Your workspace's files folder isn't a plain folder: the file wasn't copied.", isError: true };
-          return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
+          return {
+            text: `Copied ${file} into your workspace: ${copy}. Read it there.${just_read ? " It's deleted when this answer is finished." : ""}`,
+          };
         };
         // The owner's own files in their own folders: read without a card while that's on (Settings → Privacy & Security).
         const home = g.policy.home;
@@ -203,8 +212,8 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           d.approvals,
           ctx,
           USE_FILE_TOOL,
-          { path, reason, file, id: identity(stat) },
-          `Use this file: ${file} (${reason})`,
+          { path, reason, file, id: identity(stat), ...(just_read ? { just_read } : {}) },
+          `Use this file: ${file} (${reason})${just_read ? "; the copy is deleted afterwards" : ""}`,
           act,
           {
             kind: "use-files",
@@ -330,21 +339,44 @@ export function runsWorkspaceScripts(command: string, workspace: string, home = 
   return false;
 }
 
+/** Where copies made only to be read go: a folder for each chat, deleted when its turn is over. Hidden: the Library doesn't list it. */
+const JUST_READ = "files/.just-read";
+const readFolder = (chatId: string) => `${JUST_READ}/${createHash("sha256").update(chatId).digest("hex").slice(0, 16)}`;
+
+/** Whether `rel` in the workspace is a plain folder all the way down (no link the agent put in its place). */
+function plainFolder(workspace: string, rel: string): boolean {
+  const parts = rel.split("/");
+  return parts.every((_, i) => lstatSync(join(workspace, ...parts.slice(0, i + 1)), { throwIfNoEntry: false })?.isDirectory());
+}
+
+/** Deletes the copies a chat's turn made only to read; without a chat, everyone's (at the server's start). */
+export function dropReadCopies(workspace: string, chatId?: string): void {
+  const rel = chatId === undefined ? JUST_READ : readFolder(chatId);
+  try {
+    if (plainFolder(workspace, rel)) rmSync(join(workspace, rel), { recursive: true, force: true });
+  } catch (err) {
+    log.warn("couldn't delete the copies made to read", { error: String(err) });
+  }
+}
+
 /**
- * Writes a file into the workspace's files/ under its own name, or "name (2)" and so on when that's taken. Never
- * through a link: a files/ that's a link (or anything but a folder) gets nothing, and undefined is returned.
+ * Writes a file into a folder of the workspace (files/, usually) under its own name, or "name (2)" and so on when
+ * that's taken. Never through a link: a folder that's a link (or anything else) gets nothing, and undefined is returned.
  */
-function copyInto(workspace: string, data: Buffer, name: string): string | undefined {
-  const dir = join(workspace, "files");
-  const there = lstatSync(dir, { throwIfNoEntry: false });
-  if (!there) mkdirSync(dir);
-  else if (!there.isDirectory()) return undefined;
+function copyInto(workspace: string, data: Buffer, name: string, folder: string): string | undefined {
+  const dir = join(workspace, folder);
+  const parts = folder.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const rel = parts.slice(0, i).join("/");
+    if (!lstatSync(join(workspace, rel), { throwIfNoEntry: false })) mkdirSync(join(workspace, rel));
+    if (!plainFolder(workspace, rel)) return undefined;
+  }
   const ext = extname(name);
   const stem = basename(name, ext);
   for (let i = 1; ; i++) {
     const file = i === 1 ? name : `${stem} (${i})${ext}`;
     try {
-      if (copyInside(workspace, `files/${file}`, data)) return join(dir, file);
+      if (copyInside(workspace, `${folder}/${file}`, data)) return join(dir, file);
     } catch {
       return undefined;
     }

@@ -1,6 +1,6 @@
 // Ideas on a real server with the scripted model.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { CATALOG, type IdeaNeed, STARTERS } from "../../src/ideas/catalog.ts";
+import { CATALOG, type IdeaNeed, STARTERS, works } from "../../src/ideas/catalog.ts";
 import { type IdeaInput, MAX_LIVE_PERSONAL } from "../../src/ideas/ideas.ts";
 import { manualPage } from "../../src/mcp/tools/manual.ts";
 import type { Idea } from "../../src/protocol/models.ts";
@@ -63,7 +63,7 @@ describe("Ideas", () => {
     const setUp = t.app.services.ideasSetUp();
     expect(setUp.has("mail")).toBe(false); // no mail account in the test server
     const ideas = await list();
-    const expected = CATALOG.filter((c) => c.needs.every((n) => setUp.has(n))).map((c) => `catalog:${c.slug}`);
+    const expected = CATALOG.filter((c) => works(c, setUp)).map((c) => `catalog:${c.slug}`);
     expect(ideas.map((i) => i.id)).toEqual(expected);
     expect(ideas.map((i) => i.id)).not.toContain("catalog:inbox-plan");
     expect(ideas[0]).toMatchObject({ kind: "catalog", section: "Everyday", state: "new" });
@@ -81,10 +81,22 @@ describe("Ideas", () => {
         .slice(0, 3)
         .map((i) => i.id);
     expect(STARTERS.filter((s) => !CATALOG.some((c) => c.slug === s))).toEqual([]);
-    expect(starters([])).toEqual(["catalog:trip", "catalog:meal-plan", "catalog:habit"]);
-    expect(starters(["search"])).toEqual(["catalog:compare", "catalog:trip", "catalog:meal-plan"]);
+    expect(starters([])).toEqual(["catalog:birthdays", "catalog:trip", "catalog:meal-plan"]);
+    expect(starters(["search"])).toEqual(["catalog:birthdays", "catalog:compare", "catalog:trip"]);
+    // Documents: the Mac or mail, either is enough.
+    expect(starters(["mac"])).toEqual(["catalog:documents", "catalog:birthdays", "catalog:trip"]);
+    expect(starters(["mail"])).toEqual(["catalog:subscriptions", "catalog:documents", "catalog:birthdays"]);
     // The place goes with the event a start sends, too.
-    expect(t.app.services.ideas.get("catalog:trip").starter).toBe(1);
+    expect(t.app.services.ideas.get("catalog:trip").starter).toBe(4);
+  });
+
+  test("one tap in the first chat sets up nothing that comes back by itself: those ideas ask first", () => {
+    const schedules = CATALOG.filter((c) => STARTERS.includes(c.slug) && c.parts.some((p) => p.kind === "schedule"));
+    expect(schedules.map((c) => c.slug)).toEqual(expect.arrayContaining(["subscriptions", "documents", "birthdays"]));
+    for (const c of schedules)
+      expect(c.instructions, c.slug).toMatch(
+        /Set nothing up (in this answer: show the list, then ask once|before they answer)|Ask the user only what you need/,
+      );
   });
 
   test("the pass runs once a day after the morning check-in, with its tools only, within its caps and step limit", async () => {
@@ -325,4 +337,11 @@ describe("Ideas on the OpenCode engine (one MCP connection for every chat)", () 
     expect(await api.app.services.ideasPass.tick()).toEqual({ ran: true, ok: true, added: 1 });
     expect((await api.host.call("ideas.list", {})).ideas[0]).toMatchObject({ kind: "personal", title: idea(50).title });
   }, 120_000);
+});
+
+test("subscriptions are looked for in the sellers' languages too", () => {
+  const { instructions } = CATALOG.find((c) => c.slug === "subscriptions")!;
+  expect(instructions).toMatch(/newest 50 mails .*which languages/);
+  expect(instructions).toContain("name the languages you searched in");
+  expect(instructions).toContain("one search of its own for every other language you saw");
 });

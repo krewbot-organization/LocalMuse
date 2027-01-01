@@ -97,7 +97,7 @@ import {
 } from "./permissions/sandbox.ts";
 import { CuaDriver } from "./mac/cua.ts";
 import { HarnessGate } from "./browser/harness-gate.ts";
-import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
+import { dropReadCopies, outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
 import { callVoice } from "./protocol/models.ts";
 import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
@@ -1538,6 +1538,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     rmSync(crossings, { recursive: true, force: true });
     mkdirSync(crossings, { recursive: true, mode: 0o700 });
   }
+  // Copies made only to be read, when the server stopped in the middle of that turn.
+  dropReadCopies(paths.workspace);
   const sandboxPaths: SandboxPaths = {
     home: real(home),
     writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage.map(real)],
@@ -2129,6 +2131,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     runtime,
     usage,
     desktopEnd: (chat, signal) => cua.end(chat, signal),
+    turnOver: (chat) => dropReadCopies(paths.workspace, chat),
     systemPrompt: (chatId) =>
       chatId && onStable(chatId)
         ? stableInstructions()

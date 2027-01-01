@@ -1263,7 +1263,8 @@ Full detail is in [permissions.md](permissions.md).
   approved as the person would approve it: the run still on it is told to go ahead, and the card leaves their list.
   Paying and other passcode cards are never answered this way, nor are a friend's.
 - **Crossing the sandbox has no Always:** the card says Allow / Turn on full access / Don't allow.
-  run_outside_sandbox's Allow runs that command under the full-access profile; use_file copies one file in.
+  run_outside_sandbox's Allow runs that command under the full-access profile; use_file copies one file in; with
+  `just_read` the copy is deleted when that turn is over, however it ended (or at the next start).
   restart_server, remove_connector and transfer_cancel are Allow once too, with no Always.
   An approved command runs in an empty folder of its own (in `~/Library/Caches/krewbot-crossings`, which only
   these commands write: one for each run, removed when the command ends, and all emptied at each start), with its
