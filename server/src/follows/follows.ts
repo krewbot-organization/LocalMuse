@@ -247,6 +247,11 @@ export class Follows {
     return this.open().filter((f) => f.asker === asker);
   }
 
+  /** A scheduled task's open follows: whom it waits to hear back from. */
+  ofSchedule(scheduleId: string): Follow[] {
+    return this.open().filter((f) => f.scheduleId === scheduleId);
+  }
+
   /** Ends one (by id) or every one of a chat. */
   close(chatId: string, id?: string): number {
     const at = this.now();

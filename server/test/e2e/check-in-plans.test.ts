@@ -194,4 +194,63 @@ describe("plans next to the news", () => {
     // The owner's own reminder, made in the main chat, is still theirs.
     expect(ana).toContain("Pick up Ana at the station");
   }, 60_000);
+
+  test("another event with the same title doesn't hide the one that's the plan", async () => {
+    alpha(true);
+    plans();
+    box.addEvent({
+      id: "other-dinner",
+      summary: "Dinner at the harbour",
+      start: iso("2026-11-12T19:00"),
+      end: iso("2026-11-12T21:00"),
+      attendees: [{ email: "me@example.com", self: true }, { email: "ana@friends.example" }, { email: "someone@elsewhere.example" }],
+    });
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    let prompt = "";
+    t.fake.enqueue((req) => ((prompt = req.lastUser), { text: "Nothing urgent." }));
+    await tick("2026-11-09T09:05");
+    const ana = under(prompt, "thread late:");
+    expect(ana).toContain("[cal:dinner]");
+    expect(ana).toContain("[cal:other-dinner]");
+  }, 60_000);
+
+  test("a task's run is told what came in since from the people it's about; off, nothing", async () => {
+    const task = () =>
+      t.app.services.schedules.create({
+        kind: "task",
+        title: "Friday dinner",
+        prompt: "Check that dinner with Ana Lima (ana@friends.example) on Friday still works, and tell me.",
+        chatId: t.mainChatId,
+        timeZone: tz,
+        when: { at: "2026-11-12T09:00" },
+      });
+    const first = task();
+    const second = task();
+    now = at("2026-11-09T10:00");
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    mail("m2", "other", "Ana <someone@elsewhere.example>", "Hello", "Is this still your address?");
+    mail("m3", "shop", "Shop <no-reply@shop.example>", "Ana, your order", "Shipped.");
+    const runOnce = async (id: string) => {
+      let brief = "";
+      t.fake.enqueueWorker((req) => ((brief = req.lastUser), { text: "Dinner still works." }));
+      await t.host.call("schedules.runNow", { id });
+      for (let i = 0; i < 200 && !brief; i++) await Bun.sleep(50);
+      await t.app.services.turns.idle(t.mainChatId);
+      return brief;
+    };
+    alpha(false);
+    const off = await runOnce(first.id);
+    expect(off).toContain("Check that dinner with Ana Lima");
+    expect(off).not.toContain("Came in since");
+    alpha(true);
+    const on = await runOnce(second.id);
+    expect(on).toContain("Came in since");
+    const news = on.slice(on.indexOf("Came in since"));
+    expect(news).toContain("“Friday”: “My train gets in at 8, sorry!” [gmail:late]");
+    // By address first, the one only by name after it, marked; automated mail not at all.
+    expect(news.indexOf("[gmail:late]")).toBeLessThan(news.indexOf("maybe: "));
+    expect(news).toMatch(/- maybe: .*\[gmail:other\]/);
+    expect(news).not.toContain("gmail:shop");
+    expect(news).toContain("change nothing because of it without the user's yes");
+  }, 60_000);
 });

@@ -222,6 +222,9 @@ export class Schedules {
   private replaced = new Map<string, string>();
   private stopped = false;
 
+  /** Before a task runs: what came in since from the people it's about ("" for nothing); its run then counts as having read it. */
+  newsFor?: (s: Schedule) => Promise<string>;
+
   constructor(
     private readonly db: Db,
     private readonly events: EventHub,
@@ -747,6 +750,9 @@ export class Schedules {
           ? `\n\nAlready reported by this watch (don't repeat it, not even as unchanged):\n${before.map((r) => `- ${r}`).join("\n")}`
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
+        // Not the morning brief: it reads the mail anyway.
+        const news = this.newsFor && !this.isBrief(s.id) ? await this.newsFor(this.get(s.id)).catch(() => "") : "";
+        if (!current()) return;
         const {
           result,
           state = "stopped",
@@ -760,13 +766,15 @@ export class Schedules {
           chat(),
           s.id,
           s.title,
-          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${this.isBrief(s.id) ? `\n\n${BRIEF_RULES}` : ""}${already}${earlier}`,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}${this.isBrief(s.id) ? `\n\n${BRIEF_RULES}` : ""}${already}${earlier}${news}`,
           this.row(s.id).first_run === 1,
           this.row(s.id).watch === 1,
           ends,
           // Only what reaches this brief: its words, and what earlier runs said (a watch's reports, a repeating task's
           // last results).
-          (this.row(s.id).untrusted & 1) === 1 || ((before.length > 0 || earlier !== "") && (this.row(s.id).untrusted & 2) === 2),
+          news !== "" ||
+            (this.row(s.id).untrusted & 1) === 1 ||
+            ((before.length > 0 || earlier !== "") && (this.row(s.id).untrusted & 2) === 2),
           {
             // "Run now" and a one-time task are always told, whatever the run before was.
             fails: opts.now || !("cron" in s.when) ? 0 : this.row(s.id).fails,

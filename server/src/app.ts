@@ -175,7 +175,7 @@ import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
 import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
-import { findPlanLinks } from "./checkin/plan-links.ts";
+import { findPlanLinks, newsForTask } from "./checkin/plan-links.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
 import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
@@ -2481,6 +2481,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour, timeZone: userTimeZone() }),
     () => process.platform === "darwin" && !settingsFile.value.gateway?.url && !settingsFile.value.power?.keepAwake,
   );
+  // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first).
+  services.schedules.newsFor = (s) =>
+    alphaOn(settingsFile.value, "proactive")
+      ? newsForTask(
+          {
+            mailAccounts: () => services.accountsApi.list().filter((a) => hasMail(a)),
+            searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
+            followsOf: (id) => services.follows?.ofSchedule(id) ?? [],
+            timeZone: () => userTimeZone(),
+            now: opts.clock ?? Date.now,
+          },
+          s,
+        )
+      : Promise.resolve("");
   // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby && !hasMoved(db)) {

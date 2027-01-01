@@ -1729,6 +1729,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   clash is a conflict to resolve (a To-do naming both) and that the plan itself isn't changed; the check-in can't change
   events, reminders or tasks anyway (its allow-list). About 30 to 100 tokens for each match, plus about 90 for that
   instruction, only when there's a match. Off: nothing is looked for.
+
+  **Before a scheduled task runs** (not the morning brief, which reads the mail anyway), its brief gets the mail that
+  came in since it was set up or last ran (at most 30 days back) from the people it's about: an address in its words or
+  someone it waits to hear back from, or `maybe:`, a sender whose name its words give. One inbox search per mail account,
+  at most 5 mails, about 100 to 500 tokens when something matches. The run then counts as having read others' words
+  (what it sends or changes afterwards asks first), and it's told to change nothing because of them without the user's
+  yes. An event's changes and texts aren't included yet.
 - **Rejected:** Gmail Pub/Sub push, because it needs a public endpoint.
 
 **Looks: messages nobody asked for** (`src/proactive`; alpha `proactive`, not listed in the apps yet; off: nothing runs):
