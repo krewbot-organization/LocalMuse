@@ -149,6 +149,7 @@ test("a thread the person had written in before is no different", async () => {
   const mail = { threadId, subject: "Venue" };
   box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(60), body: "Could you confirm?" });
   answer(threadId, "Which one was it?", "anna@acme.com", ago(30));
+  box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(20), body: "The one in town." });
   const { item: todo } = t.app.services.tracking.track(
     t.mainChatId,
     { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
@@ -204,11 +205,15 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   const two = asked("Confirm the table");
   bob(two.threadId, now - 1000);
   answer(two.threadId, "Yes, that works for me.");
+  // Two in a row: the second doesn't say what the first did.
+  const twice = asked("Confirm the garden");
+  answer(twice.threadId, "Not the date yet, I must ask my boss.", "anna@acme.com", new Date(now + 1000).toISOString());
+  answer(twice.threadId, "And yes, the garden is fine.", "anna@acme.com", new Date(now + 2000).toISOString());
   const amount = asked("Reply to the caterer", "$120 by Friday");
   answer(amount.threadId, "Thanks, all fine.");
   await tick();
   expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [all, first, cc, two, amount]) {
+  for (const { id } of [all, first, cc, two, twice, amount]) {
     expect(item(id).state).toBe("open");
     t.app.services.tracking.dismiss(id);
   }
