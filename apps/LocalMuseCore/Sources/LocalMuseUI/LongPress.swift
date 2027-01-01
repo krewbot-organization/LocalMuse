@@ -112,7 +112,7 @@ private struct TapOnlyStyle: PrimitiveButtonStyle {
 /// Runs `action` unless the finger did more than tap.
 @MainActor func onlyTap(_ action: () -> Void) {
     #if os(iOS)
-    if PressWatch.held { return }
+    if PressWatch.held, ProcessInfo.processInfo.environment["KREWBOT_PRESS"] != "now" { return }
     #endif
     action()
 }

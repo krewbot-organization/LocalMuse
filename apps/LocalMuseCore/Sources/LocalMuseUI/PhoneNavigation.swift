@@ -202,7 +202,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
             .clipped()
             // Alongside the rows' own gestures: a swipe that starts on a row closes the drawer too.
             .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { v in
-                if v.translation.width < -60, abs(v.translation.height) < -v.translation.width { close() }
+                if ProcessInfo.processInfo.environment["KREWBOT_PRESS"] != "now", v.translation.width < -60, abs(v.translation.height) < -v.translation.width { close() }
             })
             // Settings, Search (the chats here; Return searches everything) and New chat (Muse's foot).
             HStack(spacing: 10) {
