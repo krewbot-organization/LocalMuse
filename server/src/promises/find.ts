@@ -42,7 +42,10 @@ const MAX_SEEN = 500;
 interface Queued extends NewMail {
   box: string;
   sent?: boolean;
+  /** Times it couldn't be read, or its run failed. */
   tries?: number;
+  /** Runs it was in that failed. */
+  failed?: number;
 }
 
 /** A mail with its writer's own words; whether a model reads it, `look` decides. */
@@ -56,6 +59,8 @@ interface Mail {
   files: string[];
   /** It has a link that none of the writer's other mails in the thread has. */
   link: boolean;
+  /** What the other side wrote in the thread before it. */
+  before: Array<{ at: number; words: string }>;
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
@@ -120,15 +125,16 @@ export class PromiseFinder {
         if (namesTime(m.words) || hit.open.length || earlier) hits.push(hit);
         else done.add(m.mail);
       }
-      // After a run that failed, one writer at a time: a mail that spoils it takes no others with it.
-      const again = hits.find((h) => h.mail.tries);
-      if (again) hits = hits.filter((h) => h.by === again.by && h.address === again.address);
+      hits = afterFailure(hits);
       if (hits.length) {
         kvSet(this.d.db, RUNS, `${today} ${runs + 1}`);
         const read = await this.read(hits);
         for (const h of hits) {
           if (read) done.add(h.mail);
-          else h.mail.tries = (h.mail.tries ?? 0) + 1;
+          else {
+            h.mail.tries = (h.mail.tries ?? 0) + 1;
+            h.mail.failed = (h.mail.failed ?? 0) + 1;
+          }
         }
       }
       this.save(queue.filter((m) => !done.has(m) && (m.tries ?? 0) < MAX_TRIES));
@@ -211,6 +217,12 @@ export class PromiseFinder {
       words,
       files: own.files,
       link: linksIn(words).some((l) => !rest.some((m) => m.sent === own.sent && m.body.includes(l))),
+      before: rest
+        .filter((m) => m.sent !== own.sent && m.at < own.at)
+        .map((m) => {
+          const bodies = (sent: boolean) => rest.filter((o) => o !== m && o.sent === sent).map((o) => o.body);
+          return { at: m.at, words: ownWords(m.body, [own.body, ...bodies(own.sent === true)], bodies(!own.sent)) ?? m.body };
+        }),
       at: own.at,
       ref: box.ref(mail.threadId),
       isFrom: (ref) => box.isFrom(ref, mail.threadId),
@@ -281,15 +293,26 @@ export class PromiseFinder {
   private change(h: Hit, f: Reading, promise: OpenPromise): "moved" | "kept" | "refused" {
     if (!stands(f, h)) return "refused";
     if (f.kept) {
-      // "Here's the quote", with nothing in it: forgotten, as happens. And a mail that has nothing to do with it keeps nothing.
-      if (!bringsSomething(h) && (HERE.test(h.words) || !(h.isFrom(promise.sourceRef) || mentions(h.words, promise.what))))
-        return "refused";
+      if (!this.maybeKept(h, promise)) return "refused";
       this.d.promises.setState(promise.id, "done", f.quote);
       return "kept";
     }
     if (!this.dayFits(h, f)) return "refused";
     this.d.promises.move(promise.id, { day: f.day!, quote: oneLine(f.quote), writtenAt: h.at, mailId: keyOf(h.mail) });
     return "moved";
+  }
+
+  /** The model sees only this mail, not what it answers: "Yes, done" may be about something else. */
+  private maybeKept(h: Hit, { what, by, writtenAt, sourceRef }: OpenPromise): boolean {
+    // "Here's the quote", with nothing in it: forgotten, as happens.
+    if (!bringsSomething(h) && HERE.test(h.words)) return false;
+    if (mentions([h.words, ...h.files].join("\n"), what)) return true;
+    // It doesn't name it: only when the other side has written of nothing else since.
+    const since = h.before.filter((m) => m.at > writtenAt).flatMap((m) => m.words.split(/[.!?\n]+/));
+    if (since.some((s) => !onlyThanks(s) && !mentions(s, what))) return false;
+    if (bringsSomething(h)) return true;
+    // "Just sent it over": in the promise's thread, when it's the only one there.
+    return h.isFrom(sourceRef) && this.d.promises.open().filter((p) => p.by === by && h.isFrom(p.sourceRef)).length === 1;
   }
 
   private note(h: Hit, f: Reading): string | undefined {
@@ -321,6 +344,19 @@ export class PromiseFinder {
   private day(at: number): string {
     return withOffset(at, this.d.timeZone()).slice(0, 10);
   }
+}
+
+/**
+ * After a run that failed, with half of the writers in it, then with one: a mail that spoils it takes few others with it, and
+ * a model that was away for a while doesn't hold up everybody.
+ */
+function afterFailure(hits: Hit[]): Hit[] {
+  const failed = Math.max(0, ...hits.map((h) => h.mail.failed ?? 0));
+  if (!failed) return hits;
+  const writer = (h: Hit) => `${h.by} ${h.address}`;
+  const writers = [...new Set(hits.filter((h) => h.mail.failed === failed).map(writer))];
+  const now = writers.slice(0, failed > 1 ? 1 : Math.ceil(writers.length / 2));
+  return hits.filter((h) => now.includes(writer(h)));
 }
 
 /** A few plain words, or undefined: no links, addresses or long numbers. */
