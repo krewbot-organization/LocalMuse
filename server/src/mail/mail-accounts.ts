@@ -147,6 +147,12 @@ export class MailAccounts {
     this.events.publish({ type: "account.removed", accountId: id });
   }
 
+  /** Whether it has a calendar: some providers, and some accounts, are mail alone. */
+  hasCalendar(id: string): boolean {
+    const raw = kvGet(this.db, serversKey(id));
+    return !raw || !!(JSON.parse(raw) as { caldav?: string }).caldav;
+  }
+
   async provider(id: string): Promise<AccountProvider> {
     const raw = kvGet(this.db, serversKey(id));
     const password = await this.secrets.get(passwordKey(id));

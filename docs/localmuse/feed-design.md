@@ -47,6 +47,13 @@ The rubric, in order:
 - **A clash is named by the server:** what a new or moved event now overlaps is in the check-in's list of changes, once
   for a pair until one of them moves, and such an event may be posted. Left out: all-day events, those marked as free,
   declined or cancelled, the same event in a second calendar, and events that only touch.
+- **The week ahead** (`server/src/feed/week-ahead.ts`): on Sunday from 15:00, whatever the check-in's hours, one post about
+  Monday to Sunday, without a notification. A calendar that can't be read is tried again every half hour until 21:00. It names overlapping events, invitations still to answer, To-do items due, and three or
+  more taken evenings (18:00 to 23:00), at most two of each by name (a
+  series once); with none of these there's no post. The server writes
+  it from the calendar accounts and To-do, without a model, in English. Calendars that come through an app aren't in it.
+  Alpha: only with `alpha.proactive`, for now. Off: `feed.weekAhead`, also by "Less like this" on the post (the owner's; a guest's only hides it), which a
+  chat message confirms.
 - **Zero posts is a normal result.** Personal posts are capped at 3 per check-in, and news posts at 5 per
   day, the person's own (prompt rule plus a server cap).
 

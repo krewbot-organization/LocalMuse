@@ -177,6 +177,19 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    feed: Type.Optional(
+      Type.Object(
+        {
+          weekAhead: Type.Optional(
+            Type.Boolean({
+              description:
+                "Alpha `proactive`. On Sunday afternoon a Feed post says what's special in the week ahead: overlapping events, invitations to answer, To-do items due, busy evenings (default true). It reads the calendars of mail accounts (iCloud and other CalDAV) only: events of a Google Calendar or Outlook connected as an app aren't in it, and with no other calendar there's no post. \"Less like this\" on it turns it off",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     proactive: Type.Optional(
       Type.Object(
         {

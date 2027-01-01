@@ -175,6 +175,7 @@ import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { CalendarNews } from "./checkin/calendar-news.ts";
+import { WeekAhead } from "./feed/week-ahead.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { Interests } from "./feed/interests.ts";
 import { Topics, named } from "./feed/topics.ts";
@@ -3064,6 +3065,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
     timeZone: () => userTimeZone(),
   });
+  const weekAhead = new WeekAhead({
+    db,
+    // Alpha until it has been tried on a Sunday: then only the setting counts.
+    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.feed?.weekAhead ?? true),
+    timeZone: () => userTimeZone(),
+    now: opts.clock ?? Date.now,
+    accounts: () => services.accountsApi.list().filter((a) => a.status === "ok" && services.mailAccounts.hasCalendar(a.id)),
+    events: (accountId, from, to) =>
+      services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 5000 }),
+    openItems: () => services.tracking.openItems(),
+    post: (input, source, passId) => services.feed.post(input, source, passId),
+  });
   services.checkIn = new CheckIn({
     db,
     settings: () => settings.checkIn,
@@ -3105,6 +3118,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notices,
     refusedMail,
     calendarNews,
+    weekAhead,
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
