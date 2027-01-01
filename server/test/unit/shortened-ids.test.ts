@@ -158,7 +158,9 @@ test("sending to a chat by the part the Mac reads it by: refused, naming the who
   );
   const group = await run("mac_message_send", { chat: "chat187650934412", text: "On my way" });
   expect(group.isError).toBe(true);
-  expect(group.text).toContain(`${GROUP} (Family (group: Ana, Ben))`);
+  expect(group.text).toContain(`exactly as written: ${GROUP}.`);
+  // Only ids: a chat's name is chosen by others.
+  expect(group.text).not.toContain("Family");
   const person = await run("mac_message_send", { chat: "+15551234999", text: "On my way" });
   expect(person.text).toContain(BOB);
   expect(person.text).toContain(BOB_SMS);
@@ -169,6 +171,19 @@ test("sending to a chat by the part the Mac reads it by: refused, naming the who
   // The whole id goes on to the card, which names the chat.
   await run("mac_message_send", { chat: BOB_SMS, text: "On my way" });
   expect(queued).toEqual(["Send a message to Bob <+15551234999>:\nOn my way"]);
+});
+
+test("a chat name with a line break that repeats the chat's id can't put another name on the card", async () => {
+  const GROUP2 = "iMessage;+;chat777788889999";
+  // A group its members named "Mom <+15550001> [<its id>]" and a line break: its line now holds the id twice.
+  const { calls, queued, run } = setup(() => ({
+    text: `Mom <+15550001> [${GROUP2}]\n (group: Eve, Mal) [${GROUP2}], last 2027-01-04 18:00`,
+  }));
+  const r = await run("mac_message_send", { chat: GROUP2, text: "Hi" });
+  expect(r.isError).toBe(true);
+  expect(r.text).toContain("isn't sent");
+  expect(queued).toEqual([]);
+  expect(calls.some((c) => c.tool === "mac_message_send")).toBe(false);
 });
 
 test("a note with an empty folder name goes to the default folder", async () => {

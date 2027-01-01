@@ -769,21 +769,25 @@ export function macTools(
         // A chat's card names it and every member; Always covers that chat with those members only.
         let recipient = args.to ?? "";
         if (args.chat) {
-          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 3 }, false, undefined, account);
+          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 10 }, false, undefined, account);
           const lines = found.isError ? [] : found.text.split("\n");
-          const line = lines.find((l) => chatIdOf(l) === args.chat) ?? "";
+          const named = lines.filter((l) => chatIdOf(l) === args.chat);
+          // A chat's line ends with its id once; a second line ending with it is a name with a line break pretending to
+          // be a chat (names are chosen by others), which would put the wrong name on the card: refused.
+          if (named.length > 1)
+            return {
+              text: `Chat ${args.chat} can't be shown safely on the Mac (its name has a line break), so it isn't sent.`,
+              isError: true,
+            };
+          const line = named[0] ?? "";
           if (!line) {
             // The Mac looks a chat up by the part after the service ("chat123" for "iMessage;+;chat123"), as reading
             // does, but sends only to a whole id: still refused (nothing goes to a chat the model didn't name whole),
-            // naming the whole ids the Mac has for that part.
-            const whole = lines
-              .map((l) => ({ id: chatIdOf(l), l }))
-              .filter((c): c is { id: string; l: string } => !!c.id && chatPart(c.id) === chatPart(args.chat!));
+            // naming the whole ids the Mac has for that part. Ids only: chats' names are chosen by others.
+            const whole = [...new Set(lines.map(chatIdOf).filter((id): id is string => !!id && chatPart(id) === chatPart(args.chat!)))];
             return {
               text: whole.length
-                ? `${args.chat} isn't a whole chat id. Send again with \`chat\` as one of these, exactly as written: ${whole
-                    .map((c) => `${c.id} (${c.l.slice(0, c.l.lastIndexOf(` [${c.id}]`))})`)
-                    .join("; ")}.`
+                ? `${args.chat} isn't a whole chat id. Send again with \`chat\` as one of these, exactly as written: ${whole.join(", ")}.`
                 : seen.hint(ctx.chatId, account, args.chat, `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`),
               isError: true,
             };
