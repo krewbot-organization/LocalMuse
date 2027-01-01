@@ -277,11 +277,14 @@ test("what happens while it looks in the mail counts: a guest, the switch, a tur
   await go(3, "09:05");
   const { interests, look, promises } = s();
   const works = box.provider.searchMail;
+  let searches = 0;
   /** Ticks, and while the mailbox is being searched, `happens`. */
   const during = async (happens: () => unknown) => {
     noLook();
     let once = false;
+    searches = 0;
     box.provider.searchMail = async (...args) => {
+      searches++;
       if (!once) {
         once = true;
         await happens();
@@ -318,9 +321,16 @@ test("what happens while it looks in the mail counts: a guest, the switch, a tur
   expect(await during(() => (s().turns.busyCount = () => 1))).toBeUndefined();
   s().turns.busyCount = busy;
 
-  // A second tick meanwhile sends nothing of its own.
+  // A second tick meanwhile sends nothing of its own, and doesn't search the mail again.
   const before = s().unasked.latest(50).length;
-  expect(await during(() => look.tick())).toContain("Send the quote");
+  let twice = 0;
+  const meanwhile = async () => {
+    const was = searches;
+    await look.tick();
+    twice = searches - was;
+  };
+  expect(await during(meanwhile)).toContain("Send the quote");
+  expect(twice).toBe(0);
   expect(s().unasked.latest(50)).toHaveLength(before + 1);
 
   // Put off while it looks.
