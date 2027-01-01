@@ -32,6 +32,8 @@ export interface NewsPassDeps {
   feed: Feed;
   /** MEMORY.md, where the Feed's interests are (decided 2026-11-30). */
   memory(): string;
+  /** Topics worked out from the person's chats (topics.ts), for the searches their own lines leave. */
+  topics(): string[];
   searches: SearchLog;
   chats: ChatStore;
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
@@ -71,12 +73,16 @@ export class NewsPass {
     clearInterval(this.timer);
   }
 
+  private hasInterests(): boolean {
+    return !!interests(this.d.memory()) || this.d.topics().length > 0;
+  }
+
   /** Now when today's morning check-in has run and the pass hasn't; otherwise the check-in comes first (WakeClock). */
   nextDueAt(): number | undefined {
     // Only when tick would run it: a pass that can't run (no model, search or interests) never keeps the machine up.
     // While the provider's limit holds: when it lifts, if that's still today (on a later day, its check-in comes first).
     const lifts = this.d.limitedUntil?.();
-    if (!this.d.enabled() || (!this.d.modelReady() && lifts === undefined) || !this.d.searchService() || !interests(this.d.memory()))
+    if (!this.d.enabled() || (!this.d.modelReady() && lifts === undefined) || !this.d.searchService() || !this.hasInterests())
       return undefined;
     const tz = this.d.timeZone();
     const today = dayOf(this.now(), tz);
@@ -96,7 +102,7 @@ export class NewsPass {
       ? "no_model"
       : !this.d.searchService()
         ? "no_search"
-        : !interests(this.d.memory())
+        : !this.hasInterests()
           ? "no_interests"
           : undefined;
     if (skip) {
@@ -144,8 +150,14 @@ export class NewsPass {
     const context = [
       // Without the time zone: its name is a place.
       `Today: ${new Date(this.now()).toLocaleDateString("en-US", { timeZone: tz, dateStyle: "full" })}`,
-      `The user's interests, as they're written down:\n${feedText(this.d.memory())}`,
     ];
+    const own = feedText(this.d.memory());
+    const topics = this.d.topics();
+    if (own) context.push(`The user's interests, as they're written down:\n${own}`);
+    if (topics.length)
+      context.push(
+        `${own ? "Also topics" : "Topics"} the user likes, worked out from their chats:\n${topics.map((t) => `- ${t}`).join("\n")}`,
+      );
     const recent = this.d.feed.recentNews(30);
     context.push(
       recent.length ? "Earlier news posts (newest first):\n" + recent.map((p) => `- ${postLine(p)}`).join("\n") : "No news posts yet.",

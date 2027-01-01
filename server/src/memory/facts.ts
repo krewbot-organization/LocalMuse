@@ -99,6 +99,31 @@ export class Facts {
     return this.db.query("SELECT * FROM facts WHERE status = 'active' AND COALESCE(asker, '') = ''").all() as Fact[];
   }
 
+  /**
+   * Names of the people around the person: what the pages with a relationship on them are called. `loose`: also every
+   * capitalised word in what's remembered about them, wherever it's kept.
+   */
+  people(wiki: { read(page: string): string }, loose: boolean): string[] {
+    const rows = this.db.query("SELECT page, text FROM facts WHERE type = 'relationship' AND status = 'active'").all() as Array<{
+      page: string;
+      text: string;
+    }>;
+    const pages = [...new Set(rows.map((r) => r.page))].filter((p) => p.startsWith("pages/"));
+    return [
+      ...pages.flatMap((p) => {
+        const first = (
+          wiki
+            .read(p)
+            .split("\n")
+            .find((l) => l.trim()) ?? ""
+        ).replace(/^#+\s*/, "");
+        const also = /\bAlso:\s*(.+)$/i.exec(first)?.[1] ?? "";
+        return [first.split(":")[0]!, ...also.replace(/\.$/, "").split(/[,;]/)];
+      }),
+      ...(loose ? rows.flatMap((r) => r.text.match(/\p{Lu}[\p{L}\p{M}]+/gu) ?? []) : []),
+    ].map((n) => n.trim());
+  }
+
   /** Whether a page holds only what guests said. */
   guestsOnly(page: string): boolean {
     const r = this.db

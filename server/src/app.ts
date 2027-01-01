@@ -173,8 +173,10 @@ import { NightPass } from "./memory/night.ts";
 import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
+import { Interests } from "./feed/interests.ts";
+import { Topics } from "./feed/topics.ts";
 import { NewsPass } from "./feed/news-pass.ts";
-import { moveOldFeedPage } from "./memory/feed-section.ts";
+import { feedInterests, feedText, moveOldFeedPage } from "./memory/feed-section.ts";
 import { Ideas } from "./ideas/ideas.ts";
 import { IdeasPass } from "./ideas/ideas-pass.ts";
 import type { IdeaNeed } from "./ideas/catalog.ts";
@@ -545,6 +547,8 @@ export interface Services {
   follows: Follows;
   tracking: Tracking;
   feed: Feed;
+  /** "What I look for": what the daily news searches for. */
+  interests: Interests;
   bugReports: BugReports;
   /** SOUL.md, USER.md, MEMORY.md and pages/<slug>.md: the memory pages the user sees (design §7). */
   soul: MemoryPage;
@@ -1707,6 +1711,35 @@ export async function startApp(opts: AppOptions): Promise<App> {
         "retracted",
       ),
     );
+  // What the daily news searches for: the person's own lines, and topics worked out from their chats.
+  const interests = new Interests(db, memoryPage(MEMORY), () => topics);
+  const contactSearch = "mac_contacts_search";
+  const topics: Topics = new Topics({
+    db,
+    chats,
+    // With the messages on its own, until it's for everyone.
+    on: () => alphaOn(settingsFile.value, "proactive"),
+    timeZone: () => userTimeZone(),
+    own: () => feedText(interests.memory()),
+    ownCount: () => feedInterests(interests.memory()).length,
+    hasGuests: () => (account.hosted ? account.mirror().guests.length > 0 : false),
+    people: (loose) => [
+      settingsFile.value.user?.name ?? "",
+      ...services.friends.list().flatMap((f) => [f.name, f.theirName]),
+      ...facts.people(wiki, loose),
+    ],
+    about: () => [USER, MEMORY].flatMap((p) => wiki.read(p).split("\n")),
+    inContacts: async (name) => {
+      if (!devices.list().some((d) => d.platform === "mac" && account.macAccount(d) === "")) return false;
+      if (!mac.connectedFor()) return undefined;
+      // Connected and not offered: the person keeps their contacts to themselves, so there's nothing to compare with.
+      if (!mac.has(contactSearch)) return false;
+      const r = await mac.call(contactSearch, { query: name });
+      if (r.isError) return /hasn't allowed/.test(r.text) ? false : undefined;
+      return !/^No contacts match/.test(r.text);
+    },
+    now: opts.clock,
+  });
   const cua = new CuaDriver(mac, db, {
     images: desktopImages,
     owner: (id) => chats.exists(id) && chats.askerOf(id) === "",
@@ -1808,6 +1841,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }),
     soul: soulPage,
     memory: memoryPage(MEMORY),
+    interests,
     memoryPage,
     systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
@@ -2289,6 +2323,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterTurn: async (title, chatId) => {
       await shareFiles?.();
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
+      if (commit && topics.on() && approvals.writesFromOutside(chatId))
+        interests.wroteAfterOutside((await wiki.pageChange(commit, MEMORY)).added, chats.lastSaid(chatId));
       if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
       services.memoryPass?.schedule();
       // The assistant changed its soul: the user hears it, with Undo (decided 2026-11-30). SOUL.md asks it to say so
@@ -2690,7 +2726,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.register(
     ...chatSearchTools(chats),
     ...searchEverywhereTools(mcp, undefined, (ctx) => connectors.mailAppSources(ctx.chatId)),
-    ...memoryTools(facts, wiki, chats, approvals, () => {
+    ...memoryTools(facts, wiki, chats, approvals, (matches) => {
+      topics.forget(matches);
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
       const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
       if (newest) kvSet(db, PASS_CURSOR, newest);
@@ -2755,7 +2792,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => connectors.mailAppFiles(),
     ),
     ...bugReportTools(services.bugReports),
-    ...withoutRefused(feedTools(services.feed, checkedSources), refusedMail),
+    ...withoutRefused(
+      feedTools(services.feed, checkedSources, interests, (id) => chats.askerOf(id) === "" && !approvals.writesFromOutside(id)),
+      refusedMail,
+    ),
     ...webSearchTools(services.webSearch, searchLog, approvals, chats),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
@@ -2959,6 +2999,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     afterPass: () => services.nightPass!.afterChatPass(),
     quietMs: opts.memoryQuietMs,
     hushBirthday: (text) => birthdays.hush(text),
+    topics,
     now: opts.clock,
   });
   services.chatTitles = new ChatTitler({
@@ -3084,7 +3125,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     searchService: () => services.webSearch.service(),
     engineSearches: () => !!settings.model.provider && PROVIDERS[settings.model.provider].engine === "claude",
     feed: services.feed,
-    memory: () => wiki.read(MEMORY),
+    memory: () => interests.memory(),
+    topics: () => topics.list().map((t) => t.name),
     searches: searchLog,
     chats,
     runHidden: (t) => services.turns.runHidden(t),

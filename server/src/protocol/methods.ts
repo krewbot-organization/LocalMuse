@@ -27,6 +27,7 @@ import {
   ProactiveSettings,
   Device,
   MaxDevices,
+  FeedInterest,
   FeedPost,
   Idea,
   Friend,
@@ -359,6 +360,14 @@ export const Methods = {
   "feed.hide": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.lessLikeThis": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.track": { params: Type.Object({ id: Id }), result: Type.Object({ post: FeedPost, item: TrackingItem }) },
+
+  /** "What I look for" on top of the Feed: what the daily news searches for. Each answers with the list as it is now. */
+  "feed.interests": { params: Empty, result: list("interests", FeedInterest) },
+  "feed.addInterest": {
+    params: Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }) }),
+    result: list("interests", FeedInterest),
+  },
+  "feed.removeInterest": { params: Type.Object({ id: Id }), result: list("interests", FeedInterest) },
 
   /** Ideas (ideas.md). */
   "ideas.list": {

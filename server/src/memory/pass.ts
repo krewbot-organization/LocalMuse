@@ -4,6 +4,7 @@
 // the bullets, in one commit. It never writes SOUL.md, and only ever replaces a line it wrote itself: a line the user
 // edits loses its fact (MemoryPage), so no fact points at it any more.
 import type { ChatStore } from "../chats/chat-store.ts";
+import { type Topics, factTopicsPrompt, splitTopics, topicRules, topicsOfFacts } from "../feed/topics.ts";
 import { FEED_HEADING } from "./feed-section.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
@@ -27,6 +28,9 @@ const NAMED_PAGES = 3;
 const NAMED_PAGE_CHARS = 4_000;
 /** A chat whose run fails this many times in a row is skipped, so it can't hold every other chat back. */
 const MAX_TRIES = 3;
+/** What was remembered before topics were has been looked through for them (kv). */
+const TOPICS_FROM_FACTS = "feed.topicsFromFacts";
+const FACTS_READ = 150;
 /** A limit lifting later than this is looked at again then (a timer can't wait weeks). */
 const LIMIT_RECHECK_MS = 6 * 3600_000;
 
@@ -54,6 +58,8 @@ export interface MemoryPassDeps {
   quietMs?: number;
   /** A birthday said from the calendars that the person doesn't want to hear about again (calendar-birthdays.ts). */
   hushBirthday?(text: string): void;
+  /** What the person is into, for the daily news (feed/topics.ts): named in the same answer as the facts. */
+  topics?: Topics;
   now?: () => number;
 }
 
@@ -149,7 +155,39 @@ export class MemoryPass {
     if (this.d.wiki.forgets !== forgets) return;
     this.failures = 0;
     kvSet(this.d.db, PASS_CURSOR, newest);
+    await this.topicsFromFacts(forgets);
+    await this.d.topics?.checkContacts();
     await this.d.afterPass?.();
+  }
+
+  /**
+   * Once per assistant: what the person is into from what was remembered before topics were (at most the newest
+   * FACTS_READ facts, one call). A failed call is tried again the next day, MAX_TRIES times in all.
+   */
+  private async topicsFromFacts(forgets: number): Promise<void> {
+    const { db, topics } = this.d;
+    if (!topics?.on()) return;
+    const state = JSON.parse(kvGet(db, TOPICS_FROM_FACTS) || "{}") as { done?: boolean; tries?: number; day?: string };
+    const today = untilDay(this.d.now?.() ?? Date.now(), this.d.timeZone());
+    if (state.done || (state.tries ?? 0) >= MAX_TRIES || state.day === today) return;
+    const facts = topics.usable(this.d.facts.recent(FACTS_READ));
+    if (!facts.length) return kvSet(db, TOPICS_FROM_FACTS, JSON.stringify({ done: true }));
+    kvSet(db, TOPICS_FROM_FACTS, JSON.stringify({ tries: (state.tries ?? 0) + 1, day: today }));
+    const result = await this.d.runHidden({
+      chatId: this.d.chats.mainChatId(),
+      passId: `memory topics ${today}`,
+      prompt: factTopicsPrompt(facts, topics.known()),
+      model: this.d.model(),
+      timeZone: this.d.timeZone(),
+      onlyTools: [],
+      listedForm: {},
+      refuse: () => "Keeping memory: answer with the JSON only, no tools.",
+      systemPrompt: "You keep the memory of a KrewBot personal assistant.",
+    });
+    if (this.stopped || this.d.wiki.forgets !== forgets) return;
+    if (!result.ok) return void log.warn("topics from facts failed", { error: result.error });
+    topics.note(topicsOfFacts(parseFacts(result.text), facts), "facts");
+    kvSet(db, TOPICS_FROM_FACTS, JSON.stringify({ done: true }));
   }
 
   /** One chat's new messages → facts. */
@@ -177,7 +215,9 @@ export class MemoryPass {
       log.warn("memory pass failed", { chatId, error: result.error });
       return "failed";
     }
-    const facts = checkFacts(parseFacts(result.text), messages, this.d.timeZone());
+    const { topics, rest } = splitTopics(parseFacts(result.text));
+    if (this.d.wiki.forgets === forgets) this.d.topics?.note(topics);
+    const facts = checkFacts(rest, messages, this.d.timeZone());
     if (!facts.length) return "done";
     const title = this.d.chats.get(chatId).title;
     // Read, change and write under the wiki's lock; a turn that started meanwhile wins, and the pass comes back later.
@@ -231,6 +271,7 @@ export class MemoryPass {
       "USER.md: who the user is (name, how to address them, time zone, work) and their preferences. pages/<slug>.md:",
       "one page per person, group or topic (slug: lowercase letters, digits and dashes; use the index's slug when the",
       "page exists). MEMORY.md: any other lasting fact. Nothing new: reply [].",
+      ...(this.d.topics?.on() ? topicRules(this.d.topics.known()) : []),
       'A rule that sets a time or an amount ("one bottle for every four people") is a fact, even for one occasion: keep the',
       "rule itself, not only what it works out to now.",
       "",

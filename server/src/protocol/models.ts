@@ -1028,6 +1028,14 @@ export const FeedPost = Type.Object({
 });
 export type FeedPost = Static<typeof FeedPost>;
 
+/** One line of "What I look for" on top of the Feed. */
+export const FeedInterest = Type.Object({
+  id: Id,
+  text: Type.String(),
+  own: Type.Boolean({ description: "The person wrote it (or had it written); false: KrewBot worked it out from their chats" }),
+});
+export type FeedInterest = Static<typeof FeedInterest>;
+
 /** One thing an idea makes or does (ideas.md): shown under "What's included", each with a tick on the preview. */
 export const IdeaPart = Type.Object({
   kind: Type.Union([

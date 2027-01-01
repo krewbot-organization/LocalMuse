@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { Feed } from "../../feed/feed.ts";
+import type { Interests } from "../../feed/interests.ts";
+import { sharesWord } from "../../feed/topics.ts";
 import type { FeedSources } from "../../feed/sources.ts";
 import type { FeedPost } from "../../protocol/models.ts";
 import { defineTool } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
 
 /** The Feed for the agent (design §11, feed-design.md §3): post, list and take down posts. */
-export function feedTools(feed: Feed, sources: FeedSources) {
+export function feedTools(feed: Feed, sources: FeedSources, interests: Interests, mayChange: (chatId: string) => boolean) {
   return [
     defineTool({
       name: "feed_post",
@@ -54,8 +56,40 @@ export function feedTools(feed: Feed, sources: FeedSources) {
       input: { id: listedId().min(1), reason: z.string().min(1).max(200) },
       handler: (_ctx, { id }) => ({ text: `Removed ${describe(feed.remove(id))}` }),
     }),
+    defineTool({
+      name: "feed_interests",
+      title: "What the Feed looks for",
+      description:
+        "What the daily news searches for: the user's own lines (MEMORY.md, under Feed) and topics worked out from their chats. `remove` takes one off for good, when the user asks for that; to add one, write it under Feed in MEMORY.md.",
+      input: { remove: z.string().min(1).max(200).optional().describe("The one to take off, as the list words it") },
+      handler: async (ctx, { remove }) => {
+        if (remove) {
+          if (!ctx.ownerTurn || !mayChange(ctx.chatId))
+            return { text: "Only the owner takes an interest off: in the Feed, under What I look for, Edit.", isError: true };
+          const all = interests.list();
+          const found = all.find((i) => i.text === remove) ?? all.filter((i) => sharesWord(i.text, remove));
+          if (Array.isArray(found) && found.length !== 1)
+            return {
+              text: `${found.length ? "More than one fits" : "No interest like that"}. The list:\n${lines(interests)}`,
+              isError: true,
+            };
+          await interests.remove((Array.isArray(found) ? found[0]! : found).id);
+        }
+        const out = interests.leftOut();
+        const note = out.length
+          ? `\nNot searched for, as they were written after reading a mail or page: ${out.join("; ")}. The user can add them in the Feed, under What I look for, Edit.`
+          : "";
+        return { text: `${remove ? "Taken off. Now:\n" : ""}${lines(interests)}${note}` };
+      },
+    }),
   ];
 }
+
+const lines = (interests: Interests) =>
+  interests
+    .list()
+    .map((i) => `- ${i.text}${i.own ? "" : " (worked out from chats)"}`)
+    .join("\n") || "Nothing yet.";
 
 export function describe(p: FeedPost): string {
   const state =

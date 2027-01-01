@@ -749,6 +749,24 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN late_off INTEGER;
   ALTER TABLE schedules ADD COLUMN delayed_from INTEGER;
   `,
+  // What the person is into, worked out from their chats for the daily news (feed/topics.ts): a name and its kind, the
+  // days it came up (never the words), and the ones they removed, kept so they don't come back.
+  `
+  CREATE TABLE feed_topics (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0,
+    checked INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE feed_topic_mentions (
+    topic_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (topic_id, chat_id, day)
+  );
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

@@ -315,6 +315,15 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.markSeen", () => ({ lastSeenAt: s.feed.markSeen() }));
   r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
+  r.on("feed.interests", () => ({ interests: s.interests.list() }));
+  r.on("feed.addInterest", async ({ text }) => {
+    await s.interests.add(text);
+    return { interests: s.interests.list() };
+  });
+  r.on("feed.removeInterest", async ({ id }) => {
+    await s.interests.remove(id);
+    return { interests: s.interests.list() };
+  });
   r.on("feed.track", ({ id }) => s.feed.track(id));
 
   r.on("ideas.list", () => ({ ideas: s.ideas.list(s.ideasSetUp()) }));
