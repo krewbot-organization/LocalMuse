@@ -429,6 +429,18 @@ describe("quiet results", () => {
     expect(told()).toBe(before + 2);
     expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("Report.");
     expect((await rowOf(t, schedule.id)).failures).toBe(2);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("times in a row");
+    // The third: its report says so, and no notice repeats it; a quiet one's is said by the notice.
+    await run(ending("couldn't sign in", "no"));
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("It couldn't do its job 3 times in a row: say so.");
+    await s.tick();
+    const notices = async () =>
+      (await t.host.call("messages.list", { chatId: chat.id })).messages
+        .flatMap((m) => m.parts)
+        .filter((p) => p.type === "card" && p.card === "notice" && p.notice?.text.includes("times in a row")).length;
+    expect(await notices()).toBe(0);
+    await run(ending("couldn't sign in", "no"));
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("times in a row");
     expect(await run(ending("no change", "yes"))).toMatchObject({ state: "done", result: "no change" });
     expect((await rowOf(t, schedule.id)).failures).toBeUndefined();
   });

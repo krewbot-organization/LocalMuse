@@ -1815,7 +1815,7 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
-    { fails = 0, late, dueAt, missed }: RunContext = {},
+    { fails = 0, failing, late, dueAt, missed }: RunContext = {},
   ) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId, dueAt, missed });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
@@ -1862,11 +1862,14 @@ export class TurnRunner {
     const told = finished
       ? `The scheduled task "${title}" ${ended.state === "failed" ? "couldn't do its job" : "finished"} (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
       : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
-    const note = late ? `${told}\n${late}` : told;
+    // Said here, not by a notice right after it. A quiet run's or an error's is said by the notice (tellTrouble).
+    const failingTold = !!failing && ended.state === "failed" && finished && !quiet && this.chats.exists(chatId);
+    const note = [told, failingTold && `It couldn't do its job ${failing} times in a row: say so.`, late].filter(Boolean).join("\n");
     return {
       result,
       state: ended.state,
       finished,
+      failingTold,
       found,
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
       ...(watch && !quiet && finished && report ? { reported: report } : {}),

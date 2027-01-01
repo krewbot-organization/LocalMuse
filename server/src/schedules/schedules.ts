@@ -126,6 +126,8 @@ interface Row {
 
 /** What a run's worker and report are told about the runs before it. */
 export interface RunContext {
+  /** If this run fails too, that's so many in a row and time to say so: its report does, when it reaches the chat. */
+  failing?: number;
   /** Failed runs in a row before this one: another failure isn't told again. */
   fails?: number;
   /** For the report of a one-time task that came late: when it was due. */
@@ -164,6 +166,8 @@ export interface TaskTurns {
     state?: Worker["state"];
     /** It ended by itself, with a report: a failed state is then its own word, not an error. */
     finished?: boolean;
+    /** Its report says how many times in a row it failed (RunContext.failing): no notice on top. */
+    failingTold?: boolean;
     accept?: () => Promise<void> | void;
     found?: boolean;
     reported?: string;
@@ -747,6 +751,7 @@ export class Schedules {
           result,
           state = "stopped",
           finished,
+          failingTold,
           accept,
           found,
           reported,
@@ -765,6 +770,7 @@ export class Schedules {
           {
             // "Run now" and a one-time task are always told, whatever the run before was.
             fails: opts.now || !("cron" in s.when) ? 0 : this.row(s.id).fails,
+            ...(this.failingNext(this.row(s.id)) ? { failing: this.row(s.id).fails + 1 } : {}),
             dueAt,
             missed,
             ...(dueAt !== undefined && "at" in s.when && this.now() - dueAt > LATE_TOLD_MS
@@ -790,6 +796,7 @@ export class Schedules {
           this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
           if (state === "failed") {
             if (!limited) this.db.query("UPDATE schedules SET fails = fails + 1 WHERE id = ?").run(s.id);
+            if (failingTold) this.db.query("UPDATE schedules SET fail_told_at = ? WHERE id = ?").run(this.now(), s.id);
           } else if (state !== "stopped") this.db.query("UPDATE schedules SET fails = 0, fail_told_at = NULL WHERE id = ?").run(s.id);
           if (reported && !ends) this.keepReported(s.id, reported, untrusted);
           if (reported) this.db.query("UPDATE schedules SET quiet_since = ? WHERE id = ?").run(this.now(), s.id);
@@ -817,6 +824,15 @@ export class Schedules {
       }
     });
     await delivery?.told;
+  }
+
+  /** One more failure of this repeating task is to be said (failsUntold, once it failed). */
+  private failingNext(r: Row): boolean {
+    return (
+      "cron" in (JSON.parse(r.spec) as ScheduleWhen) &&
+      r.fails + 1 >= FAILS_TOLD &&
+      (r.fail_told_at === null || r.fail_told_at <= this.now() - TROUBLE_AGAIN_MS)
+    );
   }
 
   /** A run that starts late: since when, and the times missed after that. Late enough, it's kept to be told. */
