@@ -346,7 +346,11 @@ export const Methods = {
 
   "tracking.list": {
     params: Empty,
-    result: Type.Object({ items: Type.Array(TrackingItem), tidy: Type.Optional(TrackingTidy) }),
+    result: Type.Object({
+      items: Type.Array(TrackingItem),
+      tidy: Type.Optional(TrackingTidy),
+      groups: Type.Optional(Type.Boolean({ description: "Always true from a server with the account notices, tidying and closed items" })),
+    }),
   },
   /** Closed in the last 30 days, newest first; `tracking.setDone` with done false brings one back. */
   "tracking.closed": { params: Empty, result: list("items", TrackingItem) },
@@ -354,9 +358,9 @@ export const Methods = {
     params: Type.Object({ id: Id, noticeId: Id, mine: Type.Boolean() }),
     result: one("item", TrackingItem),
   },
-  /** `close`: those to close, none to keep them all. What stays isn't asked about again. */
+  /** `close`: those to close. `keep`: the others of the question, as the person saw it; they aren't asked about again. */
   "tracking.answerTidy": {
-    params: Type.Object({ kind: TrackingTidy.properties.kind, close: Type.Array(Id) }),
+    params: Type.Object({ kind: TrackingTidy.properties.kind, close: Type.Array(Id), keep: Type.Array(Id) }),
     result: list("items", TrackingItem),
   },
   "tracking.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("item", TrackingItem) },

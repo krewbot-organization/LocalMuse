@@ -2888,6 +2888,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       .list()
       .filter((s) => !s.paused && !chats.askerOf(s.chatId))
       .map((s) => s.title);
+  const mailApps = () => connectors.mailAppSources("renewals", { background: true });
   const mailboxes = (): Mailbox[] => [
     ...(services.connections.permission("imap", "read_email") === "allow"
       ? services.accountsApi
@@ -2907,7 +2908,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             },
           }))
       : []),
-    ...connectors.mailAppSources("renewals", { background: true }).flatMap((s) =>
+    ...mailApps().flatMap((s) =>
       s.search && s.readText
         ? [
             {
@@ -2923,15 +2924,25 @@ export async function startApp(opts: AppOptions): Promise<App> {
         : [],
     ),
   ];
+  /** Mail the check-in may have read that `mailboxes` can't search: an app or account that needs the person, or Outlook. */
+  const mailSkipped = () =>
+    services.accountsApi
+      .list()
+      .some((a) => hasMail(a) && (a.status !== "ok" || services.connections.permission("imap", "read_email") !== "allow")) ||
+    mailApps().some((s) => !s.search || !s.readText);
   const renewals = new Renewals({
     db,
     mailboxes,
-    track: (input) => services.tracking.track(chats.mainChatId(), input, { turnId: "renewals" }).item,
+    track: (input) => services.tracking.track(chats.mainChatId(), input, { turnId: "renewals", auto: true }).item,
     todo: (id) => services.tracking.list().find((i) => i.id === id),
     scheduled: scheduledTitles,
     used: (source) => unasked.used(source),
   });
-  const notices = new AccountNotices({ mailboxes, tracking: services.tracking, chatId: () => chats.mainChatId() });
+  const notices = new AccountNotices({
+    mailboxes: () => ({ boxes: mailboxes(), skipped: mailSkipped() }),
+    tracking: services.tracking,
+    chatId: () => chats.mainChatId(),
+  });
   const birthdays = new CalendarBirthdays({
     db,
     read: calendarBirthdays({

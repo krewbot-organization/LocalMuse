@@ -758,6 +758,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tracking_items ADD COLUMN added_by TEXT;
   -- The person was asked whether to close it and kept it.
   ALTER TABLE tracking_items ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+  -- The amounts and times it named before, so one dropped and named again isn't news.
+  ALTER TABLE tracking_items ADD COLUMN said TEXT;
   CREATE TABLE account_notices (
     id TEXT PRIMARY KEY,
     item_id TEXT NOT NULL,

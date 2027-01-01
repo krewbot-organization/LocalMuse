@@ -10,7 +10,8 @@ let told: TrackingItem[] = [];
 let db: ReturnType<typeof openDatabase>;
 let tracking: Tracking;
 const SOURCE = "gmail:t1";
-const pass = { turnId: "check-in 1" };
+const pass = { turnId: "check-in 1", auto: true };
+const another = { ...pass, turnId: "check-in 2" };
 /** What the running check-in knows of its sources. */
 const during = (news: boolean | undefined, act: () => void) => {
   const end = tracking.newsFor(pass.turnId, () => news);
@@ -24,9 +25,16 @@ beforeEach(() => {
   told = [];
   db = openDatabase(":memory:");
   const events = { publish: (e: { type: string; item?: TrackingItem }) => void (e.item && told.push(e.item)) };
-  tracking = new Tracking(db, events as never, {} as never, () => now, (ms) => new Date(ms).toISOString().slice(0, 10));
+  tracking = new Tracking(
+    db,
+    events as never,
+    {} as never,
+    () => now,
+    (ms) => new Date(ms).toISOString().slice(0, 10),
+  );
 });
-const add = (more: object = {}) => tracking.track("main", { title: "Reply to Sara", status: "She asked", urgent: true, sourceRef: SOURCE, ...more }, pass).item.id;
+const add = (more: object = {}) =>
+  tracking.track("main", { title: "Reply to Sara", status: "She asked", urgent: true, sourceRef: SOURCE, ...more }, pass).item.id;
 
 test("through its day, then the mark goes, the item stays and the apps hear of it", () => {
   const id = add({ dueDate: "2026-12-14" });
@@ -43,9 +51,17 @@ test("through its day, then the mark goes, the item stays and the apps hear of i
 });
 
 test("without a date: the day it was marked; due later: through that day; snoozed: through the day it's back", () => {
-  const [none, later, snoozed] = [add({ sourceRef: "gmail:a" }), add({ sourceRef: "gmail:b", dueDate: "2026-12-16" }), add({ sourceRef: "gmail:c" })];
+  const [none, later, snoozed] = [
+    add({ sourceRef: "gmail:a" }),
+    add({ sourceRef: "gmail:b", dueDate: "2026-12-16" }),
+    add({ sourceRef: "gmail:c" }),
+  ];
   tracking.snooze(snoozed, at("2026-12-17", "08:00"));
-  const urgent = () => tracking.openItems().filter((i) => i.urgent).map((i) => i.id);
+  const urgent = () =>
+    tracking
+      .openItems()
+      .filter((i) => i.urgent)
+      .map((i) => i.id);
   now = at("2026-12-15");
   expect(urgent()).toEqual([later, snoozed]);
   now = at("2026-12-17");
@@ -66,7 +82,10 @@ test("items from before this was kept end too, by their date or when they last c
 
 test("a check-in with nothing new neither marks it again nor moves its date to today or tomorrow", () => {
   const id = add({ dueDate: "2026-12-14" });
-  for (const [day, to] of [["2026-12-15", "2026-12-15"], ["2026-12-16", "2026-12-17"]] as const) {
+  for (const [day, to] of [
+    ["2026-12-15", "2026-12-15"],
+    ["2026-12-16", "2026-12-17"],
+  ] as const) {
     now = at(day);
     during(false, () => tracking.update(id, { urgent: true, dueDate: to, status: "Due today" }, pass));
     expect(item(id)).toMatchObject({ urgent: false, dueDate: "2026-12-14", status: "Due today" });
@@ -76,6 +95,11 @@ test("a check-in with nothing new neither marks it again nor moves its date to t
   expect(item(id).urgent).toBe(false);
   during(undefined, () => tracking.update(id, { urgent: true, status: "Now $80" }, pass));
   expect(item(id).urgent).toBe(true);
+  // That amount left out and named again the day after isn't.
+  now = at("2026-12-17");
+  during(undefined, () => tracking.update(id, { status: "Due" }, pass));
+  during(undefined, () => tracking.update(id, { urgent: true, status: "Still $80" }, pass));
+  expect(item(id).urgent).toBe(false);
 });
 
 test("once its day has passed, taking the mark off first doesn't help either", () => {
@@ -108,4 +132,41 @@ test("a newer mail, a real new date, or the person's own word makes it urgent ag
   during(false, () => tracking.update(ids[1]!, { urgent: true }, pass));
   expect(item(ids[1]!).urgent).toBe(true);
   expect(heard).toEqual([ids[0]!, ids[2]!, ids[1]!]);
+});
+
+test("no way round it with nothing new: a first date, clearing the date, or taking the mark off a day early", () => {
+  const [undated, dated, off] = [
+    add({ sourceRef: "gmail:a" }),
+    add({ sourceRef: "gmail:b", dueDate: "2026-12-14" }),
+    add({ sourceRef: "gmail:c" }),
+  ];
+  const quiet = (id: string, change: object) => during(false, () => tracking.update(id, change, pass));
+  tracking.update(off, { urgent: false }, another);
+  for (const day of ["2026-12-15", "2026-12-16", "2026-12-17"]) {
+    now = at(day);
+    quiet(undated, { urgent: true, dueDate: day });
+    quiet(dated, { dueDate: null });
+    quiet(dated, { urgent: true, dueDate: day });
+    quiet(dated, { urgent: true });
+    quiet(off, { urgent: true });
+    quiet(off, { urgent: false });
+    expect([undated, dated, off].map((i) => item(i).urgent)).toEqual([false, false, false]);
+  }
+});
+
+test("closed after its mark ended: a check-in going over that time again doesn't bring it back", () => {
+  const id = add();
+  const since = now;
+  now = at("2026-12-15", "08:00");
+  expect(item(id).urgent).toBe(false);
+  tracking.setDone(id, true);
+  const heard: string[] = [];
+  tracking.onUrgent((i) => heard.push(i.id));
+  const end = tracking.holdRepeats(pass.turnId, since);
+  expect(tracking.track("main", { title: "Reply to Sara", status: "She asked", urgent: true, sourceRef: SOURCE }, pass)).toMatchObject({
+    created: false,
+    item: { id, state: "done" },
+  });
+  end();
+  expect(heard).toEqual([]);
 });

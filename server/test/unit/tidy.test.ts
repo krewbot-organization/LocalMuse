@@ -7,7 +7,7 @@ const at = (day: string) => Date.parse(`${day}T09:00:00Z`);
 let now = 0;
 let db: ReturnType<typeof openDatabase>;
 let tracking: Tracking;
-const own = { turnId: "check-in" };
+const own = { turnId: "check-in", auto: true };
 const add = (title: string, more: Partial<TrackInput> = {}, from: object = own) =>
   tracking.track("main", { title, status: "Open", ...more }, from).item.id;
 
@@ -28,6 +28,11 @@ test("only the assistant's own old ones: no bill, nothing ahead, put off or rece
   add("Pay the gas bill", { status: "$68.00, Example Gas" });
   add("Renew the passport", { dueDate: "2027-02-01" });
   add("Answer Ben", { dueDate: "2026-12-10" });
+  add("Pay the water bill");
+  add("Miete überweisen");
+  add("Send the form", { urgent: true, dueDate: "2026-12-17" });
+  add("Ask Mia", {}, { turnId: "guest's chat", owner: false });
+  db.query("UPDATE tracking_items SET updated_at = ? WHERE id = ?").run(at("2026-12-10"), add("Changed a week ago"));
   tracking.snooze(add("Call the vet"), at("2026-12-20"));
   tracking.track("main", { title: "Buy a present", status: "Open" });
   add("Book the trip", {}, { turnId: "chat", owner: true });
@@ -40,20 +45,22 @@ test("only the assistant's own old ones: no bill, nothing ahead, put off or rece
   now = at("2026-12-17");
   expect(tracking.tidy()).toEqual({ kind: "weekly", itemIds: old });
   expect(tracking.openItems().map((i) => i.id)).toContain(both);
-  expect(tracking.openItems()).toHaveLength(12);
+  expect(tracking.openItems()).toHaveLength(17);
 });
 
 test("closed ones can be brought back, kept ones aren't asked about again, and the next question is a week away", () => {
   const ids = ["A", "B", "C"].map((x) => add(`Reply to ${x}`));
   now = at("2026-12-20");
   const stranger = add("Recent");
-  expect(tracking.answerTidy("weekly", [ids[0]!, stranger]).map((i) => [i.id, i.state])).toEqual([[ids[0]!, "dismissed"]]);
+  expect(tracking.answerTidy("weekly", [ids[0]!, stranger], [ids[1]!, ids[2]!]).map((i) => [i.id, i.state])).toEqual([
+    [ids[0]!, "dismissed"],
+  ]);
   expect(tracking.openItems().map((i) => i.id)).toEqual([ids[1]!, ids[2]!, stranger]);
   expect(tracking.closed().map((i) => i.id)).toEqual([ids[0]!]);
   expect(tracking.setDone(ids[0]!, false).state).toBe("open");
   for (const x of ["D", "E", "F"]) {
     const id = add(`Reply to ${x}`);
-    db.query("UPDATE tracking_items SET created_at = ? WHERE id = ?").run(at("2026-12-01"), id);
+    db.query("UPDATE tracking_items SET created_at = ?1, updated_at = ?1 WHERE id = ?2").run(at("2026-12-01"), id);
   }
   now = at("2026-12-26");
   expect(tracking.tidy()).toBeUndefined();
@@ -61,7 +68,20 @@ test("closed ones can be brought back, kept ones aren't asked about again, and t
   const again = tracking.tidy()!.itemIds;
   expect(again).not.toContain(ids[1]!);
   expect(again).not.toContain(ids[2]!);
-  expect(again).toHaveLength(4);
+  // Nor the one brought back a few days ago.
+  expect(again).toHaveLength(3);
+});
+
+test("what joined the question after the person looked is neither closed nor kept", () => {
+  const ids = ["A", "B", "C"].map((x) => add(`Reply to ${x}`));
+  now = at("2026-12-20");
+  const late = add("Reply to D");
+  db.query("UPDATE tracking_items SET created_at = ?, updated_at = ? WHERE id = ?").run(at("2026-12-02"), at("2026-12-02"), late);
+  // One of the three was ticked on another device meanwhile.
+  tracking.setDone(ids[2]!, true);
+  tracking.answerTidy("weekly", [ids[0]!], [ids[1]!, ids[2]!]);
+  expect(tracking.openItems().map((i) => i.id)).toEqual([ids[1]!, late]);
+  expect(db.query("SELECT kept FROM tracking_items WHERE id = ?").get(late)).toEqual({ kept: 0 });
 });
 
 test("items from before it was kept who added them: asked about once, never again", () => {
@@ -69,8 +89,8 @@ test("items from before it was kept who added them: asked about once, never agai
   db.query("UPDATE tracking_items SET added_by = NULL").run();
   now = at("2026-12-20");
   expect(tracking.tidy()).toMatchObject({ kind: "first" });
-  expect(() => tracking.answerTidy("weekly", [])).toThrow("isn't open any more");
-  tracking.answerTidy("first", []);
+  const shown = tracking.tidy()!.itemIds;
+  tracking.answerTidy("first", [], shown);
   expect(tracking.openItems()).toHaveLength(4);
   for (const x of ["E", "F", "G"]) add(`Reply to ${x}`);
   db.query("UPDATE tracking_items SET added_by = NULL, kept = 0").run();

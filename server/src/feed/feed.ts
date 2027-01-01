@@ -59,6 +59,8 @@ export class Feed {
     const tracked = this.tracking.openBySource(source.sourceRef);
     if (tracked) return `Already in To-do as "${tracked.title}" [${tracked.id}]: don't post it to the Feed too.`;
 
+    if (this.tracking.noticeBySource(source.sourceRef)) return "It's in the account notices in To-do: don't post it to the Feed too.";
+
     const bySource = this.rowBySource(source.sourceRef);
     let target: Row | undefined;
     if (input.replaces) {

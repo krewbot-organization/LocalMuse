@@ -70,7 +70,7 @@ export interface LookDeps {
   /** A turn or another run is going. */
   busy(): boolean;
   unasked: Unasked;
-  tracking: Pick<Tracking, "openItems" | "get">;
+  tracking: Pick<Tracking, "openItems" | "get" | "everUrgent" | "noticeBySource">;
   facts: Pick<Facts, "comingUp" | "recent" | "get" | "told">;
   ideas: Pick<Ideas, "live">;
   sources: FeedSources;
@@ -272,10 +272,12 @@ export class Look {
     const [, kind, id] = /^(gmail|cal|app|todo|chat|memory|idea):(.+)$/.exec(ref) ?? [];
     if (!kind || !id) return { refused: "source must be gmail:, cal:, app:, todo:, chat:, memory: or idea: and an id." };
     const told = { refused: "They've already been told about this. Never twice: pick something else, or send nothing." };
+    if (this.d.tracking.noticeBySource(ref)) return told;
     if (kind === "todo") {
       const item = this.d.tracking.openItems().find((i) => i.id === id);
       if (!item) return none;
-      if (item.urgent) return told;
+      // The account notices are said by the check-in, in the server's own words.
+      if (this.d.tracking.everUrgent(item.id) || item.kind) return told;
       const origin = /^(?:gmail|cal):/.test(item.sourceRef ?? "") ? await this.d.sources.check(item.sourceRef!, passId) : undefined;
       return {
         key: (typeof origin === "object" && origin.key) || (item.sourceRef ?? ref),
@@ -304,9 +306,9 @@ export class Look {
     }
     const found = await this.d.sources.check(ref, passId);
     if (typeof found === "string") return { refused: found };
-    // An urgent To-do has told them already, whichever of the mail's ids it holds.
+    // A To-do that's urgent, or was, has told them already, whichever of the mail's ids it holds.
     for (const i of this.d.tracking.openItems()) {
-      if (!i.urgent || !i.sourceRef) continue;
+      if (!i.sourceRef || !this.d.tracking.everUrgent(i.id)) continue;
       const its = /^(?:gmail|cal):/.test(i.sourceRef) ? await this.d.sources.check(i.sourceRef, passId).catch(() => undefined) : undefined;
       if (i.sourceRef === found.sourceRef || (found.key && typeof its === "object" && its.key === found.key)) return told;
     }

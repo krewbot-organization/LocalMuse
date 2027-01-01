@@ -302,11 +302,11 @@ export function buildRouter(s: Services): RpcRouter {
 
   r.on("tracking.list", () => {
     const tidy = s.tracking.tidy();
-    return { items: s.tracking.list(), ...(tidy ? { tidy } : {}) };
+    return { items: s.tracking.list(), ...(tidy ? { tidy } : {}), groups: true };
   });
   r.on("tracking.closed", () => ({ items: s.tracking.closed() }));
   r.on("tracking.answerNotice", ({ id, noticeId, mine }) => ({ item: s.tracking.answerNotice(id, noticeId, mine) }));
-  r.on("tracking.answerTidy", ({ kind, close }) => ({ items: s.tracking.answerTidy(kind, close) }));
+  r.on("tracking.answerTidy", ({ kind, close, keep }) => ({ items: s.tracking.answerTidy(kind, close, keep) }));
   r.on("tracking.setDone", ({ id, done }) => ({ item: s.tracking.setDone(id, done) }));
   r.on("tracking.snooze", ({ id, until }) => ({ item: s.tracking.snooze(id, until) }));
   r.on("tracking.dismiss", ({ id }) => ({ item: s.tracking.dismiss(id) }));

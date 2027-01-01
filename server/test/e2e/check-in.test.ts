@@ -155,9 +155,8 @@ describe("background check-in", () => {
   test("the next day starts with a morning pass, even when it's late", async () => {
     t.fake.enqueue({ text: "Nothing urgent." });
     expect(await tick("2026-11-10T09:10")).toMatchObject({ ran: true, morning: true });
-    expect(t.fake.mainRequests[0]!.lastUser).toContain(
-      "Sign the Acme PO — Anna needs it signed by 5pm today (due 2026-11-09) [urgent] [gmail:t1]",
-    );
+    // Urgent for the day it was due only.
+    expect(t.fake.mainRequests[0]!.lastUser).toContain("Sign the Acme PO — Anna needs it signed by 5pm today (due 2026-11-09) [gmail:t1]");
   }, 60_000);
 
   test("it may only read and organize: sending, scheduling and web search are refused", async () => {

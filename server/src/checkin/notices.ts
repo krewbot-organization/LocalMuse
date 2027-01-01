@@ -5,7 +5,7 @@ import { logger } from "../core/log.ts";
 import type { AccountNotice, TrackingItem } from "../protocol/models.ts";
 import type { NewNotice, Tracking } from "../tracking/tracking.ts";
 import { refKey } from "./refused-mail.ts";
-import { cameAt, type FoundMail, type Mailbox, namedBy, plainName, senderOf } from "./renewals.ts";
+import { cameAt, type FoundMail, type Mailbox, plainName, senderOf } from "./renewals.ts";
 
 const log = logger("check-in");
 
@@ -22,8 +22,9 @@ const SAYS: Partial<Record<NoticeKind, (account: string) => string>> = {
 };
 
 export interface NoticesDeps {
-  mailboxes(): Mailbox[];
-  tracking: Pick<Tracking, "addNotice" | "untoldNotices" | "noticesTold">;
+  /** `skipped`: some mail can't be searched here (an app or account that needs the person). */
+  mailboxes(): { boxes: Mailbox[]; skipped: boolean };
+  tracking: Pick<Tracking, "addNotice" | "noticed" | "untoldNotices" | "noticesTold">;
   chatId(): string;
 }
 
@@ -47,8 +48,9 @@ export class AccountNotices {
       return { refused: "That mail wasn't found from that address. Give the thread's id and the From address as they stand above." };
     const sender = found && senderOf(found.from);
     const said = n.service.replace(/\s+/g, " ").trim();
-    // The name the mail gives itself only where its sender has it; otherwise the address's own site.
-    const service = plainName(said) && sender && namedBy(said, sender) ? said : undefined;
+    // A name only where the address's own site has it: the sender writes the rest of the From line.
+    const service = plainName(said) && sender && siteName(sender.address) === squeezed(said) ? said : undefined;
+    const came = found ? cameAt(found) : NaN;
     const notice: NewNotice = {
       source,
       // Each mail counts: a thread of "Security alert" mails can hold a second, other sign-in.
@@ -57,7 +59,7 @@ export class AccountNotices {
       // An address that spells out a phone number isn't shown.
       ...(sender && sender.address.replace(/\P{N}/gu, "").length <= 6 ? { sender: sender.address } : {}),
       ...(service ? { service } : {}),
-      at: found ? cameAt(found) : undefined,
+      at: Number.isNaN(came) ? undefined : came,
       serious: !!SAYS[what],
     };
     return this.d.tracking.addNotice(this.d.chatId(), notice)
@@ -70,7 +72,7 @@ export class AccountNotices {
     const untold = this.d.tracking.untoldNotices();
     if (!untold) return undefined;
     const lines = untold.notices.map((n) => {
-      const from = n.sender ? `A mail from \`${n.sender}\`` : "A mail whose sender I couldn't check";
+      const from = n.sender ? `A mail from \`${n.sender}\`` : "A mail from a sender I can't confirm";
       return `${from} says ${SAYS[n.what]?.(n.service ? `your ${n.service} account` : "one of your accounts") ?? noticeLabel(n.what)}.`;
     });
     const many = lines.length > 1;
@@ -82,14 +84,16 @@ export class AccountNotices {
     };
   }
 
-  /** The newest mail of that thread from that address; "none" when every mailbox was asked; undefined when one didn't answer. */
+  /** The newest mail of that thread from that address, one not noted yet first; "none" when every mailbox was asked; undefined when one didn't answer. */
   private async find(source: string, sender: string): Promise<FoundMail | "none" | undefined> {
-    let unread = false;
-    for (const box of this.d.mailboxes()) {
+    const { boxes, skipped } = this.d.mailboxes();
+    let unread = skipped || !boxes.length;
+    for (const box of boxes) {
       try {
         const { mails, partial } = await box.search(`from:${sender.replace(/[^\p{L}\p{N}@._+-]/gu, "")} newer_than:30d`, 50);
         const its = mails.filter((m) => box.ref(m).some((ref) => refKey(ref) === refKey(source)));
-        const mail = its.sort((a, b) => cameAt(b) - cameAt(a))[0];
+        its.sort((a, b) => (cameAt(b) || 0) - (cameAt(a) || 0));
+        const mail = its.find((m) => m.id && !this.d.tracking.noticed(m.id)) ?? its[0];
         if (mail) return mail;
         unread ||= partial;
       } catch (err) {
@@ -99,6 +103,15 @@ export class AccountNotices {
     }
     return unread ? undefined : "none";
   }
+}
+
+const squeezed = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** The site's own label of an address: "google" of no-reply@accounts.google.com, "example" of a@mail.example.co.uk. */
+function siteName(address: string): string {
+  const labels = address.split("@").at(-1)!.toLowerCase().split(".");
+  const secondLevel = labels.length > 2 && labels.at(-1)!.length === 2 && labels.at(-2)!.length <= 3;
+  return squeezed(labels.at(secondLevel ? -3 : -2) ?? "");
 }
 
 /** A notice in a few words, for the list. */
