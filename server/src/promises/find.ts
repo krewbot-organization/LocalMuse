@@ -11,7 +11,7 @@ import { namesDay } from "../checkin/named-day.ts";
 import { namesTime } from "../checkin/time-words.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { mentions, numbersIn, onlyThanks, sameSubject, saysNothing } from "../core/said.ts";
+import { mentions, numbersIn, onlyThanks, sameSubject } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
 import { type MailBox, type NewMail, type ThreadMail, Unread, whyUnread } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
@@ -59,10 +59,6 @@ interface Mail {
   files: string[];
   /** It has a link that none of the writer's other mails in the thread has. */
   link: boolean;
-  /** What the other side wrote in the thread before it. */
-  before: Array<{ at: number; words: string }>;
-  /** Both names, as the mail has them. */
-  names: string;
   at: number;
   ref: string;
   isFrom(sourceRef: string): boolean;
@@ -219,13 +215,6 @@ export class PromiseFinder {
       words,
       files: own.files,
       link: linksIn(words).some((l) => !rest.some((m) => m.sent === own.sent && m.body.includes(l))),
-      names: [own.from, own.to].join(" "),
-      before: rest
-        .filter((m) => m.sent !== own.sent && m.at < own.at)
-        .map((m) => {
-          const bodies = (sent: boolean) => rest.filter((o) => o !== m && o.sent === sent).map((o) => o.body);
-          return { at: m.at, words: ownWords(m.body, [own.body, ...bodies(own.sent === true)], bodies(!own.sent)) ?? m.body };
-        }),
       at: own.at,
       ref: box.ref(mail.threadId),
       isFrom: (ref) => box.isFrom(ref, mail.threadId),
@@ -307,20 +296,12 @@ export class PromiseFinder {
     return "moved";
   }
 
-  /**
-   * The model sees only this mail, not what it answers. So it keeps a promise only when it names it, or when nothing else is
-   * open: it's the only promise to that person, and the other side has written nothing since but thanks.
-   */
+  /** The model sees only this mail, not what it answers ("Yes, done"). So only one that names the promise keeps it. */
   private keeps(h: Hit, promise: OpenPromise): "kept" | "maybe" | "refused" {
     // "Here's the quote", with nothing in it: forgotten, as happens.
     if (!bringsSomething(h) && HERE.test(h.words)) return "refused";
     if (mentions([h.words, ...h.files].join("\n"), promise.what)) return "kept";
-    if (!bringsSomething(h) && !h.isFrom(promise.sourceRef)) return "refused";
-    const only =
-      h.before.every((m) => m.at <= promise.writtenAt || saysNothing(m.words, h.names)) &&
-      this.d.promises.open().filter((p) => p.by === h.by && isBetween(p, h)).length === 1 &&
-      !this.d.openItems().some((i) => !!i.sourceRef && h.isFrom(i.sourceRef));
-    return only ? "kept" : "maybe";
+    return bringsSomething(h) || h.isFrom(promise.sourceRef) ? "maybe" : "refused";
   }
 
   private note(h: Hit, f: Reading): string | undefined {
@@ -385,6 +366,9 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
 const stands = (f: Reading, h: Hit) => !!f.quote && flat(h.words).includes(flat(f.quote));
 /** A promise told in a chat has only a name. */
 const isBetween = (p: OpenPromise, m: Mail) => (p.address ? shares(p.address, m.address) : sharesWord(p.who, m.who));
+/** Whether a promise is between the person and whoever a From line names. */
+export const isWith = (p: OpenPromise, from: string) =>
+  p.address ? p.address.split(" ").includes(addressOf(from)) : sharesWord(p.who, from);
 const keyOf = (m: { box: string; id: string }) => `${m.box} ${m.id}`;
 const addressOf = (s: string) => (/<([^<>]*)>\s*$/.exec(s)?.[1] ?? s).trim().toLowerCase();
 /** The name in front of the address; it's the sender's own choice, so a plain and short one. */
