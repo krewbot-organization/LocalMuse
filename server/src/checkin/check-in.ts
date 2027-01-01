@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
 import type { MailBox } from "../mail/boxes.ts";
 import type { PromiseFinder } from "../promises/find.ts";
+import type { PromiseTexts } from "../promises/texts.ts";
 import type { Answered } from "./answered.ts";
 import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
@@ -116,6 +117,8 @@ export interface CheckInDeps {
   answered?: Pick<Answered, "look">;
   /** Notes who promised what by when (promises/find.ts). */
   promises?: Pick<PromiseFinder, "look">;
+  /** The same in the person's texts (promises/texts.ts). */
+  texts?: Pick<PromiseTexts, "look">;
   /** The mail the server can read by itself now: accounts, and Gmail as an app. */
   boxes?(): MailBox[];
   /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
@@ -364,6 +367,7 @@ export class CheckIn {
     await this.d.answered?.look(boxes);
     // After it: what a To-do has already isn't noted as a promise too.
     await this.d.promises?.look(boxes);
+    await this.d.texts?.look();
     const changes = (await Promise.all(accounts.map((a) => this.changesFor(a)))).filter((c): c is AccountChanges => !!c);
     const changed = changes.filter((c) => c.mail === "unknown" || c.mail.length > 0 || c.calendar === "unknown" || c.calendar.length > 0);
     // Mail and calendars through Composio: the server asks them first, so a quiet slot stays cheap.

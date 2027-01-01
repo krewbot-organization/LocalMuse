@@ -199,6 +199,12 @@ export const SettingsSchema = Type.Object(
                 "Alpha `proactive`. Finds promises in mail, sent mail too: who promised what by when, noted in To-do for the owner only. Mails that name a day or time go to the model (default true). Off: nothing is looked for, and the noted ones go",
             }),
           ),
+          texts: Type.Optional(
+            Type.Boolean({
+              description:
+                "Alpha `proactive`. The same in texts, where Messages is on for the owner's Mac: the Mac looks through new ones itself, and only those that name a day or time, or are in a chat with an open promise, go to the model with two around each (default true). Not while guests use the assistant, and not to a model whose provider may train on them. Off: nothing is looked for, and the noted ones go",
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
