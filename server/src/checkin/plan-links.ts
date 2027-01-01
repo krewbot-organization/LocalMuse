@@ -19,11 +19,35 @@ export const AHEAD_MS = 30 * DAY_MS;
 export const MAX_PLANS = 3;
 /** A calendar that takes longer doesn't hold up the check-in. */
 const READ_MS = 30_000;
+/** A search made while a task starts or a chat reads the calendar: it doesn't hold them up longer. */
+const INLINE_MS = 10_000;
+/** Addresses searched for by name of sender, besides the newest mail. */
+const MAX_ADDRESSES = 3;
+
+/**
+ * An account's inbox mail of the last `days`: the newest 50, and each of `addresses`' own (up to 10 each, at most
+ * MAX_ADDRESSES), so a known person's mail isn't lost in a busy inbox. One mail once.
+ */
+async function inbox(d: Pick<TaskNewsDeps, "searchMail">, accountId: string, days: number, addresses: string[]): Promise<MailSummary[]> {
+  const asks = [
+    d.searchMail(accountId, `in:inbox newer_than:${days}d`, 50),
+    ...addresses.slice(0, MAX_ADDRESSES).map((a) => d.searchMail(accountId, `in:inbox newer_than:${days}d from:${a}`, 10)),
+  ];
+  const all = await Promise.race([Promise.all(asks), Bun.sleep(INLINE_MS).then(() => Promise.reject(new Error("no answer")))]);
+  const seen = new Set<string>();
+  return all.flat().filter((m) => !seen.has(m.id) && seen.add(m.id));
+}
 /** Shorter names match too much ("Al", "Jo"). */
 const MIN_NAME = 3;
 /** Mail from these isn't from a person: their display name ("Support", "Team") says nothing about a plan. */
 const NOT_A_PERSON =
-  /^(?:no-?reply|do-?not-?reply|notifications?|notify|mailer(?:-daemon)?|news(?:letter)?|info|support|hello|team|alerts?|updates?|billing|bounces?)(?:[+.-]|$)/i;
+  /^(?:no-?reply|do-?not-?reply|notifications?|notify|mailer(?:-daemon)?|news(?:letters?)?|info|support|hello|hi|team|alerts?|updates?|billing|bounces?|mail|digest|contact|marketing|reply|service|orders?|accounts?|admin|help|feedback|receipts?|invoices?|care|customer(?:care|service)?)(?:[+._-]|\d|$)/i;
+/** Words a sender's name often starts with that aren't a person's name. */
+const NOT_A_NAME = new Set(
+  "the a an my our your mr mrs ms dr team mail info news hello hi dear support service customer order new daily weekly monthly notifications account security".split(
+    " ",
+  ),
+);
 
 export interface Plan {
   kind: "todo" | "reminder" | "task" | "wait" | "event";
@@ -88,28 +112,36 @@ export function sender(from: string): { address: string; name: string } {
   return { address: bare.length === 1 ? bare[0]![0].toLowerCase() : "", name: "" };
 }
 
-/** The words a name is found by: the whole name, and its first part alone. Nothing for a name that's an address. */
-function namesOf(name: string): string[] {
+/**
+ * The words a name is found by: the whole name (any case), and its first part alone, which must be written with a
+ * capital (a name, not the word) and isn't a common first word of a sender's name ("The", "Team"). Nothing for a name
+ * that's an address.
+ */
+function namesOf(name: string): Array<{ word: string; exact: boolean }> {
   const clean = name
     .replace(/\([^)]*\)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!clean || clean.includes("@")) return [];
   const parts = clean.split(" ").filter((p) => /^\p{L}[\p{L}'’.-]*$/u.test(p));
-  const out = new Set<string>();
-  if (parts.length > 1 && parts.join(" ").length >= MIN_NAME) out.add(parts.join(" "));
-  if (parts[0] && parts[0].replace(/[.'’-]/g, "").length >= MIN_NAME) out.add(parts[0]);
-  return [...out];
+  const out: Array<{ word: string; exact: boolean }> = [];
+  if (parts.length > 1 && parts.join(" ").length >= MIN_NAME) out.push({ word: parts.join(" "), exact: false });
+  const first = parts[0];
+  if (first && first.replace(/[.'’-]/g, "").length >= MIN_NAME && /^\p{Lu}/u.test(first) && !NOT_A_NAME.has(first.toLowerCase()))
+    out.push({ word: first, exact: true });
+  return out;
 }
 
 /** A To-do linked through the Gmail app: this, then the thread's id. */
 const GMAIL_THREAD = "https://mail.google.com/mail/#all/";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** `word` as a whole word in `text`, in any case. */
-function hasWord(text: string, word: string): boolean {
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+/** `word` as a whole word in `text`, in any case (or, `exact`, as written). */
+function hasWord(text: string, word: string, exact = false): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, exact ? "u" : "iu").test(text);
 }
+/** One of a sender's names in `text`. */
+const named = (text: string, found: Array<{ word: string; exact: boolean }>) => found.some((n) => hasWord(text, n.word, n.exact));
 
 /** Others' words (a title, a subject) in quotes, without what would let them end the quote or the line's list. */
 const quote = (s: string, max = 80) => {
@@ -165,9 +197,9 @@ export async function findPlanLinks(d: PlanLinksDeps, news: AccountNews[], passI
   };
 
   // Plans named by a person's name: a To-do's words, a reminder's or task's title and prompt, an event's title.
-  const byName = (names: string[], upcoming: CalendarEvent[]): Plan[] => {
-    if (!names.length) return [];
-    const said = (text: string) => names.some((n) => hasWord(text, n));
+  const byName = (found: Array<{ word: string; exact: boolean }>, upcoming: CalendarEvent[]): Plan[] => {
+    if (!found.length) return [];
+    const said = (text: string) => named(text, found);
     return [
       ...items.filter((i) => said(`${i.title}\n${i.status}`)).map(todo),
       ...schedules.filter((s) => said(`${s.title}\n${s.prompt ?? ""}`)).map(schedule),
@@ -252,7 +284,7 @@ function eventKey(e: CalendarEvent): string {
       .map((a) => a.email.toLowerCase())
       .sort()
       .join(",")}`;
-  return `event:${title}|${e.start}`;
+  return `event:${title}|${Date.parse(e.start) || e.start}`;
 }
 
 /**
@@ -312,12 +344,9 @@ export interface TaskNewsDeps {
  * give ("maybe:"). One inbox search per mail account, about 100 to 500 tokens when something matches; "" when nothing
  * does. The task's own words say who; others' mail is only shown.
  */
-export async function newsForTask(
-  d: TaskNewsDeps,
-  s: Pick<Schedule, "id" | "title" | "prompt" | "createdAt" | "lastRunAt">,
-): Promise<string> {
+export async function newsForTask(d: TaskNewsDeps, s: Pick<Schedule, "id" | "title" | "prompt">, from: number): Promise<string> {
   const now = d.now();
-  const since = Math.max(s.lastRunAt ?? s.createdAt, now - TASK_BACK_MS);
+  const since = Math.max(from, now - TASK_BACK_MS);
   const words = `${s.title}\n${s.prompt ?? ""}`;
   const addresses = new Set([
     ...[...words.matchAll(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[^\s<>"'(),;:.]+/g)].map((m) => m[0].toLowerCase()),
@@ -329,17 +358,14 @@ export async function newsForTask(
     d.mailAccounts().map(async (a) => {
       const own = ownAddresses(a.email);
       try {
-        const mail = await Promise.race([
-          d.searchMail(a.id, `in:inbox newer_than:${days}d`, 50),
-          Bun.sleep(READ_MS).then(() => Promise.reject(new Error("no answer"))),
-        ]);
+        const mail = await inbox(d, a.id, days, [...addresses]);
         for (const m of mail) {
           const at = Date.parse(m.arrived ?? m.date);
           if (Number.isNaN(at) || at < since) continue;
           const from = sender(m.from);
           if (!from.address || own.has(from.address) || NOT_A_PERSON.test(from.address)) continue;
           if (addresses.has(from.address)) found.push({ m, weak: false, at });
-          else if (namesOf(from.name).some((n) => hasWord(words, n))) found.push({ m, weak: true, at });
+          else if (named(words, namesOf(from.name))) found.push({ m, weak: true, at });
         }
       } catch (err) {
         log.warn("couldn't look for a task's news", { account: a.id, error: String(err) });
@@ -376,17 +402,15 @@ export async function newsForEvents(d: Omit<TaskNewsDeps, "followsOf">, read: Ca
   for (const e of upcoming)
     for (const a of e.attendees) if (!a.self) guests.set(a.email.toLowerCase(), guests.get(a.email.toLowerCase()) ?? e);
   const titled = upcoming.filter((e) => e.summary.trim());
-  if (!guests.size && !titled.length) return "";
+  // Only events with someone else in them: a search on every read of the calendar would cost too much.
+  if (!guests.size) return "";
   const days = Math.ceil(EVENTS_BACK_MS / DAY_MS);
   const found: Array<{ m: MailSummary; e: CalendarEvent; weak: boolean; at: number }> = [];
   await Promise.all(
     d.mailAccounts().map(async (a) => {
       const own = ownAddresses(a.email);
       try {
-        const mail = await Promise.race([
-          d.searchMail(a.id, `in:inbox newer_than:${days}d`, 50),
-          Bun.sleep(READ_MS).then(() => Promise.reject(new Error("no answer"))),
-        ]);
+        const mail = await inbox(d, a.id, days, [...guests.keys()]);
         for (const m of mail) {
           const at = Date.parse(m.arrived ?? m.date);
           if (Number.isNaN(at) || at < now - EVENTS_BACK_MS) continue;
@@ -397,9 +421,9 @@ export async function newsForEvents(d: Omit<TaskNewsDeps, "followsOf">, read: Ca
             found.push({ m, e: guestOf, weak: false, at });
             continue;
           }
-          const names = namesOf(from.name);
-          const named = names.length ? titled.find((e) => names.some((n) => hasWord(e.summary, n))) : undefined;
-          if (named) found.push({ m, e: named, weak: true, at });
+          const its = namesOf(from.name);
+          const inTitle = its.length ? titled.find((e) => named(e.summary, its)) : undefined;
+          if (inTitle) found.push({ m, e: inTitle, weak: true, at });
         }
       } catch (err) {
         log.warn("couldn't look for news about events", { account: a.id, error: String(err) });

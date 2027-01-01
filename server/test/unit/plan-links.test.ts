@@ -24,7 +24,8 @@ test("a task's news: the next step is offered as a question, or, where offering 
     snippet: "My train gets in at 8",
     unread: true,
   };
-  const task = { id: "s1", title: "Friday dinner", prompt: "Check dinner with ana@friends.example", createdAt: now - 86_400_000 };
+  const task = { id: "s1", title: "Friday dinner", prompt: "Check dinner with ana@friends.example" };
+  const since = now - 86_400_000;
   const deps = (offer: boolean) => ({
     mailAccounts: () => [{ id: "a1", email: "me@example.com" }],
     searchMail: async () => [mail],
@@ -33,10 +34,10 @@ test("a task's news: the next step is offered as a question, or, where offering 
     now: () => now,
     offer,
   });
-  const offered = await newsForTask(deps(true), task);
+  const offered = await newsForTask(deps(true), task, since);
   expect(offered).toContain("[gmail:late]");
   expect(offered).toContain("offer the next step as a question the user can answer yes to");
-  const told = await newsForTask(deps(false), task);
+  const told = await newsForTask(deps(false), task, since);
   expect(told).toContain("[gmail:late]");
   expect(told).toContain("If it doesn't fit, say so; change nothing because of it");
   expect(told).not.toContain("offer");

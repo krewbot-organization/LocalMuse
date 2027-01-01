@@ -2481,12 +2481,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     () => ({ startHour: settings.checkIn.startHour, endHour: settings.checkIn.endHour, timeZone: userTimeZone() }),
     () => process.platform === "darwin" && !settingsFile.value.gateway?.url && !settingsFile.value.power?.keepAwake,
   );
-  // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first).
-  services.schedules.newsFor = (s) =>
-    alphaOn(settingsFile.value, "proactive")
+  /** Mail accounts KrewBot may read without asking (as the check-in reads them). */
+  const readableMail = () =>
+    services.connections.permission("imap", "read_email") === "allow"
+      ? services.accountsApi.list().filter((a) => a.status === "ok" && hasMail(a))
+      : [];
+  // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first). Only the owner's
+  // tasks: a guest's task isn't shown the owner's mail.
+  services.schedules.newsFor = (s, since) =>
+    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === ""
       ? newsForTask(
           {
-            mailAccounts: () => services.accountsApi.list().filter((a) => hasMail(a)),
+            mailAccounts: readableMail,
             searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
             followsOf: (id) => services.follows?.ofSchedule(id) ?? [],
             timeZone: () => userTimeZone(),
@@ -2494,6 +2500,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             offer: !isLocal(settings.model.provider),
           },
           s,
+          since,
         )
       : Promise.resolve("");
   // The scheduler recovers interrupted occurrences separately.
@@ -2857,7 +2864,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === ""
           ? newsForEvents(
               {
-                mailAccounts: () => services.accountsApi.list().filter((a) => hasMail(a)),
+                mailAccounts: readableMail,
                 searchMail: async (accountId, query, max) => (await services.accountsApi.searchMail(accountId, query, max)).messages,
                 timeZone: () => userTimeZone(),
                 now: opts.clock ?? Date.now,

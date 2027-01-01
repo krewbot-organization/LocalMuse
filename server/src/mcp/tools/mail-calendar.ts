@@ -769,8 +769,9 @@ export function mailCalendarTools(
               (e) => `${eventLine(a, e, ctx.timeZone)}${e.description?.trim() ? ` notes: “${oneLine(e.description, NOTES_SHOWN)}”` : ""}`,
             ),
           );
+          // Not in a background pass (the check-in is shown plans its own way) or a quiet read for search_everywhere.
           const news =
-            lines.length && eventNews
+            lines.length && eventNews && !ctx.background && !ctx.quiet
               ? await eventNews(
                   ctx.chatId,
                   results.flatMap((r) => r.events),

@@ -223,7 +223,7 @@ export class Schedules {
   private stopped = false;
 
   /** Before a task runs: what came in since from the people it's about ("" for nothing); its run then counts as having read it. */
-  newsFor?: (s: Schedule) => Promise<string>;
+  newsFor?: (s: Schedule, since: number) => Promise<string>;
 
   constructor(
     private readonly db: Db,
@@ -737,6 +737,8 @@ export class Schedules {
         }
         run.chatId = chat();
         run.started = true;
+        // What came in since the last run (or since it was set up), read before this run's time is written.
+        const since = this.row(s.id).last_run_at ?? this.row(s.id).created_at;
         this.db.query("UPDATE schedules SET last_run_at = ?, last_result = NULL WHERE id = ?").run(this.now(), s.id);
         this.publish(s.id);
         const { dueAt, missed } = opts.now ? {} : this.lateness(this.row(s.id), opts);
@@ -751,7 +753,7 @@ export class Schedules {
           : "";
         const earlier = "cron" in s.when ? (this.turns.earlierRuns?.(s.id, s.timeZone) ?? "") : "";
         // Not the morning brief: it reads the mail anyway.
-        const news = this.newsFor && !this.isBrief(s.id) ? await this.newsFor(this.get(s.id)).catch(() => "") : "";
+        const news = this.newsFor && !this.isBrief(s.id) ? await this.newsFor(this.get(s.id), since).catch(() => "") : "";
         if (!current()) return;
         const {
           result,

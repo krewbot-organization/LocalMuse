@@ -1732,14 +1732,17 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 
   **Before a scheduled task runs** (not the morning brief, which reads the mail anyway), its brief gets the mail that
   came in since it was set up or last ran (at most 30 days back) from the people it's about: an address in its words or
-  someone it waits to hear back from, or `maybe:`, a sender whose name its words give. One inbox search per mail account,
-  at most 5 mails, about 100 to 500 tokens when something matches. The run then counts as having read others' words
+  someone it waits to hear back from, or `maybe:`, a sender whose name its words give (the whole name, or a first name
+  written with a capital that isn't a common word like "The"; automated senders never). Only the owner's tasks, and only
+  mail accounts KrewBot may read without asking. Per mail account: the newest 50 inbox mails, and up to 10 from each of
+  up to 3 known addresses, within 10 seconds; at most 5 mails shown, about 100 to 500 tokens when something matches. The run then counts as having read others' words
   (what it sends or changes afterwards asks first), and it's told to change nothing because of them without the user's
   yes. An event's changes and texts aren't included yet.
 
   **When a chat reads the calendar** (`calendar_list`, in the owner's chats only: a guest isn't shown the owner's mail),
   the result gets the last 14 days' mail from the guests of the upcoming events it listed, or `maybe:`, from a sender an
-  event's title names. Same limits. The result already counts as others' words.
+  event's title names. Only when an upcoming event has someone else in it, not in background passes or quiet reads.
+  Same limits. The result already counts as others' words. Mail and calendars connected as apps aren't searched yet.
 
   **Tell, then offer** (owner, 2027-01-01, "also prepare the change"): news that doesn't fit becomes a To-do naming
   both, whose status asks the next step ("Ask the restaurant to move it to 8:30?"); the run takes no step and changes

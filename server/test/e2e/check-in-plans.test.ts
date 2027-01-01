@@ -239,6 +239,9 @@ describe("plans next to the news", () => {
       await t.app.services.turns.idle(t.mainChatId);
       return brief;
     };
+    mail("m4", "paper", "The Weekly <editor@paper.example>", "This week", "The news of the week.");
+    // The run comes hours after the mail: what came in since the task was set up still counts.
+    now = at("2026-11-09T18:00");
     alpha(false);
     const off = await runOnce(first.id);
     expect(off).toContain("Check that dinner with Ana Lima");
@@ -252,6 +255,8 @@ describe("plans next to the news", () => {
     expect(news.indexOf("[gmail:late]")).toBeLessThan(news.indexOf("maybe: "));
     expect(news).toMatch(/- maybe: .*\[gmail:other\]/);
     expect(news).not.toContain("gmail:shop");
+    // "The" isn't a name: a paper's mail isn't about the task.
+    expect(news).not.toContain("gmail:paper");
     expect(news).toContain("offer the next step as a question the user can answer yes to; take no step and change nothing");
   }, 60_000);
 
@@ -286,5 +291,31 @@ describe("plans next to the news", () => {
     const guest = await read(t.app.services.chats.create("Guest").id, "guest-account");
     expect(guest).toContain("Dinner at the harbour");
     expect(guest).not.toContain("Recent mail");
+  }, 60_000);
+
+  test("a task a guest made isn't shown the owner's mail", async () => {
+    alpha(true);
+    const guestChat = t.app.services.chats.create("Guest").id;
+    t.app.services.chats.setAsker(guestChat, "guest-account");
+    const task = t.app.services.schedules.create({
+      kind: "task",
+      title: "Friday dinner",
+      prompt: "Check whether ana@friends.example wrote about Friday.",
+      chatId: guestChat,
+      timeZone: tz,
+      when: { at: "2026-11-12T09:00" },
+    });
+    t.app.services.db.query("UPDATE schedules SET creator = ? WHERE id = ?").run("guest-account", task.id);
+    now = at("2026-11-09T10:00");
+    mail("m1", "late", "Ana Lima <ana@friends.example>", "Friday", "My train gets in at 8, sorry!");
+    now = at("2026-11-09T12:00");
+    let brief = "";
+    t.fake.enqueueWorker((req) => ((brief = req.lastUser), { text: "Nothing yet." }));
+    await t.host.call("schedules.runNow", { id: task.id });
+    for (let i = 0; i < 200 && !brief; i++) await Bun.sleep(50);
+    await t.app.services.turns.idle(guestChat);
+    expect(brief).toContain("Check whether ana@friends.example wrote");
+    expect(brief).not.toContain("Came in since");
+    expect(brief).not.toContain("gmail:late");
   }, 60_000);
 });
