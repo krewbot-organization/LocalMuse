@@ -62,6 +62,9 @@ export class ScriptedModel {
   /** The nightly memory pass (src/memory/night.ts). Default: nothing changes. */
   tidying: (req: MainRequest) => Reply = () => ({ text: "{}" });
   readonly tidyingRequests: MainRequest[] = [];
+  /** What the person's own mails did to their To-dos (src/checkin/answered.ts). Default: nothing. */
+  answering: (req: MainRequest) => Reply = () => ({ text: "[]" });
+  readonly answeringRequests: MainRequest[] = [];
   /** When set, every request is rejected as if the token were revoked. */
   rejectAuth = false;
   /** Web searches made through Anthropic's server-side search tool (the query and the request's headers). */
@@ -106,6 +109,8 @@ export class ScriptedModel {
     this.rememberingRequests.length = 0;
     this.tidying = () => ({ text: "{}" });
     this.tidyingRequests.length = 0;
+    this.answering = () => ({ text: "[]" });
+    this.answeringRequests.length = 0;
   }
 
   stop(): void {
@@ -142,6 +147,10 @@ export class ScriptedModel {
       const main = toMainRequest(body);
       this.tidyingRequests.push(main);
       reply = this.tidying(main);
+    } else if (ours && JSON.stringify(body.messages ?? []).includes("The user has answered the mails these To-do items")) {
+      const main = toMainRequest(body);
+      this.answeringRequests.push(main);
+      reply = this.answering(main);
     } else if (isMain) {
       const main = toMainRequest(body);
       // The brief comes before any reply, after the memory message (and what happened so far, resumed in a new session).

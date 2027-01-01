@@ -167,6 +167,11 @@ export interface AccountProvider {
   mailCursor(): Promise<string>;
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
   mailSummaries(ids: string[]): Promise<MailSummary[]>;
+  /**
+   * What was put in Sent since the cursor, oldest first, and the cursor for next time. Without a cursor, or with one that
+   * no longer holds: none, and where Sent stands now. An account without a Sent folder has none ever.
+   */
+  mailSentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }>;
   /** Without a token: a full sync whose events callers ignore (they keep the token). */
   calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired">;
   listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]>;

@@ -795,6 +795,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX messages_at ON messages(created_at);
   CREATE INDEX messages_chat_at ON messages(chat_id, created_at);
   `,
+  // The person's own mails in an item's thread were looked at up to this one's time (checkin/answered.ts).
+  `
+  ALTER TABLE tracking_items ADD COLUMN answered_at INTEGER;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

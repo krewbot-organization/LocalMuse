@@ -46,6 +46,8 @@ interface Row {
   kept: number;
   /** The amounts and times its earlier titles and lines named (facts, one space apart). */
   said: string | null;
+  /** The person's own mails in its thread were looked at up to this one's time (checkin/answered.ts). */
+  answered_at: number | null;
 }
 
 interface NoticeRow {
@@ -91,6 +93,8 @@ const BILL = new RegExp(
   ].join("|")})(?!\p{L})`,
   "iu",
 );
+/** About money, by an amount or its words: an answer doesn't close or move it either (checkin/answered.ts). */
+export const isBill = (text: string) => amounts(text).size > 0 || BILL.test(text);
 /** A deadline that's only in its words: a word for one, or "by", "until" and the like before a day. */
 const DEADLINE =
   /(?<!\p{L})(?:deadlines?|due|expir\p{L}*|\p{L}*frist|fällig|spätestens|échéance|date limite|au plus tard|plazo|vence\p{L}*|caduca\p{L}*|scade\p{L}*|scadenza|prazo|uiterlijk|termin\p{L}*|senast)(?!\p{L})|(?<!\p{L})(?:by|until|till|before|bis|vor|avant|jusqu\p{L}*|d['’]ici|hasta|antes|entro|prima|até|tot|vóór|do|przed|innan)(?!\p{L}).{0,14}\d/iu;
@@ -206,6 +210,25 @@ export class Tracking {
   everUrgent(id: string): boolean {
     const r = this.row(id);
     return !!r.urgent || !!r.urgent_day;
+  }
+
+  answeredUpTo(id: string): number {
+    return this.row(id).answered_at ?? 0;
+  }
+
+  /**
+   * The person's own mail of `at` was looked at, and what it changes, if anything: written on day `on`, it settles the
+   * item, or says it comes by another day. What the item says stays, with that added.
+   */
+  noteAnswer(id: string, at: number, change?: { on: string; by?: string }): TrackingItem {
+    this.db.query("UPDATE tracking_items SET answered_at = ? WHERE id = ?").run(at, id);
+    const cur = this.row(id);
+    if (!change) return this.item(cur);
+    const { on, by } = change;
+    const status = `${withoutAnswer(cur.status)}${ANSWER}${weekDay(on)}${by ? `: by ${weekDay(by)}` : ""}`;
+    if (!by) return this.update(id, { status, state: "done" });
+    // Put off by the person: no longer urgent, unless it's for today or tomorrow.
+    return this.update(id, { status, dueDate: by, ...(by > addDays(this.dayAt(this.now()), 1) ? { urgent: false } : {}) });
   }
 
   /** The open item with this source, if any (Feed refuses posts for tracked sources). */
@@ -335,7 +358,7 @@ export class Tracking {
       .run(
         [...new Set([...(cur.said ?? "").split(" "), ...facts(`${cur.title} ${cur.status}`)])].filter(Boolean).join(" ") || null,
         change.title ?? cur.title,
-        change.status ?? cur.status,
+        change.status ?? (state === "open" && cur.state !== "open" ? withoutAnswer(cur.status) : cur.status),
         urgent ? 1 : 0,
         urgentDay,
         dueDate,
@@ -548,7 +571,7 @@ export class Tracking {
       )
       .filter((r) => {
         const text = `${r.title} ${r.status}`;
-        return !amounts(text).size && !BILL.test(text) && !DEADLINE.test(text);
+        return !isBill(text) && !DEADLINE.test(text);
       });
     return old.filter((r) => r.added_by === (kind === "first" ? null : "assistant")).map((r) => r.id);
   }
@@ -598,8 +621,8 @@ export class Tracking {
     if (state === "open" && cur.source_ref && this.openBySource(cur.source_ref))
       throw new RpcError(ErrorCodes.InvalidParams, "This item is already being tracked again.");
     this.db
-      .query("UPDATE tracking_items SET state = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
-      .run(state, state === "open" ? null : this.now(), this.now(), id);
+      .query("UPDATE tracking_items SET state = ?, status = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
+      .run(state, state === "open" ? withoutAnswer(cur.status) : cur.status, state === "open" ? null : this.now(), this.now(), id);
     // Closed while urgent, before the day it ends was kept: that day was no later than the day it was closed or due.
     if (state === "open" && cur.urgent && !cur.urgent_day)
       this.db
@@ -693,6 +716,13 @@ export class Tracking {
 
 /** The turn of an item the person's own tap made: they needn't be alerted to it. */
 export const TAPPED = "tapped";
+
+/** What an answer of the person's own adds to an item's line; gone when the item is brought back. */
+const ANSWER = " · You answered on ";
+const withoutAnswer = (status: string) => status.split(ANSWER)[0]!;
+/** "Thu, Jan 7". */
+const weekDay = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 /** "Dec 14". */
 const dayName = (day: string) =>
