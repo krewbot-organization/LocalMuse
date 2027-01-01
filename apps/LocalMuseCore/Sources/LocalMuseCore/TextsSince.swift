@@ -326,19 +326,19 @@ public enum TextsSince {
     private static func count(_ e: NSRegularExpression, _ text: String) -> Int { e.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) }
     private static func matches(_ e: NSRegularExpression, _ text: String) -> Bool { e.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
     private static func without(_ e: NSRegularExpression, _ text: String) -> String {
-        e.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ; ")
+        e.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ;;; ")
     }
 
-    private static let passwords = expression(#"passw|passphr|passord|kennwort|mot de passe|\bmdp\b|contraseñ|(?<!\p{L})(?:clave|senha)|palavra-passe|hasł|wachtwoord|lösenord|salasana|parola d.ordine|парол|şifre|mật khẩu|heslo|סיסמ|كلمة السر|كلمة المرور|पासवर्ड|パスワード|密码|密碼|口令|비밀번호|รหัส"#)
-    private static let codeWords = expression(#"(?<!post)(?<!zip )(?<!area )(?<!dress )codes?(?!\p{L})|kod(?!a)|c[oó]dig|codice|koodi|combinat|combinaz|combinais|kombination|geheimzahl|\botp\b|\bpins?\b|(?-i:\bTAN\b)|\bcv[vc]\b|\blog ?in\b|\bsign ?in\b|verify your|to verify|\bgates?\b|key ?pad|lock ?box|\balarm|wi-?fi|\bget in\b|код|κωδικ|קוד|رمز|कोड|コード|暗証|认证|認証|验证|驗證|校验码|门禁|코드|인증"#)
+    private static let passwords = expression(#"passw|\bpwd?\b|wi-?fi|\blog ?in\b|passphr|passord|kennwort|mot de passe|\bmdp\b|contrase[ñn]|(?<!\p{L})(?:clave|senha)|palavra-passe|hasł|\bhaslo|wachtwoord|l[öo]senord|\blösen\b|salasana|parola d.ordine|парол|şifre|mật khẩu|heslo|סיסמ|كلمة السر|كلمة المرور|पासवर्ड|パスワード|密码|密碼|口令|비밀번호|รหัส"#)
+    private static let codeWords = expression(#"(?<!post)(?<!zip )(?<!area )(?<!dress )codes?(?!\p{L})|kod(?!a)|c[oó]dig|codice|koodi|combinat|combinaz|combinais|kombination|geheimzahl|\botp\b|\bpins?\b|(?-i:\bTAN\b)|\bcv[vc]\b|\bsign ?in\b|verify your|to verify|\bgates?\b|key ?pad|lock ?box|\balarm|\bget in\b|код|κωδικ|קוד|رمز|कोड|コード|暗証|认证|認証|验证|驗證|校验码|门禁|코드|인증"#)
 
     /// Prices and clock times: what may stay even where a code is talked about.
-    private static let pricesAndTimes = expression(#"[$€£]\s?\d{1,7}(?:[.,]\d{1,3}){0,3}(?!\d)|(?<![\d.,])\d{1,7}(?:[.,]\d{1,3}){0,3} ?(?:[$€£]|(?:euros?|eur|usd|dollars?|pounds?|bucks|chf|zł|kr)(?!\p{L}))|(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?!\d)|(?<!\d)(?:1[0-2]|0?[1-9])(?:[0-5]\d)? ?(?:[ap]m|uhr)(?!\p{L})"#)
+    private static let pricesAndTimes = expression(#"[$€£]\s?\d{1,7}(?:[.,]\d{1,3}){0,3}(?!\d)|(?<![\d.,])\d{1,7}(?:[.,]\d{1,3}){0,3} ?(?:[$€£](?!\s?\d)|(?:euros?|eur|usd|dollars?|pounds?|bucks|chf|zł|kr)(?!\p{L}))|(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?!\d)|(?<!\d)(?:1[0-2]|0?[1-9])(?:[0-5]\d)? ?(?:[ap]m|uhr)(?!\p{L})"#)
     /// A year, a date, a phone number.
-    private static let datesAndPhones = expression(#"(?<!\d)(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])[./](?:20)?\d{2}(?!\d)|(?<!\d)20[2-4]\d(?!\d)|(?<!\d)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)|(?<!\d)\d{10,11}(?!\d)"#)
+    private static let datesAndPhones = expression(#"(?<!\d)(?:0?[1-9]|[12]\d|3[01])[./](?:0?[1-9]|1[0-2])[./](?:20)?\d{2}(?!\d)|(?<![\p{L}\d])20[2-4]\d(?![\p{L}\d])|(?<!\d)(?:\+?\d{1,3}[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)|(?<!\d)\d{10,11}(?!\d)"#)
     private static let digit = expression(#"\d"#)
     /// "4829", "482 913", "48 29 13", "4 8 2 9".
-    private static let number = expression(#"\d{4}|(?<!\d)\d{3}[-\s.]\d{3}(?!\d)|(?<!\d)\d{2}[-\s.]\d{2}[-\s.]\d{2}(?!\d)|\d[-\s.,]\d[-\s.,]\d[-\s.,]\d"#)
+    private static let number = expression(#"\d{4}|(?<!\d)\d{3}[^\p{L}\d]{1,3}\d{3}(?!\d)|(?<!\d)\d{2}[^\p{L}\d]{1,3}\d{2}[^\p{L}\d]{1,3}\d{2}(?!\d)|\d[^\p{L}\d]{1,3}\d[^\p{L}\d]{1,3}\d[^\p{L}\d]{1,3}\d"#)
     /// "AB12CD" anywhere; "sunshine2024" and "ab12cd" too, with two digits.
     private static let capitals = expression(#"(?<![A-Za-z\d])(?=[A-Z]{0,9}\d)(?=\d{0,9}[A-Z])[A-Z\d]{5,10}(?![A-Za-z\d])"#, [])
     private static let mixed = expression(#"(?<![a-z\d])(?=[a-z]{1,20}\d{2}|\d{2,9}[a-z]{1,20}\d|[a-z]{1,9}\d[a-z]{1,9}\d)[a-z\d]{6,30}(?![a-z\d])"#)
