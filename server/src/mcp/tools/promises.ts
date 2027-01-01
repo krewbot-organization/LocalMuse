@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { namesDay } from "../../checkin/named-day.ts";
+import { mentions, numbersIn, onlyThanks } from "../../core/said.ts";
 import { ownWords, sharesWord } from "../../feed/topics.ts";
 import { plainWhat } from "../../promises/find.ts";
 import type { Promises } from "../../promises/promises.ts";
@@ -57,19 +58,21 @@ export function promiseTools(d: PromiseTalk) {
         if (d.readOutside(ctx.chatId))
           return no("Not in a reply that has read mail, messages or pages. Ask the user to send that again, and call this first then.");
         if (action === "list") return { text: lines(d.promises.list()) };
-        // What a mail read earlier here says can't pick one: the user named it, or was just told of it.
-        const named = (words: string[]) =>
-          !d.everReadOutside(ctx.chatId) || words.some((w) => sharesWord(w, ownWords(said.text)) || sharesWord(w, said.after));
+        // What a mail read earlier here says can't pick or make one: the user names it, or answers a reply that did.
+        const own = ownWords(said.text);
+        const trusted = !d.everReadOutside(ctx.chatId);
+        const names = (p: NotedPromise, text: string) => sharesWord(p.who, text) || mentions(text, p.what);
         if (action === "add") {
           const who = (a.who ?? "").replace(/\s+/g, " ").trim();
           const what = plainWhat(a.what ?? "");
           if (!a.by || !who || !what || !plainWhat(who) || !a.day || !a.quote)
             return no("add needs by, who, what (a few plain words), day and quote. Without a day, ask the user by when.");
           const quote = flat(a.quote);
-          if (!quote || !flat(ownWords(said.text)).includes(quote) || !namesDay(a.quote, a.day, d.today()))
+          if (!quote || !flat(own).includes(quote) || !namesDay(a.quote, a.day, d.today()))
             return no("quote has to be the user's own words from their last message, and name that day. Otherwise ask them by when.");
           if (a.day < d.today()) return no("That day has passed.");
-          if (!named([who, what])) return no("Ask the user what was promised to whom: it has to be in their own words.");
+          if (!trusted && !(mentions(own, what) && numbersIn(what, own)))
+            return no("Ask the user what was promised to whom: it has to be in their own words.");
           const added = d.promises.add({
             by: a.by === "user" ? "person" : "other",
             who,
@@ -86,7 +89,8 @@ export function promiseTools(d: PromiseTalk) {
         }
         const p = d.promises.list().find((x) => x.id === a.id);
         if (!p) return no(`No promise with that id. The list:\n${lines(d.promises.list())}`);
-        if (!named([p.who, p.what])) return no(`Ask the user first whether they mean "${p.what}" (${p.who}).`);
+        if (!trusted && !names(p, own) && (onlyThanks(own) || !names(p, said.after)))
+          return no(`Ask the user first whether they mean "${p.what}" (${p.who}).`);
         const now = d.promises.setState(p.id, action === "done" ? "done" : action === "remove" ? "removed" : "open");
         return { text: `Done. Tell the user which one it was: ${line(now)}` };
       },

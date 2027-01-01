@@ -154,11 +154,11 @@ test("a thread the person had written in before is no different", async () => {
   box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(20), body: "The one in town." });
   const { item: todo } = t.app.services.tracking.track(
     t.mainChatId,
-    { title: "Confirm the venue", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   );
-  answer(threadId, "Yes, the venue is fine.", "anna@acme.com");
-  says({ settled: true, quote: "Yes, the venue is fine." });
+  answer(threadId, "Yes, that one is fine.", "anna@acme.com");
+  says({ settled: true, quote: "Yes, that one is fine." });
   await tick();
   expect(item(todo.id).state).toBe("done");
 }, 60_000);
@@ -249,6 +249,32 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
     expect(item(id).state).toBe("open");
     t.app.services.tracking.dismiss(id);
   }
+}, 60_000);
+
+test("a word of thanks in between is no second question, filler is no name", async () => {
+  const anna = (threadId: string, ms: number, body: string) =>
+    box.add({
+      id: `INBOX:${++n}`,
+      threadId,
+      from: "anna@acme.com",
+      to: box.email,
+      subject: "Re",
+      date: new Date(now + ms).toISOString(),
+      body,
+    });
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const a = asked("Confirm the lights");
+  anna(a.threadId, 1000, "Great, thanks!");
+  answer(a.threadId, "Yes, go ahead.", "anna@acme.com", at(2000));
+  const b = asked("Tell Anna if the evening works for the lights");
+  anna(b.threadId, 1000, "And lunch on Friday?");
+  answer(b.threadId, "Yes, that works for me!", "anna@acme.com", at(2000));
+  says({ settled: true, quote: "Yes, go ahead." });
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(1);
+  expect(item(a.id).state).toBe("done");
+  expect(item(b.id).state).toBe("open");
+  t.app.services.tracking.dismiss(b.id);
 }, 60_000);
 
 test("they wrote twice: an answer that names the item is judged, with what they asked", async () => {

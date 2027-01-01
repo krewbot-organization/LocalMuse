@@ -103,6 +103,10 @@ test("a thread with a mail missing isn't used", async () => {
   const first = ids(asked, "<1@x>");
   expect(await box({ a: first, s: ids(answer, "<2@x>", "<1@x>") }).b.thread("t1", "s")).toHaveLength(2);
   expect(await box({ a: first, s: ids(answer, "<3@x>", "<1@x> <2@x>") }).b.thread("t1", "s").catch(String)).toContain("is missing"); // prettier-ignore
+  // Its first mail here answers ones from before the person was in it.
+  const list = { data: { messages: ["t1", "s"].map((id) => ({ messageId: id, threadId: "t1", sender: "x" })) } };
+  const added = { t1: ids(asked, "<2@x>", "<1@x>"), s: ids(answer, "<3@x>", "<1@x> <2@x>") };
+  expect(await box(added, list).b.thread("t1", "s")).toHaveLength(2);
   expect(
     await box({ s: answer }, { data: { messages: [] } })
       .b.thread("t1", "s")

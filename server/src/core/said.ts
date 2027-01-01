@@ -1,0 +1,33 @@
+// Small checks on what somebody wrote, without a model.
+import { sharesWord } from "../feed/topics.ts";
+
+/** A few words of a title or promise that say nothing of what it's about. */
+const FILLER = new Set(
+  "about also and answer are asks back can come could does for from get has have her him his how if it its let know make me need needs not on our please she should tell that the them then they this time to up us was what when whether which who will with work works would yes you your der die das den dem ein eine einen mit für und ob ist sind wann was wie ihr ihm sie uns passt geht kann les des une pour avec est que qui quand los las una para con por che per del della sono".split(
+    " ",
+  ),
+);
+const THANKS = new Set(
+  "thanks thank you very much so many a lot ok okay great good perfect super nice cool awesome wonderful lovely all alright fine got it noted sounds cheers danke vielen dank dir ihnen schön gut prima toll alles klar merci beaucoup bien parfait gracias muchas vale perfecto grazie mille bene perfetto obrigado obrigada bedankt dankjewel dzięki dziękuję tack 👍 🙏 😊".split(
+    " ",
+  ),
+);
+const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** "Send the quote" without its verb: what it's about. Two words stay as they are ("Fotos schicken"). */
+export const subjectOf = (what: string) => {
+  const words = what.trim().split(/\s+/);
+  return (words.length > 2 ? words.slice(1) : words).filter((w) => !FILLER.has(wordsOf(w).join(""))).join(" ");
+};
+/** Whether `text` names what `what` is about. */
+export const mentions = (text: string, what: string) => {
+  const subject = subjectOf(what);
+  return /\p{L}{3}|\p{N}/u.test(subject) && sharesWord(subject, text);
+};
+/** "Great, thanks!": neither a question nor anything to answer, and no go for anything. */
+export const onlyThanks = (text: string) => wordsOf(text).every((w) => THANKS.has(w));
+/** Every number in `what` stands in `text` too. */
+export const numbersIn = (what: string, text: string) => {
+  const has = new Set<string>(text.match(/\d+/g) ?? []);
+  return (what.match(/\d+/g) ?? []).every((n) => has.has(n));
+};
