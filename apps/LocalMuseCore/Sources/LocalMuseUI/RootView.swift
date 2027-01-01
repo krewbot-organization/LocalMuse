@@ -170,6 +170,7 @@ public struct RootView: View {
         Group {
             chatSplit
         }
+            .watchesPresses()
             // A dozing assistant (hosted, asleep) is woken by the person; coming to the foreground reconnects
             // too (the app's scene phase). Each time it comes to the front, the assistant hears one
             // `devices.opened`.
@@ -831,7 +832,10 @@ public struct RootView: View {
                             menu: { chat in chatMenu(chat) })
                     .frame(maxWidth: 330)
                     .transition(.move(edge: .leading))
-                    .gesture(DragGesture().onEnded { v in if v.translation.width < -60 { drawerOpen = false } })
+                    // Alongside the rows' own gestures: a swipe that starts on a row closes the drawer too.
+                    .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { v in
+                        if v.translation.width < -60, abs(v.translation.height) < -v.translation.width { drawerOpen = false }
+                    })
             }
         }
         .animation(.snappy(duration: 0.28), value: drawerOpen)

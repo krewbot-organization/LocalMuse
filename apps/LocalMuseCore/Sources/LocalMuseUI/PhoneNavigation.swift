@@ -179,7 +179,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                                             in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .tapOnlyButton()
                         .contextMenu { menu(chat) }
                     }
                     let archived = session.archivedChats.filter(matches)
@@ -189,7 +189,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                                 Button { openChat(chat.id) } label: {
                                     ChatRow(chat: chat).padding(.vertical, 6).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .tapOnlyButton()
                                 .contextMenu { menu(chat) }
                             }
                         }
@@ -265,7 +265,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
             .background(on ? MuseTheme.wash : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .tapOnlyButton()
         .accessibilityIdentifier(id ?? "drawer.\(title.lowercased())")
     }
 }

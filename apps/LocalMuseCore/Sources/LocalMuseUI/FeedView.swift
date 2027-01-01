@@ -111,6 +111,7 @@ struct FeedView: View {
                         .foregroundStyle(MuseTheme.accent)
                         .background(MuseTheme.wash, in: Capsule())
                 }
+                .tapOnlyButton()
                 .help("Add to To-do")
                 Button { openInChat(post) } label: {
                     Label("Ask about this", systemImage: "bubble.left").font(.caption.weight(.semibold))
@@ -118,6 +119,7 @@ struct FeedView: View {
                         .foregroundStyle(MuseTheme.accent)
                         .background(MuseTheme.wash, in: Capsule())
                 }
+                .tapOnlyButton()
                 .help("Ask about this in the main chat")
                 Spacer()
                 // Only what the card doesn't show (owner, 2026-12-02: no option twice): Less like this, Hide.
@@ -274,7 +276,7 @@ struct FeedCard: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .tapOnlyButton()
         .accessibilityHint(onOpen != nil ? "Shows the whole post" : post.sourceUrl == nil ? "" : "Opens the source")
     }
 

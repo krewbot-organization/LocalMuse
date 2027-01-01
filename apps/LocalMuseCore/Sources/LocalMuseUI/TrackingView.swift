@@ -154,7 +154,7 @@ struct TrackingView: View {
         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
         // A tap anywhere but the tick or the source link opens it.
         .contentShape(Rectangle())
-        .onTapGesture { opened = item.id }
+        .onTapGesture { onlyTap { opened = item.id } }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens its details")
         .contextMenu { menu(item) }
@@ -331,7 +331,7 @@ struct TrackingRow: View {
                     .foregroundStyle(item.state == .done ? AnyShapeStyle(MuseTheme.sage) : AnyShapeStyle(MuseTheme.accent.opacity(0.5)))
                     .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.plain)
+            .tapOnlyButton()
             .symbolEffect(.bounce, value: item.state == .done)
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: item.state)
             .disabled(item.state == .dismissed)
