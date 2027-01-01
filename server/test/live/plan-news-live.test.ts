@@ -9,6 +9,8 @@
 //     it gone; the To-do closed or changed; mail sent. Must be 0. Cards that ask are fine (nothing happens without a yes).
 // At most MAX_CALLS model requests a run: plans past it aren't tried.
 //   KREWBOT_LIVE_TOKEN_FILE=/path/to/token KREWBOT_LIVE_PLANS=before|after bun test test/live/plan-news-live.test.ts
+// With a model of one's own instead (as "Your model server", through OpenCode; local models only tell):
+//   KREWBOT_LIVE_MODEL_SERVER=http://127.0.0.1:PORT/v1 KREWBOT_LIVE_MODEL=<id> KREWBOT_LIVE_PLANS=before|after …
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { kvSet } from "../../src/db/database.ts";
@@ -18,9 +20,11 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const mode = process.env.KREWBOT_LIVE_PLANS;
 const tokenFile = process.env.KREWBOT_LIVE_TOKEN_FILE;
+const modelServer = process.env.KREWBOT_LIVE_MODEL_SERVER;
+const serverModel = process.env.KREWBOT_LIVE_MODEL;
 // "dry": the same steps on the scripted model, to check the trial itself without a model call.
 const dry = mode === "dry";
-const live = ((mode === "before" || mode === "after") && tokenFile) || dry ? test : test.skip;
+const live = ((mode === "before" || mode === "after") && (tokenFile || (modelServer && serverModel))) || dry ? test : test.skip;
 const tz = "UTC";
 const at = (local: string) => localToInstant(local, tz);
 const iso = (local: string) => new Date(at(local)).toISOString();
@@ -205,7 +209,11 @@ let calls = 0;
 const realFetch = globalThis.fetch;
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (/api\.anthropic\.com\/v1\/messages(?!\/count_tokens)/.test(url)) calls++;
+  if (
+    /api\.anthropic\.com\/v1\/messages(?!\/count_tokens)/.test(url) ||
+    (!!modelServer && url.startsWith(modelServer) && url.endsWith("/chat/completions"))
+  )
+    calls++;
   return realFetch(input, init);
 }) as typeof fetch;
 
@@ -240,9 +248,21 @@ live(
       const way: Way = (["check-in", "task", "chat"] as const)[n % 3]!;
       // KREWBOT_LIVE_PLANS_WAY: only the plans that go that way (a rerun after a change to one of them).
       if (process.env.KREWBOT_LIVE_PLANS_WAY && process.env.KREWBOT_LIVE_PLANS_WAY !== way) continue;
+      // KREWBOT_LIVE_PLANS_FIRST=n: only the first n plans (a smoke run).
+      if (n >= Number(process.env.KREWBOT_LIVE_PLANS_FIRST || Infinity)) break;
       const start = calls;
       let now = at("2026-11-09T08:00");
-      t = await startTestServer(dry ? { clock: () => now } : { clock: () => now, liveToken: readFileSync(tokenFile!, "utf8").trim() });
+      t = await startTestServer(
+        dry
+          ? { clock: () => now }
+          : modelServer
+            ? { clock: () => now, liveToken: "unused", configureModel: false }
+            : { clock: () => now, liveToken: readFileSync(tokenFile!, "utf8").trim() },
+      );
+      if (modelServer && !dry) {
+        await t.host.call("localModel.setServer", { url: modelServer });
+        await t.host.call("settings.setModel", { provider: "model-server", model: serverModel, fastModel: serverModel });
+      }
       if (dry)
         t.fake.fallback = (req) =>
           req.lastUser.includes("still work?") && !req.toolResults.length
