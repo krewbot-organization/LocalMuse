@@ -1765,6 +1765,25 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   - a due date;
   - a source link and the chat it came from;
   - an optional wiki link.
+- **Urgent ends by itself.** It holds through the day it's needed (the day it was marked, its due date, or the day it's
+  snoozed to, whichever is last); then the server takes the mark off and the item stays. A background run with nothing
+  new can't mark it again or move its date to today or tomorrow; a newer mail, another amount, a real later date or the
+  person can.
+- **Account notices** (a new passkey, a new device, a code, an app's access, a changed password or recovery setting, a
+  suspicious sign-in) are one item of kind `notices`, "Were these you?". The check-in reports each mail with
+  `note_account_notice`; the server looks the mail up and writes the words: the sender's address as text, no link, the
+  service's name only when the address's own site has it. What can't be looked up is listed and says so. All but a code
+  and an app's access are said at once. Only the person answers, by tapping (`tracking.answerNotice`; done
+  means all were theirs, dismissed leaves them unanswered) or in a chat message of their own in a turn that read no outside text. "Not me" adds an urgent
+  item with what to do. What came in while they were looking stays open.
+  After each run the server looks through the new mails itself: one whose subject says a password or a way back into an
+  account was changed (`notice-words.ts`), and that the run neither noted nor put in To-do, is added too. A service is
+  named only where the sender's site is its own. An answer in the chat counts for the notices a message told the person
+  of, and only when the chat has read nothing from outside since they were asked; otherwise they answer in To-do.
+- **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
+  `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
+  ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are
+  offered once. Nothing closes without an answer, and `tracking.closed` lists what can be brought back for 30 days.
 - **UI on the Mac and iPhone:** a checklist. Each item has a checkbox and a menu: Open in chat, Snooze,
   Dismiss.
   - Ticking an item done tells the agent.

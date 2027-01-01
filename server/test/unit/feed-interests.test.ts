@@ -126,7 +126,7 @@ test("the news run's post carries it, and a chat on a shared assistant names nei
   worked = ["Running"];
   interests.show();
   const db = openDatabase(":memory:");
-  const feed = new Feed(db, new EventHub(db), { openBySource: () => undefined } as never, {} as never);
+  const feed = new Feed(db, new EventHub(db), { openBySource: () => undefined, noticedThread: () => false } as never, {} as never);
   const sources = {
     check: async (ref: string) => ({
       sourceType: "web",

@@ -479,3 +479,39 @@ describe("a function on the line doesn't make a note's text commands", () => {
     expect(bash(`mk(){ cp /tmp/x "$1"; }; mk "${HOME}/Library/Application Support/KrewBot/a"`)).toBe("deny");
   });
 });
+
+describe("brackets in quoted text or a reader's $(…) don't make a note's text commands", () => {
+  // A note saved with a heredoc stays text when the rest of the line has brackets in quoted text or a pattern.
+  const notes = [
+    "# Shopping list (made up)",
+    "- Apples (3); [link](https://example.com/a?x=1) — $2 `each` $(none)",
+    "1. [Bread] (whole wheat)",
+  ].join("\n");
+  const save = (after: string) => `cd notes\ncat > /tmp/notes.md <<'EOF'\n${notes}\nEOF\n${after}`;
+
+  test.each([
+    "",
+    "mv /tmp/notes.md notes.md",
+    `python3 -c "print(open('/tmp/notes.md').read())"`,
+    `python3 -c "import re; print(re.sub(r'\\((\\d+)\\)', '', open('/tmp/notes.md').read()))" > notes.md`,
+    'node -e \'console.log(require("fs").readFileSync("/tmp/notes.md", "utf8").length)\'',
+    "perl -ne 'print if /\\(3\\)/' /tmp/notes.md",
+    "awk 'length($0) > 2 { print }' /tmp/notes.md >> log.md",
+    "grep -E '(Apples|Bread)' /tmp/notes.md | head -3",
+    "sed -E 's/\\((.*)\\)/[\\1]/' /tmp/notes.md > notes.md",
+    'echo "updated $(date)" >> log.md',
+    "echo `date +%F` >> log.md",
+    "diff <(sort /tmp/notes.md) <(sort notes.md) | head",
+    "find . \\( -name '*.md' -o -name '*.txt' \\) -newer /tmp/notes.md",
+    'cp /tmp/notes.md "notes ($(date +%F)).md"',
+  ])("%s", (after) => {
+    expect(parseShell(save(after)).opaque).toEqual([]);
+    expect(bash(save(after))).toBe("allow");
+  });
+
+  test("python3 -c is read like python3 with a heredoc: its code isn't read, either way", () => {
+    const code = "import subprocess; subprocess.run(['ls', '-la'])";
+    expect(bash(`cat > /tmp/n.md <<'E'\n# a (b)\nE\npython3 - <<'PY'\n${code}\nPY`)).toBe("allow");
+    expect(bash(`cat > /tmp/n.md <<'E'\n# a (b)\nE\npython3 -c "${code}"`)).toBe("allow");
+  });
+});

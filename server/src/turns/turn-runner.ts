@@ -875,6 +875,8 @@ export class TurnRunner {
       ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
       background: true,
+      // Never the person's own turn, also while one is running in the same chat.
+      ownerTurn: false,
       ...(t.onlyTools ? { only: t.onlyTools } : {}),
       ...(t.krewbotTools ? { krewbotTools: t.krewbotTools } : {}),
     });

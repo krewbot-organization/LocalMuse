@@ -981,6 +981,28 @@ export const FriendConversation = Type.Object({
 });
 export type FriendConversation = Static<typeof FriendConversation>;
 
+/** Something a mail says happened on one of the person's accounts. */
+export const AccountNotice = Type.Object({
+  id: Id,
+  what: Type.Union([
+    Type.Literal("password"),
+    Type.Literal("recovery"),
+    Type.Literal("suspicious"),
+    Type.Literal("device"),
+    Type.Literal("passkey"),
+    Type.Literal("code"),
+    Type.Literal("app"),
+  ]),
+  label: Type.String({ description: 'What happened, to show: "New passkey"' }),
+  service: Type.Optional(Type.String({ description: "The account's service; absent when the sender doesn't have that name" })),
+  sender: Type.Optional(
+    Type.String({ description: "The mail's From address, shown as text, never as a link; absent: it couldn't be checked" }),
+  ),
+  at: Type.Integer({ description: "When the mail came" }),
+  answer: Type.Optional(Type.Union([Type.Literal("mine"), Type.Literal("not_mine")])),
+});
+export type AccountNotice = Static<typeof AccountNotice>;
+
 export const TrackingItem = Type.Object({
   id: Id,
   title: Type.String(),
@@ -997,8 +1019,25 @@ export const TrackingItem = Type.Object({
   createdAt: Type.Integer(),
   updatedAt: Type.Integer(),
   closedAt: Type.Optional(Type.Integer()),
+  kind: Type.Optional(
+    Type.Literal("notices", {
+      description:
+        'The one question about account notices, "Were these you?": first on the list, without its date (always today\'s, for older apps). Done: all were theirs',
+    }),
+  ),
+  notices: Type.Optional(Type.Array(AccountNotice, { description: "With kind notices, newest first" })),
+  addedBy: Type.Optional(Type.Union([Type.Literal("person"), Type.Literal("assistant")])),
 });
 export type TrackingItem = Static<typeof TrackingItem>;
+
+/** Old open items to ask about in one go; nothing is closed without an answer (`tracking.answerTidy`). */
+export const TrackingTidy = Type.Object({
+  kind: Type.Union([Type.Literal("first"), Type.Literal("weekly")], {
+    description: "weekly: the assistant added them itself. first, offered once: from before it was kept who added what",
+  }),
+  itemIds: Type.Array(Id),
+});
+export type TrackingTidy = Static<typeof TrackingTidy>;
 
 /** friend: a check-in's suggestion to ask a friend (friends.md); its sourceUrl is krewbot://friend-ask?f=<id>&m=<message>. */
 export const FeedSourceType = Type.Union([

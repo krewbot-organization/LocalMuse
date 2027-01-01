@@ -201,7 +201,9 @@ test("a database from before: its watches stay as they were, with no end", async
     const before = old.schedules.list();
     old.schedules.stop();
     // Before ends_at (and quiet_since, limit_owed_at, the follows table, the facts' dates, the untrusted mark, the
-    // unasked messages, the brief mark and the runs' history, added after it).
+    // unasked messages, the brief mark, the runs' history, and To-do's urgent day and account notices, added after it).
+    old.db.run("DROP TABLE account_notices");
+    for (const c of ["urgent_day", "kind", "added_by", "kept", "said"]) old.db.run(`ALTER TABLE tracking_items DROP COLUMN ${c}`);
     old.db.run("DROP INDEX chats_schedule");
     for (const c of ["due_at", "missed"]) old.db.run(`ALTER TABLE chats DROP COLUMN ${c}`);
     for (const c of ["fails", "fail_told_at", "late_told_at", "late_due_at", "late_ran_at", "late_missed", "late_off", "delayed_from"])
@@ -217,7 +219,7 @@ test("a database from before: its watches stay as they were, with no end", async
     for (const i of ["messages_at", "messages_chat_at"]) old.db.run(`DROP INDEX ${i}`);
     old.db.run("ALTER TABLE feed_posts DROP COLUMN owner_only");
     for (const x of ["feed_topic_mentions", "feed_topics"]) old.db.run(`DROP TABLE ${x}`);
-    old.db.run(`PRAGMA user_version = ${SCHEMA - 12}`);
+    old.db.run(`PRAGMA user_version = ${SCHEMA - 13}`);
     old.db.close();
     const now = server(clock, openDatabase(path));
     expect(now.schedules.list()).toEqual(before);

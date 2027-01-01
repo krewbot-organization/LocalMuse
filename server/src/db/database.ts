@@ -749,6 +749,31 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN late_off INTEGER;
   ALTER TABLE schedules ADD COLUMN delayed_from INTEGER;
   `,
+  `
+  -- The last day an item is urgent (tracking.ts); null: never marked, or marked before this was kept.
+  ALTER TABLE tracking_items ADD COLUMN urgent_day TEXT;
+  -- 'notices': the one question about account notices (below).
+  ALTER TABLE tracking_items ADD COLUMN kind TEXT;
+  -- Who added it: 'person' (they asked, or tapped) or 'assistant' (on its own); null: before this was kept.
+  ALTER TABLE tracking_items ADD COLUMN added_by TEXT;
+  -- The person was asked whether to close it and kept it.
+  ALTER TABLE tracking_items ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+  -- The amounts and times it named before, so one dropped and named again isn't news.
+  ALTER TABLE tracking_items ADD COLUMN said TEXT;
+  CREATE TABLE account_notices (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    mail_id TEXT NOT NULL,
+    what TEXT NOT NULL,
+    service TEXT,
+    sender TEXT,
+    at INTEGER NOT NULL,
+    answer TEXT,
+    untold INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX account_notices_item ON account_notices(item_id);
+  `,
   // What the person is into, worked out from their chats for the daily news (feed/topics.ts): a name and its kind, the
   // days it came up (never the words), and the ones they removed, kept so they don't come back.
   `
