@@ -636,16 +636,18 @@ final class PhoneUITests: XCTestCase {
     func testALongPressInTheWideListNeverOpensTheChat() throws {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        // Also after a failure, or the tests after it run on the side too.
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
         guard app.buttons["toolbar.drawer"].waitForNonExistence(timeout: 10) else { throw XCTSkip("Needs a large iPhone") }
         let row = app.cells.containing(NSPredicate(format: "label CONTAINS[c] 'Vendors'")).firstMatch
-        if !row.waitForExistence(timeout: 5) || !row.isHittable { app.navigationBars.buttons.firstMatch.tap() }
-        for _ in 0..<8 where !(row.exists && row.isHittable) { app.cells.firstMatch.swipeUp() }
+        if !app.cells.firstMatch.waitForExistence(timeout: 5) { app.navigationBars.buttons.firstMatch.tap() }
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
         let open = app.navigationBars["Vendors"]
         for _ in 0..<3 {
             row.press(forDuration: 0.4)
             Thread.sleep(forTimeInterval: 1)
             XCTAssertFalse(open.exists, "a press of 0.4 s opened the chat")
+            XCTAssertFalse(row.isSelected, "the row looks chosen, but its chat isn't open")
             if app.buttons["Rename…"].exists {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap()
                 XCTAssertTrue(app.buttons["Rename…"].waitForNonExistence(timeout: 5))
