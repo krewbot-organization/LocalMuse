@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CalendarNews } from "../../checkin/calendar-news.ts";
 import type { Feed } from "../../feed/feed.ts";
 import type { FeedSources } from "../../feed/sources.ts";
 import type { FeedPost } from "../../protocol/models.ts";
@@ -6,7 +7,7 @@ import { defineTool } from "../endpoint.ts";
 import { listedId } from "../listed-id.ts";
 
 /** The Feed for the agent (design §11, feed-design.md §3): post, list and take down posts. */
-export function feedTools(feed: Feed, sources: FeedSources) {
+export function feedTools(feed: Feed, sources: FeedSources, calendarNews?: Pick<CalendarNews, "refusal">) {
   return [
     defineTool({
       name: "feed_post",
@@ -23,13 +24,22 @@ export function feedTools(feed: Feed, sources: FeedSources) {
           .describe(
             "app:<url> with an item's own link (its url / html_url / webLink field, or display_url for Gmail and Google Calendar) from an app read in this run, gmail:<threadId>, cal:<eventId>, or web:<url> for a page from your own web search results",
           ),
+        affects: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            "In a check-in, for an event that didn't change: the other thing it gets in the way of or changes, as a source_ref or a To-do item's id. The post says how",
+          ),
         replaces: listedId().min(1).optional().describe("Id of an existing post this one updates (the same story in a new thread)"),
       },
-      handler: async (ctx, { sourceRef, ...input }) => {
+      handler: async (ctx, { sourceRef, affects, ...input }) => {
         if (ctx.turnId.startsWith("news ") && !sourceRef.trim().startsWith("web:"))
           return { text: "News comes from web:<url>, a page from your own web search results.", isError: true };
         const source = await sources.check(sourceRef.trim(), ctx.turnId);
         if (typeof source === "string") return { text: source, isError: true };
+        const known = await calendarNews?.refusal(ctx.turnId, source, affects?.trim() || undefined);
+        if (known) return { text: known, isError: true };
         const r = feed.post(input, source, ctx.turnId);
         if (typeof r === "string") return { text: r, isError: true };
         return { text: `${r.updated ? "Updated" : "Posted"} ${describe(r.post)}` };

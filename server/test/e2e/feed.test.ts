@@ -201,6 +201,8 @@ describe("feed", () => {
         return { text: "Nothing urgent." };
       },
     );
+    // Moved, all of them: news, so only what the user did keeps them out.
+    for (const id of ["e1", "e2", "e3"]) box.touchEvent({ id, summary: id, start: "2026-11-14", end: "2026-11-15", allDay: true });
     box.touchEvent({ id: "e4", summary: "e4 moved", start: "2026-11-14", end: "2026-11-15", allDay: true });
     expect(await tick("2026-11-09T13:05")).toMatchObject({ ran: true, ok: true });
   }, 60_000);
@@ -259,4 +261,32 @@ describe("feed", () => {
     t.app.services.feed.prune();
     expect(all()).toEqual([]);
   });
+
+  test("a check-in posts an event only when something about it is new; the prompt says what changed", async () => {
+    const day = "2026-12-11";
+    box.addEvent({ id: "market", summary: "Design market", start: `${day}T10:30:00-05:00`, end: `${day}T12:00:00-05:00` });
+    box.addEvent({ id: "vet", summary: "Vet", start: `${day}T15:00:00-05:00`, end: `${day}T15:30:00-05:00` });
+    box.touchEvent({ id: "vet", summary: "Vet", start: `${day}T16:00:00-05:00`, end: `${day}T16:30:00-05:00` });
+    let prompt = "";
+    t.fake.enqueue(
+      (req) => {
+        prompt = req.lastUser;
+        return {
+          tools: [
+            feedPost("Design market today 10:30", "It's on today.", "cal:market"),
+            feedPost("Vet moved to 16:00", "It was 15:00.", "cal:vet"),
+          ],
+        };
+      },
+      (req) => {
+        expect(req.toolResults.map((r) => r.isError)).toEqual([true, false]);
+        expect(req.toolResults[0]!.text).toContain("The calendar shows this already");
+        return { text: "Nothing urgent." };
+      },
+    );
+    expect(await tick(`${day}T07:00`)).toMatchObject({ ran: true, ok: true });
+    expect(prompt).toContain("event vet: “Vet”");
+    expect((await posts()).some((p) => p.sourceRef === "cal:vet")).toBe(true);
+    expect((await posts()).some((p) => p.sourceRef === "cal:market")).toBe(false);
+  }, 60_000);
 });

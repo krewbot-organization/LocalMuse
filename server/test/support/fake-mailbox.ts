@@ -48,9 +48,15 @@ export class FakeMailbox {
     this.mail.push({ unread: true, ...mail, seq: ++this.seq });
   }
   /** Adds or changes an event now. */
+  private readonly changes = new Map<string, "new" | "moved" | undefined>();
   touchEvent(e: FakeEvent) {
     const full: CalendarEvent & { seq: number } = { allDay: false, attendees: [], status: "confirmed", ...e, seq: ++this.seq };
     const i = this.events.findIndex((x) => x.id === e.id);
+    const was = this.events[i];
+    this.changes.set(
+      e.id,
+      !was ? "new" : was.start !== full.start || was.end !== full.end || was.location !== full.location ? "moved" : undefined,
+    );
     if (i >= 0) this.events[i] = full;
     else this.events.push(full);
   }
@@ -136,7 +142,10 @@ export class FakeMailbox {
         return "expired";
       }
       const changed = this.events.filter((e) => e.seq > Number(token ?? -1));
-      return { events: changed.map((e) => this.event(e.id)), syncToken: String(this.seq) };
+      return {
+        events: changed.map((e) => ({ ...this.event(e.id), ...(this.changes.get(e.id) ? { change: this.changes.get(e.id) } : {}) })),
+        syncToken: String(this.seq),
+      };
     },
     listEvents: async () => this.events.map((e) => this.event(e.id)),
     getEvent: async (id) => this.event(id),

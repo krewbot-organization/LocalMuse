@@ -4,6 +4,7 @@ import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { FeedPost, TrackingItem } from "../protocol/models.ts";
+import { startOfDay } from "../schedules/recurrence.ts";
 import type { Tracking } from "../tracking/tracking.ts";
 import type { CheckedSource } from "./sources.ts";
 
@@ -52,6 +53,7 @@ export class Feed {
     private readonly tracking: Tracking,
     private readonly chats: ChatStore,
     private readonly now: () => number = Date.now,
+    private readonly timeZone: () => string = () => "UTC",
   ) {}
 
   /** Adds or updates a post. `passId` is the turn that wrote it (the cap counts posts per pass). Returns a refusal as a string. */
@@ -248,9 +250,9 @@ export class Feed {
     }
   }
 
-  /** New web posts in the last 24 hours (updates to a post don't count). */
+  /** New web posts on the person's day (updates to a post don't count): a run is at another time each day. */
   private webPostsToday(): number {
-    const since = this.now() - DAY;
+    const since = startOfDay(this.now(), this.timeZone());
     return (this.db.query("SELECT COUNT(*) AS n FROM feed_posts WHERE source_type = 'web' AND created_at >= ?").get(since) as { n: number })
       .n;
   }

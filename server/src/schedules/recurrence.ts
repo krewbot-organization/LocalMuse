@@ -279,3 +279,6 @@ export function shortestGapMs(when: When, tz: string, afterMs: number): number |
   }
   return shortest;
 }
+
+/** The start of the person's day, for what's counted by day. */
+export const startOfDay = (ms: number, tz: string): number => localToInstant(`${withOffset(ms, tz).slice(0, 10)}T00:00`, tz);

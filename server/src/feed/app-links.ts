@@ -3,6 +3,7 @@
  * reported it in a read the same run made, on that app's own web domains. Links merely mentioned inside an
  * item (a phishing link in an email body) don't count, and neither does anything the run wrote itself.
  */
+import { localToInstant } from "../schedules/recurrence.ts";
 
 /** Item fields that hold the item's own web address, in the apps we know. */
 const PERMALINK_KEYS = new Set([
@@ -73,6 +74,20 @@ export interface AppLink {
   url: string;
   app: string;
   host: string;
+  /** The item is an event: when it is, and what the app says of its last change. */
+  event?: AppEvent;
+  /** When the item (a mail) came in. */
+  at?: number;
+}
+
+export interface AppEvent {
+  start: number;
+  end: number;
+  allDay: boolean;
+  created?: number;
+  updated?: number;
+  /** Somebody else's, sent to them. */
+  invited?: boolean;
 }
 
 export class AppLinkLog {
@@ -94,18 +109,25 @@ export class AppLinkLog {
       links = new Map();
       this.runs.set(runId, links);
     }
-    const keep = (raw: string) => {
+    const keep = (raw: string, item: Record<string, unknown>) => {
       const link = checked(raw, domains);
-      if (link && links!.size < MAX_LINKS) links!.set(link.href, { url: link.href, app: app.name, host: link.host });
+      if (!link || links!.size >= MAX_LINKS) return;
+      const event = eventOf(item);
+      const at = event ? undefined : timeOf(item.messageTimestamp ?? item.receivedDateTime ?? item.internalDate);
+      links!.set(link.href, {
+        ...{ url: link.href, app: app.name, host: link.host },
+        ...(event ? { event } : {}),
+        ...(at !== undefined ? { at } : {}),
+      });
     };
     walk(data, (key, value, item) => {
       if (typeof value !== "string") return;
-      if (PERMALINK_KEYS.has(key.toLowerCase())) keep(value);
+      if (PERMALINK_KEYS.has(key.toLowerCase())) keep(value, item);
       // A bare home page (Gmail's profile read gives https://mail.google.com) is no item's link.
-      if (key === "display_url" && DISPLAY_URL_TOOLKITS.has(app.toolkit ?? "") && /^https:\/\/[^/]+\/./.test(value)) keep(value);
+      if (key === "display_url" && DISPLAY_URL_TOOLKITS.has(app.toolkit ?? "") && /^https:\/\/[^/]+\/./.test(value)) keep(value, item);
       // Gmail returns thread ids, not links: the thread's own address is built from its id.
-      if (app.toolkit === "gmail" && /^thread_?id$/i.test(key) && /^[a-zA-Z0-9]+$/.test(value) && item)
-        keep(`https://mail.google.com/mail/#all/${value}`);
+      if (app.toolkit === "gmail" && /^thread_?id$/i.test(key) && /^[a-zA-Z0-9]+$/.test(value))
+        keep(`https://mail.google.com/mail/#all/${value}`, item);
     });
   }
 
@@ -122,7 +144,7 @@ export class AppLinkLog {
 }
 
 /** Every key/value in the result, skipping other people's text. */
-function walk(v: unknown, fn: (key: string, value: unknown, item: boolean) => void, depth = 0): void {
+function walk(v: unknown, fn: (key: string, value: unknown, item: Record<string, unknown>) => void, depth = 0): void {
   if (depth > 8 || v === null || typeof v !== "object") return;
   if (Array.isArray(v)) {
     for (const x of v.slice(0, 200)) walk(x, fn, depth + 1);
@@ -130,9 +152,40 @@ function walk(v: unknown, fn: (key: string, value: unknown, item: boolean) => vo
   }
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     if (CONTENT_KEYS.test(k)) continue;
-    fn(k, x, true);
+    fn(k, x, v as Record<string, unknown>);
     walk(x, fn, depth + 1);
   }
+}
+
+/** A time as apps write it: a text, or { dateTime, timeZone } or { date } (Google, Outlook). Undefined when it's not clear. */
+function timeOf(v: unknown): number | undefined {
+  const o = (v && typeof v === "object" ? v : { dateTime: v }) as { dateTime?: unknown; date?: unknown; timeZone?: unknown };
+  const text = typeof o.dateTime === "string" ? o.dateTime : typeof o.date === "string" ? o.date : undefined;
+  if (!text) return undefined;
+  let at: number;
+  if (/^\d{10,13}$/.test(text)) at = Number(text.padEnd(13, "0"));
+  else if (/T.*(?:Z|[+-]\d\d:?\d\d)$/.test(text) || /^\d{4}-\d\d-\d\d$/.test(text)) at = Date.parse(text);
+  else if (typeof o.timeZone !== "string") return undefined;
+  else
+    try {
+      at = localToInstant(text.slice(0, 16), o.timeZone);
+    } catch {
+      return undefined; // Windows' zone names
+    }
+  return Number.isNaN(at) ? undefined : at;
+}
+
+function eventOf(item: Record<string, unknown>): AppEvent | undefined {
+  const [start, end] = [timeOf(item.start), timeOf(item.end)];
+  if (start === undefined || end === undefined) return undefined;
+  const [created, updated] = [timeOf(item.created ?? item.createdDateTime), timeOf(item.updated ?? item.lastModifiedDateTime)];
+  const organizer = item.organizer as { self?: unknown } | undefined;
+  return {
+    ...{ start, end, allDay: item.isAllDay === true || !!(item.start as { date?: unknown }).date },
+    ...(created !== undefined ? { created } : {}),
+    ...(updated !== undefined ? { updated } : {}),
+    ...(organizer && typeof organizer === "object" && organizer.self !== true && item.isOrganizer !== true ? { invited: true } : {}),
+  };
 }
 
 function domainsOf(app: AppOfResult): string[] {

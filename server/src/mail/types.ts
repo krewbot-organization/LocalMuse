@@ -105,6 +105,13 @@ export interface CalendarEvent {
   htmlLink?: string;
 }
 
+/** An event that isn't as it was at the last look. */
+export interface ChangedEvent extends CalendarEvent {
+  /** "moved": another time, place or standing. Left out: something else in it changed, or what it was isn't known. */
+  change?: "new" | "moved" | "cancelled";
+  was?: Pick<CalendarEvent, "start" | "end" | "location">;
+}
+
 /** An answer to a calendar invite. */
 export type InviteAnswer = "accept" | "decline" | "maybe";
 
@@ -157,7 +164,7 @@ export interface AccountProvider {
   mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
   mailSummaries(ids: string[]): Promise<MailSummary[]>;
   /** Without a token: a full sync whose events callers ignore (they keep the token). */
-  calendarChanges(syncToken?: string): Promise<{ events: CalendarEvent[]; syncToken: string } | "expired">;
+  calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired">;
   listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]>;
   getEvent(eventId: string): Promise<CalendarEvent>;
   createEvent(e: NewEvent): Promise<CalendarEvent>;

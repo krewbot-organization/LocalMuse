@@ -2,11 +2,12 @@ import type { ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
-import type { CalendarEvent, MailSummary } from "../mail/types.ts";
+import type { ChangedEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
 import { eventTimes } from "../mcp/tools/mail-calendar.ts";
+import type { CalendarNews } from "./calendar-news.ts";
 import type { CalendarBirthdays, CalendarComing } from "../memory/calendar-birthdays.ts";
 import { FIRST_HOUR, LAST_HOUR } from "../proactive/unasked.ts";
 import { localTime, localToInstant, withOffset } from "../schedules/recurrence.ts";
@@ -103,6 +104,8 @@ export interface CheckInDeps {
   /** Renewals a mailbox couldn't be asked about before are checked again, each morning. */
   retryRenewals?(day: string): Promise<void>;
   /** Keeps a renewal mail refused in this run out of To-do, the Feed and what's said. */
+  /** Holds back posts that only repeat the calendar. */
+  calendarNews?: Pick<CalendarNews, "begin">;
   refusedMail?: Pick<RefusedMail, "begin" | "speaks">;
   /** A message the person should be told about now (a notification). */
   alert?(chatId: string, messageId: string, body: string, item?: TrackingItem): void;
@@ -127,7 +130,7 @@ interface AccountChanges {
   account: Account;
   /** New inbox mail; `unknown` when Gmail's history expired (or there was no cursor yet). */
   mail: MailSummary[] | "unknown";
-  calendar: CalendarEvent[] | "unknown";
+  calendar: ChangedEvent[] | "unknown";
   cursors: { gmail?: string; calendar?: string };
 }
 
@@ -365,6 +368,14 @@ export class CheckIn {
     const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, startedAt: started };
     this.pass = pass;
     const endNumbers = this.d.tracking.numberFor(passId);
+    const endCalendar = this.d.calendarNews?.begin(passId, {
+      events: changes.flatMap((c) => (Array.isArray(c.calendar) ? c.calendar : [])),
+      threads:
+        changes.length < accounts.length || changes.some((c) => c.mail === "unknown" || c.mail.length >= MAX_LISTED)
+          ? undefined
+          : new Set(changes.flatMap((c) => (Array.isArray(c.mail) ? c.mail.map((m) => `gmail:${m.threadId}`) : []))),
+      since: first ? started - 24 * HOUR : win.start,
+    });
     const endRefused = this.d.refusedMail?.begin(passId) ?? (() => {});
     // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
     // counts as failed. It keeps the first failure's time.
@@ -398,6 +409,7 @@ export class CheckIn {
     this.pass = undefined;
     endNumbers();
     endRefused();
+    const known = endCalendar?.() ?? 0;
     // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
     // offers the same changes (apps' too) again.
     if (!result.ok || this.interrupted) {
@@ -410,7 +422,13 @@ export class CheckIn {
     await this.d.commitMemory("Check-in").catch((err) => log.warn("couldn't commit memory", { error: String(err) }));
     const covered = coveredDates(result.text);
     if (morning) await this.hold(today, [...onCalendar, ...coming.map((c) => c.id)], coming, covered, birthdays.length > 0);
-    log.info("check-in done", { morning, urgent: posted.length, tools: result.toolCalls.length });
+    log.info("check-in done", {
+      morning,
+      urgent: posted.length,
+      tools: result.toolCalls.length,
+      posts: this.d.feed.countForPass(passId),
+      known,
+    });
     return { ran: true, morning, ok: true, urgent: posted.length, posted: posted.length > 0 };
   }
 
@@ -742,7 +760,7 @@ export class CheckIn {
       else {
         lines.push(`- Calendar changes (${c.calendar.length}):`);
         for (const e of c.calendar.slice(0, MAX_LISTED)) {
-          lines.push(`  - event ${e.id}: ${e.status === "cancelled" ? "CANCELLED" : `“${e.summary}” ${eventTimes(e, tz)}`}`);
+          lines.push(`  - event ${e.id}: ${eventChange(e, tz)}`);
         }
       }
       context.push(lines.join("\n"));
@@ -771,7 +789,7 @@ export class CheckIn {
   }
 }
 
-const MORNING = `This is the morning pass: also look over today's calendar and the open To-do items (due today, overdue, or not updated in days), and note anything that needs doing today. A Feed post about something unusual today is fine; don't post the routine schedule.
+const MORNING = `This is the morning pass: also look over today's calendar and the open To-do items (due today, overdue, or not updated in days), and note anything that needs doing today. Don't post what the calendar shows anyway.
 
 `;
 
@@ -811,7 +829,7 @@ export const CHECK_IN_TOOLS = new Set([
 const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own, not in a conversation; the user doesn't see this session. Look at what's new above (read threads and events with your mail and calendar tools when the summary isn't enough; MEMORY.md has context about the user) and keep the To-do list and the Feed current. Each item has one home; decide in this order:
 
 1. To-do: it goes wrong if nobody acts, or the user asked to be reminded (a reply that's needed, a payment or deadline, a document to sign, a conflict to resolve). Give it a due date when there is one and pass its source (gmail:<threadId> or cal:<eventId>). Mark it urgent only when it needs attention within hours (today); most things aren't urgent. Update or close existing items instead of adding duplicates; close items the news resolves.
-2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.
+2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). An event they can see in their calendar isn't news: post one only when it moved, was cancelled or is an invitation, or when it affects something else (\`affects\`). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.
 3. A mail about a subscription: a yearly plan renewing, a trial ending or a price going up goes only to note_renewal, never to track or the Feed, also not as a warning that it may be fake. If it's refused, leave it off. Monthly renewals: nothing.
 4. Otherwise nothing: newsletters, receipts, notifications, routine meetings already on the calendar. Doing nothing is a normal result.
 
@@ -819,6 +837,15 @@ const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own,
 - Don't send email or change the calendar unless the user's instructions ask for that; anything that needs approval is queued as usual.
 
 Finish with one line for each urgent item, as "<its To-do id>: " (such as "T1: ") and what you'd say to the user about it: one or two plain sentences, the way you'd talk to them, with who or what it's about, by when, and the next step. Keep each line to its own item. KrewBot leaves out what they've been told before and sends the rest. If nothing is urgent, finish with: Nothing urgent.`;
+
+/** What changed on an event, with how it was before where that's known. */
+function eventChange(e: ChangedEvent, tz: string): string {
+  const name = e.summary ? `“${e.summary}” ` : "";
+  const before = e.was && `${eventTimes({ ...e, ...e.was, wall: undefined }, tz)}${e.was.location ? ` at ${e.was.location}` : ""}`;
+  if (e.status === "cancelled") return `CANCELLED${name ? ` ${name.trim()}` : ""}${before ? ` (was ${before})` : ""}`;
+  const now = `${name}${eventTimes(e, tz)}${e.location ? ` at ${e.location}` : ""}`;
+  return e.change === "new" ? `${now} (new)` : before ? `${now} (was ${before})` : now;
+}
 
 function postLine(p: FeedPost): string {
   const state =

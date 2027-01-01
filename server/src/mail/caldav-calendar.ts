@@ -4,7 +4,7 @@ import ICAL from "ical.js";
 import { localToInstant } from "../schedules/recurrence.ts";
 import { DAVClient, type DAVCalendar, type DAVCalendarObject } from "tsdav";
 import { randomUUID } from "node:crypto";
-import { AccountApiError, type CalendarEvent, type InviteAnswer, type NewEvent } from "./types.ts";
+import { AccountApiError, type CalendarEvent, type ChangedEvent, type InviteAnswer, type NewEvent } from "./types.ts";
 
 export interface CalDavLogin {
   serverUrl: string;
@@ -191,31 +191,87 @@ export class CalDavCalendar {
     if (!res.ok && res.status !== 404) throw new AccountApiError(res.status, `The calendar refused to delete it (${res.status})`);
   }
 
-  /** Events added, changed or removed since the cursor (a JSON map of object URL → ETag). */
-  async calendarChanges(syncToken?: string): Promise<{ events: CalendarEvent[]; syncToken: string } | "expired"> {
-    let before: Record<string, string> | undefined;
+  /**
+   * Events added, changed or removed since the cursor: a JSON map of object URL → ETag, and how each event stood. One
+   * that only left the window (it's over) or came into it (it's 90 days ahead now) isn't a change.
+   */
+  async calendarChanges(syncToken?: string): Promise<{ events: ChangedEvent[]; syncToken: string } | "expired"> {
+    let before: Cursor | undefined;
     if (syncToken) {
       try {
-        before = (JSON.parse(syncToken) as { v: number; etags: Record<string, string> }).etags;
+        before = JSON.parse(syncToken) as Cursor;
       } catch {
         return "expired";
       }
     }
     const c = await this.client();
     const now = Date.now();
-    const objects = await this.objects(c, new Date(now - WINDOW_BACK_MS).toISOString(), new Date(now + WINDOW_AHEAD_MS).toISOString());
+    const window = { from: now - WINDOW_BACK_MS, to: now + WINDOW_AHEAD_MS };
+    const objects = await this.objects(c, new Date(window.from).toISOString(), new Date(window.to).toISOString());
     const selves = await this.selves(c);
     const etags = Object.fromEntries(objects.map((o) => [o.url, o.etag ?? hash(o.data)]));
-    const events: CalendarEvent[] = [];
-    if (before) {
-      for (const o of objects) if (before[o.url] !== etags[o.url]) events.push(...toEvents(o, selves).slice(0, 1));
-      for (const url of Object.keys(before)) {
-        if (!(url in etags)) events.push({ id: url, summary: "", start: "", end: "", allDay: false, attendees: [], status: "cancelled" });
+    const seen: Record<string, Seen> = {};
+    const events: ChangedEvent[] = [];
+    for (const o of objects) {
+      const old = before?.seen?.[o.url];
+      const same = before?.etags[o.url] === etags[o.url];
+      // What repeats moves on by itself: its last time in the window is worked out again each time.
+      if (same && old && !old.repeats) {
+        seen[o.url] = old;
+        continue;
+      }
+      const event = toEvents(o, selves)[0];
+      if (!event) continue;
+      const times = event.recurring ? toEvents(o, selves, window) : [event];
+      const { summary, start, end, location, status } = event;
+      seen[o.url] = {
+        ...{ summary, start, end, status, last: times.at(-1)?.end ?? end },
+        ...(location ? { location } : {}),
+        ...(event.recurring ? { repeats: true } : {}),
+      };
+      if (!before || same) continue;
+      if (!(o.url in before.etags)) {
+        const ahead = before.at === undefined ? undefined : before.at + WINDOW_AHEAD_MS;
+        if (ahead !== undefined && times[0] && ms(times[0].start) >= ahead) continue;
+        events.push({ ...event, ...(ahead === undefined ? {} : { change: "new" }) });
+      } else {
+        const moved = old && (old.start !== start || old.end !== end || (old.location ?? "") !== (location ?? "") || old.status !== status);
+        events.push({
+          ...event,
+          ...(moved ? { change: status === "cancelled" ? "cancelled" : "moved", was: wasOf(old) } : {}),
+        });
       }
     }
-    return { events, syncToken: JSON.stringify({ v: 1, etags }) };
+    for (const url of Object.keys(before?.etags ?? {})) {
+      if (url in etags) continue;
+      const old = before!.seen?.[url];
+      if (old && ms(old.last) <= window.from) continue;
+      const gone = { id: url, summary: old?.summary ?? "", start: old?.start ?? "", end: old?.end ?? "", allDay: false, attendees: [] };
+      events.push({ ...gone, status: "cancelled", change: "cancelled", ...(old ? { was: wasOf(old) } : {}) });
+    }
+    return { events, syncToken: JSON.stringify({ v: 2, at: now, etags, seen } satisfies Cursor) };
   }
 }
+
+interface Cursor {
+  v: number;
+  etags: Record<string, string>;
+  /** Since v2: when it was made, and how each event stood. */
+  at?: number;
+  seen?: Record<string, Seen>;
+}
+interface Seen {
+  summary: string;
+  start: string;
+  end: string;
+  location?: string;
+  status: string;
+  /** The end of its last time in the window. */
+  last: string;
+  repeats?: true;
+}
+const wasOf = (s: Seen) => ({ start: s.start, end: s.end, ...(s.location ? { location: s.location } : {}) });
+const ms = (at: string) => new Date(at).getTime();
 
 const PARTSTAT: Record<InviteAnswer, string> = { accept: "ACCEPTED", decline: "DECLINED", maybe: "TENTATIVE" };
 
