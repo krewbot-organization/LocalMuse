@@ -337,7 +337,9 @@ export const UNREADABLE_BACK =
   "Not run, and no card: in a scheduled task KrewBot doesn't run a command it can't read, and doesn't ask about it. Write it more simply and try once more: save notes or other text with the file tool (or in a command of its own), then run the rest as separate plain commands.";
 /** The second time in a row: the step is skipped, and the report says so. */
 export const UNREADABLE_SKIP =
-  "Not run: this command can't be read either. Skip this step, carry on with the rest of the task, and say in your report that this step was skipped because KrewBot couldn't read its command.";
+  "Not run: this command can't be read either. Skip this step, carry on with the rest of the task, and say in your report that this step was skipped because KrewBot couldn't read its command (a worker says it in the report it sends back, so the task's own report says it too).";
+/** The hints a scheduled run gets in all; after them, each unreadable command is skipped at once. */
+const MAX_UNREADABLE_HINTS = 5;
 const RESULT_NOTE = /^The (worker|scheduled task|background command) "/;
 
 /** Whose an item is: a person's message, its sender's; KrewBot's note or a wake, its person's if it has one. */
@@ -1581,6 +1583,7 @@ export class TurnRunner {
   forget(chatId: string): void {
     this.drop(chatId);
     this.sentBack.delete(chatId);
+    this.hintsGiven.delete(chatId);
     this.env.runtime()?.closeChat?.(chatId);
   }
 
@@ -1593,6 +1596,8 @@ export class TurnRunner {
    * unreadable too, with none run between, the step is skipped.
    */
   private readonly sentBack = new Set<string>();
+  /** The hints each scheduled run (its chat's id) has had, up to MAX_UNREADABLE_HINTS. */
+  private readonly hintsGiven = new Map<string, number>();
   private readonly continuations = new Map<string, string[]>();
 
   private trackDeadline(w: Worker) {
@@ -1817,7 +1822,11 @@ export class TurnRunner {
       {
         asker,
       },
-    ).finally(() => this.mcp.scheduleRunEnded(worker.id));
+    ).finally(() => {
+      this.mcp.scheduleRunEnded(worker.id);
+      this.hintsGiven.delete(worker.id);
+      this.sentBack.delete(worker.id);
+    });
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
     // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
@@ -2663,10 +2672,16 @@ export class TurnRunner {
     if (this.approvals.consumeApproved(g.chatId, key)) return { decision: "allow" };
     // A scheduled run doesn't ask about a command it can't read (owner 2027-01-01): it goes back to the agent, not run.
     const unreadable = verdict.unreadableOnly && asks.length === 1 && asks[0]!.kind === "shell-code";
-    if (unreadable && g.call.kind === "bash" && this.approvals.scheduled(g.chatId)) {
+    const run = unreadable && g.call.kind === "bash" ? this.approvals.scheduledRun(g.chatId) : undefined;
+    if (run !== undefined) {
       stream?.toolStatus(g.toolCallId, g.rawName, "denied");
-      const again = this.sentBack.delete(g.chatId);
-      if (!again) this.sentBack.add(g.chatId);
+      // Once a run has had its hints (a model alternating a harmless command with an unreadable one), only skips.
+      const hints = this.hintsGiven.get(run) ?? 0;
+      const again = this.sentBack.delete(g.chatId) || hints >= MAX_UNREADABLE_HINTS;
+      if (!again) {
+        this.sentBack.add(g.chatId);
+        this.hintsGiven.set(run, hints + 1);
+      }
       return { decision: "deny", reason: again ? UNREADABLE_SKIP : UNREADABLE_BACK };
     }
     const approval = this.approvals.queue(g.chatId, g.rawName, key, verdict.action, { kind: verdict.kind, scope: verdict.scope, asks });

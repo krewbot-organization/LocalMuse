@@ -49,6 +49,15 @@ test("the first unreadable command goes back with a hint, the second in a row is
   expect((await pending()).length).toBe(before);
 }, 120_000);
 
+test("after five hints in a run, only the skip: a model alternating a harmless command with an unreadable one stops", async () => {
+  // Each command differs, so the repeat guard (the same call again and again) doesn't stop it first.
+  const steps = Array.from({ length: 7 }, (_, k) => [`ls -d /tmp/a${k}`, `${UNREADABLE} /tmp/b${k}`]).flat();
+  const results = await scheduledRun("Capped", steps);
+  const unreadable = results.filter((_, k) => k % 2 === 1);
+  expect(unreadable.slice(0, 5).every((r) => r.includes(UNREADABLE_BACK))).toBe(true);
+  expect(unreadable.slice(5).every((r) => r.includes(UNREADABLE_SKIP))).toBe(true);
+}, 120_000);
+
 test("a command that also asks for something else, or sources a file, still gets its card", async () => {
   const before = (await pending()).length;
   const results = await scheduledRun("Mixed", [`${UNREADABLE}; git push origin main`, ". ./env.sh"]);
