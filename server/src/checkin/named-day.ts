@@ -5,17 +5,22 @@ import { addDays } from "../memory/facts.ts";
 
 export const LOCALES = ["en", "de", "fr", "es", "it", "pt", "nl", "pl", "sv"];
 export const TODAY =
-  "today|tonight|this (?:morning|afternoon|evening)|heute|aujourd['’]hui|ce soir|hoy|esta (?:tarde|noche|noite)|oggi|stasera|hoje|vandaag|vanavond|dzisiaj|dziś|idag|i dag|ikväll|i kväll";
-export const TOMORROW = "tomorrow|morgen|demain|mañana|domani|amanhã|jutro|imorgon|i morgon";
+  "today|tonight|this (?:morning|afternoon|evening)|heute|aujourd['’]hui|ce soir|hoy|esta (?:tarde|noche|noite)|oggi|stasera|hoje|vandaag|vanochtend|vanmiddag|vanavond|dzisiaj|dziś|idag|i dag|ikväll|i kväll";
+export const TOMORROW = "tomorrow|morgen(?:ochtend|middag|avond)?|demain|mañana|domani|amanhã|jutro|imorgon|i morgon";
 /** "next Friday" can be the one after the coming one. */
 const NEXT =
   /(?<!\p{L})(?:next|nächst\p{L}*|kommend\p{L}*|prochain\p{L}*|próxim\p{L}*|prossim\p{L}*|volgende|przyszł\p{L}*|nästa)(?!\p{L})/iu;
 const MAX_AHEAD = 366;
 
 const words = (alternatives: string) => new RegExp(`(?<!\\p{L})(?:${alternatives})(?!\\p{L})`, "iu");
+/** "vrijdagmiddag", "Freitagabend", "fredagskväll": one word in Dutch, German and Swedish. */
+const PART = "(?:ochtend|middag|avond|morgen|vormittag|mittag|nachmittag|abend|morgon|förmiddag|eftermiddag|kväll)?";
 /** Names as they're also bent: "piątek" and "piątku", "Freitag" and "Freitags". */
-export const bent = (name: string) =>
-  name.length <= 4 ? name : name.endsWith("ek") ? `${name.slice(0, -2)}(?:ek|k\\p{L}{1,3})` : `${name.slice(0, -1)}\\p{L}{0,3}`;
+export const bent = (name: string) => {
+  if (name.length <= 4) return name;
+  if (name.endsWith("ek")) return `${name.slice(0, -2)}(?:ek|k\\p{L}{1,3})`;
+  return `${name.slice(0, -1)}\\p{L}{0,3}${/(?:[dt]ag|woch)$/i.test(name) ? PART : ""}`;
+};
 
 const names = (options: Intl.DateTimeFormatOptions, at: Date, short: boolean) =>
   words(
