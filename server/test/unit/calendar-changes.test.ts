@@ -321,3 +321,34 @@ test("an invitation told as moved far ahead isn't new when it comes near", async
     expect(r.events, `day ${day}`).toEqual([]);
   }
 });
+
+test("the only time of a yearly series in these months: cancelled, moved away, or the whole series earlier", async () => {
+  const at = START + 10 * DAY;
+  const checkup = (start: number, more = "") => ics("Checkup", start, `RRULE:FREQ=YEARLY\r\n${more}`);
+  const times = (ms: number) => `DTSTART:${stamp(ms)}\r\nDTEND:${stamp(ms + 3600_000)}\r\n`;
+  const old = at - 365 * DAY;
+  for (const [now, told] of [
+    [checkup(old, `EXDATE:${stamp(at)}\r\n`), "cancelled Checkup"],
+    [inSeries(checkup(old), `UID:Checkup\r\nSUMMARY:Checkup\r\nRECURRENCE-ID:${stamp(at)}\r\n${times(at + 120 * DAY)}`), "moved Checkup"],
+    [checkup(old - 20 * DAY), "moved Checkup"],
+  ] as const) {
+    data = { "/c.ics": checkup(old) };
+    only("/c.ics");
+    const first = await look();
+    data["/c.ics"] = now;
+    only();
+    const r = await look(first.syncToken);
+    expect(short(r)).toEqual([told]);
+    expect(Date.parse(r.events[0]!.start)).toBeGreaterThan(START);
+  }
+});
+
+test("a series changed from today on is one that moved, not one that's cancelled and a new one", async () => {
+  const began = START - 100 * DAY - 3 * 3600_000;
+  data["/s.ics"] = ics("Standup", began, "RRULE:FREQ=DAILY\r\n");
+  const first = await look();
+  data["/s.ics"] = ics("Standup", began, `RRULE:FREQ=DAILY;UNTIL=${stamp(START)}\r\n`);
+  data["/s2.ics"] = ics("Standup", START + DAY - 2 * 3600_000, "RRULE:FREQ=DAILY\r\n").replace("UID:Standup", "UID:Standup2");
+  const { events } = await look(first.syncToken);
+  expect(events).toMatchObject([{ id: "/s2.ics", change: "moved", start: new Date(START + DAY - 2 * 3600_000).toISOString() }]);
+});

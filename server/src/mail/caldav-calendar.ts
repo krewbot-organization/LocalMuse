@@ -287,8 +287,8 @@ export class CalDavCalendar {
       const r = etag === before!.etags[url] ? undefined : readObject(o, selves);
       const far = ms((r?.seen ?? old)?.start ?? "") >= window.to;
       const one = { url, etag, seen: far ? (r?.seen ?? old) : undefined, events: [] as ChangedEvent[] };
-      // "This and all future ones" taken out: what's left of the series is over.
-      if (r && (far || endedNow(r.seen, old))) one.events = differences(r, old, selves, o, window);
+      // A series may have lost its only time in these months, or its rest.
+      if (r && (far || old?.repeats)) one.events = differences(r, old, selves, o, window).filter((e) => far || e.change);
       return [one];
     });
     for (const r of still.events) {
@@ -312,6 +312,13 @@ export class CalDavCalendar {
       const gone = { id: url, summary: old?.summary ?? "", start: old?.start ?? "", end: old?.end ?? "", allDay: false, attendees: [] };
       // A series' first date says nothing about what's cancelled.
       events.push({ ...gone, status: "cancelled", change: "cancelled", ...(old && !old.repeats ? { was: wasOf(old) } : {}) });
+    }
+    // "This and all future ones" changed: saved as a series that ends and a new one, and told as one that moved.
+    for (const e of events.filter((x) => x.recurring && x.change === "cancelled" && !x.was)) {
+      const next = events.find((x) => x.recurring && x.change === "new" && x.summary && x.summary === e.summary);
+      if (!next) continue;
+      next.change = "moved";
+      events.splice(events.indexOf(e), 1);
     }
     return { events, syncToken: JSON.stringify({ v: 2, at: now, etags, seen } satisfies Cursor) };
   }
@@ -458,7 +465,10 @@ function differences(
 ): ChangedEvent[] {
   const { event, seen } = now;
   const kind = (status: string) => (status === "cancelled" ? "cancelled" : "moved");
-  const next = event.recurring ? toEvents(o, selves, { from: Date.now(), to: window.to })[0] : undefined;
+  const from = Date.now();
+  const ahead = (to: number) => (event.recurring ? toEvents(o, selves, { from, to })[0] : undefined);
+  // A yearly one may have no time in these months.
+  const next = ahead(window.to) ?? ahead(from + 400 * 86_400_000);
   const shown: CalendarEvent = { ...event, ...(next ? timesOf(next) : {}) };
   // From before how it stood was kept: something changed, and that may be it.
   if (!old) return [{ ...shown, change: kind(event.status) }];
