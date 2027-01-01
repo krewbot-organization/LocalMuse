@@ -280,8 +280,8 @@ public final class CallAudio: @unchecked Sendable {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 // The engine goes on through some changes: only a stopped one is started again.
-                guard let self, self.engine === started, !started.isRunning else { return }
-                self.suspend("its route changed")
+                // Only the change that turned it off tries again (a notice already queued finds it off).
+                guard let self, self.engine === started, !started.isRunning, self.suspend("its route changed") else { return }
                 // A moment later: Bluetooth connects in steps, and a phone call taking the audio also stops the
                 // engine (that one comes back when the call gives it back, not now).
                 Task { @MainActor [weak self] in
@@ -317,13 +317,14 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     /// The audio off for a while (a phone call, a new route): the microphone and player stop, what was being said waits.
-    @MainActor
-    private func suspend(_ why: String) {
+    @MainActor @discardableResult
+    private func suspend(_ why: String) -> Bool {
         let waiting = (next.map { [$0.sentence] } ?? []) + queue
-        guard audioBreak.stop(saying: current, waiting: waiting, held: lock.withLock { _heldAt != nil }) else { return }
+        guard audioBreak.stop(saying: current, waiting: waiting, held: lock.withLock { _heldAt != nil }) else { return false }
         voiceLog.notice("audio off: \(why, privacy: .public)")
         flush() // the working bubble goes on waiting: it plays again once the audio is back
         teardown()
+        return true
     }
 
     /// The audio back on a new engine (the route may have changed): the cut sentence again, then the rest.
