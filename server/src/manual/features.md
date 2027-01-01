@@ -33,9 +33,10 @@ How each tool works is in its description, and each setting in settings_get; thi
   shown their last 5 reports so it doesn't repeat them. A one-time "tell me when X" (`endsWhenFound`) ends
   once a run reports it. A watch keeps the kind it was made with.
 - **Repeating tasks:** each run is shown its last few runs' results and what the user approved in them. A run has up
-  to two hours of working time: it goes on through its whole list, and the items a run didn't get to are where the next
-  run starts. At two hours it's stopped (time waiting for your approval or while the Mac slept doesn't count), and you're
-  told; a step under way (a payment, a message) is let finish first, or you're told its outcome is unknown. A run can't
+  to two hours of working time: it goes on through its whole list, and the items a run that ended by itself didn't get
+  to are where the next run starts. At two hours it's stopped and you're told; the next run starts from the beginning.
+  Time a payment waits for your approval doesn't count. A step under way (a payment, a message) is let finish first,
+  or you're told its outcome is unknown. A run can't
   delete its own repeating task: it reports that the task should end, and you decide in the chat.
 - **How often:** tasks you set up repeat at most every 15 minutes (a mail check: hourly is enough), unless the
   user gave that exact cadence (`exact`). Schedules already running keep their timing.

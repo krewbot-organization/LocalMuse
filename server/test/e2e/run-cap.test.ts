@@ -22,7 +22,7 @@ const until = async (what: string, ok: () => boolean | undefined, ms = 60_000) =
 };
 const bash = (command: string, description: string) => ({ tools: [{ name: "Bash", input: { command, description } }] });
 
-async function run(title: string) {
+async function run(title: string, once = false) {
   const { chat } = await t.host.call("chats.create", { title });
   const s = t.app.services.schedules.create({
     kind: "task",
@@ -30,7 +30,7 @@ async function run(title: string) {
     prompt: "Go through the list",
     chatId: chat.id,
     timeZone: NY,
-    when: { cron: "0 9 * * 1" },
+    when: once ? { at: "2030-01-07T09:00" } : { cron: "0 9 * * 1" },
   });
   t.fake.fallback = () => ({ text: "Noted." });
   await t.host.call("schedules.runNow", { id: s.id });
@@ -45,7 +45,7 @@ test("a scheduled run that keeps working is stopped at the cap, and the person i
   for (let i = 0; i < 12; i++) t.fake.enqueueWorker(bash(`sleep 1; echo item ${i}`, `Item ${i}`));
   t.fake.enqueueWorker({ text: "All done.\nResult: done\nNot reached: none" });
   const { s, result } = await run("Long list");
-  expect(result).toBe("failed: Stopped after 3 seconds of work, before it finished.");
+  expect(result).toBe("failed: stopped after 3 seconds of work");
   // Not all its steps ran.
   expect(t.fake.workerRequests.length).toBeLessThan(10);
   const told = () => t.fake.mainRequests.map((r) => r.lastUser).find((u) => u.includes('"Long list"'));
@@ -70,15 +70,18 @@ test("a step under way at the cap is let finish; one past the grace is cut off a
       .toolResults.map((r) => r.text)
       .join(),
   ).toContain("paid");
-  expect(finished.result).toBe("failed: Stopped after 3 seconds of work, before it finished.");
+  expect(finished.result).toBe("failed: stopped after 3 seconds of work");
 
   t.fake.reset();
   t.fake.enqueueWorker(bash("sleep 2; echo ok", "First"), bash("timeout 60 tail -f /dev/null; echo sent", "Send the message"), {
     text: "Sent.",
   });
   const cut = await run("Cut off");
-  expect(cut.result).toMatch(
-    /^failed: Stopped after 3 seconds of work, before it finished\. It was stopped during a step \(.*Send the message.*\), so whether that step went through is unknown\.$/,
+  expect(cut.result).toBe("failed: stopped after 3 seconds of work; a step's outcome is unknown");
+  const told = () => t.fake.mainRequests.map((r) => r.lastUser).find((u) => u.includes('"Cut off"'));
+  await until("the chat is told", () => !!told());
+  expect(told()).toMatch(
+    /was stopped after 3 seconds of work, before it finished\. It was stopped during a step \(.*Send the message.*\), so whether that step went through is unknown\. Its next run starts from the beginning\. .*keep that the step's outcome is unknown/,
   );
 }, 120_000);
 
@@ -90,4 +93,14 @@ test("a chat's turn isn't capped", async () => {
   });
   const reply = await t.ask(chat.id, "do the three things");
   expect(reply.status).toBe("complete");
+}, 90_000);
+
+test("a one-time task stopped at the cap isn't said to have a next run", async () => {
+  t.fake.reset();
+  for (let i = 0; i < 8; i++) t.fake.enqueueWorker(bash(`sleep 1; echo item ${i}`, `Item ${i}`));
+  const { result } = await run("Once", true);
+  expect(result).toBe("failed: stopped after 3 seconds of work");
+  const told = () => t.fake.mainRequests.map((r) => r.lastUser).find((u) => u.includes('"Once"'));
+  await until("the chat is told", () => !!told());
+  expect(told()).toContain('The scheduled task "Once" was stopped after 3 seconds of work, before it finished. Tell the user');
 }, 90_000);

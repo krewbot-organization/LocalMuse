@@ -54,10 +54,17 @@ export const RUN_CAP_MS = 2 * 3_600_000;
  * stopped anyway and its report says that step's outcome is unknown.
  */
 export const RUN_CAP_GRACE_MS = 10 * 60_000;
-/** Longer than this between two looks (every few seconds): the machine slept or the process was suspended. */
-export const RUN_CAP_GAP_MS = 60_000;
-/** A capped run's error starts so (runScheduled tells it apart). */
+/**
+ * Longer than this between two looks (every few seconds): the machine slept or the process was suspended, and only
+ * this much counts. Not nothing: a timer slowed down (App Nap) still counts its looks.
+ */
+export const RUN_CAP_GAP_MS = 10_000;
+/** A capped run's error starts so (runScheduled tells it apart), and its Schedules row so. */
 export const CAPPED = "Stopped after";
+export const CAPPED_RESULT = "failed: stopped after";
+/** Its Schedules row: "failed: stopped after 2 hours of work" (and that a step's outcome is unknown). */
+export const cappedResult = (afterMs: number, step?: string) =>
+  `${CAPPED_RESULT} ${hours(afterMs)} of work${step ? "; a step's outcome is unknown" : ""}`;
 export const cappedNote = (afterMs: number, step?: string) =>
   `${CAPPED} ${hours(afterMs)} of work, before it finished.${step ? ` It was stopped during a step (${step}), so whether that step went through is unknown.` : ""}`;
 const hours = (ms: number) =>
@@ -90,7 +97,7 @@ export class RunClock {
   look(now: number, paused: boolean, running: number): boolean {
     const d = now - this.last;
     this.last = now;
-    if (!paused && d > 0 && d <= RUN_CAP_GAP_MS) this.used += d;
+    if (!paused && d > 0) this.used += Math.min(d, RUN_CAP_GAP_MS);
     if (!this.over) return false;
     this.overAt ??= this.used;
     return running === 0 || this.used - this.overAt >= this.graceMs;
@@ -202,9 +209,9 @@ export class TaskWatch {
     this.pids.add(pid);
   }
 
-  /** The tool calls running now, as "what" they are. */
-  running(): string[] {
-    return [...this.tools.values()];
+  /** The tool calls running now, as "what" they are (but `except`'s). */
+  running(except?: string): string[] {
+    return [...this.tools].filter(([id]) => id !== except).map(([, what]) => what);
   }
 
   /**
