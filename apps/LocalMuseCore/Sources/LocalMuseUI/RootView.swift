@@ -170,6 +170,7 @@ public struct RootView: View {
         Group {
             chatSplit
         }
+            .watchesPresses()
             // A dozing assistant (hosted, asleep) is woken by the person; coming to the foreground reconnects
             // too (the app's scene phase). Each time it comes to the front, the assistant hears one
             // `devices.opened`.
