@@ -238,10 +238,13 @@ export function browserTools(
     );
     browsers.stepBegins();
     // Reopened meanwhile: nothing is clicked on a page the agent hasn't seen since.
-    if (now.status === "approved" && browsers.moveCount !== moves)
+    if (now.status === "approved" && browsers.moveCount !== moves) {
+      browsers.reopenedNote(chatId); // this answer tells it
+      const page = await snapshot(browsers.forAgent(id, chatId, true), ACTION_SNAPSHOT_MAX).catch(() => undefined);
       return {
-        text: `#${a.id} was approved, but the browser was reopened while it waited: look at the page, then make the same call again.`,
+        text: `#${a.id} was approved, but the browser was reopened while it waited: make the same click on the page as it is now.${page ? `\n\n${id}:\n${page}` : ""}`,
       };
+    }
     if (now.status === "approved") return fn();
     if (now.status !== "pending")
       return {
