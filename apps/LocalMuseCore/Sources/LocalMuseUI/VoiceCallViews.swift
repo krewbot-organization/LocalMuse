@@ -116,6 +116,8 @@ public final class VoiceCallController {
     /// Only sentences that reached the player can come back through the microphone.
     private var saying: [String] = []
     private var tasks: [Task<Void, Never>] = []
+    /// The call's audio is being set up (models loading): a second activation doesn't set it up again.
+    private var beginning = false
     #if os(iOS)
     private let callKit = CallKitBridge()
     /// The audio session's interruptions, for a call without CallKit.
@@ -144,7 +146,9 @@ public final class VoiceCallController {
                       // Again after a hold: the audio goes on rather than a second start.
                       onActivate: { [weak self] in
                           guard let self else { return }
-                          if self.audio?.suspended == true { self.audioBack() } else { Task { await self.beginAudio(call) } }
+                          if self.audio?.suspended == true { self.audioBack() } else if self.audio == nil, !self.beginning {
+                              Task { await self.beginAudio(call) }
+                          }
                       },
                       onDeactivate: { [weak self] in self?.audioTaken() },
                       onEnd: { [weak self] in self?.finish(nil) },
@@ -278,7 +282,9 @@ public final class VoiceCallController {
     private func starting(_ call: Int) -> Bool { call == callNumber && phase == .starting }
 
     private func beginAudio(_ call: Int) async {
-        guard starting(call) else { return }
+        guard starting(call), !beginning else { return }
+        beginning = true
+        defer { beginning = false }
         guard await Self.microphoneAllowed() else { return starting(call) ? finishCall("Allow the microphone for KrewBot in Settings to call.") : () }
         guard starting(call) else { return }
         let voice = session?.info?.voice?.voice ?? VoiceModelSet.defaultVoice
@@ -326,6 +332,8 @@ public final class VoiceCallController {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, self.audio === audio else { return }
             if audio.suspended { continue } // off for a phone call: nothing to hear
+            // Past a break it started again and was heard: checking it now would drop what it's saying.
+            if audio.breaks > 0 { return }
             switch MicCheck.decide(audio.health, retried: retried) {
             case .fine:
                 return
@@ -407,7 +415,7 @@ public final class VoiceCallController {
 
     /// The call's audio taken for a while (a phone call, put on hold): what's being said waits for it.
     private func audioTaken() {
-        audio?.suspend("the call's audio was taken")
+        audio?.take("the call's audio was taken")
     }
 
     /// The call's audio given back: it goes on where it was, on whatever route is there now.

@@ -98,7 +98,6 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(BargeIn.withoutEcho("book it for Friday", saying: ["Should I book it?"]), "book it for Friday")
     }
 
-    /// A voice pauses the reply once; words stop it, with what was said over it before; without words it goes on.
     func testAPhoneCallOrANewRouteKeepsTheReplyAndSaysTheCutSentenceAgain() {
         var b = AudioBreak()
         XCTAssertNil(b.resume(), "never off: nothing to say again")
@@ -127,8 +126,24 @@ final class VoiceCallTests: XCTestCase {
         let cut = b.resume()
         XCTAssertEqual(cut?.say, [])
         XCTAssertEqual(cut?.held, false)
+
+        // A pause that ended while off (the caller said nothing more): it plays on when it's back.
+        XCTAssertTrue(b.stop(saying: "Shall I book it?", waiting: [], held: true))
+        b.unhold()
+        XCTAssertEqual(b.resume()?.held, false)
+
+        // A route change, then a phone call taking the audio: only the call's giving it back brings it back.
+        b.take()
+        XCTAssertFalse(b.taken, "not off: nothing was taken")
+        XCTAssertTrue(b.stop(saying: nil, waiting: ["It's for two."], held: false))
+        XCTAssertFalse(b.taken)
+        b.take()
+        XCTAssertTrue(b.taken)
+        XCTAssertEqual(b.resume()?.say, ["It's for two."])
+        XCTAssertFalse(b.taken)
     }
 
+    /// A voice pauses the reply once; words stop it, with what was said over it before; without words it goes on.
     func testCutInPausesOnceAndKeepsEveryWord() {
         let t = Date(timeIntervalSince1970: 0)
         let reply = ["The cheapest flight leaves on Tuesday at seven in the morning."]

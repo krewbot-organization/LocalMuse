@@ -49,8 +49,20 @@ public struct AudioBreak: Sendable, Equatable {
     public private(set) var off = false
     public private(set) var toSay: [String] = []
     public private(set) var held = false
+    /// Taken by something else (a phone call): only its giving the audio back brings it back, not a route change.
+    public private(set) var taken = false
 
     public init() {}
+
+    /// Something else took the audio, now or while it was already off for a route change.
+    public mutating func take() {
+        if off { taken = true }
+    }
+
+    /// The pause ended while the audio was off (the caller said nothing more): it plays on when it's back.
+    public mutating func unhold() {
+        held = false
+    }
 
     /// The audio goes off while `current` plays (if any) and `waiting` wait. False when it already was.
     public mutating func stop(saying current: String?, waiting: [String], held: Bool) -> Bool {
@@ -268,8 +280,14 @@ public final class CallAudio: @unchecked Sendable {
                 // The engine goes on through some changes: only a stopped one is started again.
                 guard let self, self.engine === started, !started.isRunning else { return }
                 self.suspend("its route changed")
-                do { try self.resume("the new route") } catch {
-                    self.continuation.yield(.audioLost("The microphone couldn't start again: \(error.localizedDescription)"))
+                // A moment later: Bluetooth connects in steps, and a phone call taking the audio also stops the
+                // engine (that one comes back when the call gives it back, not now).
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    guard let self, self.audioBreak.off, !self.audioBreak.taken else { return }
+                    do { try self.resume("the new route") } catch {
+                        self.continuation.yield(.audioLost("The microphone couldn't start again: \(error.localizedDescription)"))
+                    }
                 }
             }
         }
@@ -278,9 +296,19 @@ public final class CallAudio: @unchecked Sendable {
     /// Whether the audio is off for now (suspend).
     @MainActor public var suspended: Bool { audioBreak.off }
 
+    /// Times the audio went off and came back this call (its microphone's first seconds are behind it).
+    @MainActor public private(set) var breaks = 0
+
+    /// The audio taken by something else (a phone call): off until it's given back (resume).
+    @MainActor
+    public func take(_ why: String) {
+        suspend(why)
+        audioBreak.take()
+    }
+
     /// The audio off for a while (a phone call, a new route): the microphone and player stop, what was being said waits.
     @MainActor
-    public func suspend(_ why: String) {
+    private func suspend(_ why: String) {
         let waiting = (next.map { [$0.sentence] } ?? []) + queue
         guard audioBreak.stop(saying: current, waiting: waiting, held: lock.withLock { _heldAt != nil }) else { return }
         voiceLog.notice("audio off: \(why, privacy: .public)")
@@ -294,6 +322,7 @@ public final class CallAudio: @unchecked Sendable {
         guard let back = audioBreak.resume() else { return }
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
+        breaks += 1
         try start()
         voiceLog.notice("audio back: \(why, privacy: .public)")
         queue = back.say + queue
@@ -398,9 +427,13 @@ public final class CallAudio: @unchecked Sendable {
     @MainActor
     public func hold(_ on: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
-        if on {
+        if on, audioBreak.off {
+            return // nothing plays while the audio is off
+        } else if on {
             player.pause()
             lock.withLock { if _heldAt == nil { _heldAt = now } }
+        } else if audioBreak.off {
+            audioBreak.unhold()
         } else if let at = lock.withLock({ _heldAt }) {
             // What was still to play plays later by the pause.
             lock.withLock {
@@ -474,6 +507,7 @@ public final class CallAudio: @unchecked Sendable {
                         await self.play(buffer)
                     }
                     if started { lastEnded = Date() }
+                    guard !Task.isCancelled else { return } // a break's flush: that sentence is said again
                     self.current = nil
                 } catch {
                     guard !Task.isCancelled else { return }
