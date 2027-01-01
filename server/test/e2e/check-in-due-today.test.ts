@@ -65,9 +65,10 @@ describe("urgent since an earlier day, due today", () => {
       { text: "Urgent: book the spring camp today." },
     );
     expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: true, posted: false });
-    expect(t.app.services.tracking.get(item.id).dueDate).toBe("2026-11-10");
+    // The date stays: moving it each day kept an old item urgent for weeks.
+    expect(t.app.services.tracking.get(item.id)).toMatchObject({ dueDate: "2026-11-09", urgent: false });
     expect(await said()).toEqual([]);
-    // Nor by a later check-in, which finds that date already there.
+    // Nor by a later check-in.
     expect(await tick("2026-11-10T09:05")).toEqual({ ran: false, reason: "no_changes" });
   }, 60_000);
 
@@ -137,17 +138,17 @@ describe("urgent since an earlier day, due today", () => {
     expect(await said()).toEqual(["- Due today: Book the spring camp\n- Due today: Sign the lease"]);
   }, 60_000);
 
-  test("a failed check-in that moved an overdue item to today doesn't silence it", async () => {
+  test("a failed check-in can't move an overdue item to today either", async () => {
     const item = add({ dueDate: "2026-11-09" });
     const run = t.app.services.turns.runHidden;
-    t.app.services.turns.runHidden = async () => {
-      t.app.services.tracking.update(item.id, { dueDate: "2026-11-10" });
+    t.app.services.turns.runHidden = async (h) => {
+      t.app.services.tracking.update(item.id, { dueDate: "2026-11-10", urgent: true }, { turnId: h.passId });
       return { ok: false, text: "", error: "down", toolCalls: [] };
     };
-    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: false });
+    expect(await tick("2026-11-10T07:05")).toMatchObject({ ok: false, posted: false });
     t.app.services.turns.runHidden = run;
-    t.fake.enqueue({ text: "Nothing urgent." });
-    expect(await tick("2026-11-10T09:05")).toMatchObject({ ok: true, posted: true });
+    expect(await tick("2026-11-10T09:05")).toEqual({ ran: false, reason: "no_changes" });
+    expect(t.app.services.tracking.get(item.id)).toMatchObject({ dueDate: "2026-11-09", urgent: false });
   }, 60_000);
 
   test("the morning check-in failed: the next one says it, even with nothing new", async () => {

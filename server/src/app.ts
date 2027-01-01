@@ -1678,7 +1678,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // ---- tailscale ----
   // filled in once the listeners are up (the helper needs the tailnet port)
 
-  const tracking = new Tracking(db, events, chats, opts.clock);
+  const tracking = new Tracking(db, events, chats, opts.clock, (ms) => dayOf(ms, userTimeZone()));
   const relayPush: RelayPushDeps = {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),

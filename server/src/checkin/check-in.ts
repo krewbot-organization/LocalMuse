@@ -365,6 +365,7 @@ export class CheckIn {
     const pass: Pass = { id: passId, today, start: new Map(this.d.tracking.openItems().map((i) => [i.id, i])), news, startedAt: started };
     this.pass = pass;
     const endNumbers = this.d.tracking.numberFor(passId);
+    const endNews = this.d.tracking.newsFor(passId, news);
     const endRefused = this.d.refusedMail?.begin(passId) ?? (() => {});
     // Marked before the model runs (cleared when it finishes): a run that never finishes, a restart mid-run included,
     // counts as failed. It keeps the first failure's time.
@@ -397,6 +398,7 @@ export class CheckIn {
     const posted = this.say(pass, result);
     this.pass = undefined;
     endNumbers();
+    endNews();
     endRefused();
     // Stopped by sleep, a model error or anything else: neither the cursors nor the window move, so the next check-in
     // offers the same changes (apps' too) again.
@@ -810,7 +812,7 @@ export const CHECK_IN_TOOLS = new Set([
 
 const INSTRUCTIONS = `[KrewBot background check-in] You are running on your own, not in a conversation; the user doesn't see this session. Look at what's new above (read threads and events with your mail and calendar tools when the summary isn't enough; MEMORY.md has context about the user) and keep the To-do list and the Feed current. Each item has one home; decide in this order:
 
-1. To-do: it goes wrong if nobody acts, or the user asked to be reminded (a reply that's needed, a payment or deadline, a document to sign, a conflict to resolve). Give it a due date when there is one and pass its source (gmail:<threadId> or cal:<eventId>). Mark it urgent only when it needs attention within hours (today); most things aren't urgent. Update or close existing items instead of adding duplicates; close items the news resolves.
+1. To-do: it goes wrong if nobody acts, or the user asked to be reminded (a reply that's needed, a payment or deadline, a document to sign, a conflict to resolve). Give it a due date when there is one and pass its source (gmail:<threadId> or cal:<eventId>). Mark it urgent only when it needs attention within hours (today); most things aren't urgent. Urgent ends by itself after that day: don't mark an old item again or move its date unless something new came in. Update or close existing items instead of adding duplicates; close items the news resolves.
 2. Feed: the user would be glad to know it today, with nothing to do (an appointment confirmed with time and place, a flight moved, a meeting cancelled). When unsure between the To-do list and the Feed, use the Feed. Synthesize, don't mirror: "Dentist moved to Thu 15:00 (was Wed)", not "New email from Dr. X". At most 3 posts; update a post (same source, or replaces) instead of posting again; follow what MEMORY.md says belongs in their Feed, and the user's reactions above.
 3. A mail about a subscription: a yearly plan renewing, a trial ending or a price going up goes only to note_renewal, never to track or the Feed, also not as a warning that it may be fake. If it's refused, leave it off. Monthly renewals: nothing.
 4. Otherwise nothing: newsletters, receipts, notifications, routine meetings already on the calendar. Doing nothing is a normal result.

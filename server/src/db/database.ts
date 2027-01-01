@@ -749,6 +749,10 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN late_off INTEGER;
   ALTER TABLE schedules ADD COLUMN delayed_from INTEGER;
   `,
+  `
+  -- The last day an item is urgent (tracking.ts); null: never marked, or marked before this was kept.
+  ALTER TABLE tracking_items ADD COLUMN urgent_day TEXT;
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

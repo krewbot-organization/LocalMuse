@@ -49,7 +49,7 @@ export function trackingTools(
             };
           args = { ...args, sourceUrl: url };
         }
-        const { item, created } = tracking.track(ctx.chatId, args, { turnId: ctx.turnId });
+        const { item, created } = tracking.track(ctx.chatId, args, { turnId: ctx.turnId, owner: ctx.ownerTurn });
         onTracked?.(item);
         return {
           text: `${created ? "Added to To-do:" : "Updated"} ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}`,
@@ -87,7 +87,7 @@ export function trackingTools(
         state: z.enum(["open", "done", "dismissed"]).optional(),
       },
       handler: (ctx, { id, ...change }) => {
-        const item = tracking.update(tracking.meantId(id, ctx.turnId), change, { turnId: ctx.turnId });
+        const item = tracking.update(tracking.meantId(id, ctx.turnId), change, { turnId: ctx.turnId, owner: ctx.ownerTurn });
         return { text: `Updated ${describe(item, tracking.shownId(item.id, ctx.turnId), ctx.timeZone)}` };
       },
     }),

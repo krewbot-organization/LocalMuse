@@ -1,8 +1,10 @@
+import { facts } from "../checkin/told.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
 import { RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import type { Db } from "../db/database.ts";
+import { addDays } from "../memory/facts.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 
@@ -26,6 +28,14 @@ interface Row {
   updated_at: number;
   closed_at: number | null;
   agent_told: number;
+  /** The last day it's urgent, also once that has passed; null: never marked, or from before this was kept. */
+  urgent_day: string | null;
+}
+
+/** Who changes an item: the turn, and whether the person started it. No one: the server or the person's own tap. */
+export interface From {
+  turnId?: string;
+  owner?: boolean;
 }
 
 export interface TrackInput {
@@ -55,12 +65,16 @@ export class Tracking {
   private held: { turnId: string; since: number } | undefined;
   /** The items a turn was shown, in the order of their numbers. */
   private numbered: { turnId: string; ids: string[] } | undefined;
+  /** Whether a source had something new in the check-in that's running; undefined when that can't be told. */
+  private news: { turnId: string; of: (ref: string | undefined) => boolean | undefined } | undefined;
 
   constructor(
     private readonly db: Db,
     private readonly events: EventHub,
     private readonly chats: ChatStore,
     private readonly now: () => number = Date.now,
+    /** The person's day (YYYY-MM-DD) at a moment. */
+    private readonly dayAt: (ms: number) => string = (ms) => new Date(ms).toLocaleDateString("en-CA"),
   ) {}
 
   onUrgent(l: UrgentListener): () => void {
@@ -68,8 +82,39 @@ export class Tracking {
     return () => this.urgentListeners.delete(l);
   }
 
+  /**
+   * Urgent holds through the day it's needed: the day it was marked, its due date, or the day it's snoozed to, whichever
+   * is last. After that the mark goes and the item stays (Overdue).
+   */
+  private settle(): void {
+    const today = this.dayAt(this.now());
+    for (const r of this.db.query("SELECT * FROM tracking_items WHERE urgent = 1 AND state = 'open'").all() as Row[]) {
+      const last = lastOf(r.urgent_day ?? lastOf(this.dayAt(r.updated_at), r.due_date), r.snoozed_until && this.dayAt(r.snoozed_until));
+      if (last >= today) continue;
+      this.db.query("UPDATE tracking_items SET urgent = 0, urgent_day = ? WHERE id = ?").run(last, r.id);
+      this.publish(r.id);
+    }
+  }
+
+  /** Until the returned function is called, turn `turnId` (a check-in) makes an item urgent again only for something new. */
+  newsFor(turnId: string, of: (ref: string | undefined) => boolean | undefined): () => void {
+    this.news = { turnId, of };
+    return () => void (this.news = undefined);
+  }
+
+  /** Whether a change brings something new: the person asked for it, its source had news, or it names another amount. */
+  private isNew(cur: Row, change: TrackChange, from?: From): boolean {
+    if (!from || from.owner) return true;
+    const news = this.news?.turnId === from.turnId ? this.news?.of(cur.source_ref ?? undefined) : undefined;
+    if (news !== undefined) return news;
+    const known = facts(`${cur.title} ${cur.status}`);
+    // A time of day alone may be the run's own: "due today, 09:00".
+    return [...facts(`${change.title ?? ""} ${change.status ?? ""}`)].some((f) => !known.has(f) && !f.includes(":"));
+  }
+
   /** Open items plus those closed in the last day (so a tick can be undone). */
   list(): TrackingItem[] {
+    this.settle();
     const since = this.now() - 86_400_000;
     const rows = this.db
       .query(
@@ -125,7 +170,7 @@ export class Tracking {
   }
 
   /** Adds an item, or updates the open item with the same source. */
-  track(chatId: string, input: TrackInput, from?: { turnId?: string }): { item: TrackingItem; created: boolean } {
+  track(chatId: string, input: TrackInput, from?: From): { item: TrackingItem; created: boolean } {
     validateDue(input.dueDate);
     const existing = input.sourceRef ? this.openBySource(input.sourceRef) : undefined;
     if (existing) return { item: this.update(existing.id, input, from), created: false };
@@ -142,14 +187,15 @@ export class Tracking {
     const now = this.now();
     this.db
       .query(
-        `INSERT INTO tracking_items (id, title, status, urgent, due_date, source_ref, source_url, source_label, wiki_page, chat_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tracking_items (id, title, status, urgent, urgent_day, due_date, source_ref, source_url, source_label, wiki_page, chat_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.title,
         input.status,
         input.urgent ? 1 : 0,
+        input.urgent ? lastOf(this.dayAt(now), input.dueDate) : null,
         input.dueDate ?? null,
         input.sourceRef ?? null,
         input.sourceUrl ?? null,
@@ -164,21 +210,35 @@ export class Tracking {
     return { item, created: true };
   }
 
-  /** The agent's changes. Closing an item here doesn't create a note back to the agent. */
-  update(id: string, change: TrackChange, from?: { turnId?: string }): TrackingItem {
+  /**
+   * The agent's changes. Closing an item here doesn't create a note back to the agent. On its own, with nothing new, it
+   * doesn't keep an item urgent: one whose day has passed isn't marked again, and one that's due isn't put off by a day.
+   */
+  update(id: string, change: TrackChange, from?: From): TrackingItem {
+    this.settle();
     const cur = this.row(id);
     validateDue(change.dueDate);
+    const today = this.dayAt(this.now());
+    const isNew = this.isNew(cur, change, from);
+    const due = change.dueDate === undefined ? cur.due_date : change.dueDate;
+    const putOff = !isNew && !!due && !!cur.due_date && cur.due_date <= today && due > cur.due_date && due <= addDays(today, 1);
+    const dueDate = putOff ? cur.due_date : due;
     const state = change.state ?? cur.state;
     const wasUrgent = cur.urgent === 1;
+    const over = !wasUrgent && !!cur.urgent_day && cur.urgent_day < today;
+    const urgent = (change.urgent ?? wasUrgent) && !(over && !isNew && !(dueDate && dueDate >= today));
+    // While it's urgent, only a new date or something new moves the day it ends.
+    const urgentDay = urgent && (!wasUrgent || (isNew && change.dueDate !== undefined)) ? lastOf(today, dueDate) : urgent || over ? cur.urgent_day : null;
     this.db
       .query(
-        `UPDATE tracking_items SET title = ?, status = ?, urgent = ?, due_date = ?, wiki_page = ?, state = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE tracking_items SET title = ?, status = ?, urgent = ?, urgent_day = ?, due_date = ?, wiki_page = ?, state = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         change.title ?? cur.title,
         change.status ?? cur.status,
-        (change.urgent ?? wasUrgent) ? 1 : 0,
-        change.dueDate === undefined ? cur.due_date : change.dueDate,
+        urgent ? 1 : 0,
+        urgentDay,
+        dueDate,
         change.wikiPage === undefined ? cur.wiki_page : change.wikiPage,
         state,
         state === "open" ? null : (cur.closed_at ?? this.now()),
@@ -241,6 +301,7 @@ export class Tracking {
 
   /** Removes items closed more than 30 days ago. */
   prune(): void {
+    this.settle();
     const old = this.db
       .query("SELECT id FROM tracking_items WHERE state != 'open' AND closed_at < ?")
       .all(this.now() - CLOSED_RETENTION_MS) as Array<{ id: string }>;
@@ -252,6 +313,7 @@ export class Tracking {
 
   /** Items for the agent: open ones (snoozed ones say so). */
   openItems(): TrackingItem[] {
+    this.settle();
     return (this.db.query("SELECT * FROM tracking_items WHERE state = 'open' ORDER BY created_at").all() as Row[]).map(toItem);
   }
 
@@ -272,6 +334,9 @@ export class Tracking {
     return r;
   }
 }
+
+/** The later of two days. */
+const lastOf = (a: string, b: string | null | undefined | 0) => (b && b > a ? b : a);
 
 function validateDue(due: string | null | undefined) {
   if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due))
