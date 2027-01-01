@@ -1781,7 +1781,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   named only where the sender's site is its own. An answer in the chat counts for the notices a message told the person
   of, and only when the chat has read nothing from outside since they were asked; otherwise they answer in To-do.
 - **An item from a mail the person has answered themselves closes by itself** (`checkin/answered.ts`, off unless the alpha
-  setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSentSince`). An answer in an open
+  setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSentSince`). Gmail connected as an app is read too (`mail/boxes.ts`, `connectors/gmail-threads.ts`), one mail at a time and only when it comes whole; Outlook as an app isn't. An answer in an open
   item's thread, to the one other person who wrote in it, goes to the fast model in a run of its own without tools, and only in
   the person's own words (`ownWords`): what's quoted has to stand in the thread's mails in that order, and nothing may be left over; otherwise, after two answers in a row, and when the other one wrote again before the answer, the item is left alone. No
   such answer, no model call. The model says whether it settles the item and names the sentence; the server keeps that only if

@@ -8,7 +8,7 @@
 // Each mail is looked at once per item. Nothing is said about it; a closed item can be brought back.
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { LATE_TEXT, type MailMessage } from "../mail/types.ts";
+import type { MailBox, ThreadMail } from "../mail/boxes.ts";
 import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import { isBill, type Tracking } from "../tracking/tracking.ts";
@@ -54,13 +54,6 @@ interface Reading {
 export interface AnsweredDeps {
   db: Db;
   enabled(): boolean;
-  api: {
-    mailSentSince(
-      accountId: string,
-      cursor?: string,
-    ): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }>;
-    readThread(accountId: string, threadId: string): Promise<{ messages: MailMessage[]; unsearched: string[] }>;
-  };
   tracking: Pick<Tracking, "openItems" | "answeredUpTo" | "noteAnswer">;
   runHidden(t: HiddenTurn): Promise<HiddenTurnResult>;
   model(): string | undefined;
@@ -72,20 +65,25 @@ export interface AnsweredDeps {
 export class Answered {
   constructor(private readonly d: AnsweredDeps) {}
 
-  /** `accounts`: the mail accounts that can be read now. Never throws: the check-in goes on without it. */
-  async look(accounts: string[]): Promise<void> {
+  /** `boxes`: the mail that can be read now. Never throws: the check-in goes on without it. */
+  async look(boxes: MailBox[]): Promise<void> {
     if (!this.d.enabled()) return;
     const end = Date.now() + BUDGET_MS;
     try {
-      const sent = await this.sentLately(accounts);
+      const sent = await this.sentLately(boxes);
       const found: Found[] = [];
       let reads = 0;
       for (const item of this.d.tracking.openItems()) {
-        const mail = this.fresh(item, sent);
+        const mail = this.fresh(item, sent, boxes);
         if (!mail) continue;
         const left = end - Date.now();
         if (++reads > MAX_READS || left < 1000) break;
-        const f = await this.find(item, mail, left);
+        const f = await this.find(
+          item,
+          mail,
+          boxes.find((b) => b.id === mail.account)!,
+          left,
+        );
         if (f) found.push(f);
       }
       if (found.length) await this.read(found);
@@ -98,13 +96,14 @@ export class Answered {
   }
 
   /** What the person sent in the last two weeks since this is on: ids only. */
-  private async sentLately(accounts: string[]): Promise<Sent[]> {
+  private async sentLately(boxes: MailBox[]): Promise<Sent[]> {
     const { db } = this.d;
     const cursorOf = (account: string) => `answered.cursor.${account}`;
     const asked = await Promise.all(
-      accounts.map(async (account) => {
+      boxes.map(async (box) => {
+        const account = box.id;
         try {
-          return { account, ...(await within(SENT_MS, this.d.api.mailSentSince(account, kvGet(db, cursorOf(account))))) };
+          return { account, ...(await within(SENT_MS, box.sentSince(kvGet(db, cursorOf(account))))) };
         } catch (err) {
           log.warn("couldn't see what was sent", { account, error: String(err) });
           return undefined;
@@ -114,32 +113,31 @@ export class Answered {
     let sent = JSON.parse(kvGet(db, SENT) ?? "[]") as Sent[];
     for (const r of asked) {
       if (!r) continue;
-      sent.push(...r.messages.map((m) => ({ account: r.account, id: m.id, threadId: m.threadId, at: Date.parse(m.at) || this.d.now() })));
+      const known = new Set(sent.map(key));
+      sent.push(...r.messages.map((m) => ({ account: r.account, ...m })).filter((m) => !known.has(key(m))));
     }
     sent = sent.filter((m) => m.at > this.d.now() - KEEP_MS).slice(-KEEP);
     kvSet(db, SENT, JSON.stringify(sent));
     for (const r of asked) if (r) kvSet(db, cursorOf(r.account), r.cursor);
-    return sent.filter((m) => accounts.includes(m.account));
+    return sent.filter((m) => boxes.some((b) => b.id === m.account));
   }
 
   /** The person's newest mail in the item's thread, when it wasn't looked at yet. */
-  private fresh(item: TrackingItem, sent: Sent[]): Sent | undefined {
-    if (item.kind || !item.sourceRef?.startsWith("gmail:") || isBill(`${item.title} ${item.status}`)) return undefined;
-    const threadId = item.sourceRef.slice("gmail:".length);
+  private fresh(item: TrackingItem, sent: Sent[], boxes: MailBox[]): Sent | undefined {
+    if (item.kind || !item.sourceRef || isBill(`${item.title} ${item.status}`)) return undefined;
+    const ref = item.sourceRef;
+    const inThread = (m: Sent) => boxes.some((b) => b.id === m.account && b.isFrom(ref, m.threadId));
     // What the person put on the list after they had answered is about something else.
     const from = Math.max(this.d.tracking.answeredUpTo(item.id), item.addedBy === "assistant" ? 0 : item.createdAt);
-    const mine = sent.filter((m) => m.threadId === threadId && m.at > from).sort((a, b) => a.at - b.at);
+    const mine = sent.filter((m) => m.at > from && inThread(m)).sort((a, b) => a.at - b.at);
     const last = mine.at(-1);
     return last && (last.tries ?? 0) < MAX_TRIES ? last : undefined;
   }
 
-  private async find(item: TrackingItem, mail: Sent, ms: number): Promise<Found | undefined> {
-    let thread: MailMessage[];
+  private async find(item: TrackingItem, mail: Sent, box: MailBox, ms: number): Promise<Found | undefined> {
+    let thread: ThreadMail[];
     try {
-      const r = await within(ms, this.d.api.readThread(mail.account, mail.threadId));
-      // With a mail missing, what the answer quotes of it would pass for the person's words.
-      if (r.unsearched.length || r.messages.some((m) => m.body === LATE_TEXT)) throw new Error("not all of the thread could be read");
-      thread = r.messages;
+      thread = await within(ms, box.thread(mail.threadId, mail.id));
       if (!thread.some((m) => m.id === mail.id)) throw new Error("the answer isn't in its thread");
     } catch (err) {
       mail.tries = (mail.tries ?? 0) + 1;
@@ -150,11 +148,9 @@ export class Answered {
     const me = senderOf(own.from);
     const rest = thread.filter((m) => m !== own);
     // By the folder, not by the name on it: anyone can write the person's address into From.
-    const sentBox = boxOf(mail.id);
     const came = rest
-      .filter((m) => boxOf(m.id) !== sentBox)
-
-      .map((m) => ({ from: senderOf(m.from), at: sentAt(m) }))
+      .filter((m) => !m.sent)
+      .map((m) => ({ from: senderOf(m.from), at: m.at }))
       .sort((a, b) => a.at - b.at);
     // With several others in the thread, it isn't certain whose mail the item is from and who of them the answer is for.
     const [asker, ...more] = new Set(came.map((m) => m.from));
@@ -163,21 +159,21 @@ export class Answered {
     const later = came.some((m) => m.at > mail.at) && mail.at < item.updatedAt;
     // Two answers in a row: the newer alone may leave out what the other said ("not the date yet").
     const since = Math.max(this.d.tracking.answeredUpTo(item.id), ...came.filter((m) => m.at < mail.at).map((m) => m.at));
-    const several = rest.some((m) => boxOf(m.id) === sentBox && sentAt(m) > since && sentAt(m) < mail.at);
+    const several = rest.some((m) => m.sent && m.at > since && m.at < mail.at);
     // They wrote again before this answer, after the item or (the item being newer) after the person's last mail: it may be
     // about that.
-    const mine = rest.filter((m) => boxOf(m.id) === sentBox && sentAt(m) < mail.at).map(sentAt);
+    const mine = rest.filter((m) => m.sent && m.at < mail.at).map((m) => m.at);
     const before = came.filter((m) => m.at < mail.at);
     const again =
       before.some((m) => m.at > item.updatedAt) ||
       (item.updatedAt > mail.at && before.filter((m) => m.at > Math.max(0, ...mine)).length > 1);
-    const bodies = (sent: boolean) => rest.filter((m) => (boxOf(m.id) === sentBox) === sent).map((m) => m.body);
+    const bodies = (sent: boolean) => rest.filter((m) => m.sent === sent).map((m) => m.body);
     const words = answers && !later && !several && !again ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
     if (!words || words.length > MAX_WORDS) {
       this.d.tracking.noteAnswer(item.id, mail.at);
       return undefined;
     }
-    return { item, mail, words, files: (own.files ?? []).map((f) => f.name) };
+    return { item, mail, words, files: own.files };
   }
 
   private async read(found: Found[]): Promise<void> {
@@ -229,8 +225,6 @@ export class Answered {
 }
 
 const key = (m: Sent) => `${m.account} ${m.id}`;
-const sentAt = (m: MailMessage) => Date.parse(m.arrived ?? m.date) || 0;
-const boxOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 /** The address itself, not one somebody put into the name before it. */
 const senderOf = (s: string) => (/<([^<>]*)>\s*$/.exec(s)?.[1] ?? s).trim().toLowerCase();
 

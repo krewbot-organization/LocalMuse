@@ -8,6 +8,7 @@ import { displayFailure, failureDetail, RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
+import type { MailBox } from "../mail/boxes.ts";
 import type { Db } from "../db/database.ts";
 import type { SettingsData, SettingsFile } from "../settings/settings-file.ts";
 import type { SettingsChange } from "../settings/agent-settings.ts";
@@ -26,6 +27,7 @@ import { ConnectorAuth } from "./connector-auth.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { asData, CALENDAR_READS, type AppCalendarRead } from "./calendar-events.ts";
+import { gmailBox } from "./gmail-threads.ts";
 import {
   appFileOf,
   fetchCapped,
@@ -73,6 +75,8 @@ export interface MailAppSource {
   why?: string;
   search?: (query: string, max: number) => Promise<AppMail[] | undefined>;
   newest?: (days: number, max: number) => Promise<AppMail[] | undefined>;
+  /** Its sent mail and whole threads, read by the server: Gmail only, where both actions run without asking. */
+  box?: MailBox;
   /** One mail's whole text, where the app has an action for it that runs without asking. */
   readText?: (messageId: string) => Promise<string>;
 }
@@ -1026,6 +1030,15 @@ export class Connectors {
                   const r = how.one!(id);
                   return mailText(resultData(await this.rawCall(app, row, r.slug, r.args)));
                 },
+                ...(app.toolkit === "gmail"
+                  ? {
+                      box: gmailBox(
+                        `app:${row.id}`,
+                        (slug, args) => this.rawCall(app, row, slug, args),
+                        () => this.now(),
+                      ),
+                    }
+                  : {}),
               }
             : {}),
         };

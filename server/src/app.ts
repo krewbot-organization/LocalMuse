@@ -229,6 +229,7 @@ import { transferTools } from "./mcp/tools/transfer.ts";
 import { cloudMovedAt, hasMoved, LOCAL_COPY_TEXT, Migration } from "./migration/migration.ts";
 import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
+import { accountBox } from "./mail/boxes.ts";
 import { LATE_TEXT } from "./mail/types.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
 import { Connections } from "./connections/connections.ts";
@@ -3082,7 +3083,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive"),
-    api: services.accountsApi,
     tracking: services.tracking,
     runHidden: (t) => services.turns.runHidden(t),
     model: fastModel,
@@ -3133,6 +3133,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     calendarNews,
     weekAhead,
     answered,
+    boxes: () => [
+      ...(services.connections.permission("imap", "read_email") === "allow"
+        ? services.accountsApi
+            .list()
+            .filter((a) => a.status === "ok" && hasMail(a))
+            .map((a) => accountBox(services.accountsApi, a.id))
+        : []),
+      ...connectors.mailAppSources(chats.mainChatId(), { background: true }).flatMap((s) => s.box ?? []),
+    ],
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
