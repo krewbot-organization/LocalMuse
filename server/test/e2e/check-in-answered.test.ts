@@ -276,7 +276,7 @@ test("an answer that doesn't name the item closes it only when nothing else is o
   await tick();
   for (const id of ids) {
     expect(item(id).state, item(id).title).toBe("open");
-    expect(item(id).status, item(id).title).toMatch(/ · You answered on \w+, \w+ \d+\. Is this done\?$/);
+    expect(item(id).status, item(id).title).toMatch(/^Is this done\? You answered on \w+, \w+ \d+ · Anna /);
   }
   // Once closed and brought back, the question is gone.
   const { item: closed } = await t.host.call("tracking.setDone", { id: both.id, done: true });
