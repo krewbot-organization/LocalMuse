@@ -59,9 +59,15 @@ async function instructions() {
     });
 }
 
-/** Tools of ours named bare (not as a run_tool call) in text, of those given. */
+/**
+ * Tools of ours named bare in text, of those given: every mention of the name, fewer the run_tool calls that name it.
+ * A plain word (track) only where it's written as a name, in brackets or backticks.
+ */
 const bare = (text: string, names: string[]) =>
-  names.filter((n) => (n.includes("_") ? new RegExp(`(?<![\\w."])${n}(?![\\w"])`) : new RegExp(`[(\`]${n}[)\`]`)).test(text));
+  names.filter((n) => {
+    const all = (text.match(n.includes("_") ? new RegExp(`\\b${n}\\b`, "g") : new RegExp(`[(\`]${n}[)\`]`, "g")) ?? []).length;
+    return all > text.split(`run_tool (name: "${n}")`).length - 1;
+  });
 
 test("on a core list, no listed description, how-to or instruction names a tool that isn't listed bare", async () => {
   const tools = await realTools();
@@ -76,6 +82,11 @@ test("on a core list, no listed description, how-to or instruction names a tool 
   );
   expect(described.mail_search).toContain('the message ids for run_tool (name: "mail_move") and run_tool (name: "mail_flag")');
   expect(mcp.asRunTool((await instructions())(false))).toContain('run_tool (name: "mac_contact_add")');
+  // A look's way on, when it comes back the same again and again: what acts on it, not whatever its text names.
+  expect(mcp.wayOut("mac_calendar_events")).toEqual(["mac_calendar_update", "mac_calendar_delete"]);
+  expect(mcp.wayOut("calendar_list")).toEqual(["calendar_move", "calendar_cancel"]);
+  expect(mcp.wayOut("memory_search")).toEqual([]);
+  expect(mcp.wayOut("mail_search")).toEqual([]);
 });
 
 test("a cloud list (no core) keeps every description and the instructions exactly as written", async () => {
@@ -104,6 +115,7 @@ test("only tools usable here are named as run_tool calls; the same list gives th
         "To change or delete one: mac_calendar_update, mac_calendar_delete. Keep track of it in a To-do (track).",
         {
           readOnly: true,
+          wayOn: ["mac_calendar_update", "mac_calendar_delete"],
         },
       ),
       tool("mac_calendar_update", "Changes one.", { available: () => mac }),
@@ -123,10 +135,11 @@ test("only tools usable here are named as run_tool calls; the same list gives th
   // A pass's tool, an alpha that's off and a listed tool stay as written.
   expect(first.web_search).toBe("Then friend_ask or ideas_only, or mac_calendar_events again.");
   expect(mcp.stableDescriptions()).toEqual(first);
-  expect(mcp.wayOut("mac_calendar_events")).toEqual(["mac_calendar_update", "mac_calendar_delete", "track"]);
+  expect(mcp.wayOut("mac_calendar_events")).toEqual(["mac_calendar_update", "mac_calendar_delete"]);
   // No Mac: its tools aren't offered as run_tool calls either.
   mac = false;
   expect(mcp.stableDescriptions().mac_calendar_events).toBe(
     'To change or delete one: mac_calendar_update, mac_calendar_delete. Keep track of it in a To-do (run_tool (name: "track")).',
   );
+  expect(mcp.wayOut("mac_calendar_events")).toEqual([]);
 });

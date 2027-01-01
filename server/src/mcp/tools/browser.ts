@@ -650,8 +650,6 @@ export function browserTools(
       description: "The page's current accessibility snapshot with element refs.",
       input: { browser },
       readOnly: true,
-      // Made again to follow a job or a page: its repeats are watching (Repeats).
-      watch: true,
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = look(ctx, args.browser);
@@ -895,8 +893,6 @@ export function browserTools(
         seconds: z.number().int().min(1).max(60).default(15).describe("The longest to wait"),
       },
       readOnly: true,
-      // Made again to follow a job or a page: its repeats are watching (Repeats).
-      watch: true,
       handler: (ctx, args) =>
         browsing(ctx, args.browser, async () => {
           const p = look(ctx, args.browser);

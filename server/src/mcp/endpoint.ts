@@ -115,10 +115,11 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    */
   passOnly?: boolean;
   /**
-   * A look meant to be made again and again (a job's progress, a page loading): the same answer soon after isn't a sign
-   * of a model stuck, so the early repeat hint (Repeats' wayOut) never comes for it.
+   * A look's way on: the tools that act on what it shows (mac_calendar_events: update, delete). When a model that lists
+   * only the core makes the look again and again, it's told the ones not on its list as run_tool calls (Repeats' wayOut).
+   * Not for a look made again on purpose, to wait (a search for a code that's on its way, a job's progress).
    */
-  watch?: boolean;
+  wayOn?: readonly string[];
   /** An alpha feature's tool: false while that alpha is off (find_tools doesn't find it then). */
   alpha?: () => boolean;
   /**
@@ -465,14 +466,11 @@ export class McpEndpoint {
     return howTo ? `${t.description}\n\n${howTo}` : t.description;
   }
 
-  /**
-   * The unlisted tools a listed look names as the way to act on what it shows (mac_calendar_events: update, delete), on a
-   * core list; none for a look meant to be repeated (watch), nor on a cloud list. A repeat of the look names them.
-   */
+  /** A listed look's way on (wayOn) that isn't on the core list and can be used here; none on a cloud list. */
   wayOut(name: string): string[] {
-    if (!this.stable?.core()) return [];
-    const t = this.stableTools().find((x) => x.name === name);
-    return t && t.readOnly && !t.watch ? this.unlistedIn(this.withHowTo(t)) : [];
+    const t = this.stable?.core() ? this.stableTools().find((x) => x.name === name) : undefined;
+    const unlisted = new Set(this.unlisted());
+    return (t?.wayOn ?? []).filter((n) => unlisted.has(n));
   }
 
   /**
@@ -498,12 +496,6 @@ export class McpEndpoint {
     return re ? text.replace(re, (name) => runToolCall(name)) : text;
   }
 
-  /** Unlisted tools of ours the text names (asRunTool writes them as run_tool calls). */
-  unlistedIn(text: string): string[] {
-    const re = this.unlistedPattern();
-    return re ? [...new Set(text.match(re) ?? [])] : [];
-  }
-
   /**
    * The unlisted names as they appear in text: snake_case ones anywhere as a word; a plain word (track) only as a name,
    * in brackets or backticks, not the English word.
@@ -511,14 +503,19 @@ export class McpEndpoint {
   private unlistedPattern(): RegExp | undefined {
     const names = this.unlisted().sort((a, b) => b.length - a.length);
     if (!names.length) return undefined;
+    const key = names.join(",");
+    if (this.pattern?.key === key) return this.pattern.re;
     const snake = names.filter((n) => n.includes("_"));
     const plain = names.filter((n) => !n.includes("_"));
     const parts = [
       ...(snake.length ? [`(?<![\\w."])(?:${snake.join("|")})(?![\\w"])`] : []),
       ...(plain.length ? [`(?<=[(\`])(?:${plain.join("|")})(?=[)\`])`] : []),
     ];
-    return new RegExp(parts.join("|"), "g");
+    const re = new RegExp(parts.join("|"), "g");
+    this.pattern = { key, re };
+    return re;
   }
+  private pattern?: { key: string; re: RegExp };
 
   /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */
   stableDescriptions(): Record<string, string> {
