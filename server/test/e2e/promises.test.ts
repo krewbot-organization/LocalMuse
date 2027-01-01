@@ -299,7 +299,9 @@ test("in a chat the owner asks, closes, brings back and removes; without the mai
   await noted("person");
   const { id } = list()[0]!;
   const [all] = await told("What did I promise Anna?", {});
-  expect(all).toContain(`[${id}] the user to Anna Smith: Send the plan, by ${list()[0]!.day}`);
+  expect(all).toContain(
+    `[${id}] the user to Anna Smith: Send the plan, by ${list()[0]!.day} (${new Date(`${list()[0]!.day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })})`,
+  );
   expect(all).not.toContain("I'll send the plan");
   await told("I already sent that", { action: "list" }, { action: "done", id });
   expect(list()).toMatchObject([{ state: "done" }]);

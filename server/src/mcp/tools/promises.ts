@@ -97,7 +97,9 @@ export function promiseTools(d: PromiseTalk) {
 const mine = (d: PromiseTalk, ctx: McpCallContext) => d.on() && !d.shared() && !!ctx.ownerTurn && !ctx.background;
 const no = (text: string) => ({ text, isError: true });
 const flat = (s: string) => s.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+/** Said with the day: models count weekdays wrong. */
+const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 const line = (p: NotedPromise) =>
-  `[${p.id}] ${p.by === "person" ? `the user to ${p.who}` : `${p.who} to the user`}: ${p.what}, by ${p.day}${p.state === "open" ? "" : ` (${p.state})`}`;
+  `[${p.id}] ${p.by === "person" ? `the user to ${p.who}` : `${p.who} to the user`}: ${p.what}, by ${p.day} (${weekday(p.day)})${p.state === "open" ? "" : ` (${p.state})`}`;
 /** Without the mails' sentences: others wrote those. */
 const lines = (all: NotedPromise[]) => all.map((p) => `- ${line(p)}`).join("\n") || "No promises noted.";
