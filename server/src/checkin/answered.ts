@@ -154,15 +154,25 @@ export class Answered {
     const came = rest
       .filter((m) => boxOf(m.id) !== sentBox)
 
-      .map((m) => ({ from: senderOf(m.from), at: Date.parse(m.arrived ?? m.date) || 0 }))
+      .map((m) => ({ from: senderOf(m.from), at: sentAt(m) }))
       .sort((a, b) => a.at - b.at);
     // With several others in the thread, it isn't certain whose mail the item is from and who of them the answer is for.
     const [asker, ...more] = new Set(came.map((m) => m.from));
     const answers = !!asker && !more.length && asker !== me && own.to.split(",").map(senderOf).includes(asker);
     // Answered before the item last changed, and something came in since: the item is about that.
     const later = came.some((m) => m.at > mail.at) && mail.at < item.updatedAt;
+    // Two answers in a row: the newer alone may leave out what the other said ("not the date yet").
+    const since = Math.max(this.d.tracking.answeredUpTo(item.id), ...came.filter((m) => m.at < mail.at).map((m) => m.at));
+    const several = rest.some((m) => boxOf(m.id) === sentBox && sentAt(m) > since && sentAt(m) < mail.at);
+    // They wrote again before this answer, after the item or (the item being newer) after the person's last mail: it may be
+    // about that.
+    const mine = rest.filter((m) => boxOf(m.id) === sentBox && sentAt(m) < mail.at).map(sentAt);
+    const before = came.filter((m) => m.at < mail.at);
+    const again =
+      before.some((m) => m.at > item.updatedAt) ||
+      (item.updatedAt > mail.at && before.filter((m) => m.at > Math.max(0, ...mine)).length > 1);
     const bodies = (sent: boolean) => rest.filter((m) => (boxOf(m.id) === sentBox) === sent).map((m) => m.body);
-    const words = answers && !later ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
+    const words = answers && !later && !several && !again ? ownWords(own.body, bodies(false), bodies(true)) : undefined;
     if (!words || words.length > MAX_WORDS) {
       this.d.tracking.noteAnswer(item.id, mail.at);
       return undefined;
@@ -219,6 +229,7 @@ export class Answered {
 }
 
 const key = (m: Sent) => `${m.account} ${m.id}`;
+const sentAt = (m: MailMessage) => Date.parse(m.arrived ?? m.date) || 0;
 const boxOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 /** The address itself, not one somebody put into the name before it. */
 const senderOf = (s: string) => (/<([^<>]*)>\s*$/.exec(s)?.[1] ?? s).trim().toLowerCase();
@@ -229,103 +240,138 @@ function within<T>(ms: number, p: Promise<T>): Promise<T> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
-/** For comparing: without the marks for bold, which an app may leave out. */
-const flat = (s: string) => s.normalize("NFC").replace(/[*_]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+/** For comparing: without what apps add or leave out (marks for bold, the address behind a link). */
+const flat = (s: string) =>
+  s.normalize("NFC").replace(/<(?:https?:|mailto:)[^<>\s]*>/gi, "").replace(/[*_]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); // prettier-ignore
 
 const WROTE = /(?<!\p{L})(?:wrote|schrieb|écrit|escribió|escribio|scritto|escreveu|schreef|napisał|skrev|kirjoitti)(?!\p{L})/iu;
 const FROM = /^[*\s]*(?:from|von|de|da|van|od|från|fra)\s?:/iu;
+/** The other fields of a quoted mail's heading, as Outlook writes them. */
+const KNOWN_FIELD =
+  /^[*\s]*(?:sent|date|to|cc|bcc|subject|importance|attachments|gesendet|datum|an|betreff|wichtigkeit|anlagen|envoyé|à|objet|enviado(?: el)?|enviada em|fecha|para|asunto|assunto|inviato|data|a|oggetto|verzonden|aan|onderwerp|wysłano|do|dw|temat|skickat|till|ämne|kopia|sendt|til|emne|dato)\s?:/iu;
 const FIELD = /^[*\s]*\p{L}[\p{L} -]{0,20}[::]/u;
 const RULE = /^\s*(?:-{3,}\s?\p{L}.{0,60}-{3,}|_{10,})\s*$/u;
+const DATED = /\d{1,2}[:.]\d{2}|20\d{2}/;
 /** Mail of a size nobody writes by hand isn't taken apart. */
 const MAX_BODY = 100_000;
 const MAX_THREAD = 400_000;
 const MAX_LINES = 3000;
-/** Lines looked for inside the others' text rather than as a whole line of it. */
+/** Searches through the others' mails: a quote goes on where its last line ended, so it needs few. */
 const MAX_LOOKUPS = 300;
 
 /**
  * What the person wrote themselves in a mail, without what it quotes. `came`: the others' mails in the thread; `mine`: the
- * person's own earlier ones. Undefined when it isn't certain: a quote has to begin with a heading known here or be marked
- * with ">", and without marks everything after the heading has to stand in those mails. So neither someone else's words pass
- * for the person's, nor does a "but" of theirs get lost.
+ * person's own earlier ones. Undefined when it isn't certain: everything quoted, marked with ">" or below a heading known
+ * here, has to stand in those mails in that order. So neither someone else's words pass for the person's, nor does a "but"
+ * get lost that they typed into the quote.
  */
 export function ownWords(body: string, came: string[], mine: string[] = []): string | undefined {
-  const others = [...came, ...mine];
-  if (body.length > MAX_BODY || others.reduce((n, o) => n + o.length, 0) > MAX_THREAD) return undefined;
+  const mails = [...came, ...mine];
+  if (body.length > MAX_BODY || mails.reduce((n, o) => n + o.length, 0) > MAX_THREAD) return undefined;
   const lines = body.replace(/\r\n?/g, "\n").split("\n");
   if (lines.length > MAX_LINES) return undefined;
-  const lineSet = (mails: string[]) => new Set(mails.flatMap((o) => o.split("\n").map(unmarked)));
-  const textOf = (mails: string[]) => mails.map((o) => flat(o.replace(/^[>\s]+/gm, " "))).join("\n");
-  const [cameLines, allLines, cameText, allText] = [lineSet(came), lineSet(others), textOf(came), textOf(others)];
+  const textOf = (mail: string) => flat(mail.replace(/^[>\s]+/gm, " "));
+  const lineSet = (of: string[]) => new Set(of.flatMap((o) => o.split("\n").map(unmarked)));
+  const texts = mails.map(textOf);
+  const [cameTexts, cameLines, mineLines, allLines] = [came.map(textOf), lineSet(came), lineSet(mine), lineSet(mails)];
   let lookups = 0;
-  // Long enough not to stand in both by chance.
-  const within = (f: string, set: Set<string>, text: string) =>
-    f.length >= 12 && (set.has(f) || (++lookups <= MAX_LOOKUPS && text.includes(f)));
+  const find = (text: string, f: string, from: number) => (++lookups > MAX_LOOKUPS ? -1 : text.indexOf(f, from));
+  const isTheirs = (f: string) => f.length >= 12 && (cameLines.has(f) || cameTexts.some((t) => find(t, f, 0) >= 0));
+
+  /** Whether these lines stand in one of the mails, in this order. */
+  const quotes = (part: string[]) =>
+    !part.length ||
+    texts.some((text) => {
+      let end = -1;
+      for (const f of part) {
+        if (end >= 0 && (text.startsWith(f, end) || text.startsWith(f, end + 1))) {
+          end = text.startsWith(f, end) ? end + f.length : end + 1 + f.length;
+          continue;
+        }
+        // Not where the last one ended: something was taken out. A short line stands in a mail by chance, though.
+        if (f.length < 12 && !(end < 0 && allLines.has(f))) return false;
+        const at = find(text, f, Math.max(end, 0));
+        if (at < 0) return false;
+        end = at + f.length;
+      }
+      return true;
+    });
+  /** A quoted part, its marks taken off: headings, and between them lines of the thread's mails. */
+  const isQuoted = (part: string[]) => {
+    let run: string[] = [];
+    for (let n = 0; n < part.length; n++) {
+      const heading = headingAt(part, n);
+      if (heading || RULE.test(part[n]!)) {
+        if (!quotes(run)) return false;
+        run = [];
+        n += (heading || 1) - 1;
+      } else if (flat(part[n]!)) run.push(flat(part[n]!));
+    }
+    return quotes(run);
+  };
 
   const marked = lines.some(isMarked);
   const own: string[] = [];
-  let i = 0;
-  for (; i < lines.length; i++) {
+  let known = false;
+  let theirs = 0;
+  let quotedYet = false;
+  for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (isMarked(line)) {
       // Not "…, but this:" right above a quote.
       if (/[::]\s*$/u.test(own.findLast((l) => l.trim()) ?? "")) return undefined;
+      const from = i;
       while (isMarked(lines[i + 1] ?? "")) i++;
+      const part = lines.slice(from, i + 1).map((l) => l.replace(/^[>\s]+/, ""));
+      if (!isQuoted(part)) return undefined;
+      // Apple Mail marks the heading too.
+      if (headingAt(part, Math.max(part.findIndex(Boolean), 0))) known = true;
       // A long quoted line goes on without its mark.
       const next = unmarked(lines[i + 1] ?? "");
-      if (next && allText.includes(next)) return undefined;
+      if (next && texts.some((t) => t.includes(next))) return undefined;
+      quotedYet = true;
       continue;
     }
     const heading = headingAt(lines, i);
     if (heading === undefined) return undefined;
     if (!heading) {
-      // Theirs, with no heading above: a quote begun in a way not known here, or the person's words repeating them.
-      if (within(unmarked(line), cameLines, cameText)) return undefined;
+      const f = unmarked(line);
+      if (isTheirs(f)) {
+        if (quotedYet) return undefined;
+        if (!mineLines.has(f)) theirs++;
+      }
       own.push(line);
       continue;
     }
+    known = true;
+    // "-----Original Message-----" and the like belong to the heading.
+    while (own.length && (!own.at(-1)!.trim() || RULE.test(own.at(-1)!))) own.pop();
     i += heading;
-    if (!marked) break;
+    if (!marked) {
+      const rest = lines.slice(i);
+      if (!rest.some((l) => l.trim()) || !isQuoted(rest)) return undefined;
+      break;
+    }
     while (i < lines.length && !lines[i]!.trim()) i++;
     if (!isMarked(lines[i] ?? "")) return undefined;
     i--;
   }
-  // Without marks: from the heading on, all of it is quoted.
-  const unproven = i < lines.length;
-  let quoted = false;
-  for (let fields = 7; i < lines.length; i++) {
-    const f = unmarked(lines[i]!);
-    if (!f || RULE.test(lines[i]!)) continue;
-    if (allLines.has(f) || within(f, allLines, allText)) {
-      quoted = true;
-      fields = 0;
-      continue;
-    }
-    const heading = headingAt(lines, i);
-    if (heading) {
-      i += heading - 1;
-      fields = 7;
-    } else if (!(fields-- > 0 && FIELD.test(lines[i]!) && fieldsAround(lines, i) >= 3)) return undefined;
+  if (lookups > MAX_LOOKUPS) return undefined;
+  // A quote begun in a way not known here: a line that ends like a heading, or several fields with a date.
+  if (own.some((l) => RULE.test(l) || (/[::]\s*$/u.test(l) && (/@/.test(l) || WROTE.test(l))))) return undefined;
+  for (let n = 0; n < own.length; n++) {
+    let to = n;
+    while (to < own.length && FIELD.test(own[to]!)) to++;
+    if (to - n >= 3 && (!known || own.slice(n, to).some((l) => DATED.test(l)))) return undefined;
+    n = Math.max(n, to);
   }
-  if (unproven && !quoted) return undefined;
-  if (lookups > MAX_LOOKUPS || own.some((l) => RULE.test(l) || (/[::]\s*$/u.test(l) && /@/.test(l)))) return undefined;
-  // Three fields in a row: the heading of a quote in a language not known here.
-  const signature = own.findIndex((l) => /^-- ?$/.test(l));
-  const written = signature < 0 ? own : own.slice(0, signature);
-  if (written.some((l, n) => FIELD.test(l) && fieldsAround(written, n) >= 3)) return undefined;
+  // Lines of theirs: with the quote found, the same "Best regards," in both mails; without, perhaps a quote.
+  if (theirs > (known ? 2 : 0)) return undefined;
   return own.join("\n").trim() || undefined;
 }
 
 const isMarked = (l: string) => /^\s{0,3}>/.test(l);
 const unmarked = (l: string) => flat(l.replace(/^[>\s]+/, ""));
-
-/** How many lines in a row, this one among them, look like "Subject: …". */
-function fieldsAround(lines: string[], at: number): number {
-  let [from, to] = [at, at];
-  while (from > 0 && at - from < 7 && FIELD.test(lines[from - 1]!)) from--;
-  while (to + 1 < lines.length && to - at < 7 && FIELD.test(lines[to + 1]!)) to++;
-  return to - from + 1;
-}
 
 /** A day at the start of a line: "On Mon, Jan 4, …", "Am 04.01.27 …", "pon., 4 sty …", "2027年1月4日 …". */
 const DAY_FIRST = /^\s*(?:(?:on|am|le|el|il|em|op|den|w dniu)\s.{0,20}?\d|\d|\p{L}{2,12}[.,]{1,2}\s*\d)/iu;
@@ -335,14 +381,17 @@ const DAY_FIRST = /^\s*(?:(?:on|am|le|el|il|em|op|den|w dniu)\s.{0,20}?\d|\d|\p{
  * into several, or "From: … Sent: … To: …". 0: none. Undefined: one, but perhaps with words of the person's in it.
  */
 function headingAt(lines: string[], at: number): number | undefined {
-  // Its fields are checked as part of what follows it.
-  if (FROM.test(lines[at]!) && fieldsAround(lines, at) >= 3) return 1;
-  if (!DAY_FIRST.test(lines[at]!) || !/\d{1,2}[:.]\d{2}|20\d{2}/.test(lines[at]!)) return 0;
+  if (FROM.test(lines[at]!)) {
+    let n = 1;
+    while (n < 8 && KNOWN_FIELD.test(lines[at + n] ?? "")) n++;
+    return n >= 3 && lines.slice(at, at + n).some((l) => /@/.test(l) || DATED.test(l)) ? n : 0;
+  }
+  if (!DAY_FIRST.test(lines[at]!) || !DATED.test(lines[at]!)) return 0;
   for (let n = 1; n <= 4 && lines[at + n - 1]?.trim(); n++) {
     const text = lines.slice(at, at + n).join(" ").slice(0, 1000); // prettier-ignore
     if (!/[::]\s*$/u.test(text)) continue;
     if (!/<[^<>\s]+@[^<>\s]+>/.test(text) && !WROTE.test(text)) return 0;
-    return lines.slice(at + 1, at + n).some((l) => DAY_FIRST.test(l)) ? undefined : n;
+    return lines.slice(at + 1, at + n).some((l) => DAY_FIRST.test(l) || /20\d{2}/.test(l)) ? undefined : n;
   }
   return 0;
 }
