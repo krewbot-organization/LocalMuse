@@ -799,6 +799,28 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE tracking_items ADD COLUMN answered_at INTEGER;
   `,
+  // Who promised what by when (promises/promises.ts): a table of its own, as only the owner sees them.
+  `
+  CREATE TABLE promises (
+    id TEXT PRIMARY KEY,
+    by TEXT NOT NULL,
+    who TEXT NOT NULL,
+    address TEXT NOT NULL,
+    what TEXT NOT NULL,
+    day TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    written_at INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    mail_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    kept_quote TEXT,
+    maybe_done INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX promises_state ON promises(state, day);
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

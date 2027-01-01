@@ -1821,13 +1821,22 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   named only where the sender's site is its own. An answer in the chat counts for the notices a message told the person
   of, and only when the chat has read nothing from outside since they were asked; otherwise they answer in To-do.
 - **An item from a mail the person has answered themselves closes by itself** (`checkin/answered.ts`, off unless the alpha
-  setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSentSince`). An answer in an open
+  setting is on). At each check-in the server asks each mail account what was put in Sent (`mailSince`). Gmail connected as an app is read too (`mail/boxes.ts`, `connectors/gmail-threads.ts`), one mail at a time and only when it comes whole; Outlook as an app isn't. An answer in an open
   item's thread, to the one other person who wrote in it, goes to the fast model in a run of its own without tools, and only in
-  the person's own words (`ownWords`): what's quoted has to stand in the thread's mails in that order, and nothing may be left over; otherwise, after two answers in a row, and when the other one wrote again before the answer, the item is left alone. No
+  the person's own words (`ownWords`): what's quoted has to stand in the thread's mails in that order, and nothing may be left over; otherwise, and after two answers in a row, the item is left alone. An item closes only when the answer names what it's about, or when nothing else is open with them in the thread: one sentence in all they wrote, thanks and greetings aside, no other item, no promise to them. Otherwise it stays open and its line asks "Is this done?". The model always gets what they wrote with it, in a run for each of them. No
   such answer, no model call. The model says whether it settles the item and names the sentence; the server keeps that only if
   the sentence stands in those words. A day in it becomes the item's due date (`checkin/named-day.ts` checks that the words fit the
   day) and the item stays open. Nothing about money is touched. Each mail counts once per item, a mail that can't be read is given up after
   three tries, and nothing is said. The item's line gets "You answered on Tue, Jan 5" added, which goes when it's brought back.
+- **Promises in mail are noted, for the owner only** (`promises/`, off unless the alpha setting is on; `promises.mail` turns it off). At
+  each check-in the server looks at what was sent and what came in since. A mail goes on only if it names a day or time
+  (`checkin/time-words.ts`) or may settle a promise that's open. Others' count only in a thread the person has written in to them.
+  The fast model reads the writer's own words in a run without tools, and the server keeps a promise only if its sentence stands
+  there and names the day. At most one run a check-in and 8 a day, 30 mails each. A mail keeps a promise only when it names what was promised. One that may have kept it leaves it open with `maybeDone` ("Is this done?"). They're in a table of their own, not on the To-do list: a guest's
+  device gets none (`promises.list`), and no background run reads them. Nothing is noted before one of the owner's apps has asked for the
+  list. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
+  has no guests, and never in a reply that has read mail or pages. An own one is in Now (`now`) from the day before until two days after. One closes when
+  a later mail of the same person shows it was done, and moves when they name a new day.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are

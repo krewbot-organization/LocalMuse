@@ -12,6 +12,8 @@ export interface Mail {
   subject: string;
   /** As Composio's Gmail returns it (the Feed builds a thread's link from it). */
   threadId?: string;
+  /** The whole mail, as Gmail's API has it. */
+  full?: unknown;
 }
 
 interface FakeAction {
@@ -51,6 +53,11 @@ const APPS: Record<string, FakeAction[]> = {
       },
       // Real Gmail: two or more messages with their text are sampled; the short form (verbose: false) isn't.
       sampled: (a) => Number(a.max_results ?? 1) > 1 && a.verbose !== false,
+    },
+    {
+      slug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
+      description: "Fetch one email by its id",
+      run: (a, { inbox }) => inbox.find((m) => m.messageId === a.message_id)?.full ?? {},
     },
     { slug: "GMAIL_BATCH_MODIFY_MESSAGES", description: "Add or remove labels on emails", run: () => ({}), schemaRef: true },
     { slug: "GMAIL_SEND_EMAIL", description: "Send an email", run: (a) => ({ id: `sent-${String(a.subject)}` }) },

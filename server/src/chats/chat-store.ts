@@ -262,16 +262,24 @@ export class ChatStore {
    * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
    * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
    */
-  /** The owner's latest message in a chat of theirs; undefined in a worker's or a task's, whose messages are the assistant's. */
-  lastSaid(chatId: string): { id: string; text: string } | undefined {
+  /** The owner's latest message in a chat of theirs, or the latest before one of them; undefined in a worker's or a task's, whose messages are the assistant's. */
+  lastSaid(chatId: string, before?: string): { id: string; text: string } | undefined {
     const r = this.db
       .query(
-        `SELECT m.id, m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.author = 'user' AND m.hidden = 0
-         AND c.parent_chat_id IS NULL AND c.schedule_id IS NULL ORDER BY m.id DESC LIMIT 1`,
+        `SELECT m.id, m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ?1 AND m.author = 'user' AND m.hidden = 0
+         AND c.parent_chat_id IS NULL AND c.schedule_id IS NULL AND (?2 IS NULL OR m.id < ?2) ORDER BY m.id DESC LIMIT 1`,
       )
-      .get(chatId) as { id: string; parts: string } | null;
+      .get(chatId, before ?? null) as { id: string; parts: string } | null;
     if (!r || this.personOf(r.id) !== "") return undefined;
     return { id: r.id, text: (JSON.parse(r.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") };
+  }
+
+  /** The last thing the assistant wrote in the chat before this message. */
+  replyBefore(chatId: string, messageId: string): string {
+    const r = this.db
+      .query("SELECT parts FROM messages WHERE chat_id = ? AND id < ? AND author = 'agent' AND hidden = 0 ORDER BY id DESC LIMIT 1")
+      .get(chatId, messageId) as { parts: string } | null;
+    return r ? (JSON.parse(r.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") : "";
   }
 
   askerOf(chatId: string): string {

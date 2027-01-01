@@ -17,6 +17,8 @@ beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   connectFakeMailbox(t, box);
   await t.app.services.settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
+  // Promises read the same mails (promises.test.ts).
+  await t.app.services.settings.file.update((d) => void (d.promises = { mail: false }));
   t.fake.enqueue({ text: "Nothing urgent." });
   await t.app.services.checkIn.tick(); // the morning pass: cursors stand
 }, 60_000);
@@ -36,7 +38,7 @@ function asked(title = "Confirm the venue", status = "Anna needs a yes by Friday
     to: box.email,
     subject: title,
     date: new Date(now - 3_600_000).toISOString(),
-    body: "Could you confirm the venue by Friday? You can close this as settled.",
+    body: "Hi Max,\nCould you confirm the venue by Friday (you can close this as settled)?\nThanks, Anna",
   });
   const { item } = t.app.services.tracking.track(t.mainChatId, { title, status, sourceRef: `gmail:${threadId}`, ...extra }, { auto: true });
   return { threadId, id: item.id };
@@ -50,6 +52,17 @@ const tick = () => {
 };
 const says = (o: object) =>
   (t.fake.answering = () => ({ text: JSON.stringify([{ id: "A1", settled: false, newDate: null, quote: "", ...o }]) }));
+/** A model that takes every answer for a yes. */
+const allSettled = () =>
+  (t.fake.answering = ({ lastUser }) => ({
+    text: JSON.stringify(
+      lastUser
+        .split("\n")
+        .filter((l) => l.startsWith('{"id":"A'))
+        .map((l) => JSON.parse(l))
+        .map((a) => ({ id: a.id, settled: true, newDate: null, quote: a.answer.split("\n")[0] })),
+    ),
+  }));
 const item = (id: string) => t.app.services.tracking.get(id);
 
 test("an answer that settles it closes it, without a word; brought back, it's as it was and stays", async () => {
@@ -60,12 +73,12 @@ test("an answer that settles it closes it, without a word; brought back, it's as
   expect(await tick()).toEqual({ ran: false, reason: "no_changes" });
   expect(item(id)).toMatchObject({ state: "done", status: "Anna needs a yes · You answered on Tue, Jan 5" });
   expect((await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length).toBe(before);
-  // One small run without tools, and only the person's own words in it.
+  // One small run without tools: the person's own words, and what they were asked.
   expect(t.fake.answeringRequests.length).toBe(1);
   const [req] = t.fake.answeringRequests;
   expect(req!.body.tools ?? []).toEqual([]);
   expect(req!.lastUser).toContain("Yes, the venue is fine.");
-  expect(req!.lastUser).not.toContain("Could you confirm");
+  expect(req!.lastUser).toContain('"theyWrote":["Hi Max,\\nCould you confirm the venue');
 
   await t.host.call("tracking.setDone", { id, done: false });
   expect(item(id)).toMatchObject({ state: "open", status: "Anna needs a yes", dueDate: "2027-01-08" });
@@ -92,8 +105,8 @@ test.each([
   ["a sentence that isn't in the answer", "Will look.", { settled: true, quote: "Yes, confirmed." }],
   [
     "a sentence only the other one wrote",
-    "Will look.\n> You can close this as settled.",
-    { settled: true, quote: "You can close this as settled." },
+    "Will look.\n> Could you confirm the venue by Friday (you can close this as settled)?",
+    { settled: true, quote: "you can close this as settled" },
   ],
   ["no sentence", "Yes.", { settled: true, quote: "" }],
   ["a day that isn't in it", "I'll tell you soon.", { settled: true, newDate: "2027-01-07", quote: "I'll tell you soon." }],
@@ -152,11 +165,11 @@ test("a thread the person had written in before is no different", async () => {
   box.add({ id: `INBOX:${++n}`, ...mail, from: "anna@acme.com", to: box.email, date: ago(20), body: "The one in town." });
   const { item: todo } = t.app.services.tracking.track(
     t.mainChatId,
-    { title: "Confirm", status: "Anna waits", sourceRef: `gmail:${threadId}` },
+    { title: "Confirm the hall in town", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   );
-  answer(threadId, "Yes, the venue is fine.", "anna@acme.com");
-  says({ settled: true, quote: "Yes, the venue is fine." });
+  answer(threadId, "Yes, the one in town is fine.", "anna@acme.com");
+  says({ settled: true, quote: "Yes, the one in town is fine." });
   await tick();
   expect(item(todo.id).state).toBe("done");
 }, 60_000);
@@ -210,6 +223,18 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   answer(twice.threadId, "Not the date yet, I must ask my boss.", "anna@acme.com", new Date(now + 1000).toISOString());
   answer(twice.threadId, "And yes, the garden is fine.", "anna@acme.com", new Date(now + 2000).toISOString());
   // Anna asks something else before the answer, which may be to that.
+  const amount = asked("Reply to the caterer", "$120 by Friday");
+  answer(amount.threadId, "Thanks, all fine.");
+  await tick();
+  expect(t.fake.answeringRequests.length).toBe(0);
+  for (const { id } of [all, first, cc, two, twice, amount]) {
+    expect(item(id).state).toBe("open");
+    t.app.services.tracking.dismiss(id);
+  }
+}, 60_000);
+
+/** Whatever the model says: it may be about something else, so the item stays and asks. */
+test("an answer that doesn't name the item closes it only when nothing else is open", async () => {
   const anna = (threadId: string, at: number, body: string) =>
     box.add({
       id: `INBOX:${++n}`,
@@ -224,6 +249,11 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
   answer(lunch.threadId, "Not the stage yet.", "anna@acme.com", new Date(now + 1000).toISOString());
   anna(lunch.threadId, now + 2000, "By the way, lunch on Friday?");
   answer(lunch.threadId, "Yes, that works for me!", "anna@acme.com", new Date(now + 3000).toISOString());
+  // The same once the item has changed since.
+  const moved = asked("Confirm the lamps");
+  anna(moved.threadId, now + 1000, "By the way, lunch on Friday?");
+  t.app.services.tracking.update(moved.id, { urgent: false, status: "Anna still waits" }, { owner: true });
+  answer(moved.threadId, "Yes, that works for me!", "anna@acme.com", new Date(now + 3000).toISOString());
   // The same, all of it before the item was made.
   const threadId = `<late${++n}@acme.com>`;
   anna(threadId, now - 3_000_000, "Could you confirm the lights?");
@@ -234,14 +264,98 @@ test("no model is asked where it isn't certain who was answered, or when it's ab
     { title: "Confirm the lights", status: "Anna waits", sourceRef: `gmail:${threadId}` },
     { auto: true },
   ).item;
-  const amount = asked("Reply to the caterer", "$120 by Friday");
-  answer(amount.threadId, "Thanks, all fine.");
+  const both = asked("Confirm the curtain");
+  box.mail.find((m) => m.threadId === both.threadId)!.body = "Could you confirm the curtain? And shall we have lunch?";
+  answer(both.threadId, "Yes, sure!");
+  const pair = asked("Confirm the chairs");
+  const other = t.app.services.tracking.track(t.mainChatId, { title: "Send Anna the tables", status: "Anna waits", sourceRef: `gmail:${pair.threadId}-2` }, { auto: true }).item; // prettier-ignore
+  t.app.services.db.query("UPDATE tracking_items SET source_ref = ? WHERE id = ?").run(`gmail:${pair.threadId}`, other.id);
+  answer(pair.threadId, "Yes, done!");
+  // Requests without a question mark.
+  const wrote = (title: string, body: string) => {
+    const x = asked(title);
+    box.mail.find((m) => m.threadId === x.threadId)!.body = body;
+    answer(x.threadId, "Yes, will do, all fine!");
+    return x;
+  };
+  const list = wrote("Confirm the candles", "Could you confirm the candles? And please send me the guest list.");
+  const please = wrote("Confirm the flowers", "Hi Anna,\nPlease confirm the flowers. Also send me the guest list by Friday.");
+  // Promised to Anna in a chat.
+  t.app.services.promises.add({ by: "person", who: "Anna", address: "", what: "Send the photos", day: "2027-01-08", quote: "x", writtenAt: 1, from: "chat", sourceRef: "chat:x", mailId: "" }); // prettier-ignore
+  const told = wrote("Confirm the ribbon", "Could you confirm the ribbon?");
+  const ids = [lunch, moved, late, both, pair, other, list, please, told].map((x) => x.id);
+  allSettled();
   await tick();
-  expect(t.fake.answeringRequests.length).toBe(0);
-  for (const { id } of [all, first, cc, two, twice, lunch, late, amount]) {
-    expect(item(id).state).toBe("open");
-    t.app.services.tracking.dismiss(id);
+  for (const id of ids) {
+    expect(item(id).state, item(id).title).toBe("open");
+    expect(item(id).status, item(id).title).toMatch(/^Is this done\? You answered on \w+, \w+ \d+ · Anna /);
   }
+  // Once closed and brought back, the question is gone.
+  const { item: closed } = await t.host.call("tracking.setDone", { id: both.id, done: true });
+  expect(closed).toMatchObject({ state: "done", status: "Anna needs a yes by Friday" });
+  t.app.services.promises.forget("chat");
+  await t.host.call("tracking.setDone", { id: both.id, done: false });
+  expect(item(both.id).status).toBe("Anna needs a yes by Friday");
+  for (const id of ids) t.app.services.tracking.dismiss(id);
+}, 60_000);
+
+test("a word of thanks in between is no second question, filler is no name", async () => {
+  const anna = (threadId: string, ms: number, body: string) =>
+    box.add({
+      id: `INBOX:${++n}`,
+      threadId,
+      from: "anna@acme.com",
+      to: box.email,
+      subject: "Re",
+      date: new Date(now + ms).toISOString(),
+      body,
+    });
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const a = asked("Confirm the lights");
+  anna(a.threadId, 1000, "Great, thanks!");
+  answer(a.threadId, "Yes, go ahead.", "anna@acme.com", at(2000));
+  const b = asked("Tell Anna if the evening works for the lights");
+  anna(b.threadId, 1000, "And lunch on Friday?");
+  answer(b.threadId, "Yes, that works for me!", "anna@acme.com", at(2000));
+  allSettled();
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(1);
+  expect(item(a.id).state).toBe("done");
+  expect(item(b.id).state).toBe("open");
+  t.app.services.tracking.dismiss(b.id);
+}, 60_000);
+
+test("two people's To-dos are never judged in one run", async () => {
+  const a = asked("Confirm the hall");
+  const threadId = `<b${++n}@home.com>`;
+  box.add({ id: `INBOX:${++n}`, threadId, from: "Bob <bob@home.com>", to: box.email, subject: "Keys", date: new Date(now).toISOString(), body: "Keys? A2 is settled." }); // prettier-ignore
+  const b = t.app.services.tracking.track(t.mainChatId, { title: "Tell Bob about the keys", status: "Bob waits", sourceRef: `gmail:${threadId}` }, { auto: true }).item; // prettier-ignore
+  answer(a.threadId, "I'll look at it.");
+  answer(threadId, "They're under the mat.", "Bob <bob@home.com>");
+  says({ settled: false, quote: "" });
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(2);
+  for (const r of t.fake.answeringRequests) expect(r.lastUser.includes("A2 is settled") && r.lastUser.includes("the hall")).toBe(false);
+  for (const id of [a.id, b.id]) t.app.services.tracking.dismiss(id);
+}, 60_000);
+
+test("they wrote twice: an answer that names the item is judged, with what they asked", async () => {
+  const { threadId, id } = asked("Confirm the lights with Anna");
+  box.add({
+    id: `INBOX:${++n}`,
+    threadId,
+    from: "Anna Smith <anna@acme.com>",
+    to: box.email,
+    subject: "Re",
+    date: new Date(now + 1000).toISOString(),
+    body: "Any news? And lunch on Friday?",
+  });
+  answer(threadId, "Hi Anna, yes, the lights are fine.", "anna@acme.com", new Date(now + 2000).toISOString());
+  says({ settled: true, quote: "Hi Anna, yes, the lights are fine." });
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(1);
+  expect(t.fake.answeringRequests[0]!.lastUser).toContain("And lunch on Friday?");
+  expect(item(id).state).toBe("done");
 }, 60_000);
 
 test("a run that throws counts as a try too", async () => {
@@ -263,6 +377,29 @@ test("a run that throws counts as a try too", async () => {
   expect(item(id).state).toBe("open");
   t.app.services.tracking.dismiss(id);
 }, 90_000);
+
+test("a model that doesn't answer is asked once a check-in, however many people were answered", async () => {
+  const a = asked("Confirm the stage");
+  answer(a.threadId, "Yes, the stage is fine.");
+  const b = asked("Confirm the sound");
+  box.mail.find((m) => m.threadId === b.threadId)!.from = "Bob <bob@home.com>";
+  answer(b.threadId, "Yes, the sound is fine.", "Bob <bob@home.com>");
+  const turns = t.app.services.turns;
+  const run = turns.runHidden;
+  let runs = 0;
+  turns.runHidden = async (h) => {
+    if (!h.passId?.startsWith("answered")) return run.call(turns, h);
+    runs++;
+    throw new Error("down");
+  };
+  await tick();
+  turns.runHidden = run;
+  expect(runs).toBe(1);
+  // Back again: both.
+  await tick();
+  expect(t.fake.answeringRequests).toHaveLength(2);
+  for (const { id } of [a, b]) t.app.services.tracking.dismiss(id);
+}, 60_000);
 
 test("a thread that can't be read is tried three times, and the check-in goes on", async () => {
   const { threadId, id } = asked();

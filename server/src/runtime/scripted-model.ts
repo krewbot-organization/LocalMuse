@@ -65,6 +65,9 @@ export class ScriptedModel {
   /** What the person's own mails did to their To-dos (src/checkin/answered.ts). Default: nothing. */
   answering: (req: MainRequest) => Reply = () => ({ text: "[]" });
   readonly answeringRequests: MainRequest[] = [];
+  /** Promises in mails (src/promises/find.ts). Default: none. */
+  promising: (req: MainRequest) => Reply = () => ({ text: "[]" });
+  readonly promisingRequests: MainRequest[] = [];
   /** When set, every request is rejected as if the token were revoked. */
   rejectAuth = false;
   /** Web searches made through Anthropic's server-side search tool (the query and the request's headers). */
@@ -111,6 +114,8 @@ export class ScriptedModel {
     this.tidyingRequests.length = 0;
     this.answering = () => ({ text: "[]" });
     this.answeringRequests.length = 0;
+    this.promising = () => ({ text: "[]" });
+    this.promisingRequests.length = 0;
   }
 
   stop(): void {
@@ -151,6 +156,10 @@ export class ScriptedModel {
       const main = toMainRequest(body);
       this.answeringRequests.push(main);
       reply = this.answering(main);
+    } else if (ours && JSON.stringify(body.messages ?? []).includes("These mails may have promises in them")) {
+      const main = toMainRequest(body);
+      this.promisingRequests.push(main);
+      reply = this.promising(main);
     } else if (isMain) {
       const main = toMainRequest(body);
       // The brief comes before any reply, after the memory message (and what happened so far, resumed in a new session).

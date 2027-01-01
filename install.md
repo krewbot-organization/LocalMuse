@@ -465,6 +465,7 @@ full JSON Schema with each key's description.
 | `checkIn.everyHours` | `2` | How often, 1–12. Hosted, each check-in runs a fixed 0–10 min after its hour (per assistant); user schedules run on time |
 | `feed.weekAhead` | `true` | A Feed post on Sunday afternoon with what's special in the week ahead. "Less like this" on it turns it off. Alpha: only with `alpha.proactive` |
 | `proactive.enabled` | `true` | Messages the assistant sends first when it found or prepared something useful, after a check-in. Alpha: only with `alpha.proactive` |
+| `promises.mail` | `true` | Finds promises in mail, sent mail too: who promised what by when, noted in To-do for the owner only. Mails that name a day or time go to the model. Off: the noted ones go. Alpha: only with `alpha.proactive` |
 | `proactive.perDay` | `3` | At most this many a day, 1–3 |
 | `skills.disabled` | `[]` | Skill folder names turned off |
 | `connectors.disabled` | `[]` | Connector names (slugs) turned off |

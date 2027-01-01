@@ -17,6 +17,7 @@ import {
   type OpenedFile,
   type OutgoingMail,
   type SavedFileData,
+  type SinceMail,
 } from "./types.ts";
 import type { ServerConfig } from "./presets.ts";
 import { fileText, type FileText } from "../files/file-text.ts";
@@ -748,11 +749,15 @@ export class ImapMail {
     return { messages: r.messages.map(({ id, threadId }) => ({ id, threadId })), historyId: r.cursor };
   }
 
-  async mailSentSince(cursor?: string): Promise<{ messages: Array<{ id: string; threadId: string; at: string }>; cursor: string }> {
+  async sentFolder(): Promise<string | undefined> {
+    return this.session(async (c) => (await c.list()).find((b) => b.specialUse === "\\Sent")?.path);
+  }
+
+  async mailSince(folder: "sent" | "inbox", cursor?: string): Promise<{ messages: SinceMail[]; cursor: string }> {
+    const box = folder === "sent" ? await this.sentFolder() : "INBOX";
+    if (!box) return { messages: [], cursor: cursor ?? "" };
     return this.session(async (c) => {
-      const sent = (await c.list()).find((b) => b.specialUse === "\\Sent")?.path;
-      if (!sent) return { messages: [], cursor: cursor ?? "" };
-      const r = await this.addedTo(c, sent, cursor ?? "");
+      const r = await this.addedTo(c, box, cursor ?? "");
       return { messages: r.messages ?? [], cursor: r.cursor };
     });
   }
@@ -771,7 +776,11 @@ export class ImapMail {
       return {
         messages: msgs
           .filter((m) => m.uid >= Number(next))
-          .map((m) => ({ id: `${box}:${m.uid}`, threadId: threadOf(m), at: isoDate(m.internalDate) || isoDate(m.envelope?.date) })),
+          .map((m) => {
+            const threadId = threadOf(m);
+            const at = isoDate(m.internalDate) || isoDate(m.envelope?.date);
+            return { id: `${box}:${m.uid}`, threadId, at, starts: threadId === m.envelope?.messageId };
+          }),
         cursor: now,
       };
     } finally {

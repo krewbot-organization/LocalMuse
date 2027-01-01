@@ -315,6 +315,30 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("tracking.snooze", ({ id, until }) => ({ item: s.tracking.snooze(id, until) }));
   r.on("tracking.dismiss", ({ id }) => ({ item: s.tracking.dismiss(id) }));
 
+  // What was promised in the owner's mail: a guest's device gets an empty list, and can't touch one.
+  const notGuest = (device: { account?: string }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.notFound("Promise");
+  };
+  const promiseList = () => {
+    const promises = s.promises.show();
+    if (!alphaOn(s.settings.file.value, "proactive")) return { promises: [] };
+    return { promises, mail: s.settings.file.value.promises?.mail ?? true };
+  };
+  r.on("promises.list", (_, { device }) => (s.account.roleOf(device) === "guest" ? { promises: [] } : promiseList()));
+  r.on("promises.setFinding", async ({ mail }, { device }) => {
+    ownerOnly(device);
+    await s.settings.file.update((d) => void (d.promises = { ...d.promises, mail }));
+    return promiseList();
+  });
+  r.on("promises.setDone", ({ id, done }, { device }) => {
+    notGuest(device);
+    return { promise: s.promises.setState(id, done ? "done" : "open") };
+  });
+  r.on("promises.remove", ({ id }, { device }) => {
+    notGuest(device);
+    return { promise: s.promises.setState(id, "removed") };
+  });
+
   // News on a topic worked out from the owner's chats: for a guest it isn't there.
   const maySee = (post: FeedPost, device: { account?: string }) => !post.ownerOnly || s.account.roleOf(device) !== "guest";
   const seen = (id: string, device: { account?: string }) => {

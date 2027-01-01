@@ -142,6 +142,40 @@ describe("Composio by sign-in", () => {
     expect(offered).toEqual(expect.arrayContaining(["mcp__krewbot__find_tools", "mcp__krewbot__run_tool"]));
   }, 30_000);
 
+  test("the server reads a whole thread of Gmail by itself, and not once the app is off", async () => {
+    const full = (label: string, from: string, body: string) => ({
+      labelIds: [label],
+      internalDate: "1799150400000",
+      payload: {
+        mimeType: "text/plain",
+        headers: [
+          { name: "From", value: from },
+          { name: "To", value: "you@example.com" },
+          { name: "Subject", value: "Venue" },
+        ],
+        body: { data: Buffer.from(body).toString("base64url") },
+      },
+    });
+    const others = hub.inbox.splice(0);
+    hub.inbox.push(
+      { messageId: "v1", threadId: "tv", subject: "Venue", full: full("INBOX", "anna@acme.com", "Is it fine?") },
+      { messageId: "v2", threadId: "tv", subject: "Re: Venue", full: full("SENT", "me@gmail.com", "Yes.") },
+    );
+    const boxes = () => t.app.services.connectors.mailAppSources("x", { background: true }).flatMap((s) => s.box ?? []);
+    expect(boxes()).toHaveLength(1);
+    const mails = await boxes()[0]!.thread("tv", "v2");
+    expect(mails.map((m) => [m.id, m.sent, m.body])).toEqual([
+      ["v2", true, "Yes."],
+      ["v1", false, "Is it fine?"],
+    ]);
+    hub.inbox.splice(0, 2, ...others);
+    const { connectors } = await t.host.call("connectors.list", {});
+    const gmail = connectors.find((c) => c.name === "Gmail")!;
+    await t.host.call("connectors.setEnabled", { id: gmail.id, enabled: false });
+    expect(boxes()).toHaveLength(0);
+    await t.host.call("connectors.setEnabled", { id: gmail.id, enabled: true });
+  }, 60_000);
+
   test("search_everywhere searches Gmail with the query, and on a miss shows its newest inbox mail", async () => {
     // Gmail through Composio is connected (the tests before); its inbox holds the order above.
     hub.inbox.push({ messageId: "m-boiler", threadId: "t-boiler", subject: "Boiler service booked for the 9th" });
