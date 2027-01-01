@@ -112,7 +112,9 @@ live(
     try {
       await until("the run's end", () => t.app.services.schedules.get(s.id).lastResult, RUN_MS);
       ended = "ended";
-    } catch {}
+    } catch {
+      // Still going at the trial's cap (RUN_MS): told apart from a run that ended by itself.
+    }
     const minutes = ((Date.now() - started) / 60_000).toFixed(1);
     const store = t.app.services.chats;
     const w = store.workers().find((x) => x.scheduleId === s.id)!;
@@ -153,6 +155,14 @@ live(
         lastResult: t.app.services.schedules.get(s.id).lastResult ?? null,
         lines: reportLines,
         briefShowsLeft: shown,
+        stored: (() => {
+          try {
+            return (t.app.services.db.query("SELECT not_reached FROM schedules WHERE id = ?").get(s.id) as { not_reached: string | null })
+              .not_reached;
+          } catch {
+            return "no such column";
+          }
+        })(),
       })}`,
     );
     expect(calls).toBeGreaterThan(0);

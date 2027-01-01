@@ -375,8 +375,10 @@ const RUN_ENDING =
   "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes. " +
   "Then `Could do the task: no` if the user didn't get what the task asks for because something kept you from it (couldn't sign in, " +
   "a page wouldn't load, most checks didn't finish, a source the task names couldn't be reached); otherwise `Could do the task: yes`, " +
-  "also when there was nothing new, or when a source you couldn't reach wasn't needed for what the task asks. " +
-  "Only if items of the task's list were never tried (not ones done or left out after failing), add " +
+  "also when there was nothing new, or when a source you couldn't reach wasn't needed for what the task asks.";
+/** A repeating task's run (RunContext.carries): what it didn't get to on its list is where the next one starts. */
+const NOT_REACHED_ASK =
+  " Only if items of the task's list were never tried (not ones done or left out after failing), add " +
   "`Not reached: <their short names, separated by ;>`: the next run starts with them.";
 /** A watch's run tells only what meets the user's bar, which its prompt carries in their words. */
 const WATCH_RUN = " A watch tells only what meets the bar its task sets; something optional or low-stakes is `Tell the user: no`.";
@@ -1823,7 +1825,7 @@ export class TurnRunner {
     watch = false,
     ends = false,
     untrusted = false,
-    { fails = 0, failing, late, dueAt, missed }: RunContext = {},
+    { fails = 0, failing, late, dueAt, missed, carries }: RunContext = {},
   ) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId, dueAt, missed });
     // Its brief was written after its chat read something from outside, or shows reports of runs that did.
@@ -1834,7 +1836,7 @@ export class TurnRunner {
     const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
     const reply = await this.systemReply(
       worker.id,
-      `${brief}\n\n${link ? `${link.ask}\n\n` : ""}${RUN_ENDING}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`,
+      `${brief}\n\n${link ? `${link.ask}\n\n` : ""}${RUN_ENDING}${carries ? NOT_REACHED_ASK : ""}${watch ? WATCH_RUN : ""}${ends ? WATCH_ENDS : ""}`,
       {
         asker,
       },

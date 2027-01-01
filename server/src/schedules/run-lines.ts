@@ -22,7 +22,6 @@ export const resultSaid = (text: string) => RESULT.exec(text)?.[1]?.replace(/[*_
 const RESULT_LINE = new RegExp(`(?:^[\\t >*_#\\x60]*result${SEP}.*$|${LEAD}(?:found|${COULD_LABEL})${SEP}(?:yes|no)\\b.*$)`, "gim");
 const NOT_REACHED_LABEL = String.raw`not\s+(?:yet\s+)?reached`;
 const NOT_REACHED = new RegExp(`${LEAD}${NOT_REACHED_LABEL}${SEP}(.*)$`, "im");
-const NOT_REACHED_LINE = new RegExp(`${LEAD}${NOT_REACHED_LABEL}${SEP}.*$`, "gim");
 const TELL_LINE = new RegExp(`${LEAD}${TELL_LABEL}${SEP}(.*)$`, "gim");
 
 export interface RunLines {
@@ -67,7 +66,6 @@ export function runLines(text: string): RunLines {
   const tell = said === undefined ? undefined : /^no\b/i.test(said) ? "no" : said ? "yes" : undefined;
   const report = text
     .replace(RESULT_LINE, "")
-    .replace(NOT_REACHED_LINE, "")
     .replace(TELL_LINE, (_line, rest: string) => (/^(yes|no)\b/i.test(plain(rest)) ? "" : plain(rest)))
     .trim();
   const notReached = notReachedItems(NOT_REACHED.exec(text)?.[1] ?? "");
@@ -80,10 +78,12 @@ export function runLines(text: string): RunLines {
 }
 
 /** A run names this many items not reached at most, each this long at most (its next brief shows them all). */
-export const NOT_REACHED_MAX = 25;
-export const NOT_REACHED_CHARS = 60;
-/** "none", "-", "nothing", "n/a", "all done": no item. */
-const NONE = /^(?:none|nothing|no(?:ne)?\s+items?|n\/?a|all\s+(?:done|reached)|-+)\.?$/i;
+export const NOT_REACHED_MAX = 20;
+export const NOT_REACHED_CHARS = 40;
+/** Words in one name at most: a name, not a sentence. */
+const NOT_REACHED_WORDS = 6;
+/** "none", "nothing (all 9 done)", "n/a", "all done", "-": no item. */
+const NONE = /^(?:none|nothing|no\s+items?|n\/?a|all\b|-+\s*$)/i;
 
 /**
  * The items of a `Not reached: a; b; c` line, as short names for the next run's brief. They came from a run that may
@@ -92,6 +92,7 @@ const NONE = /^(?:none|nothing|no(?:ne)?\s+items?|n\/?a|all\s+(?:done|reached)|-
  */
 export function notReachedItems(said: string): string[] {
   const out: string[] = [];
+  if (NONE.test(plain(said))) return out;
   for (const raw of plain(said).split(/[;\n]/)) {
     const item = raw
       .normalize("NFKC")
@@ -99,7 +100,9 @@ export function notReachedItems(said: string): string[] {
       .replace(/\s+/g, " ")
       .replace(/^[\s.,:;-]+|[\s.,:;-]+$/g, "");
     if (!item || NONE.test(item)) continue;
-    const cut = item.length > NOT_REACHED_CHARS ? `${item.slice(0, NOT_REACHED_CHARS - 1).trimEnd()}…` : item;
+    const words = item.split(" ");
+    const short = words.length > NOT_REACHED_WORDS ? `${words.slice(0, NOT_REACHED_WORDS).join(" ")}…` : item;
+    const cut = short.length > NOT_REACHED_CHARS ? `${short.slice(0, NOT_REACHED_CHARS - 1).trimEnd()}…` : short;
     if (!out.some((o) => o.toLowerCase() === cut.toLowerCase())) out.push(cut);
     if (out.length === NOT_REACHED_MAX) break;
   }
