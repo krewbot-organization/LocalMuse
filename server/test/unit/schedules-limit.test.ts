@@ -17,7 +17,7 @@ afterEach(() => stops.splice(0).forEach((s) => s()));
 
 function server() {
   const clock = { now: localToInstant("2027-03-01T08:30", TZ) };
-  const limit: { until?: number; refuse?: number } = {};
+  const limit: { until?: number; refuse?: number; couldNot?: number } = {};
   const db = openDatabase(":memory:");
   db.query("INSERT OR IGNORE INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('c', 'main', 'c', 0, 0)").run();
   const reminders: string[] = [];
@@ -43,6 +43,12 @@ function server() {
         limit.until = clock.now + limit.refuse;
         limit.refuse = undefined;
         return { result: "failed: the plan's limit" };
+      }
+      // It ran to its end and says it couldn't do its task; another chat met the limit meanwhile.
+      if (limit.couldNot) {
+        limit.until = clock.now + limit.couldNot;
+        limit.couldNot = undefined;
+        return { result: "failed: login expired", state: "failed", finished: true };
       }
       return { result: "done" };
     },
@@ -87,6 +93,20 @@ test("hourly-or-daily task due under a limit: put off, run once when it lifts, m
   // Its regular time after: as usual.
   await s.at("2027-03-02T09:00");
   expect(s.runs).toHaveLength(2);
+});
+
+test("a run that ended by itself but couldn't do its task isn't taken for one the limit refused: not run again", async () => {
+  const s = server();
+  await s.call("create_schedule", { kind: "task", title: "Inbox", prompt: "Check mail", cron: "0 9 * * *" });
+  s.limit.couldNot = 2 * HOUR;
+  await s.at("2027-03-01T09:00");
+  await s.at("2027-03-01T11:30");
+  expect(s.runs).toHaveLength(1);
+  // It counts as failed: the list says so from the second in a row.
+  s.limit.couldNot = 2 * HOUR;
+  await s.at("2027-03-02T09:00");
+  expect(s.runs).toHaveLength(2);
+  expect(s.schedules.list()[0]!.failures).toBe(2);
 });
 
 test("its next time within the hour of the lift: no catch-up, the regular run comes", async () => {

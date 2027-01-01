@@ -162,7 +162,8 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
-  finishWorkerPages?(id: string): void;
+  /** finished: it ended by itself with a report, also one that says it couldn't do its task. Without it: its state. */
+  finishWorkerPages?(id: string, finished?: boolean): void;
   /** The owner's morning brief, where looks send messages too (Look.forBrief). */
   brief?(scheduleId: string): BriefLink | undefined;
   manualPage?(id: string): string | undefined;
@@ -366,10 +367,13 @@ const RESULT_WINDOW_MS = 60_000;
 /** A followed conversation's wake with nothing for the person: its answer is never shown. */
 const NOTHING_TO_TELL = /^nothing to tell\.?$/i;
 const RUN_ENDING =
-  "End your report with two lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
+  "End your report with three lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
   "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
   "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
-  "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
+  "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes. " +
+  "Then `Could do the task: no` if the user didn't get what the task asks for because something kept you from it (couldn't sign in, " +
+  "a page wouldn't load, most checks didn't finish, a source the task names couldn't be reached); otherwise `Could do the task: yes`, " +
+  "also when there was nothing new, or when a source you couldn't reach wasn't needed for what the task asks.";
 /** A watch's run tells only what meets the user's bar, which its prompt carries in their words. */
 const WATCH_RUN = " A watch tells only what meets the bar its task sets; something optional or low-stakes is `Tell the user: no`.";
 /** A watch that ends once it reports what it waits for: the run says whether it found it. */
@@ -1833,8 +1837,11 @@ export class TurnRunner {
     });
     if (!(await this.closeWorkerSession(worker.id))) return { result: "deleted" };
     const ended = this.chats.endWorker(worker.id);
+    // It ended by itself, with a report. One that says it couldn't do its task is a failed run in Schedules (its state,
+    // the count, the notice), but its page, its report and what it found are handled as any finished run's.
+    const finished = ended.state === "done" || (ended.state === "failed" && !!reply && reply.status !== "error");
     // A page it left waiting on the user goes to the schedule's chat; the rest close (as any worker's).
-    this.env.finishWorkerPages?.(worker.id);
+    this.env.finishWorkerPages?.(worker.id, finished);
     if (this.chats.isClosing(chatId)) return { result: "deleted" };
     const said = reply ? textOf(reply) || reply.error || "" : "";
     const covered = link && coveredLine(said);
@@ -1846,28 +1853,28 @@ export class TurnRunner {
     const result = repeated ? REPEAT_RESULT : (ended.result ?? "done");
     // The first run after setup or an edit always reports, even for a quiet success (#21), except a watch's: the user
     // asked to hear only when something matches, and saw the task when it was made. A watch's run that doesn't say to
-    // tell stays quiet too. A failure reports unless the run before it failed too: Schedules says when it keeps failing.
+    // tell stays quiet too. An error reports unless the run before it failed too: Schedules says when it keeps failing.
     const quiet =
-      ((!first || watch) && ended.state === "done" && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
-      (ended.state === "failed" && !first && fails > 0);
-    // It ends only once its finding is told, never on a quiet run or a failure.
-    const found = ends && !quiet && ended.state === "done" && lines.found;
-    const told =
-      ended.state === "done"
-        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
-        : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
+      ((!first || watch) && finished && (lines.tell === "no" || (watch && lines.tell === undefined))) ||
+      (ended.state === "failed" && !finished && !first && fails > 0);
+    // It ends only once its finding is told, never on a quiet run or an error.
+    const found = ends && !quiet && finished && lines.found;
+    const told = finished
+      ? `The scheduled task "${title}" ${ended.state === "failed" ? "couldn't do its job" : "finished"} (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}${found ? "; it found what it watched for, so the watch ended" : ""}${watch ? `. Pass on only what's new in it: no recap of earlier reports, nothing as "still" or "unchanged"` : ""}. Its result:\n${report}`
+      : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     const note = late ? `${told}\n${late}` : told;
     return {
       result,
       state: ended.state,
+      finished,
       found,
       // A watch's report that reaches the chat: its next runs are shown it as already reported.
-      ...(watch && !quiet && ended.state === "done" && report ? { reported: report } : {}),
+      ...(watch && !quiet && finished && report ? { reported: report } : {}),
       untrusted: this.approvals.afterUntrusted(worker.id),
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;
-        if (link && covered && ended.state === "done")
+        if (link && covered && finished)
           void link
             .posted(worker.id, report, covered.ids)
             .catch((err) => log.warn("couldn't note what the brief covered", { error: String(err) }));

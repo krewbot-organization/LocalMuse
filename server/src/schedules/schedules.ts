@@ -162,6 +162,8 @@ export interface TaskTurns {
   ): Promise<{
     result: string;
     state?: Worker["state"];
+    /** It ended by itself, with a report: a failed state is then its own word, not an error. */
+    finished?: boolean;
     accept?: () => Promise<void> | void;
     found?: boolean;
     reported?: string;
@@ -744,6 +746,7 @@ export class Schedules {
         const {
           result,
           state = "stopped",
+          finished,
           accept,
           found,
           reported,
@@ -773,7 +776,7 @@ export class Schedules {
         // A run that read something from outside: what it said reaches the next runs (earlier runs, reports).
         if (untrusted) this.db.query("UPDATE schedules SET untrusted = untrusted | 2 WHERE id = ?").run(s.id);
         // Refused by a limit (known now, not when it started): it's owed too, and runs once the limit lifts.
-        const limited = this.limitLiftsAt() !== undefined && result.startsWith("failed");
+        const limited = this.limitLiftsAt() !== undefined && !finished && result.startsWith("failed");
         if (!opts.now && limited && !run.ownDelete && current()) this.oweForLimit(s.id);
         // It deleted its own schedule (the watch is over), or changed it (its next run is a first run of the new
         // instructions, shown what this one reported): its report goes to the chat.

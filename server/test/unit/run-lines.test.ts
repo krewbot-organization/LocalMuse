@@ -1,7 +1,7 @@
 // A scheduled run's closing lines in close wordings: a watch's "Notify user: no" was taken for a report and its text sent
 // to the user, and a run that wrote no line at all was told too.
 import { expect, test } from "bun:test";
-import { runLines, shortReport } from "../../src/schedules/run-lines.ts";
+import { couldNot, resultSaid, runLines, shortReport } from "../../src/schedules/run-lines.ts";
 
 test.each([
   ["Tell the user: yes", "yes"],
@@ -25,6 +25,41 @@ test("no tell line: none; the labels leave the report, a sentence given as the t
   });
   expect(runLines("Result: 1 reply\nReport to the user: The violin is ready.").report).toBe("The violin is ready.");
   expect(runLines("Found: no").found).toBe(false);
+});
+
+test("a run says it couldn't do its task: only a yes/no line counts, no line is a run that could, and it leaves the report", () => {
+  for (const line of [
+    "Could do the task: no",
+    "**Could do the task:** No",
+    "- could do this task – no, the login expired",
+    "Able to do the job: no",
+  ])
+    expect(couldNot(`The login expired.\nResult: couldn't sign in\n${line}`)).toBe(true);
+  for (const text of [
+    "Could do the task: yes",
+    "Nothing new.",
+    "Could do the task: nothing was in the way",
+    "I could do the task no problem",
+    "Could do the task: no problem, all done",
+  ])
+    expect(couldNot(text)).toBe(false);
+  expect(runLines("The login expired.\nResult: couldn't sign in\nTell the user: yes\nCould do the task: no")).toEqual({
+    tell: "yes",
+    found: false,
+    report: "The login expired.",
+  });
+});
+
+// A local model copied the backticks the lines are shown in: its "no" wasn't seen, and the list said only "done".
+test("the closing lines count in backticks too", () => {
+  const text = "Seven files are missing.\n\n`Result: 7 of 8 files missing`\n\n`Tell the user: no`\n\n`Could do the task: no`\n`Found: yes`";
+  expect(couldNot(text)).toBe(true);
+  expect(resultSaid(text)).toBe("7 of 8 files missing");
+  expect(runLines(text)).toEqual({ tell: "no", found: true, report: "Seven files are missing." });
+  expect(resultSaid("**Result:** no change")).toBe("no change");
+  expect(resultSaid("Result: read `a.txt` twice")).toBe("read `a.txt` twice");
+  expect(resultSaid("The result: fine")).toBeUndefined();
+  expect(resultSaid("Result-based ranking is here.\nResult: no change")).toBe("no change");
 });
 
 // A report kept by its first characters lost the new item behind an opening on what hadn't changed.
