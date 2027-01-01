@@ -159,8 +159,13 @@ test("the check-in can't close or reword it, nor a chat turn that read a mail; t
   await t.ask(t.mainChatId, "What does Anna write?");
   expect(open().map((i) => i.id)).toEqual([id]);
   // Nor in a later turn: what it read is still before it. To-do is where they answer then.
-  close([]);
-  await t.ask(t.mainChatId, "Thanks!");
+  let back = "";
+  t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_tracking", input: { id, state: "done" } }] }, (req) => {
+    back = req.toolResults[0]!.text;
+    return { text: "Please answer it in To-do." };
+  });
+  await t.ask(t.mainChatId, "Yes, that was me.");
+  expect(back).toContain("ask them to answer it in To-do");
   expect(open().map((i) => i.id)).toEqual([id]);
   // Asked again since (a new one came): their word counts.
   mail("q7", "Example Mail <no-reply@examplemail.example>", "A new passkey was added", "2027-01-07T12:10");
