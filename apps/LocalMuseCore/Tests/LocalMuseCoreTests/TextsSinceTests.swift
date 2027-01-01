@@ -46,7 +46,7 @@ final class TextsSinceTests: XCTestCase {
     /// A chat with these people; its first handle is who writes in it.
     private func chat(_ handles: [String], group: String? = nil) -> (chat: Int64, handle: Int64) {
         var first: Int64 = 0
-        let identifier = group.map { "chat-" + TextsSince.short($0, 10) } ?? handles[0]
+        let identifier = group.map { "chat-" + TextsSince.clipped($0, 10) } ?? handles[0]
         sql("INSERT INTO chat (style, service_name, chat_identifier, display_name) VALUES (\(group == nil ? 45 : 43), 'iMessage', \(quoted(identifier)), \(quoted(group ?? "")))")
         let c = sqlite3_last_insert_rowid(db)
         for h in handles {
@@ -177,18 +177,35 @@ final class TextsSinceTests: XCTestCase {
         for t in ["Friday", "10:30", "See you at 10am", "2027-01-15", "Friday 1030", "I'll call +1 312 555 0101 tomorrow", "OK"] { XCTAssertFalse(TextsSince.isCode(t), t) }
     }
 
-    /// Review finding: a code answered without the word "code" went out as a neighbour.
-    func testACodeNextToAHitStaysOnTheMac() throws {
+    /// Review findings: conversations in which a code went along with "see you tonight". What may leave is in `sent`.
+    func testACodeInAConversationStaysOnTheMac() throws {
+        let cases: [(said: [String], sent: [String])] = [
+            (["what's the code?", "482913", "thanks, see you tonight"], ["thanks, see you tonight"]),
+            (["what's the code?", "one sec", "it's 482913", "thanks, see you tonight"], ["thanks, see you tonight"]),
+            (["the door code please", "4829, works until tomorrow", "ok", "see you Friday"], ["see you Friday"]),
+            (["see you tonight", "cool", "it's 482913", "that's the gate code", "or tomorrow"], ["see you tonight", "or tomorrow"]),
+            (["did you get the text from the bank?", "yes, 482913", "see you tonight"], ["did you get the text from the bank?", "see you tonight"]),
+            (["what's the combination?", "it's 482", "see you tonight"], ["see you tonight"]),
+            (["what's the code?", "4 8 2 9", "c'est 48 29 13", "ab12cd I think", "see you tonight"], ["see you tonight"]),
+            (["the wifi password?", "sunshine", "see you tonight"], ["see you tonight"]),
+            (["Wifi password is sunshine, see you tomorrow"], []),
+            (["482913 is valid until tomorrow"], []),
+            (["какой код?", "это 4829", "see you tonight"], ["see you tonight"]),
+            // Ordinary numbers don't stop a promise, also near a word about a code.
+            (["the code review is done", "I'll send the 1200 euros on Friday"], ["I'll send the 1200 euros on Friday"]),
+            (["I can't log in", "Call me tomorrow at +1 312 555 0101"], ["Call me tomorrow at +1 312 555 0101"]),
+            (["postcode?", "15 January 2027 works, or tomorrow"], ["postcode?", "15 January 2027 works, or tomorrow"]),
+            (["it cost $1,200", "we met in 2024", "at 10:30", "I'll pay you back Friday"], ["we met in 2024", "at 10:30", "I'll pay you back Friday"]),
+        ]
+        for c in cases {
+            let someone = chat(["+13125550101"])
+            let ids = c.said.map { say(someone, $0) }
+            XCTAssertEqual(try look("a:\(ids[0] - 1)").hits.flatMap(\.messages).map(\.text), c.sent, "\(c.said)")
+        }
+        // With an open promise every message counts, but none with a number nobody explained.
         let anna = chat(["+13125550101"])
-        say(anna, "what's the code?")
-        say(anna, "it's 482913 I think", me: true)
-        say(anna, "thanks, see you tonight")
-        XCTAssertEqual(try look("a:0").hits.flatMap(\.messages).map(\.text), ["what's the code?", "thanks, see you tonight"])
-        // The code is in the hit itself.
-        let marco = chat(["+13125550102"])
-        let before = say(marco, "the door code please")
-        say(marco, "4829, works until tomorrow", me: true)
-        XCTAssertTrue(try look("a:\(before - 1)").hits.isEmpty)
+        let ids = ["what's the code?", "hang on", "let me look", "it's 482913", "here"].map { say(anna, $0) }
+        XCTAssertFalse(try look("a:\(ids[0] - 1)", chats: ["+13125550101"]).hits.flatMap(\.messages).contains { $0.text.contains("4829") })
     }
 
     func testBusinessesWithAFullNumberStayOut() throws {
@@ -353,6 +370,37 @@ final class TextsSinceTests: XCTestCase {
         a = try look(a.cursor)
         XCTAssertEqual(texts(a), ["Friday, from the plane"])
         XCTAssertEqual(a.cursor, "a:2")
+    }
+
+    /// Review finding: more than fit in the cursor were forgotten, the oldest first.
+    func testHoweverManyWaitNoneIsLost() throws {
+        let anna = chat(["+13125550101"])
+        let count = TextsSince.maxWaiting + 40
+        let ids = (0..<count).map { say(anna, "Friday \($0)", joined: false) }
+        var a = try look("a:0")
+        XCTAssertEqual(a.cursor.split(separator: ":")[1], "\(TextsSince.maxWaiting)")
+        XCTAssertFalse(a.more)
+        for id in ids { sql("INSERT INTO chat_message_join VALUES (\(anna.chat), \(id))") }
+        var seen = Set<String>(), calls = 0
+        repeat {
+            a = try look(a.cursor)
+            seen.formUnion(texts(a))
+            calls += 1
+        } while a.more && calls < 20
+        XCTAssertEqual(seen.count, count)
+        XCTAssertEqual(a.cursor, "a:\(count)")
+    }
+
+    /// Review finding: a new group whose people aren't in the store yet looked like one without anybody known.
+    func testANewGroupWaitsForItsPeople() throws {
+        let trip = chat(["+13125550101"], group: "Trip")
+        sql("DELETE FROM chat_handle_join")
+        say(trip, "See you Friday", ago: 60)
+        var a = try look("a:0")
+        XCTAssertTrue(a.hits.isEmpty)
+        sql("INSERT INTO chat_handle_join VALUES (\(trip.chat), \(trip.handle))")
+        a = try look(a.cursor)
+        XCTAssertEqual(texts(a), ["See you Friday"])
     }
 
     /// Dated ahead (a text to be sent later, a wrong clock): not read yet, and nothing behind it waits.
