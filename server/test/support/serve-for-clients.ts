@@ -27,6 +27,7 @@
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
 // --todo=full|first|empty sets the To-do page up (seed-todo.ts).
 // --training: a free model with everything connected, for the switch in Connections (seed-training.ts).
+// --promises turns on the alpha that looks for promises, for its switches in Advanced.
 // --context=131072 sets the context length chosen; --downloaded=<id> puts that listed model's file on this Mac.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -146,6 +147,7 @@ const interests = process.argv.find((a) => a.startsWith("--interests="))?.split(
 if (interests) await seedInterests(t, interests);
 if (process.argv.includes("--week-ahead")) seedWeekAhead(t);
 if (process.argv.includes("--training")) seedTraining(t);
+if (process.argv.includes("--promises")) await t.app.services.settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
 if (macModel) await t.app.services.localModel.refreshList();
 const context = Number(process.argv.find((a) => a.startsWith("--context="))?.split("=")[1]);
 if (context === 131_072) t.app.services.settings.file.update((d) => void (d.localModel = { ...d.localModel, context }));

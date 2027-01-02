@@ -810,7 +810,7 @@ struct VoiceSettingsSection: View {
         } footer: {
             Text(CallEngines.fluidAudioSupported
                  ? "The voice the assistant speaks with on calls, on all your devices."
-                 : "This device uses its own system voice for calls.")
+                 : "This device uses its own system voice for calls.").leadingFooter()
         }
         Section {
             Toggle("Download over mobile data", isOn: .init(
@@ -822,7 +822,7 @@ struct VoiceSettingsSection: View {
             }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         } footer: {
-            Text("Calls hear and speak on this device; nothing you say is sent anywhere as audio. The speech models (about 620 MB) download once, over Wi-Fi unless you allow mobile data. Until they're here, calls use the system's voice.")
+            Text("Calls hear and speak on this device; nothing you say is sent anywhere as audio. The speech models (about 620 MB) download once, over Wi-Fi unless you allow mobile data. Until they're here, calls use the system's voice.").leadingFooter()
         }
     }
 

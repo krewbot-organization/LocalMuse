@@ -215,7 +215,7 @@ export const SettingsSchema = Type.Object(
           mail: Type.Optional(
             Type.Boolean({
               description:
-                "Alpha `proactive`. Finds promises in mail, sent mail too: who promised what by when, noted in To-do for the owner only. Mails that name a day or time go to the model (default true). Off: nothing is looked for, and the noted ones go",
+                "Alpha `proactive`. Finds promises in mail, sent mail too: who promised what by when, kept for the owner only. The assistant says in the chat when one is due or hasn't come. Mails that name a day or time go to the model (default true). Off: nothing is looked for, and the noted ones go",
             }),
           ),
           texts: Type.Optional(

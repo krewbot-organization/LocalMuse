@@ -1,25 +1,44 @@
 // Who promised what by when: the person to others, and others to the person. In a table of its own and not on the To-do
 // list, which guests, the agent and the background runs read: what was promised in the owner's mail is the owner's only.
-// So whatever hands these out asks first who's asking.
+// No app shows them: the chat says when one is due or hasn't arrived (ask.ts), and answers the owner (mcp/tools/promises.ts).
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import type { EventHub } from "../core/events.ts";
 import { addDays } from "../memory/facts.ts";
 import { mentions } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
-import type { NotedPromise } from "../protocol/models.ts";
 import { RpcError } from "../core/errors.ts";
 
 const log = logger("promises");
 /** Closed ones can be brought back this long. */
 const KEEP_DAYS = 30;
-/** An own promise is in Now from the day before its day until this many days after. */
-const OVERDUE_DAYS = 2;
-/** When one of the owner's apps first asked for the list (kv): before that nothing is noted, as nobody would see it. */
-const SHOWN = "promises.shown";
-/** The ids the last question to the person was about (kv). */
+/** What the person was asked about lately: the day, by id (kv). */
 const ASKED = "promises.asked";
+/** As long as one may be said (ask.ts). */
+const ANSWERED_FOR_DAYS = 2;
+
+/** One as the chat's agent gets it. */
+export interface NotedPromise {
+  id: string;
+  /** Who promised. */
+  by: "person" | "other";
+  /** The other one's name, or address. */
+  who: string;
+  /** A few words: "Send the quote". */
+  what: string;
+  /** By when, YYYY-MM-DD. */
+  day: string;
+  /** The sentence it comes from, word for word. */
+  quote: string;
+  writtenAt: number;
+  /** chat: the person told the assistant. */
+  from: "mail" | "text" | "chat";
+  state: "open" | "done" | "removed";
+  /** Closed by KrewBot: the sentence that settled it. */
+  keptQuote?: string;
+  /** Open, but something later may have settled it. */
+  maybeDone?: boolean;
+}
 
 interface Row {
   id: string;
@@ -66,24 +85,12 @@ export interface OpenPromise extends NewPromise {
 export class Promises {
   constructor(
     private readonly db: Db,
-    private readonly events: Pick<EventHub, "publish">,
     private readonly now: () => number,
     /** The person's day (YYYY-MM-DD) now. */
     private readonly today: () => string,
   ) {}
 
-  /** The list for one of the owner's apps. */
-  show(): NotedPromise[] {
-    if (!this.shown()) kvSet(this.db, SHOWN, new Date(this.now()).toISOString());
-    return this.list();
-  }
-
-  /** Whether the owner has an app that shows them. */
-  shown(): boolean {
-    return !!kvGet(this.db, SHOWN);
-  }
-
-  /** How many ask "Is this done?". */
+  /** How many may be done already. */
   asking(): number {
     return (this.db.query("SELECT COUNT(*) n FROM promises WHERE state = 'open' AND maybe_done = 1").get() as { n: number }).n;
   }
@@ -134,7 +141,6 @@ export class Promises {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, p.by, p.who, p.address, p.what, p.day, p.quote, p.writtenAt, p.from, p.sourceRef, p.mailId, this.now());
-    this.events.publish({ type: "promises.changed" });
     return id;
   }
 
@@ -145,19 +151,27 @@ export class Promises {
         "UPDATE promises SET day = ?, quote = ?, written_at = ?, mail_id = ?, maybe_done = 0, quiet_at = NULL WHERE id = ? AND state = 'open'",
       )
       .run(to.day, to.quote, to.writtenAt, to.mailId, id);
-    this.events.publish({ type: "promises.changed" });
   }
 
   /** No question about these any more: one was sent about them all (`question`), or something came. */
   asked(ids: string[], question = false): void {
-    if (question) kvSet(this.db, ASKED, JSON.stringify(ids));
+    if (question) {
+      // The person's own and others' come as two messages, maybe a day apart: an answer may be to either.
+      const since = addDays(this.today(), -ANSWERED_FOR_DAYS);
+      const lately = Object.entries(this.questioned()).filter(([, day]) => day >= since);
+      kvSet(this.db, ASKED, JSON.stringify(Object.fromEntries([...lately, ...ids.map((id) => [id, this.today()])])));
+    }
     const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
     for (const id of ids) set.run(this.now(), id);
   }
 
-  /** The last question was about this one. */
+  /** One of the last days' questions was about this one. */
   inQuestion(id: string): boolean {
-    return (JSON.parse(kvGet(this.db, ASKED) ?? "[]") as string[]).includes(id);
+    return id in this.questioned();
+  }
+
+  private questioned(): Record<string, string> {
+    return JSON.parse(kvGet(this.db, ASKED) ?? "{}") as Record<string, string>;
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {
@@ -169,19 +183,17 @@ export class Promises {
       .query("UPDATE promises SET state = ?, kept_quote = ?, closed_at = ?, maybe_done = 0 WHERE id = ?")
       .run(state, keptQuote ?? null, state === "open" ? null : this.now(), id);
     if (!done.changes) throw RpcError.notFound("Promise");
-    this.events.publish({ type: "promises.changed" });
     return this.given(this.db.query("SELECT * FROM promises WHERE id = ?").get(id) as Row);
   }
 
-  /** A later mail may have settled it, but doesn't say so itself: it stays open, and the person is asked there. */
+  /** A later mail may have settled it, but doesn't say so itself: it stays open. */
   maybeDone(id: string): void {
     this.db.query("UPDATE promises SET maybe_done = 1 WHERE id = ? AND state = 'open'").run(id);
-    this.events.publish({ type: "promises.changed" });
   }
 
   /** Looking in mail was turned off: what came from there goes. */
   forget(from: NotedPromise["from"]): void {
-    if (this.db.query("DELETE FROM promises WHERE origin = ?").run(from).changes) this.events.publish({ type: "promises.changed" });
+    this.db.query("DELETE FROM promises WHERE origin = ?").run(from);
   }
 
   /** Closed long ago, or open with nobody having said anything for as long after its day. */
@@ -192,22 +204,18 @@ export class Promises {
   }
 
   private given(r: Row): NotedPromise {
-    const today = this.today();
     return {
       id: r.id,
       by: r.by,
       who: r.who,
       what: r.what,
       day: r.day,
-      now: r.state === "open" && r.by === "person" && addDays(r.day, -1) <= today && today <= addDays(r.day, OVERDUE_DAYS),
       quote: r.quote,
       writtenAt: r.written_at,
       from: r.origin,
-      ...(r.source_ref.startsWith("app:") ? { sourceUrl: r.source_ref.slice("app:".length) } : {}),
       state: r.state,
       ...(r.kept_quote ? { keptQuote: r.kept_quote } : {}),
       ...(r.maybe_done ? { maybeDone: true } : {}),
-      ...(r.closed_at ? { closedAt: r.closed_at } : {}),
     };
   }
 }

@@ -62,7 +62,7 @@ struct AlwaysSection: View {
         } header: {
             Text("Set to Always by you")
         } footer: {
-            Text("These run without asking. Back to Ask makes them ask again. The assistant can't add or remove any.")
+            Text("These run without asking. Back to Ask makes them ask again. The assistant can't add or remove any.").leadingFooter()
         }
         .task(id: session.isConnected) { await session.loadAlwaysChoices() }
         // A connection's levels live in the connection (decisions of 2026-11-15): shown here, changed there.
@@ -72,7 +72,7 @@ struct AlwaysSection: View {
             } header: {
                 Text("Always in Connections")
             } footer: {
-                Text("What connections may do without asking. Change it in Settings → Connections.")
+                Text("What connections may do without asking. Change it in Settings → Connections.").leadingFooter()
             }
         }
     }
@@ -114,7 +114,7 @@ struct MacPermissionsSection: View {
         } footer: {
             Text(onMac
                  ? "What macOS lets KrewBot do. Only macOS can change these (except Start at login): a switch shows macOS's question if it never asked, otherwise opens the place to flip it. Nothing is asked until a task needs it."
-                 : "What macOS lets KrewBot do on your Mac. They belong to the Mac: change them there, in KrewBot's Settings.")
+                 : "What macOS lets KrewBot do on your Mac. They belong to the Mac: change them there, in KrewBot's Settings.").leadingFooter()
         }
         .task(id: session.isConnected) { await load() }
         #if os(macOS)
@@ -220,7 +220,7 @@ struct PowerSection: View {
             } header: {
                 Text("While the Mac is plugged in")
             } footer: {
-                Text("Keep the Mac awake: it doesn't go to sleep while plugged in, so your iPhone can always reach your assistant and schedules run on time. The screen still turns off; closing a laptop's lid still sleeps it. Don't let the disk sleep: its disks keep spinning, for a drive you keep files on. On battery the Mac sleeps as usual.")
+                Text("Keep the Mac awake: it doesn't go to sleep while plugged in, so your iPhone can always reach your assistant and schedules run on time. The screen still turns off; closing a laptop's lid still sleeps it. Don't let the disk sleep: its disks keep spinning, for a drive you keep files on. On battery the Mac sleeps as usual.").leadingFooter()
             }
             .disabled(!session.isConnected)
         }

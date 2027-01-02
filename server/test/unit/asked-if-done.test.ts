@@ -44,7 +44,7 @@ test("a To-do: asked, then closed; closed by itself, then brought back; nothing 
 });
 
 test("a promise the same", () => {
-  const promises = new Promises(openDatabase(":memory:"), { publish() {} }, () => now, today);
+  const promises = new Promises(openDatabase(":memory:"), () => now, today);
   const add = (what: string) =>
     promises.add({ by: "person", who: "Anna", address: "a@x.com", what, day: "2027-01-08", quote: what, writtenAt: now, from: "mail", sourceRef: "gmail:t", mailId: what })!; // prettier-ignore
   const [asked, closed] = [add("Send the photos"), add("Call Bob")];

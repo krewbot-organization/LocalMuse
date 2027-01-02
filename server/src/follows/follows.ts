@@ -539,7 +539,9 @@ export class Follows {
     if (this.stopped) return;
     const due = this.nextDue();
     if (due === undefined) return;
-    this.timer = setTimeout(() => void this.tick(), Math.max(1000, Math.min(due - this.now(), 6 * HOUR)));
+    // One under way when the server stops finds the database closed.
+    const tick = () => void this.tick().catch((e) => log.warn("follows look failed", { error: String(e) }));
+    this.timer = setTimeout(tick, Math.max(1000, Math.min(due - this.now(), 6 * HOUR)));
     this.timer.unref?.();
   }
 }

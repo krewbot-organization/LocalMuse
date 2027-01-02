@@ -1275,6 +1275,8 @@ struct CheckInCard: View {
     var body: some View {
         if let settings {
             Toggle("Check in on my mail and calendar", isOn: .init(get: { settings.enabled }, set: { on in run { try await session.setCheckIn(enabled: on) } }))
+                // Also when a look at the texts may have finished: that comes without an event.
+                .task(id: settings.lastRunAt) { await session.loadPromisesFinding() }
             Picker("From", selection: .init(get: { settings.startHour }, set: { h in run { try await session.setCheckIn(startHour: h) } })) {
                 ForEach(0..<24) { Text(Self.hour($0)).tag($0) }
             }
@@ -1289,6 +1291,23 @@ struct CheckInCard: View {
             .disabled(!settings.enabled)
             Text("The first run each day is the morning pass, which always runs. \(lastRun)")
                 .font(.caption).foregroundStyle(.secondary)
+            let finding = session.promisesFinding
+            if let mail = finding.mail {
+                Toggle("Find promises in mail", isOn: .init(get: { mail }, set: { on in run { try await session.setPromisesFinding(mail: on) } }))
+                    .accessibilityIdentifier("promises.mail")
+                Text("Also looks at what you send. Mails that name a day or time go to the AI model you chose. I say so in the chat when something is due or hasn't come.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            // Where the texts are read: on the Mac with Messages on.
+            if let texts = finding.texts, session.messagesOn {
+                Toggle("Find promises in texts", isOn: .init(get: { texts }, set: { on in run { try await session.setPromisesFinding(texts: on) } }))
+                    .accessibilityIdentifier("promises.texts")
+                Text(Self.texts(lookedAt: finding.textsLookedAt)).font(.caption).foregroundStyle(.secondary)
+            }
+            // They can still be turned off.
+            if let paused = Self.paused(checkIn: settings.enabled, finding, messagesOn: session.messagesOn) {
+                Text(paused).font(.caption).foregroundStyle(.secondary)
+            }
             if let own = session.info?.proactive {
                 Toggle("Message me when it can help with something", isOn: .init(get: { own.enabled }, set: { on in run { try await session.setProactive(enabled: on) } }))
                     .disabled(!settings.enabled)
@@ -1297,6 +1316,21 @@ struct CheckInCard: View {
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
+    }
+
+    /// Under the switches while one that shows is on, but the check-in, which does the looking, is off.
+    static func paused(checkIn: Bool, _ finding: PromisesFinding, messagesOn: Bool) -> String? {
+        guard !checkIn, finding.mail == true || (finding.texts == true && messagesOn) else { return nil }
+        return "No promises are looked for while the background check-in is off."
+    }
+    static func texts(lookedAt: Int64?) -> String {
+        "Every two hours in the day, your Mac looks through new texts for ones that name a day or time. Those, with a message or two around them, go to the AI model you chose. Codes and businesses are left out. I say so in the chat when something is due or hasn't come."
+            + (lookedAt.map { "\nLast looked: \(Self.looked($0.date))" } ?? "")
+    }
+    /// "today, 2:00 PM", "yesterday, 8:00 PM", "Jan 4, 2:00 PM".
+    static func looked(_ at: Date, calendar: Calendar = .current) -> String {
+        let day = calendar.isDateInToday(at) ? "today" : calendar.isDateInYesterday(at) ? "yesterday" : at.formatted(.dateTime.month(.abbreviated).day())
+        return "\(day), \(at.formatted(date: .omitted, time: .shortened))"
     }
 
     private var lastRun: String {

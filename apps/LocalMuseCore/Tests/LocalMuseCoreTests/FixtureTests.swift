@@ -402,13 +402,11 @@ final class FixtureTests: XCTestCase {
             "tracking.setDone": decode(TrackingItemResult.self),
             "tracking.snooze": decode(TrackingItemResult.self),
             "tracking.dismiss": decode(TrackingItemResult.self),
-            "promises.list": decode(PromisesResult.self),
-            "promises.setFinding": decode(PromisesResult.self),
+            "promises.finding": decode(PromisesFinding.self),
+            "promises.setFinding": decode(PromisesFinding.self),
             "training.answer": decode(MessageResult.self),
             "training.state": decode(TrainingState.self),
             "training.set": decode(TrainingState.self),
-            "promises.setDone": decode(PromiseResult.self),
-            "promises.remove": decode(PromiseResult.self),
             "feed.list": decode(FeedResult.self),
             "feed.markSeen": decode(FeedSeenResult.self),
             "feed.hide": decode(FeedPostResult.self),
@@ -663,13 +661,12 @@ final class FixtureTests: XCTestCase {
     func testEvents() throws {
         struct Frame: Decodable { let params: EventEnvelope }
         let frames = try JSONDecoder().decode([Frame].self, from: load("events.json"))
-        XCTAssertEqual(frames.count, 45)
+        XCTAssertEqual(frames.count, 44)
         let openings = frames.compactMap { frame -> Int64? in
             if case .browserUpserted(let b) = frame.params.event { return b.openedAt }
             return nil
         }
         XCTAssertEqual(openings, [1762534700000])
-        guard case .promisesChanged = frames[44].params.event else { return XCTFail() }
         // A quiet live view paused: the apps offer to resume it.
         guard case .browserPaused("b1") = frames[43].params.event else { return XCTFail() }
         XCTAssertNil(frames[43].params.seq)

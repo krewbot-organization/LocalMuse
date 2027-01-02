@@ -8,7 +8,7 @@ import { QUESTION, type Unasked } from "./unasked.ts";
 const log = logger("questions");
 
 export interface Question {
-  /** What it's about (todo:<id>, promise:<id>): each is asked about once. */
+  /** What it's about (todo:<id>, promise:<id>:<day>): each is asked about once. */
   sources: string[];
   /** Where it's from (a mail's reference): no look brings that up again. */
   also?: string[];

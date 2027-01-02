@@ -3,13 +3,11 @@ import { namesDay } from "../../checkin/named-day.ts";
 import { mentions, numbersIn, onlyThanks } from "../../core/said.ts";
 import { ownWords, sharesWord } from "../../feed/topics.ts";
 import { plainWhat } from "../../promises/read.ts";
-import type { Promises } from "../../promises/promises.ts";
-import type { NotedPromise } from "../../protocol/models.ts";
+import type { NotedPromise, Promises } from "../../promises/promises.ts";
 import { defineTool, type McpCallContext } from "../endpoint.ts";
 
 export interface PromiseTalk {
   promises: Pick<Promises, "list" | "add" | "setState" | "inQuestion">;
-  /** On, and shown in one of the owner's apps. */
   on(): boolean;
   /** Someone else can read the chats. */
   shared(): boolean;
@@ -56,7 +54,7 @@ export function promiseTools(d: PromiseTalk) {
       },
       handler: (ctx, { action = "list", ...a }) => {
         const said = mine(d, ctx) ? d.said(ctx.chatId) : undefined;
-        if (!said) return no("Promises are the owner's only: they're shown in To-do in the owner's apps.");
+        if (!said) return no("Promises are the owner's only, in a chat nobody else can read.");
         const asked = d.answersQuestion(ctx.chatId) && (action === "done" || action === "remove") && !!a.id && d.promises.inQuestion(a.id);
         if (d.readOutside(ctx.chatId) && !asked)
           return no("Not in a reply that has read mail, messages or pages. Ask the user to send that again, and call this first then.");
@@ -64,7 +62,6 @@ export function promiseTools(d: PromiseTalk) {
         // What a mail read earlier here says can't pick or make one: the user names it, or answers a reply that did.
         const own = ownWords(said.text);
         const trusted = !d.everReadOutside(ctx.chatId);
-        const names = (p: NotedPromise, text: string) => sharesWord(p.who, text) || mentions(text, p.what);
         if (action === "add") {
           const who = (a.who ?? "").replace(/\s+/g, " ").trim();
           const what = plainWhat(a.what ?? "");
@@ -94,8 +91,13 @@ export function promiseTools(d: PromiseTalk) {
         }
         const p = d.promises.list().find((x) => x.id === a.id);
         if (!p) return no(`No promise with that id. The list:\n${lines(d.promises.list())}`);
-        if (!trusted && !names(p, own) && (onlyThanks(own) || !names(p, said.after)))
-          return no(`Ask the user first whether they mean "${p.what}" (${p.who}).`);
+        // With another of the same person, open or closed lately, their name doesn't say which.
+        const another = d.promises.list().some((x) => x.id !== p.id && sharesWord(x.who, p.who));
+        const names = (text: string) => mentions(text, p.what) || (!another && sharesWord(p.who, text));
+        if (!trusted && !names(own) && (onlyThanks(own) || !names(said.after)))
+          return no(
+            `Ask the user first whether they mean “${p.what}” (${p.who}). Write those words in quotes exactly so, in another language too.`,
+          );
         const now = d.promises.setState(p.id, action === "done" ? "done" : action === "remove" ? "removed" : "open");
         return { text: `Done. Tell the user which one it was: ${line(now)}` };
       },

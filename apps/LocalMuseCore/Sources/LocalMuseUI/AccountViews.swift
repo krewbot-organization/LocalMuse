@@ -44,7 +44,7 @@ struct AccountSection: View {
                     Button("Add an assistant…", systemImage: "plus.circle") { add() }
                         .accessibilityIdentifier("account.addAssistant")
                 } footer: {
-                    Text("Another Mac, a server or KrewBot Cloud. With two or more, they show along the side to switch between.")
+                    Text("Another Mac, a server or KrewBot Cloud. With two or more, they show along the side to switch between.").leadingFooter()
                 }
             }
             #endif
@@ -64,7 +64,7 @@ struct AccountSection: View {
                 Label("Your KrewBot account was deleted.", systemImage: "trash").foregroundStyle(MuseTheme.danger)
                     .accessibilityIdentifier("account.deleted")
             } footer: {
-                Text(session.isHosted ? "Your hosted assistant was deleted with it." : "Your assistant on your Mac isn't affected.")
+                Text(session.isHosted ? "Your hosted assistant was deleted with it." : "Your assistant on your Mac isn't affected.").leadingFooter()
             }
         }
         Section {
@@ -81,7 +81,7 @@ struct AccountSection: View {
                  ? "This device was signed out of KrewBot. Sign in again to get your assistants back."
                  // A Mac's own assistant is never on the account; the account holds KrewBot Cloud assistants.
                  : host ? "\(name) runs on this Mac and isn't on an account: your devices pair with it by code. Sign in to use a private server (KrewBot Cloud) here too."
-                 : "Sign in with Apple to get your private server (KrewBot Cloud) on this \(AttestError.deviceWord).")
+                 : "Sign in with Apple to get your private server (KrewBot Cloud) on this \(AttestError.deviceWord).").leadingFooter()
         }
         // A move in progress is followed here signed out too (the iPhone).
         MoveToCloudSection(session: session, account: account, openLocalCopy: openLocalCopy)
@@ -159,7 +159,7 @@ struct AccountSection: View {
                         .accessibilityIdentifier("account.autoJoin")
                 } footer: {
                     Text(s.autoJoin ? "A device that signs in with your Apple ID joins your assistants without asking. You're told each time. A device you removed still waits until you allow it."
-                         : "A device that signs in with your Apple ID waits until you allow it on one of your devices.")
+                         : "A device that signs in with your Apple ID waits until you allow it on one of your devices.").leadingFooter()
                 }
             }
         }
@@ -343,7 +343,7 @@ struct MoveToCloudSection: View {
             } header: {
                 Text(movedAlready ? "Moved to the cloud" : "Move to the cloud")
             } footer: {
-                Text(footer)
+                Text(footer).leadingFooter()
             }
         }
     }
@@ -497,7 +497,7 @@ struct CloudSubscriptionSection: View {
                     }
                     .accessibilityIdentifier("account.manageSubscription")
                 } footer: {
-                    Text("Billed to your Apple Account. Cancel at least a day before it renews.")
+                    Text("Billed to your Apple Account. Cancel at least a day before it renews.").leadingFooter()
                 }
             }
         }
@@ -564,10 +564,10 @@ struct AccountSubscriptionSection: View {
                 if let error { ErrorLine(error) }
             } footer: {
                 #if os(iOS)
-                if !Self.linksOut(storefront: storefront) { Text("You subscribed in KrewBot on your Mac. Manage or cancel it there.") }
+                if !Self.linksOut(storefront: storefront) { Text("You subscribed in KrewBot on your Mac. Manage or cancel it there.").leadingFooter() }
                 #else
                 Text(sub.stripe ? "Paid by card. Change the card, see your invoices or cancel in Manage subscription."
-                     : "Billed to your Apple Account. Cancel at least a day before it renews.")
+                     : "Billed to your Apple Account. Cancel at least a day before it renews.").leadingFooter()
                 #endif
             }
             .task { storefront = await Storefront.current?.countryCode }

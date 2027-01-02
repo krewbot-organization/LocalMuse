@@ -1799,7 +1799,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   It types, chooses and presses buttons only on a host the person named, or one its own web search found on a site no
   mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
 - **Questions the server has itself** (`questions.ts`): in its own words, without a model, by the same rules as a look's message, and
-  before a look. First of them (`promises/ask.ts`): what somebody promised in a mail and whose day has passed. It's asked about once, from
+  before a look. Of promises (`promises/ask.ts`, see "What the chat says about promises"), one that somebody made in a mail and whose day has passed: it's asked about once, from
   the morning after until two days after the day, several in one message. Right before it asks, the server looks in the mail
   (`promises/arrived.ts`): every mailbox, all folders, for what was written since: by them, also from another address under their full
   name, to them from that day on, and by colleagues (the same mail domain, unless it's a public one) with the matter in a subject; and the promise's own thread, where a colleague may have
@@ -1858,17 +1858,23 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   each check-in the server looks at what was sent and what came in since. A mail goes on only if it names a day or time
   (`checkin/time-words.ts`) or may settle a promise that's open. Others' count only in a thread the person has written in to them.
   The fast model reads the writer's own words in a run without tools, and the server keeps a promise only if its sentence stands
-  there and names the day. At most one run a check-in and 8 a day, 30 mails each. A mail keeps a promise only when it names what was promised. One that may have kept it leaves it open with `maybeDone` ("Is this done?"). They're in a table of their own, not on the To-do list: a guest's
-  device gets none (`promises.list`), and no background run reads them. Nothing is noted before one of the owner's apps has asked for the
-  list. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
-  has no guests, and never in a reply that has read mail or pages. An own one is in Now (`now`) from the day before until two days after. One closes when
+  there and names the day. At most one run a check-in and 8 a day, 30 mails each. A mail keeps a promise only when it names what was promised. One that may have kept it leaves it open with `maybeDone`. They're in a table of their own, not on the To-do list: no app shows them, and no
+  background run reads them. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
+  has no guests, and never in a reply that has read mail or pages. One closes when
   a later mail of the same person shows it was done, and moves when they name a new day.
+- **What the chat says about promises** (`promises/ask.ts`, sent by `proactive/questions.ts` within the day's messages, each promise once, and again if
+  it was put off to another day): the
+  person's own from the morning of their day, unless they made it that same day; what somebody else promised from the morning after, when
+  nothing about it has come. Both up to two days later, naming the day, and as two messages, so that a yes is clear. An answer may close any
+  asked about within the last three days; with another of the same person open or closed lately, only the one whose matter was named. Not while the assistant has guests. For one from a text or told in a chat, "nothing has come" means: the
+  newer texts of its chat were read right before (without the Mac nothing is said), from its day on nobody wrote about it there and no file or link came, and no
+  mail that can be read, from somebody of that name, has it. Those noted already are said with a model that may train, too, as a To-do would be.
 - **Promises in texts** (`promises/texts.ts`, `promises.texts`, same alpha): at each check-in the server asks the owner's Mac for new
   texts that name a day or time (§13, "Texts in the background"), and for every new one in a chat with an open promise from a text. The same reader as
   for mail, in a run of its own: at most one a check-in and 8 a day. The two texts around each go along to understand it by; a promise or
   its quote never comes from them. Others' count only in chats the person has written in, and in a group only when the text names the
   person; the person's own to a group do. Each one in a group is somebody of their own: nobody settles or moves another's. A text with
-  a file or link that names what was promised closes it; words alone only ask "Is this done?". The Mac's cursor moves once all it gave was
+  a file or link that names what was promised closes it; words alone only mark it as maybe done. The Mac's cursor moves once all it gave was
   read. After runs that failed it halves what goes until the text that spoils the answer is alone; that one is passed over. Texts read before aren't read again when the person changes Macs. A Mac that was away at the check-in is asked once when it
   connects. Nothing is asked of the Mac while others use the assistant, and what was noted from texts goes.
 - **A provider that may train on what it gets is asked about once** (`runtime/training.ts`): a free model that doesn't say it isn't

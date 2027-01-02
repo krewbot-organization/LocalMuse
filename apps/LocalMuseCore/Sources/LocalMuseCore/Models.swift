@@ -1528,34 +1528,6 @@ public struct Schedule: Codable, Identifiable, Hashable, Sendable {
     public var agentChange: ScheduleCardInfo.Change?
 }
 
-/// Who promised what by when: found in the person's mail, or told in the chat. The owner's only.
-public struct NotedPromise: Codable, Identifiable, Hashable, Sendable {
-    /// person: the person themselves.
-    public enum By: String, Codable, Sendable, OpenEnum { case person, other, unknown }
-    public enum Source: String, Codable, Sendable, OpenEnum { case mail, text, chat, unknown }
-    public enum State: String, Codable, Sendable, OpenEnum { case open, done, removed, unknown }
-    public var id: String
-    public var by: By
-    /// The other one's name, or address.
-    public var who: String
-    public var what: String
-    /// By when, YYYY-MM-DD.
-    public var day: String
-    /// Belongs in Now: the person's own, from the day before until two days after.
-    public var now: Bool
-    /// The sentence it comes from, word for word.
-    public var quote: String
-    public var writtenAt: Int64
-    public var from: Source
-    public var sourceUrl: String?
-    public var state: State
-    /// Closed by the assistant: the sentence that settled it.
-    public var keptQuote: String?
-    /// Open, but a later mail may have settled it: "Is this done?"
-    public var maybeDone: Bool?
-    public var closedAt: Int64?
-}
-
 public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
     public enum State: String, Codable, Sendable, OpenEnum { case open, done, dismissed, unknown }
     public var id: String

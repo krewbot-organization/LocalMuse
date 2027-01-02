@@ -1,6 +1,6 @@
 // Replies wake the chat that owns the plan, through the real turn runner: the chat's agent gets the
 // note as others' content, a reply that matters shows and alerts the person, "Nothing to tell." never appears.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import { until } from "../support/wait.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -86,3 +86,17 @@ test("a held reply cut off by a restart is never shown; its wake runs again, sti
     off();
   }
 }, 60_000);
+
+test("a server that stops leaves no look at the follows behind", async () => {
+  const own = await startTestServer();
+  const { db, follows } = own.app.services;
+  const at = Date.now();
+  db.query(
+    "INSERT INTO follows (id, chat_id, asker, kind, people, about, expects, opened_at, last_activity, next_check) VALUES ('f', ?, 'owner', 'mail', '[]', 'x', 1, ?, ?, ?)",
+  ).run(own.mainChatId, at, at, at + 1000);
+  follows.start();
+  const looked = spyOn(follows, "tick");
+  await own.stop();
+  await Bun.sleep(1500);
+  expect(looked).not.toHaveBeenCalled();
+}, 30_000);

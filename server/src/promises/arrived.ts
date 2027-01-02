@@ -99,4 +99,27 @@ export async function arrived(p: OpenPromise, boxes: MailBox[], now: number, day
   return false;
 }
 
+/** One from a text, or told in a chat, has no mail of its own: whether its matter has come in a mail from somebody of that name. */
+export async function cameByMail(p: OpenPromise, boxes: MailBox[], now: number): Promise<boolean> {
+  const full = namesOf(p.who);
+  const one = (p.who.includes("@") ? "" : p.who).match(/\p{L}[\p{L}\p{M}'’-]+/gu)?.find((w) => !TITLES.has(w.toLowerCase()));
+  const names = full.length || !one ? full : [one];
+  if (!names.length) return false;
+  const query = `${names.map((w) => `from:${w}`).join(" ")} newer_than:${Math.ceil((now - p.writtenAt) / DAY_MS) + 1}d`;
+  const found = await Promise.all(boxes.map(async (box) => (await box.search(query)).map((m) => ({ box, m }))));
+  const since = found
+    .flat()
+    .filter(({ m }) => m.at >= p.writtenAt)
+    .sort((a, b) => b.m.at - a.m.at);
+  if (since.some(({ m }) => mentions(m.subject, p.what))) return true;
+  // A first name alone is many people's: then only what names the matter counts.
+  if (full.length && since.length > MAX_MAILS) return true;
+  for (const { box, m } of since.slice(0, MAX_MAILS)) {
+    const mail = (await box.thread(m.threadId, m.id, true)).find((x) => x.id === m.id);
+    if (!mail) throw new Unread("a mail isn't in its thread");
+    if (mentions([mail.body, ...mail.files].join("\n"), p.what) || (full.length && mail.files.length)) return true;
+  }
+  return false;
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();

@@ -4,12 +4,12 @@
 // The owner's only, and not read at all while others use the assistant.
 import { namesTime, TIME_WORDS } from "../checkin/time-words.ts";
 import { logger } from "../core/log.ts";
-import { onlyThanks } from "../core/said.ts";
+import { mentions, onlyThanks } from "../core/said.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { MacBridge } from "../mac/mac-bridge.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import { linksIn, PromiseReader, type ReaderDeps, type ReadHit } from "./read.ts";
-import type { Promises } from "./promises.ts";
+import type { OpenPromise, Promises } from "./promises.ts";
 
 const log = logger("promises");
 
@@ -74,7 +74,7 @@ export interface TextsDeps extends ReaderDeps {
   /** Asks the person whether it may, where that's still open; `needed` false: a question still there is over. */
   ask(needed: boolean): void;
   ownName(): string | undefined;
-  promises: ReaderDeps["promises"] & Pick<Promises, "forget">;
+  promises: ReaderDeps["promises"] & Pick<Promises, "forget" | "asked">;
 }
 
 export class PromiseTexts {
@@ -223,6 +223,7 @@ export class PromiseTexts {
       if (sender === undefined) continue;
       const address = REF + chat + (sender && `#${sender}`);
       const files = (m.attachments ?? []).map((a) => a.name);
+      this.spokenOf(m, at, files, REF + chat, address, open);
       if (!m.text.trim() && !files.length) continue;
       const mine = open.filter((p) => p.by === by && p.address === address && p.writtenAt < at);
       const earlier = !onlyThanks(m.text) && hits.some((h) => h.by === by && h.address === address);
@@ -250,6 +251,23 @@ export class PromiseTexts {
       });
     }
     return hits;
+  }
+
+  /**
+   * They're on about what somebody promised there, or a file or link came, from
+   * its day on: no question whether the person should ask. Before that day it may be about anything: what the reader says counts.
+   */
+  private spokenOf(m: TextMessage, at: number, files: string[], chat: string, address: string, open: OpenPromise[]): void {
+    const day = withOffset(at, this.d.timeZone()).slice(0, 10);
+    const about = open.filter(
+      (p) =>
+        p.by === "other" &&
+        p.writtenAt < at &&
+        day >= p.day &&
+        (m.fromMe ? p.sourceRef === chat : p.address === address) &&
+        (mentions([m.text, ...files].join("\n"), p.what) || (!m.fromMe && (files.length > 0 || linksIn(m.text).length > 0))),
+    );
+    this.d.promises.asked(about.map((p) => p.id));
   }
 
   /** Written as a name: "will" isn't Will. */
