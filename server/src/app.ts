@@ -3884,6 +3884,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       clearInterval(ticker);
       // Before anything a turn uses goes: one ending now was cut off, and nothing queued behind it starts.
       services.turns.closing();
+      training.stop();
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
       await step("local model", () => localModel.stop());
       stopPush();
