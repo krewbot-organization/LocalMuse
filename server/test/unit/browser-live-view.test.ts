@@ -214,6 +214,32 @@ function pausing() {
   return { b, sent, frame, sweep, paused, published, hold, later: (ms: number) => (clock += ms) };
 }
 
+// A viewer that's gone quiet (a slow phone, one that left without closing): the frames it drops cost the link from
+// Chrome nothing, since the next is asked for only once one is taken (asked for again every 250 ms, Chrome kept sending
+// its frames at the page's pace, ~10 a second for a busy page, the same as to a viewer taking them).
+test("frames nobody takes: Chrome isn't asked for more until one is taken, then the newest goes", async () => {
+  const { b, sent, frame } = pausing();
+  const { id } = await b.openPage("chat", "about:blank");
+  let taking = false;
+  const got: string[] = [];
+  await b.watch(id, "conn", (f) => taking && got.push(f.data) > 0);
+  const acks = () => sent.filter((m) => m === "Page.screencastFrameAck").length;
+  frame("picture 1");
+  frame("picture 2");
+  await Bun.sleep(1000);
+  expect(acks()).toBe(0);
+  taking = true;
+  await Bun.sleep(400);
+  expect(got).toEqual(["picture 2"]);
+  expect(acks()).toBe(2);
+  // Taken again: as before, one ack per frame.
+  frame("picture 3");
+  await Bun.sleep(200);
+  expect(got).toEqual(["picture 2", "picture 3"]);
+  expect(acks()).toBe(3);
+  await b.stop();
+});
+
 // At most 15 frames a second everywhere (owner, 2026-12-05; was 30): the cloud's video and Chrome's screencast.
 test("the live view runs at 15 fps at most", async () => {
   expect(TIERS[0]).toEqual({ fps: 15, kbps: 1500 });
