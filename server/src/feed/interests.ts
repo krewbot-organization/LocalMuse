@@ -10,8 +10,6 @@ import { type Topics, named, sharesWord } from "./topics.ts";
 
 /** Feed lines the assistant wrote after reading something from outside (kv, a JSON list of Held): not searched for. */
 const FROM_OUTSIDE = "feed.linesFromOutside";
-/** When one of the owner's apps first asked for the list (kv): from then on they can see the topics. */
-const SHOWN = "feed.interestsShown";
 const MAX_KEPT = 200;
 
 interface Held {
@@ -74,19 +72,11 @@ export class Interests {
     ];
   }
 
-  /** The list for one of the owner's apps. */
-  show(): FeedInterest[] {
-    if (!kvGet(this.db, SHOWN)) kvSet(this.db, SHOWN, new Date().toISOString());
-    return this.list();
-  }
-
-  /** The topics the news may search for: none before the owner has an app that shows them. */
+  /** The worked-out topics the news searches for. */
   searched(): string[] {
-    return kvGet(this.db, SHOWN)
-      ? this.topics()
-          .list()
-          .map((t) => t.name)
-      : [];
+    return this.topics()
+      .list()
+      .map((t) => t.name);
   }
 
   /**

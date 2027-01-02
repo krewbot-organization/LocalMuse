@@ -392,7 +392,7 @@ export function buildRouter(s: Services): RpcRouter {
   });
   // A guest sees the written lines, as in the memory; what was worked out from the owner's chats is the owner's.
   r.on("feed.interests", (_, { device }) => ({
-    interests: s.account.roleOf(device) === "guest" ? s.interests.list(true) : s.interests.show(),
+    interests: s.interests.list(s.account.roleOf(device) === "guest"),
   }));
   r.on("feed.addInterest", async ({ text }, { device }) => {
     ownerOnly(device);

@@ -152,8 +152,7 @@ code decides what counts (`server/src/feed/topics.ts`).
   guest's app doesn't get such a post in the list, live, in the catch-up after a reconnect or in search. Chats are
   read by everyone, so on a shared assistant `feed_list` and `feed_interests` leave them out, and the check-in and the
   ideas never see them. Moved to To-do by the owner, it's an item like any other.
-- **Searched for** only once one of the owner's apps has asked for that list, so the topics can be seen first. The
-  person's own lines are searched for as before.
+- **Searched for** as soon as a topic counts, along with the person's own lines.
 - **A Feed line the assistant wrote** in MEMORY.md after its chat read something from outside isn't searched for,
   unless the person's message named it, also once it's reworded; what the line replaced goes on counting. It's told
   apart when the reply ends, and before an edit or a pass saves the page. They can add it under Edit.
