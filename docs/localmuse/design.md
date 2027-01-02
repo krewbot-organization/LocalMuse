@@ -1897,9 +1897,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     OpenRouter's list is waited for 2 seconds at most, and only if the model isn't in the one at hand.
   - **Texts** have two answers on the one card: `messages`, the ones the person asks about in a chat, and `texts`, those looked through for
     promises. A yes to one never counts for the other; a no to `messages` keeps both off.
+  - **Follows** wait as well, for mail and texts, and hand over nothing they found with another model. No quiet day counts meanwhile. More than
+    20 texts in the chat until a yes: the older ones are missed.
   - **Not covered:** a worker still going on the model of an earlier turn of its chat, and a worker's reply that a new message takes over
     after a switch; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser;
-    what the person pastes; files saved before; a guest's own texts while the owner has Messages off; and other apps, or MCP servers, that
+    what the person pastes; files saved before; a guest's own texts unless the owner's Mac is there with Messages on too; and other apps, or MCP servers, that
     hold mail or documents.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due

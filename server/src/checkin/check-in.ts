@@ -124,7 +124,7 @@ export interface CheckInDeps {
   /** What the model in use may not have now (runtime/training.ts): it's left out, and read once it may be. */
   held?(): Promise<Read[]>;
   /** What to say about that, once for each question. */
-  waiting?(): string | undefined;
+  waiting?(): { text: string; alert: boolean } | undefined;
   /** The mail the server can read by itself now: accounts, and Gmail as an app. */
   boxes?(): MailBox[];
   /** The plans each piece of news may be about, listed under it (plan-links.ts); undefined: not looked for. */
@@ -373,7 +373,8 @@ export class CheckIn {
     const waiting = this.d.waiting?.();
     if (waiting) {
       const chatId = this.d.chats.mainChatId();
-      this.d.alert?.(chatId, this.d.chats.addMessage(chatId, "agent", [{ type: "text", text: waiting }]).id, waiting);
+      const { id } = this.d.chats.addMessage(chatId, "agent", [{ type: "text", text: waiting.text }]);
+      if (waiting.alert) this.d.alert?.(chatId, id, waiting.text);
     }
     if (!held.includes("mail")) {
       const boxes = this.d.boxes?.() ?? [];

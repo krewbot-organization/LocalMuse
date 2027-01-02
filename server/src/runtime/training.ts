@@ -179,7 +179,9 @@ export class Training {
     const open = held.find((w) => this.answered(provider!.id, w) === undefined);
     if (!open)
       return notRead(
-        `You've chosen not to have ${YOURS[held[0]!]} read with this model, because its provider may train on what it gets. To have me read it, choose another model in Settings, or allow it there under Connections.`,
+        by.guest
+          ? `The owner has chosen not to have ${THEIRS(held[0]!)} read with this model, because its provider may train on what it gets. They can choose another model in Settings, or allow it there under Connections.`
+          : `You've chosen not to have ${YOURS[held[0]!]} read with this model, because its provider may train on what it gets. To have me read it, choose another model in Settings, or allow it there under Connections.`,
       );
     this.update(by.chatId);
     if (!this.d.chats.openCards(CARD).length)
@@ -197,21 +199,28 @@ export class Training {
     this.update();
   }
 
-  /** What the check-in says, once for each question: what it leaves out until there's an answer, also when the card has gone. */
-  waitingText(): string | undefined {
+  /**
+   * What the check-in says it leaves out until there's an answer: when something is left out that it hasn't named since the last
+   * answer (`alert`: a notification too), and once more when the card has gone.
+   */
+  waiting(): { text: string; alert: boolean } | undefined {
     const open = this.open();
     const held: Read[] = this.held(CHECK_IN_READS, "background");
     const read = open?.covers.filter(isRead).filter((w) => held.includes(w)) ?? [];
     if (!open || !read.length) return undefined;
     const card = this.d.chats.openCards(CARD).length > 0;
-    const said = kvGet(this.d.db, SAID)?.split("; ") ?? [];
-    const question = [open.provider, ...read, card ? "asked" : "gone"].join(" ");
-    if (said.includes(question)) return undefined;
-    kvSet(this.d.db, SAID, [...said, question].filter(Boolean).join("; "));
+    const said = (kvGet(this.d.db, SAID) ?? "").split(" ").filter(Boolean);
+    const alert = read.some((w) => !said.includes(`${open.provider}:${w}`));
+    const gone = `${open.provider}:gone`;
+    if (!alert && (card || said.includes(gone))) return undefined;
+    kvSet(this.d.db, SAID, [...new Set([...said, ...read.map((w) => `${open.provider}:${w}`), ...(card ? [] : [gone])])].join(" "));
     const out = listed(read.map((w) => YOURS[w]));
-    return card
-      ? `Until you've answered the card about this model, I'm leaving ${out} out of my check-ins.`
-      : `I'm leaving ${out} out of my check-ins, because this model's provider may train on what it gets. To change that, ask me for something in there and I'll bring the question back, or allow it in Settings under Connections.`;
+    return {
+      alert,
+      text: card
+        ? `Until you've answered the card about this model, I'm leaving ${out} out of my check-ins.`
+        : `I'm leaving ${out} out of my check-ins, because this model's provider may train on what it gets. To change that, ask me for something in there and I'll bring the question back, or allow it in Settings under Connections.`,
+    };
   }
 
   // ---- The card ----
@@ -266,8 +275,8 @@ export class Training {
     if (!replaced && !chatId && since >= 0 && since < AGAIN_MS) return;
     kvSet(this.d.db, ASKED, String(this.d.now()));
     // Should this one go unanswered too, the check-in says so again.
-    const said = (kvGet(this.d.db, SAID) ?? "").split("; ").filter((q) => !(q.startsWith(`${open.provider} `) && q.endsWith(" gone")));
-    kvSet(this.d.db, SAID, said.join("; "));
+    const said = (kvGet(this.d.db, SAID) ?? "").split(" ").filter((x) => x !== `${open.provider}:gone`);
+    kvSet(this.d.db, SAID, said.join(" "));
     const m = this.d.chats.addMessage(chatId ?? this.d.chats.mainChatId(), "system", [
       { type: "card", card: CARD, training: { ...open, ...words(open.provider, open.covers) } },
     ]);

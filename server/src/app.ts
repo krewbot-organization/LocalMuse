@@ -259,6 +259,8 @@ import { systemBin } from "./core/system-bin.ts";
 /** How long a read waits for OpenRouter's list of models, and how often it's asked for at most. */
 const LIST_WAIT_MS = 2_000;
 const LIST_AGAIN_MS = 5 * 60_000;
+/** The turn of a follow's look at where a Messages chat stands as it starts (follows/follows.ts). */
+const FOLLOW_START = "follows start";
 /** What KrewBot's own tools read of the person's mail and calendars (an app's: connectors.readsOf). */
 const READ_BY: Record<string, readonly Read[]> = {
   mail_search: ["mail"],
@@ -2584,9 +2586,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       cursor: (id) => services.accountsApi.mailHistoryId(id),
       addedSince: (id, cursor) => services.accountsApi.mailAddedSince(id, cursor),
       summaries: (id, ids) => services.accountsApi.mailSummaries(id, ids),
-      held: () => mailHeld(),
     },
-    mac: (chatId, tool, args) => mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: "follows" }, tool, args),
+    held: async (kind) => (await training.heldNow([kind === "text" ? "messages" : "mail"], "chat")).length > 0,
+    mac: (chatId, tool, args, start) =>
+      mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: start ? FOLLOW_START : "follows" }, tool, args),
     deliver: (chatId, asker, title, note) => services.turns.deliverFollow(chatId, asker, title, note),
     scheduleExists: (id) => {
       try {
@@ -3288,6 +3291,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const startKey = (chatId: string) => (startedOn.has(chatId) ? chatId : (chats.exists(chatId) && chats.parentOf(chatId)) || chatId);
   const mailHeld = async (chatId?: string) => (await training.heldNow(["mail"], "chat", chatId && startKey(chatId))).length > 0;
   mcp.hold = (ctx, name) => {
+    // Only to know where the chat stands now: none of it goes to a model.
+    if (ctx.turnId === FOLLOW_START) return Promise.resolve(undefined);
     const what = READ_BY[name] ?? connectors.readsOf(name);
     return what.length ? training.refuse(what, askedIn(ctx)) : Promise.resolve(undefined);
   };
@@ -3424,7 +3429,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await training.check();
       return training.held(CHECK_IN_READS, "background");
     },
-    waiting: () => training.waitingText(),
+    waiting: () => training.waiting(),
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
