@@ -73,6 +73,8 @@ public final class Session {
     /// The server groups To-do into Now, Later and Old; false on one from before that, where the page stays as it was.
     public private(set) var trackingGrouped = false
     private var trackingSortedAt = Date()
+    /// Where promises are looked for, for the switches in Settings. They show nowhere else.
+    public private(set) var promisesFinding = PromisesFinding()
     public private(set) var accounts: [Account] = []
     /// Live browsers (design §14), kept current by events.
     public private(set) var browsers: [BrowserInfo] = [] {
@@ -1228,6 +1230,7 @@ public final class Session {
                 settleWakeWaiters(.success(c))
                 sendOpenedIfPending()
                 rewatchBrowsers(c)
+                Task { await loadPromisesFinding() }
                 Task {
                     if let params = pushParams() { try? await c.setPushToken(params) }
                     await enrollInRelayIfNeeded(c)
@@ -2572,6 +2575,17 @@ public final class Session {
         items.forEach(upsertTracking)
         return items.map(\.id)
     }
+    /// At every connect and when Settings shows it. Not while dozing: that would wake a hosted assistant, and it's read again once it's awake.
+    public func loadPromisesFinding() async {
+        guard state == .connected, let c = try? await conn() else { return }
+        do { promisesFinding = try await c.promisesFinding() } catch ConnectionError.rpc(let code, _) where code == -32601 {
+            promisesFinding = PromisesFinding() // MethodNotFound: an older server
+        } catch {}
+    }
+    public func setPromisesFinding(mail: Bool? = nil, texts: Bool? = nil) async throws {
+        promisesFinding = try await conn().setPromisesFinding(mail: mail, texts: texts)
+    }
+
     /// The open items as the page shows them now.
     public var trackingGroups: TrackingGroups {
         _ = trackingSortedAt // read, so the page and the count are drawn again when only the time moved on

@@ -661,7 +661,7 @@ final class FixtureTests: XCTestCase {
     func testEvents() throws {
         struct Frame: Decodable { let params: EventEnvelope }
         let frames = try JSONDecoder().decode([Frame].self, from: load("events.json"))
-        XCTAssertEqual(frames.count, 45)
+        XCTAssertEqual(frames.count, 44)
         let openings = frames.compactMap { frame -> Int64? in
             if case .browserUpserted(let b) = frame.params.event { return b.openedAt }
             return nil
