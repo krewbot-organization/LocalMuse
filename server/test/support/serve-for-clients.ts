@@ -26,6 +26,7 @@
 // (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message (the tests' list starts at 18 GB), 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
 // --todo=full|first|empty sets the To-do page up (seed-todo.ts).
+// --promises turns on the alpha that looks for promises, for its switches in Advanced.
 // --context=131072 sets the context length chosen; --downloaded=<id> puts that listed model's file on this Mac.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -143,6 +144,7 @@ if (todo) seedTodo(t, todo);
 const interests = process.argv.find((a) => a.startsWith("--interests="))?.split("=")[1];
 if (interests) await seedInterests(t, interests);
 if (process.argv.includes("--week-ahead")) seedWeekAhead(t);
+if (process.argv.includes("--promises")) await t.app.services.settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
 if (macModel) await t.app.services.localModel.refreshList();
 const context = Number(process.argv.find((a) => a.startsWith("--context="))?.split("=")[1]);
 if (context === 131_072) t.app.services.settings.file.update((d) => void (d.localModel = { ...d.localModel, context }));
