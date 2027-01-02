@@ -55,6 +55,11 @@ describe("workers", () => {
       const h = host.call(this, c, e);
       return { ...h, woke: (results: BackgroundResult[]) => (wokeWith.push(results), h.woke(results)) };
     };
+    // The model a run starts on is noted for the person's turn only: the wake goes on with that one, whatever is chosen now.
+    const { env } = t.app.services.turns as unknown as { env: { runsOn(key: string, model: string | undefined): void } };
+    const { runsOn } = env;
+    const noted: string[] = [];
+    env.runsOn = (key, model) => (noted.push(key), runsOn(key, model));
     const reply = await t.ask(chat.id, "find me flights to Lisbon");
     expect(textOf(reply)).toContain("started a worker");
     const started = reply.parts.find((p) => p.type === "text")?.startedAt;
@@ -85,6 +90,8 @@ describe("workers", () => {
     });
     expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("89 euros is the cheapest");
     proto.workerHost = host;
+    env.runsOn = runsOn;
+    expect(noted).toEqual([chat.id]);
     expect(wokeWith).toEqual([[{ taskId: t.app.services.chats.taskOf(worker.id)!, person: "" }]]);
     expect(t.fake.workerRequests[0]!.lastUser).toContain("cheapest flights to Lisbon");
     // Its tokens count, and its context is its own chat's, kept out of Settings → Usage's list (Usage ripple).

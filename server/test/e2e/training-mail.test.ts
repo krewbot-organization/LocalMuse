@@ -287,6 +287,9 @@ test("a run that started on a model that may train stays held after a switch", a
   expect(got).toContain("The model was changed while I was working on this");
   expect(got).not.toContain(SECRET);
   expect(open()).toEqual([]);
+  // A friend's question about the calendar goes by it too.
+  expect(await s().training.heldNow(["calendar"], "background")).toEqual([]);
+  expect(await s().training.heldNow(["calendar"], "background", "friend x 1")).toEqual(["calendar"]);
   // With a yes for that one it's read.
   await s().settings.file.update((d) => void (d.training = { "opencode-free": { mail: true } }));
   expect(await result(t.mainChatId, "mail_search", { query: "gate" })).toContain(SECRET);
@@ -326,11 +329,11 @@ test("each run's model is the one it started with, whatever is chosen meanwhile"
   s().turns["env"].ranOn!("pass");
 }, 60_000);
 
-test("with nothing connected nobody is asked", async () => {
-  await t.host.call("training.state", {});
+test("with nothing connected nobody is asked; a card stays while a Mac is only away", async () => {
   const { connected } = deps();
   deps().connected = () => [];
   try {
+    await t.host.call("training.state", {});
     await s().training.check();
     await result(t.mainChatId, "search_everywhere", { query: "gate" });
     expect(open()).toEqual([]);
@@ -339,6 +342,12 @@ test("with nothing connected nobody is asked", async () => {
     expect(await result(t.mainChatId, "mail_search", { query: "gate" })).not.toContain("with this model");
     expect(cards()).toHaveLength(before);
     expect(await t.host.call("training.state", {})).toEqual({});
+    deps().connected = () => ["calendar"];
+    await s().training.check();
+    const [card] = open();
+    deps().connected = () => [];
+    await s().training.check();
+    expect(open().map((c) => c.id)).toEqual([card!.id]);
   } finally {
     deps().connected = connected;
   }
@@ -369,14 +378,27 @@ test("gone unanswered: a task doesn't bring it back within the week, the check-i
   await s().training.check();
   provider = { id: "opencode-free", known: true };
   await s().training.check();
-  expect(await s().training.refuse(["mail"], { run: "chat", key: "task" })).toContain("your mail");
+  expect(await s().training.refuse(["mail"], { run: "chat", key: "task" })).toContain("Ask me for it in a chat");
   expect(open()).toEqual([]);
   expect(cards().find((c) => c.id === card!.id)).toMatchObject({ skipped: true });
   expect(s().training.waitingText()).toContain("I'll bring the question back");
   expect(s().training.waitingText()).toBeUndefined();
-  expect(await s().training.refuse(["mail"], { run: "chat", guest: true })).toContain("until the owner has answered the card");
+  expect(await s().training.refuse(["mail"], { run: "chat", guest: true })).toContain("The owner can allow it in Settings");
   // Asked for by the owner: back at once.
   await result(t.mainChatId, "mail_search", { query: "gate" });
+  expect(open()).toHaveLength(1);
+  expect(await s().training.refuse(["mail"], { run: "chat", guest: true })).toContain(
+    "the owner's mail with this model until the owner has",
+  );
+  // Moved about or not: the same question, said already.
+  expect(s().training.waitingText()).toBeUndefined();
+  const { chat } = await t.host.call("chats.create", {});
+  await result(chat.id, "mail_search", { query: "gate" });
+  expect(s().training.waitingText()).toBeUndefined();
+  // Put away with its chat: it comes back in the main one.
+  await t.host.call("chats.archive", { chatId: chat.id, archived: true });
+  await s().training.check();
+  expect(open(chat.id)).toEqual([]);
   expect(open()).toHaveLength(1);
 }, 60_000);
 
@@ -447,3 +469,48 @@ test("a list of models that doesn't come holds a read up briefly, and only once"
     delete (settings as unknown as Record<string, unknown>).model;
   }
 }, 20_000);
+
+test("only a voice calls' model may train: the check-in leaves nothing out, and doesn't say so", async () => {
+  await t.host.call("training.state", {});
+  deps().provider = (run) => (run === "any" ? provider : undefined);
+  try {
+    expect(s().training.held(["mail"], "background")).toEqual([]);
+    expect(s().training.waitingText()).toBeUndefined();
+  } finally {
+    deps().provider = () => provider;
+  }
+});
+
+test("'never mind' holds when the question is put again for more", async () => {
+  await t.host.call("training.state", {});
+  const { chat } = await t.host.call("chats.create", {});
+  await result(chat.id, "mail_search", { query: "gate" });
+  t.fake.enqueue({ text: "All right." });
+  await t.ask(chat.id, "never mind");
+  const { connected } = deps();
+  deps().connected = () => ["mail", "calendar", "drive"];
+  try {
+    await s().training.check();
+    expect(open(chat.id)).toEqual([]);
+    expect(open().map((c) => c.training!.covers)).toEqual([["mail", "calendar", "drive"]]);
+  } finally {
+    deps().connected = connected;
+  }
+}, 60_000);
+
+test("birthdays from the calendar aren't read while it's held, also when dates are told later", async () => {
+  await t.host.call("training.state", {});
+  const checkIn = s().checkIn as unknown as {
+    d: { birthdays: { comingUp(day: string): Promise<unknown[]> } };
+    birthdays(day: string): Promise<unknown[]>;
+  };
+  const { comingUp } = checkIn.d.birthdays;
+  checkIn.d.birthdays.comingUp = () => Promise.resolve([{ text: "HERON" }]);
+  try {
+    expect(await checkIn.birthdays("2027-01-05")).toEqual([]);
+    await t.host.call("training.set", { allow: true, covers: BOTH });
+    expect(await checkIn.birthdays("2027-01-05")).toHaveLength(1);
+  } finally {
+    checkIn.d.birthdays.comingUp = comingUp;
+  }
+}, 60_000);

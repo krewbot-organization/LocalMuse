@@ -2050,8 +2050,8 @@ export class TurnRunner {
       waiting: (on) => out().waiting(on),
     });
     const sink: TurnSink = gone ? { ...shown, textDelta: stop, toolStarted: stop, toolFinished: () => {}, waiting: () => {} } : shown;
+    // It runs on the model of the chat's last turn, which is noted already (runsOn).
     this.waking.add(chatId);
-    this.env.runsOn?.(chatId, this.env.model());
     try {
       const o = this.limited(
         await runtime.runTurn(

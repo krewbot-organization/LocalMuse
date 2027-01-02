@@ -35,7 +35,7 @@ const ASKED = "training.askedAt";
 const KNOWN = "training.knownAt";
 /** The card a chat waits for: it carries on after a yes. */
 const WAITING = "training.waiting";
-/** The card the check-in has mentioned. */
+/** The questions the check-in has mentioned, until they're answered. */
 const SAID = "training.said";
 /** Gone unanswered (another model, a guest), it comes back at most this often. */
 const AGAIN_MS = 7 * 86_400_000;
@@ -137,11 +137,12 @@ export class Training {
     return this.heldBy(this.d.provider(run), what);
   }
 
-  /** As `held`, once the provider's list of models was there to look in. */
-  async heldNow(what: readonly Read[], run: Run): Promise<Read[]> {
+  /** As `held`, once the provider's list of models was there to look in; `key`: nor to the model this run started with. */
+  async heldNow(what: readonly Read[], run: Run, key?: string): Promise<Read[]> {
     if (!this.holds()) return [];
     await this.d.prepare();
-    return this.held(what, run);
+    const now = this.held(what, run);
+    return now.length || key === undefined ? now : this.heldBy(this.d.started(key), what);
   }
 
   /**
@@ -167,6 +168,10 @@ export class Training {
         `You've chosen not to have ${YOURS[held[0]!]} read with this model, because its provider may train on what it gets. To have me read it, choose another model in Settings, or allow it there under Connections.`,
       );
     this.update(by.chatId);
+    if (!this.d.chats.openCards(CARD).length)
+      return notRead(
+        `I can't read ${by.guest ? "the owner's " + YOURS[open].replace("your ", "") : YOURS[open]} with this model, because its provider may train on what it gets. ${by.guest ? "The owner can allow it" : "Ask me for it in a chat and I'll bring the question back, or allow it"} in Settings under Connections.`,
+      );
     return notRead(
       `I can't read ${by.guest ? YOURS[open].replace("your", "the owner's") : YOURS[open]} with this model until ${by.guest ? "the owner has" : "you've"} answered the card: its provider may train on what it gets.`,
     );
@@ -180,12 +185,15 @@ export class Training {
 
   /** What the check-in says, once for each question: what it leaves out until there's an answer, also when the card has gone. */
   waitingText(): string | undefined {
-    const read = this.open()?.covers.filter(isRead) ?? [];
-    if (!read.length) return undefined;
-    const card = this.d.chats.openCards(CARD).at(-1)?.message.id;
-    const question = card ?? `gone ${kvGet(this.d.db, ASKED)}`;
-    if (kvGet(this.d.db, SAID) === question) return undefined;
-    kvSet(this.d.db, SAID, question);
+    const open = this.open();
+    const held = this.held(READ, "background");
+    const read = open?.covers.filter(isRead).filter((w) => held.includes(w)) ?? [];
+    if (!open || !read.length) return undefined;
+    const card = this.d.chats.openCards(CARD).length > 0;
+    const said = kvGet(this.d.db, SAID)?.split("; ") ?? [];
+    const question = [open.provider, ...read, card ? "asked" : "gone"].join(" ");
+    if (said.includes(question)) return undefined;
+    kvSet(this.d.db, SAID, [...said, question].filter(Boolean).join("; "));
     const out = listed(read.map((w) => YOURS[w]));
     return card
       ? `Until you've answered the card about this model, I'm leaving ${out} out of my check-ins.`
@@ -219,15 +227,20 @@ export class Training {
     let replaced = false;
     for (const found of this.d.chats.openCards(CARD)) {
       const t = found.card.training;
+      const away = this.d.chats.get(found.message.chatId).archived;
+      // Nothing is connected just now (a Mac that sleeps): it may be again.
+      const mayBe = !open && provider?.id === t?.provider && t?.covers.some((w) => isRead(w) && this.answered(t.provider, w) === undefined);
+      if (mayBe && !away) continue;
       const fits = open && t?.provider === open.provider;
       const place = !chatId || (found.message.chatId === chatId && !this.d.chats.wroteSince(found.message));
-      if (fits && !there && place && open.covers.every((w) => t!.covers.includes(w))) {
+      if (fits && !there && !away && place && open.covers.every((w) => t!.covers.includes(w))) {
         there = true;
         if (chatId) this.waits(found.message);
       } else {
         if (fits) replaced = true;
         // A chat that waits for it gets the new one.
-        if (fits && !chatId && kvGet(this.d.db, WAITING) === found.message.id) chatId = found.message.chatId;
+        const waits = kvGet(this.d.db, WAITING) === found.message.id && !away && !this.d.chats.wroteSince(found.message);
+        if (fits && !chatId && waits) chatId = found.message.chatId;
         completeCard(this.d.chats, found, (c) => void (c.skipped = true));
       }
     }
@@ -268,6 +281,7 @@ export class Training {
     const answers = Object.fromEntries(covers.map((what) => [what, allow]));
     await this.d.file.update((d) => void (d.training = { ...d.training, [provider]: { ...d.training?.[provider], ...answers } }));
     kvSet(this.d.db, ASKED, "0");
+    kvSet(this.d.db, SAID, "");
   }
 
   /** For the switch in the app: the provider in use, if it may train, and what may go there. Without one there's nothing to switch. */

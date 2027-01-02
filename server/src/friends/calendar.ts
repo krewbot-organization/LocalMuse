@@ -26,11 +26,12 @@ export interface OwnerCalendarDeps {
   mac?: MacBridge;
   /** Whether Apple Calendar is there at all (KrewBot runs on a Mac, or one is connected). */
   macAvailable(): boolean;
+  /** The owner hasn't allowed it for the model this turn runs on (runtime/training.ts). */
+  held?(run?: string): Promise<boolean>;
   /**
    * Calendar apps connected through Composio (Google Calendar, Outlook), read by the server
    * (Connectors.readCalendarApps): "off" is never read and isn't counted; "unread" makes the answer partial.
    */
-  held?(): Promise<boolean>;
   appCalendars?(
     from: string,
     to: string,
@@ -38,9 +39,9 @@ export interface OwnerCalendarDeps {
 }
 
 export function ownerCalendar(d: OwnerCalendarDeps) {
-  return async (from: string, to: string): Promise<OwnerCalendar> => {
+  return async (from: string, to: string, run?: string): Promise<OwnerCalendar> => {
     // Not for a provider that may train on it, without the owner's yes: the answer says it couldn't be read.
-    if (await d.held?.()) return { events: [], read: 0, unread: 1 };
+    if (await d.held?.(run)) return { events: [], read: 0, unread: 1 };
     const out: OwnerCalendar = { events: [], read: 0, unread: 0 };
     for (const a of d.accounts.list().filter(hasCalendar)) {
       if (d.connections.refusal(connectionOf(a, "calendar"), "read_events")) continue;

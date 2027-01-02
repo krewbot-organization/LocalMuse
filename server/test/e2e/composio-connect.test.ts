@@ -213,9 +213,10 @@ describe("Composio by sign-in", () => {
           connectors["findTool"] = find;
         }
       };
-      for (const name of ["events_list", "sync_events", "events_instances", "patch_event", "find_free_slots"])
+      for (const name of ["events_list", "sync_events", "events_instances", "patch_event", "find_free_slots", "create_draft_reply"])
         expect(reads(name), name).toEqual(["calendar"]);
-      for (const name of ["create_event", "quick_add"]) expect(reads(name), name).toEqual([]);
+      for (const name of ["create_event", "quick_add", "insert_text_action", "googlecalendar_create_event"])
+        expect(reads(name), name).toEqual([]);
       expect(connectors.feedApps(["mail"]).some((a) => a.name === "Gmail")).toBe(false);
       expect(await connectors.mailOrCalendarChanged(0, ["mail"])).toBe("quiet");
     } finally {

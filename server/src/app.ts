@@ -2661,7 +2661,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       macAvailable: () => onMac || mac.connected,
       // Google Calendar and Outlook through Composio: read by the server, never by the model (friends.md).
       appCalendars: (from, to) => connectors.readCalendarApps(from, to),
-      held: async () => (await training.heldNow(["calendar"], "background")).length > 0,
+      held: async (run) => (await training.heldNow(["calendar"], "background", run)).length > 0,
     }),
   });
   const friends = new Friends({
@@ -2924,7 +2924,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => connectors.mailAppFiles(),
       // Only the owner's chats (hidden alpha): a guest isn't shown the owner's mail.
       async (chatId, read) =>
-        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === "" && !(await mailHeld())
+        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === "" && !(await mailHeld(chatId))
           ? newsForEvents(
               {
                 mailAccounts: readableMail,
@@ -3276,7 +3276,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     prepare: modelListReady,
     goOn: (chatId, text) => services.turns.cardAnswered(chatId, text, ""),
   }));
-  const mailHeld = async () => (await training.heldNow(["mail"], "chat")).length > 0;
+  const mailHeld = async (chatId?: string) => (await training.heldNow(["mail"], "chat", chatId)).length > 0;
   mcp.hold = (ctx, name) => {
     const what = READ_BY[name] ?? connectors.readsOf(name);
     return what.length ? training.refuse(what, askedIn(ctx)) : Promise.resolve(undefined);

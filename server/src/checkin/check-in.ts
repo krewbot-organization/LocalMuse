@@ -406,7 +406,7 @@ export class CheckIn {
 
     const mainChatId = this.d.chats.mainChatId();
     // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
-    const birthdays = morning && !held.includes("calendar") ? await this.birthdays(today) : [];
+    const birthdays = morning ? await this.birthdays(today) : [];
     if (morning && !held.includes("mail"))
       await this.d.retryRenewals?.(today).catch((err) => log.warn("couldn't check renewals again", { error: String(err) }));
     // A birthday the calendar has too is said once, from there.
@@ -723,6 +723,8 @@ export class CheckIn {
 
   private async birthdays(day: string): Promise<CalendarComing[]> {
     try {
+      // Asked each time: they're also read again hours later, when the dates are told.
+      if ((await this.d.held?.())?.includes("calendar")) return [];
       return (await this.d.birthdays?.comingUp(day)) ?? [];
     } catch (err) {
       log.warn("couldn't read the calendars' birthdays", { error: String(err) });

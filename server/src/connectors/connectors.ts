@@ -101,7 +101,7 @@ const strictSchemas = new AjvJsonSchemaValidator();
 /** Composio toolkits read at every check-in (the others only in the morning pass). */
 const MAIL_OR_CALENDAR = new Set(["gmail", "googlecalendar", "outlook"]);
 /** Actions of those apps that send or add what they're given. */
-const ONLY_ADDS = /^(send|reply|create|quick_add|upload|add|append)(_|$)/;
+const ONLY_ADDS = /^(?!create_.*(reply|forward))(send|reply|create|quick_add|upload|add|append|insert)(_|$)/;
 /** What an app's reads hold that a provider which may train on it gets only after a yes (runtime/training.ts). */
 const READS: Record<string, readonly Read[]> = {
   gmail: ["mail"],
@@ -1175,7 +1175,10 @@ export class Connectors {
    */
   readsOf(name: string): readonly Read[] {
     const found = this.findTool(name);
-    if (!found || (ONLY_ADDS.test(found.tool.name) && classify(found.tool.name, { readOnly: found.tool.readOnly }) !== "read")) return [];
+    if (!found) return [];
+    // Some have their app's name twice ("outlook_send_email").
+    const action = found.tool.name.replace(new RegExp(`^(${found.connector.toolkit}_)+`, "i"), "").toLowerCase();
+    if (ONLY_ADDS.test(action) && classify(found.tool.name, { readOnly: found.tool.readOnly }) !== "read") return [];
     return READS[found.connector.toolkit ?? ""] ?? [];
   }
 
