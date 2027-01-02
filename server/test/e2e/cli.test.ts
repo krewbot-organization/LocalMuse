@@ -103,6 +103,33 @@ test("the server's refusals come out as one line, not a stack", async () => {
   expect(again.err).not.toContain("    at ");
 });
 
+test("push test explains the App Store limitation on a server that cannot use the relay", async () => {
+  const s = await startTestServer({ configureModel: false, onMac: false, relayUrl: "wss://relay.example.invalid" });
+  try {
+    const r = await cli(s, ["push", "test"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("App Store");
+    expect(r.err).toContain("paid Apple Developer account");
+    expect(r.err).toContain("krewbot push set-key");
+  } finally {
+    await s.stop();
+  }
+}, 30_000);
+
+test("push test on a server that can use the relay says to turn it back on", async () => {
+  const s = await startTestServer({ configureModel: false, onMac: true, relayUrl: "" });
+  try {
+    const r = await cli(s, ["push", "test"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('relay.url is ""');
+    expect(r.err).toContain("Turn it back on");
+    expect(r.err).toContain("A paid Apple Developer account is not required.");
+    expect(r.err).not.toContain("krewbot push set-key");
+  } finally {
+    await s.stop();
+  }
+}, 30_000);
+
 test("push set-key checks its flags before reading stdin", async () => {
   const r = await cli(t, ["push", "set-key"]);
   expect(r.code).toBe(2);

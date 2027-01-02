@@ -93,9 +93,11 @@ async function fakeRelay(assistant: Identity) {
   const shown: Array<{ token: string; title: string; body: string }> = [];
   const passes: string[] = [];
   let configured = true;
+  let eligible = false;
   const deps = {
     identity: assistant,
     configured: () => configured,
+    eligible: () => eligible,
     passFor: async (did: string) => {
       passes.push(did);
       return `pass-for-${did}`;
@@ -115,7 +117,14 @@ async function fakeRelay(assistant: Identity) {
     keys.set(token, k.privateKey);
     return { token, environment: "production", topic, relay: { grant: `${token}:grant`, pushKey: k.pushKey, did: `did-${token}` } };
   };
-  return { deps, address, shown, passes, setConfigured: (v: boolean) => (configured = v) };
+  return {
+    deps,
+    address,
+    shown,
+    passes,
+    setConfigured: (v: boolean) => (configured = v),
+    setEligible: (v: boolean) => (eligible = v),
+  };
 }
 
 describe("RelayPushNotifier", () => {
@@ -200,7 +209,21 @@ describe("routing", () => {
     r.setConfigured(false);
     expect(await new RoutedNotifier(apns, new RelayPushNotifier(r.deps), async () => key).ready()).toEqual({ ok: true });
     const none = await new RoutedNotifier(apns, new RelayPushNotifier(r.deps), async () => undefined).ready();
-    expect(none.ok).toBe(false);
+    expect(none).toEqual({
+      ok: false,
+      reason:
+        "Without a relay, the App Store app cannot receive background notifications. " +
+        "Use a paid Apple Developer account, sign the app with that team and run `krewbot push set-key` with its APNs key.",
+    });
+    // The published Mac app (or a hosted assistant) with the relay turned off: turn it back on.
+    r.setEligible(true);
+    const off = await new RoutedNotifier(apns, new RelayPushNotifier(r.deps), async () => undefined).ready();
+    expect(off).toEqual({
+      ok: false,
+      reason:
+        'The relay is turned off (relay.url is "" in settings.json). ' +
+        "Turn it back on for background notifications to the App Store app. A paid Apple Developer account is not required.",
+    });
   });
 });
 
