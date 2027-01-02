@@ -85,6 +85,9 @@ timeout).
   things. It may only read and organize: search and read mail, save drafts, list the calendar, the To-do list,
   the Feed, past chats, schedules, this manual and krewbot_status; it never edits memory. Anything else (sending,
   calendar changes, schedules, web search, settings) it puts in the To-do list for the user to ask about.
+  - **Turning it off:** "Work on its own", at the top of Settings → KrewBot, stops the check-in, the news pass and the ideas
+    pass; schedules keep running. Its hours are in Settings → Advanced. In older apps the switch is there too,
+    "Check in on my mail and calendar".
   - On a hosted assistant each check-in runs a fixed 0–10 minutes after its hour (the same for this assistant
     every time), so many assistants don't start at once; schedules and reminders the user sets run on time.
   - A hosted assistant nobody has used for 14 days (no message sent and the app not opened) may be parked by
@@ -120,7 +123,7 @@ timeout).
   `promises.mail` turns finding them in mail off, `promises.texts` in texts (only with Messages on for their Mac, never while others use
   the assistant, and to a model whose provider may train on them only once the user has said yes on the card that asks; `training` has
   the answers; you can't set a yes or take back a no, but turning `promises.texts` off and on, which needs their OK, asks again, unless
-  texts are kept off as a whole). The app's switches, where it has them, are in Settings, under Background check-in.
+  texts are kept off as a whole). The app's switches, where it has them, are in Settings → Advanced, under Background check-in.
 
 - **Free models and Gemini keys** may train on what they get. Before mail, calendars, texts or Google Drive files go to one, the owner
   is asked once with a card in the chat; until then, or after "Keep off", you don't read them, in the background either. They change it with the
@@ -173,8 +176,8 @@ timeout).
   ideas first, then KrewBot's catalog in sections (catalog ideas needing mail, web search, the browser or the Mac
   show only once that's set up). A row's menu has Let's do it, More like this and Not interested (with an
   optional reason).
-- **Personal ideas** come from the ideas pass, once a day after the morning check-in (it follows the check-in's
-  switch): at most 3 new a day and 8 live, from what's in memory, To-do, the Feed and Spaces. There's no "run
+- **Personal ideas** come from the ideas pass, once a day after the morning check-in (it follows
+  "Work on its own"): at most 3 new a day and 8 live, from what's in memory, To-do, the Feed and Spaces. There's no "run
   now". An idea retires at its expiry, 14 days after it was made, or the day after it was started.
 - **Let's do it** sends "Let's do it: <title>" to the main chat, and you get the idea's instructions with it
   ("From Ideas"), minus the parts the user unticked. Do it like any request: approvals apply as always.
