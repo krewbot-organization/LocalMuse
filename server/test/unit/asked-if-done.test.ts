@@ -60,3 +60,30 @@ test("a promise the same", () => {
     '[promises] closed by itself {"of":"promise","then":"brought back"}',
   ]);
 });
+
+test("what the chat said of promises, and what the person answered: numbers only", () => {
+  const promises = new Promises(openDatabase(":memory:"), () => now, today);
+  const add = (by: "person" | "other", what: string) =>
+    promises.add({ by, who: "Anna", address: "a@x.com", what, day: "2027-01-05", quote: what, writtenAt: now, from: "mail", sourceRef: "gmail:t", mailId: what })!; // prettier-ignore
+  const [photos, bank, key, plain] = [
+    add("person", "Send the photos"),
+    add("person", "Call the bank"),
+    add("other", "Return the key"),
+    add("person", "Buy milk"),
+  ];
+  lines();
+  promises.asked([photos, bank], true);
+  promises.asked([key], true);
+  // Something came about it: nothing was said.
+  promises.asked([plain]);
+  expect(lines()).toEqual(['[promises] asked about promises {"own":2,"others":0}', '[promises] asked about promises {"own":0,"others":1}']);
+  promises.setState(photos, "done");
+  promises.setState(key, "removed");
+  // By a mail, or without having been asked.
+  promises.setState(bank, "done", "I called the bank.");
+  promises.setState(plain, "done");
+  expect(lines()).toEqual([
+    '[promises] answered about a promise {"of":"own","then":"done"}',
+    '[promises] answered about a promise {"of":"others","then":"removed"}',
+  ]);
+});
