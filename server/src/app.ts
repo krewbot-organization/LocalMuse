@@ -3484,6 +3484,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
               raised: (source) => (source.startsWith("promise:") ? unasked.used(source) : unasked.raised(source)),
               arrived: async (p) => {
                 const boxes = mailBoxes();
+                const now = (opts.clock ?? Date.now)();
+                if (p.from !== "mail") {
+                  // First the newer texts of its chat: what they settle is no longer open, or may be done.
+                  if (p.from === "text") {
+                    await texts.look();
+                    if ((texts.lookedAt() ?? 0) < now) throw new Unread("the newer texts can't be read");
+                  }
+                  return cameByMail(p, boxes, now);
+                }
                 const readable = new Set(boxes.map((b) => b.id));
                 // It may have come to one that can't be read here: Outlook as an app, one that needs the person, or is off for the Feed.
                 const apps = connectors.mailAppSources(chats.mainChatId());
@@ -3492,14 +3501,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
                   apps.some((s) => !s.box || !readable.has(s.box.id))
                 )
                   throw new Unread("not every mailbox can be read");
-                const now = (opts.clock ?? Date.now)();
-                if (p.from === "mail") return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
-                // First the newer texts of its chat: what they settle is no longer open, or may be done.
-                if (p.from === "text") {
-                  await texts.look();
-                  if ((texts.lookedAt() ?? 0) < now) throw new Unread("the newer texts can't be read");
-                }
-                return cameByMail(p, boxes, now);
+                return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
               },
               today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
               dayOf: (at) => dayOf(at, userTimeZone()),

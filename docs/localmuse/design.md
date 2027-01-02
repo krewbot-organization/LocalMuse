@@ -1799,7 +1799,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   It types, chooses and presses buttons only on a host the person named, or one its own web search found on a site no
   mail or event named (`Approvals.trusts`). Anywhere else it reads: links, and what opens or closes.
 - **Questions the server has itself** (`questions.ts`): in its own words, without a model, by the same rules as a look's message, and
-  before a look. First of them (`promises/ask.ts`): what somebody promised in a mail and whose day has passed. It's asked about once, from
+  before a look. Of promises (`promises/ask.ts`, see "What the chat says about promises"), one that somebody made in a mail and whose day has passed: it's asked about once, from
   the morning after until two days after the day, several in one message. Right before it asks, the server looks in the mail
   (`promises/arrived.ts`): every mailbox, all folders, for what was written since: by them, also from another address under their full
   name, to them from that day on, and by colleagues (the same mail domain, unless it's a public one) with the matter in a subject; and the promise's own thread, where a colleague may have
@@ -1864,9 +1864,10 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   a later mail of the same person shows it was done, and moves when they name a new day.
 - **What the chat says about promises** (`promises/ask.ts`, sent by `proactive/questions.ts` within the day's messages, each promise once): the
   person's own from the morning of their day, unless they made it that same day; what somebody else promised from the morning after, when
-  nothing about it has come. Both up to two days later, naming the day. Right before the second kind the server looks again: in the mail, and
-  for a promise from a text first in the newer texts of its chat. What can't be read is no answer, and nothing is said then.
-  For one from a text or told in a chat, mail is searched by the other's name. Not while the assistant has guests.
+  nothing about it has come. Both up to two days later, naming the day, and as two messages, so that a yes is clear. An answer may close any
+  that were asked about that day. Not while the assistant has guests. For one from a text or told in a chat, "nothing has come" means: the
+  newer texts of its chat were read right before (without the Mac nothing is said), nobody wrote about it there, no file or link came, and no
+  mail that can be read, from somebody of that name, has it. Those noted already are said with a model that may train, too, as a To-do would be.
 - **Promises in texts** (`promises/texts.ts`, `promises.texts`, same alpha): at each check-in the server asks the owner's Mac for new
   texts that name a day or time (§13, "Texts in the background"), and for every new one in a chat with an open promise from a text. The same reader as
   for mail, in a run of its own: at most one a check-in and 8 a day. The two texts around each go along to understand it by; a promise or

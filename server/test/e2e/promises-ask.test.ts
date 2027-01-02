@@ -456,7 +456,40 @@ test("what was told in a chat is asked about by name, unless a mail from them ha
   now = on(1, "10:00");
   theirs(`<m${week}@x.com>`, "Hello, the quote is below: 300 in all.", "Marco Rossi <marco@rossi.it>");
   expect(await says(3, "09:05")).toBeUndefined();
+  // A middle name isn't in every From. Of somebody with only a first name, a file alone says nothing.
   s().promises.forget("chat");
+  week++;
+  own("Send the plan", { by: "other", who: "Anna Maria Smith", from: "chat", ref: "chat:x" });
+  own("Return the drill", { by: "other", who: "Marco", from: "chat", ref: "chat:x" });
+  now = on(1, "10:00");
+  theirs(`<m${week}@x.com>`, "Here's the plan, as you wanted it.");
+  for (let i = 0; i < 9; i++) theirs(`<h${week}${i}@x.com>`, "Your stay", "Marco Polo Hotel <desk@marcopolo.example>");
+  expect(await says(3, "09:05")).toBe(`Marco said you'd have this by ${said(2)}: “Return the drill”. I haven't seen it yet. Should I ask?`);
+  s().promises.forget("chat");
+}, 90_000);
+
+test("somebody known by a number only is called by it", async () => {
+  own("Bring the ladder", { who: "+15550100", from: "text", ref: "text:+15550100" });
+  expect(await says(2, "09:05")).toBe(
+    "You told +15550100 you'd do this by today: “Bring the ladder”. Should I help with it, or is it done?",
+  );
+  s().promises.forget("text");
+}, 60_000);
+
+test("the answer to the day's first message still closes it after the second", async () => {
+  await t.ask(t.mainChatId, "Hello");
+  const id = own("Send the photos", { who: "Bob" });
+  await promised();
+  s().promises.move(s().promises.open().find((p) => p.by === "other")!.id, { day: day(1), quote: "x", writtenAt: on(0, "08:30"), mailId: s().promises.open().find((p) => p.by === "other")!.mailId }); // prettier-ignore
+  expect(await says(2, "09:05")).toContain("Send the photos");
+  expect(await says(2, "13:05")).toContain("Send the quote");
+  const results: string[] = [];
+  t.fake.enqueue({ tools: [{ name: "mcp__krewbot__promises", input: { action: "done", id } }] }, (req) => {
+    results.push(...req.toolResults.map((r) => r.text));
+    return { text: "Good." };
+  });
+  await t.ask(t.mainChatId, "I sent Bob the photos already");
+  expect(results.join()).toContain("Done.");
 }, 90_000);
 
 test("one from a text: first the newer texts of its chat are looked at; without the Mac nothing is said", async () => {
@@ -502,6 +535,16 @@ test("one from a text: first the newer texts of its chat are looked at; without 
     t.fake.promising = () => ({ text: JSON.stringify([{ mail: "M1", promise: "P1", kept: true, quote: "The ladder is at your door" }]) });
     expect(await asked()).toBeUndefined();
     expect(promises.open()).toMatchObject([{ what: "Bring the ladder", maybeDone: true }]);
+
+    // The person has asked there themselves, whatever the model makes of it.
+    week++;
+    late();
+    await go(3, "08:55");
+    noLook();
+    now = on(3, "09:05");
+    hits = [{ chat: "iMessage;-;+15550100", group: false, name: "Anna Smith", members: 1, written: true, messages: [{ guid: `a${week}`, text: "Any news about the ladder?", fromMe: true, hit: true, at: new Date(now - 60_000).toISOString() }] }]; // prettier-ignore
+    expect(await asked()).toBeUndefined();
+    expect(promises.open()).toMatchObject([{ quiet: true, maybeDone: false }]);
   } finally {
     mac.unregister("fake");
     promises.forget("text");

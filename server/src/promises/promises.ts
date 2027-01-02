@@ -12,7 +12,7 @@ import { RpcError } from "../core/errors.ts";
 const log = logger("promises");
 /** Closed ones can be brought back this long. */
 const KEEP_DAYS = 30;
-/** The ids the last question to the person was about (kv). */
+/** The ids the last day's questions to the person were about, after that day (kv). */
 const ASKED = "promises.asked";
 
 /** One as the chat's agent gets it. */
@@ -153,14 +153,22 @@ export class Promises {
 
   /** No question about these any more: one was sent about them all (`question`), or something came. */
   asked(ids: string[], question = false): void {
-    if (question) kvSet(this.db, ASKED, JSON.stringify(ids));
+    if (question) {
+      // The person's own and others' are two messages: an answer may be to either.
+      const [day, ...before] = this.questioned();
+      kvSet(this.db, ASKED, JSON.stringify([this.today(), ...(day === this.today() ? before : []), ...ids]));
+    }
     const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
     for (const id of ids) set.run(this.now(), id);
   }
 
-  /** The last question was about this one. */
+  /** A question of the last day there was one was about this one. */
   inQuestion(id: string): boolean {
-    return (JSON.parse(kvGet(this.db, ASKED) ?? "[]") as string[]).includes(id);
+    return this.questioned().includes(id);
+  }
+
+  private questioned(): string[] {
+    return JSON.parse(kvGet(this.db, ASKED) ?? "[]") as string[];
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {

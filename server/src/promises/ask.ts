@@ -36,14 +36,16 @@ export function promisesToAsk(d: AskDeps): Question[] {
 }
 
 const unsaid = (d: AskDeps, from: string, to: string) =>
-  d.promises.open().filter((p) => !p.quiet && p.day >= from && p.day <= to && !d.raised(`promise:${p.id}`) && !d.raised(p.sourceRef));
+  d.promises.open().filter((p) => !p.quiet && p.day >= from && p.day <= to && !d.raised(`promise:${p.id}`));
 
 /** The person's own, from their day on. Made and due on one day, a reminder would come right after it. */
 const dueOnes = (d: AskDeps) =>
   unsaid(d, addDays(d.today(), -LATEST_DAYS), d.today()).filter((p) => p.by === "person" && d.dayOf(p.writtenAt) !== p.day);
 
 const lateOnes = (d: AskDeps) =>
-  unsaid(d, addDays(d.today(), -LATEST_DAYS), addDays(d.today(), -1)).filter((p) => p.by === "other" && !p.maybeDone);
+  unsaid(d, addDays(d.today(), -LATEST_DAYS), addDays(d.today(), -1)).filter(
+    (p) => p.by === "other" && !p.maybeDone && !d.raised(p.sourceRef),
+  );
 
 /** Only those nothing has come about. One that can't be told waits. */
 async function check(d: AskDeps, late: OpenPromise[]): Promise<Question | undefined> {
@@ -87,7 +89,9 @@ function ownQuestion(d: AskDeps, due: OpenPromise[]): Question {
           ].join("\n"),
     prepared: `The user's own promises: ${named(due)
       .map((p) => `"${p.what}" for ${who(p)}, with ${reach(p)} (promise ${p.id})`)
-      .join("; ")}. If they say one is done, mark it done; if they want help, do what you can of it. Sending asks first. If no, leave it.`,
+      .join(
+        "; ",
+      )}. If they say one is done, mark it done; if they want help, do what you can of it. Sending asks first. A bare yes may mean either: ask which, and don't mark it done. If no, leave it.`,
   };
 }
 
@@ -141,8 +145,8 @@ function threadOf(ref: string): string {
   const id = ref.startsWith("app:") ? ref.slice(ref.lastIndexOf("/") + 1) : ref.slice(ref.indexOf(":") + 1);
   return /^[^\s"]{1,200}$/.test(id) ? `, threadId "${id}"` : "";
 }
-/** A name somebody chose themselves: with a number in it, the address is said instead. */
-const who = (p: OpenPromise) => (/\d{4,}/.test(p.who.replace(/\s/g, "")) ? p.address : p.who).slice(0, 40);
+/** A mail's writer chose their name themselves: with a number in it, the address is said instead. */
+const who = (p: OpenPromise) => (p.from === "mail" && /\d{4,}/.test(p.who.replace(/\s/g, "")) ? p.address : p.who).slice(0, 40);
 const weekDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
