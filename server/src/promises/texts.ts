@@ -253,14 +253,18 @@ export class PromiseTexts {
     return hits;
   }
 
-  /** They're on about what somebody promised there, or a file or link came: no question whether the person should ask. */
+  /**
+   * They're on about what somebody promised there, or a file or link came, from
+   * its day on: no question whether the person should ask. Before that day it may be about anything: what the reader says counts.
+   */
   private spokenOf(m: TextMessage, at: number, files: string[], chat: string, address: string, open: OpenPromise[]): void {
     const day = withOffset(at, this.d.timeZone()).slice(0, 10);
     const about = open.filter(
       (p) =>
         p.by === "other" &&
         p.writtenAt < at &&
-        (m.fromMe ? p.sourceRef === chat && day >= p.day : p.address === address) &&
+        day >= p.day &&
+        (m.fromMe ? p.sourceRef === chat : p.address === address) &&
         (mentions([m.text, ...files].join("\n"), p.what) || (!m.fromMe && (files.length > 0 || linksIn(m.text).length > 0))),
     );
     this.d.promises.asked(about.map((p) => p.id));

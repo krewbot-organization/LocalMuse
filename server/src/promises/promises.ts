@@ -12,8 +12,10 @@ import { RpcError } from "../core/errors.ts";
 const log = logger("promises");
 /** Closed ones can be brought back this long. */
 const KEEP_DAYS = 30;
-/** The ids the last day's questions to the person were about, after that day (kv). */
+/** What the person was asked about lately: the day, by id (kv). */
 const ASKED = "promises.asked";
+/** As long as one may be said (ask.ts). */
+const ANSWERED_FOR_DAYS = 2;
 
 /** One as the chat's agent gets it. */
 export interface NotedPromise {
@@ -154,21 +156,22 @@ export class Promises {
   /** No question about these any more: one was sent about them all (`question`), or something came. */
   asked(ids: string[], question = false): void {
     if (question) {
-      // The person's own and others' are two messages: an answer may be to either.
-      const [day, ...before] = this.questioned();
-      kvSet(this.db, ASKED, JSON.stringify([this.today(), ...(day === this.today() ? before : []), ...ids]));
+      // The person's own and others' come as two messages, maybe a day apart: an answer may be to either.
+      const since = addDays(this.today(), -ANSWERED_FOR_DAYS);
+      const lately = Object.entries(this.questioned()).filter(([, day]) => day >= since);
+      kvSet(this.db, ASKED, JSON.stringify(Object.fromEntries([...lately, ...ids.map((id) => [id, this.today()])])));
     }
     const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
     for (const id of ids) set.run(this.now(), id);
   }
 
-  /** A question of the last day there was one was about this one. */
+  /** One of the last days' questions was about this one. */
   inQuestion(id: string): boolean {
-    return this.questioned().includes(id);
+    return id in this.questioned();
   }
 
-  private questioned(): string[] {
-    return JSON.parse(kvGet(this.db, ASKED) ?? "[]") as string[];
+  private questioned(): Record<string, string> {
+    return JSON.parse(kvGet(this.db, ASKED) ?? "{}") as Record<string, string>;
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {

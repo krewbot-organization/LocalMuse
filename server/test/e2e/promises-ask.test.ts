@@ -495,20 +495,51 @@ test("put off after it was said, it's said once more on the new day", async () =
   s().promises.forget("chat");
 }, 90_000);
 
-test("the answer to the day's first message still closes it after the second", async () => {
-  await t.ask(t.mainChatId, "Hello");
-  const id = own("Send the photos", { who: "Bob" });
-  await promised();
-  s().promises.move(s().promises.open().find((p) => p.by === "other")!.id, { day: day(1), quote: "x", writtenAt: on(0, "08:30"), mailId: s().promises.open().find((p) => p.by === "other")!.mailId }); // prettier-ignore
-  expect(await says(2, "09:05")).toContain("Send the photos");
-  expect(await says(2, "13:05")).toContain("Send the quote");
+const closing = async (said: string, id: string) => {
   const results: string[] = [];
   t.fake.enqueue({ tools: [{ name: "mcp__krewbot__promises", input: { action: "done", id } }] }, (req) => {
     results.push(...req.toolResults.map((r) => r.text));
     return { text: "Good." };
   });
-  await t.ask(t.mainChatId, "I sent Bob the photos already");
-  expect(results.join()).toContain("Done.");
+  await t.ask(t.mainChatId, said);
+  return results.join();
+};
+
+test("an answer to an earlier message still closes what it names, that day and the next", async () => {
+  for (const [weekday, time] of [
+    [2, "13:05"],
+    [3, "09:05"],
+  ] as const) {
+    await t.ask(t.mainChatId, "Hello");
+    const id = own("Send the photos", { who: "Bob" });
+    own("Send the quote", { by: "other", who: "Marco Rossi", from: "chat", ref: "chat:x", day: day(weekday - 1) });
+    expect(await says(2, "09:05")).toContain("Send the photos");
+    expect(await says(weekday, time)).toContain("Send the quote");
+    expect(await closing("I sent Bob the photos already", id)).toContain("Done.");
+    s().promises.forget("chat");
+    week++;
+  }
+}, 90_000);
+
+test("with two of the same person, a bare answer closes only the one just asked about", async () => {
+  await t.ask(t.mainChatId, "Hello");
+  const photos = own("Send the photos");
+  own("Return the key", { by: "other", from: "chat", ref: "chat:x", day: day(1) });
+  expect(await says(2, "09:05")).toContain("Send the photos");
+  expect(await says(2, "13:05")).toContain("Return the key");
+  expect(await closing("I have it already", photos)).toContain("Ask the user first");
+  expect(s().promises.open()).toHaveLength(2);
+  s().promises.forget("chat");
+  s().promises.forget("mail");
+
+  // The one just asked about: closed.
+  week++;
+  own("Send the photos");
+  const again = own("Return the key", { by: "other", from: "chat", ref: "chat:x", day: day(1) });
+  expect(await says(2, "09:05")).toContain("Send the photos");
+  expect(await says(2, "13:05")).toContain("Return the key");
+  expect(await closing("I have it already", again)).toContain("Done.");
+  s().promises.forget("chat");
 }, 90_000);
 
 test("one from a text: first the newer texts of its chat are looked at; without the Mac nothing is said", async () => {
@@ -564,6 +595,17 @@ test("one from a text: first the newer texts of its chat are looked at; without 
     hits = [{ chat: "iMessage;-;+15550100", group: false, name: "Anna Smith", members: 1, written: true, messages: [{ guid: `a${week}`, text: "Any news about the ladder?", fromMe: true, hit: true, at: new Date(now - 60_000).toISOString() }] }]; // prettier-ignore
     expect(await asked()).toBeUndefined();
     expect(promises.open()).toMatchObject([{ quiet: true, maybeDone: false }]);
+
+    // Before its day a question about it, or a picture of something else, settles nothing.
+    week++;
+    late();
+    now = on(1, "10:00");
+    const early = (text: string, files: string[] = []) => ({ guid: `e${++n}`, text, fromMe: false, name: "Anna", from: "+15550100", hit: true, at: new Date(now - 60_000).toISOString(), ...(files.length ? { attachments: files.map((name) => ({ name })) } : {}) }); // prettier-ignore
+    hits = [{ chat: "iMessage;-;+15550100", group: false, name: "Anna Smith", members: 1, written: true, messages: [early("What size ladder do you need?"), early("Look at this cat", ["cat.jpg"])] }]; // prettier-ignore
+    t.fake.promising = () => ({ text: "[]" });
+    await s().promiseTexts.look();
+    expect(hits).toEqual([]);
+    expect(await says(3, "09:05")).toContain("Bring the ladder");
   } finally {
     mac.unregister("fake");
     promises.forget("text");
