@@ -169,6 +169,11 @@ describe("the account at an assistant", () => {
   let log: string[];
   let logUp: boolean;
   let reads: number;
+  /** The next log reads that fail as a dead connection does, or time out. */
+  let drops: number;
+  let timeouts: number;
+  /** Each log read: whether it asked for a new connection, and its signed read's nonce. */
+  let sent: Array<{ keepalive?: boolean; read: string }>;
   let pushed: Array<{ to: string[]; n: Notice }>;
   let guestAdds: Array<{ add: string; identityToken: string; device: unknown }>;
   let hosted: { ownerHash?: string; root?: string; adminKey?: string } | undefined;
@@ -202,6 +207,9 @@ describe("the account at an assistant", () => {
     log = [];
     logUp = true;
     reads = 0;
+    drops = 0;
+    timeouts = 0;
+    sent = [];
     pushed = [];
     guestAdds = [];
     hosted = undefined;
@@ -222,6 +230,15 @@ describe("the account at an assistant", () => {
           return Response.json({ request: "r", result: {} });
         }
         reads++;
+        sent.push({ keepalive: init.keepalive, read: (JSON.parse(String(init.body)) as { read: string }).read });
+        if (drops > 0) {
+          drops--;
+          throw Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
+        }
+        if (timeouts > 0) {
+          timeouts--;
+          throw new DOMException("The operation timed out.", "TimeoutError");
+        }
         if (!logUp) return new Response("down", { status: 503 });
         const { after } = JSON.parse(String(init.body)) as { after?: string };
         const from = after ? Number(after) : 0;
@@ -431,6 +448,30 @@ describe("the account at an assistant", () => {
     expect(await refusal(join(mac))).toBe("log_unavailable");
     logUp = true;
     expect(await refusal(join(mac))).toBe("admitted");
+  });
+
+  test("a log read on a connection that died in a suspend is sent once more at once, on a new one; a timeout isn't", async () => {
+    host(mac);
+    // The connection kept from before is gone: the read fails at once, and the second, on a new connection, reads.
+    drops = 1;
+    nowS += 120;
+    expect(await refusal(join(mac))).toBe("admitted");
+    expect(sent.map((x) => x.keepalive)).toEqual([undefined, false]);
+    // Signed again: a read isn't replayed.
+    expect(sent[0]!.read).not.toBe(sent[1]!.read);
+    // Once only: a cloud that drops every connection is unavailable after two reads.
+    sent = [];
+    drops = 5;
+    nowS += 120;
+    expect(await refusal(join(await generateIdentity()))).toBe("log_unavailable");
+    expect(sent).toHaveLength(2);
+    // A read that timed out isn't sent again at once.
+    sent = [];
+    drops = 0;
+    timeouts = 1;
+    nowS += 120;
+    expect(await refusal(join(await generateIdentity()))).toBe("log_unavailable");
+    expect(sent).toHaveLength(1);
   });
 
   test("a removed key comes back only with a token issued after the removal", async () => {
