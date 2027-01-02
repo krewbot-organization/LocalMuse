@@ -750,6 +750,8 @@ export function mailCalendarTools(
         "List events of the connected CalDAV/iCloud calendars between two times (local date-times in the user's time zone, like 2026-11-09T00:00), optionally matching text. Google Calendar and Outlook are apps: find_tools.",
       input: { from: z.string().min(10), to: z.string().min(10), query: z.string().optional(), account },
       readOnly: true,
+      // Moving or cancelling one of the events it lists.
+      wayOn: ["calendar_move", "calendar_cancel"],
       available: () => connections.usable(calendarIds, "read_events"),
       inUse: () => accountsWith("calendar").length > 0,
       place: () => place("calendar_list", "calendar", "read_events"),

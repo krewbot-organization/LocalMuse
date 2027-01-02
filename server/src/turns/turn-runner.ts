@@ -878,7 +878,8 @@ export class TurnRunner {
     const onAbort = () => ctl.abort();
     t.signal?.addEventListener("abort", onAbort);
     if (t.signal?.aborted) ctl.abort();
-    const watched = this.watch(() => ctl.abort());
+    // A run listing the chat's fixed list (asChat, stable), not a pass's own tools.
+    const watched = this.watch(() => ctl.abort(), undefined, !!(t.asChat && t.stable && !t.krewbotTools && !t.onlyTools));
     this.hiddenStops.add(ctl);
     const sink: TurnSink = this.watchedSink(watched, t.chatId, {
       textDelta: (key, text) => {
@@ -1002,10 +1003,17 @@ export class TurnRunner {
   }
 
   /** Starts watching a task for silence, and for being stuck when that's on; `stop` ends it. */
-  private watch(stop: () => void, cpu?: CpuReader): Watched | undefined {
+  /** `stable`: a run on the stable context, listing the fixed core; its repeated looks can name the way on (wayOut). */
+  private watch(stop: () => void, cpu?: CpuReader, stable = false): Watched | undefined {
     const stuck = this.env.stuck;
     if (!stuck) return undefined;
-    const w: Watched = { watch: new TaskWatch(Date.now()), stop, cpu, stuckRule: stuck.on(), repeats: new Repeats() };
+    const w: Watched = {
+      watch: new TaskWatch(Date.now()),
+      stop,
+      cpu,
+      stuckRule: stuck.on(),
+      repeats: new Repeats(Date.now, stable ? (tool) => this.mcp.wayOut(bareTool(tool)) : undefined),
+    };
     this.watched.add(w);
     this.watchTimer ??= setInterval(() => this.lookAtWatched(), Math.min(stuck.checkEveryMs ?? STUCK_CHECK_MS, SILENT_CHECK_MS));
     return w;
@@ -1469,6 +1477,7 @@ export class TurnRunner {
     const watched = this.watch(
       () => void this.env.runtime()?.stopWorker?.(chatId, w.taskId),
       () => 0,
+      this.env.stable?.(chatId) ?? false,
     );
     return {
       chatId: worker.id,
@@ -2024,7 +2033,7 @@ export class TurnRunner {
       }
       return (stream = new ReplyStream(reply, this.chats, this.events, this.mcp));
     };
-    const watched = this.watch(stop);
+    const watched = this.watch(stop, undefined, stable);
     if (watched) {
       watched.session = this.chats.engineSession(chatId, runtime.engine);
       // Stopping it stops the chat's other workers too (not scheduled runs, on their own): not before a message waits.
@@ -2239,7 +2248,7 @@ export class TurnRunner {
     let attemptCtl = new AbortController();
     const onTurnStop = () => attemptCtl.abort();
     signal.addEventListener("abort", onTurnStop);
-    const watched = this.watch(() => attemptCtl.abort());
+    const watched = this.watch(() => attemptCtl.abort(), undefined, stable);
     // A scheduled run's working time is capped; not while a step of it waits for the person's decision.
     if (watched && worker && this.chats.worker(chatId).scheduleId)
       watched.cap = {
