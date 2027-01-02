@@ -1,0 +1,29 @@
+name: taps-log
+on:
+  push:
+    branches: [check/taps-log]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  log:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - run: |
+          gh run download 53324831445 -R krewbot-organization/LocalMuse -n iphone-taps -D in
+          xcrun xcresulttool export diagnostics --path in/taps.xcresult --output-path d || true
+          find d -maxdepth 4 | head -40
+          mkdir out
+          export TZ=UTC
+          for a in $(find d -name "*.logarchive" | tr ' ' '?'); do
+            n=$(echo "$a" | md5 | cut -c1-6); echo "$a $n"
+            log show --archive "$a" --info --debug --start "2027-01-02 17:01:20" --end "2027-01-02 17:07:25" --style compact --predicate 'process == "KrewBot"' > out/app-$n.txt || true
+            log show --archive "$a" --info --start "2027-01-02 17:01:20" --end "2027-01-02 17:07:25" --style compact --predicate 'process IN {"SpringBoard","securityd","runningboardd","storekitd","usernotificationsd","testmanagerd","accountsd","trustd","nsurlsessiond","cfprefsd","backboardd"}' > out/system-$n.txt || true
+          done
+          find d \( -name "*.ips" -o -iname "*spindump*" -o -name "*.crash" \) -exec cp {} out/ \;
+          wc -l out/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: log, path: out }
