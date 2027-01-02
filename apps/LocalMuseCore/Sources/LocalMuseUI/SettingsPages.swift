@@ -314,7 +314,7 @@ struct SettingsPageView: View {
                 Section {
                     MacSettingsCard(session: session)
                 } footer: {
-                    Text("The assistant can use Notes, Spotlight and the clipboard on this Mac (Calendar, Reminders and Contacts are in Connections). Messages is off until you turn it on; sending always asks.")
+                    Text("The assistant can use Notes, Spotlight and the clipboard on this Mac (Calendar, Reminders and Contacts are in Connections). Messages is off until you turn it on; sending always asks.").leadingFooter()
                 }
             case .account: AccountSection(session: session, openLocalCopy: modeSwitch?.openLocalCopy)
             #if os(iOS)
@@ -409,7 +409,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Look")
         } footer: {
-            Text("The color of the assistant's face, and light or dark, on all your devices.")
+            Text("The color of the assistant's face, and light or dark, on all your devices.").leadingFooter()
         }
         // The memory you see (design §7): SOUL.md, USER.md, MEMORY.md, and People & topics, at the end.
         Section {
@@ -419,7 +419,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Soul and memory")
         } footer: {
-            Text("Your assistant keeps these up to date. You can edit them, or just ask it to change something.")
+            Text("Your assistant keeps these up to date. You can edit them, or just ask it to change something.").leadingFooter()
         }
     }
 
@@ -490,7 +490,7 @@ struct SettingsPageView: View {
                      : p == .claudeSubscription || p == .anthropic ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
                      : p.picksFromList ? "Used in your chats."
                      : modelMenusAbove ? "Used in your chats. Search by name and pick one, or type a model's ID and press Return."
-                     : "Used in your chats. Change it with Change… above.")
+                     : "Used in your chats. Change it with Change… above.").leadingFooter()
             }
             Section {
                 if modelMenusAbove && p.picksFromList {
@@ -507,7 +507,7 @@ struct SettingsPageView: View {
                     LabeledContent("Check-ins, Feed and titles", value: chosenName(session.info?.model.fastModel, default: p.defaultFastModel))
                 }
             } footer: {
-                Text("Runs on its own a few times a day, and names new chats: a fast model keeps it light on your plan.")
+                Text("Runs on its own a few times a day, and names new chats: a fast model keeps it light on your plan.").leadingFooter()
             }
             // What answers on a call (owner, 2026-12-02): only while voice calls (alpha) are on, like the Voice page.
             if VoiceCalls.isOn(in: session.info) {
@@ -523,7 +523,7 @@ struct SettingsPageView: View {
                         LabeledContent("Voice calls", value: session.info?.model.voiceModel.map(ModelProvider.displayName) ?? "Same as chats")
                     }
                 } footer: {
-                    Text("Answers what you say on a call. A faster model replies sooner.")
+                    Text("Answers what you say on a call. A faster model replies sooner.").leadingFooter()
                 }
             }
         }
@@ -540,7 +540,7 @@ struct SettingsPageView: View {
                 if session.info?.webSearch.tavilyKey != true, Self.freeSearch.contains(session.info?.webSearch.service ?? "") {
                     Text("Without a key, searches use a free service that runs out, then the assistant's browser, which is slower. A free Tavily key fixes that: [get one at app.tavily.com](https://app.tavily.com), then paste it above.")
                 }
-            }
+            }.leadingFooter()
         }
     }
 
@@ -577,7 +577,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Vault")
         } footer: {
-            Text("Passwords and keys the assistant can use without seeing them.")
+            Text("Passwords and keys the assistant can use without seeing them.").leadingFooter()
         }
         Section {
             SkillsCard(session: session)
@@ -587,7 +587,7 @@ struct SettingsPageView: View {
             // The folder is on the Mac running KrewBot: said only there.
             Text(session.thisDeviceIsHost
                  ? "Instructions the assistant can follow for specific jobs. Ask it to make one, or add a folder with a SKILL.md to ~/KrewBot/skills."
-                 : "Instructions the assistant can follow for specific jobs. Ask it to make one.")
+                 : "Instructions the assistant can follow for specific jobs. Ask it to make one.").leadingFooter()
         }
         // A hosted assistant is always reachable from anywhere: nothing to set up.
         if !session.isHosted {
@@ -596,7 +596,7 @@ struct SettingsPageView: View {
             } header: {
                 Text("Away from home")
             } footer: {
-                Text("Your devices reach the assistant from anywhere through KrewBot; the connection is end-to-end encrypted, so KrewBot can't read it.")
+                Text("Your devices reach the assistant from anywhere through KrewBot; the connection is end-to-end encrypted, so KrewBot can't read it.").leadingFooter()
             }
         }
     }
@@ -614,7 +614,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Browser")
         } footer: {
-            Text("What the assistant browses with. Your Chrome: it works in windows of its own in your Chrome, signed in where you are, so sites trust it like they trust you; your tabs aren't touched. Chrome asks “Allow remote debugging?” each time KrewBot starts: KrewBot clicks Allow itself when it has Accessibility, otherwise you click it. KrewBot's own Chrome is separate from yours, with its own logins (start it from a copy of a Chrome profile, or import cookies). A server in a container uses Chromium, with a real window on a virtual screen.")
+            Text("What the assistant browses with. Your Chrome: it works in windows of its own in your Chrome, signed in where you are, so sites trust it like they trust you; your tabs aren't touched. Chrome asks “Allow remote debugging?” each time KrewBot starts: KrewBot clicks Allow itself when it has Accessibility, otherwise you click it. KrewBot's own Chrome is separate from yours, with its own logins (start it from a copy of a Chrome profile, or import cookies). A server in a container uses Chromium, with a real window on a virtual screen.").leadingFooter()
         }
     }
 
@@ -636,7 +636,7 @@ struct SettingsPageView: View {
         } header: {
             Text("System permissions")
         } footer: {
-            Text("The boundary the assistant works within. Only you change these: the assistant can ask, never loosen them itself.")
+            Text("The boundary the assistant works within. Only you change these: the assistant can ask, never loosen them itself.").leadingFooter()
         }
         MacPermissionsSection(session: session)
         AlwaysSection(session: session)
@@ -646,7 +646,7 @@ struct SettingsPageView: View {
             } header: {
                 Text("Friends")
             } footer: {
-                Text("Their assistants can read your calendar at that level without asking you each time. Change it in Friends.")
+                Text("Their assistants can read your calendar at that level without asking you each time. Change it in Friends.").leadingFooter()
             }
         }
         // Audit 38, 39: the passcode and sharing are the owner's to set (a guest's device doesn't offer them).
@@ -696,7 +696,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Background check-in")
         } footer: {
-            Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed.\(session.info?.proactive?.enabled == true ? "" : " It messages you only when something is urgent.")")
+            Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed.\(session.info?.proactive?.enabled == true ? "" : " It messages you only when something is urgent.")").leadingFooter()
         }
         if !session.isHosted { // a hosted assistant is reached through the relay only (UX 5)
             Section {
@@ -713,9 +713,9 @@ struct SettingsPageView: View {
                 // it there; item 19 of the review of 2026-11-16).
                 if (session.relayHomeOnlyReason == AttestError.selfBuilt.code || !PublishedBuild.isPublished)
                     && (!session.thisDeviceIsHost || serverJoinedRelay != true) {
-                    Text("This build of KrewBot can't connect through KrewBot's servers, so Tailscale is how your devices reach KrewBot away from home.")
+                    Text("This build of KrewBot can't connect through KrewBot's servers, so Tailscale is how your devices reach KrewBot away from home.").leadingFooter()
                 } else {
-                    Text("Optional. Tailscale lets devices in your tailnet reach KrewBot directly; away from home, KrewBot already reaches it.")
+                    Text("Optional. Tailscale lets devices in your tailnet reach KrewBot directly; away from home, KrewBot already reaches it.").leadingFooter()
                 }
             }
         }
@@ -742,7 +742,7 @@ struct SettingsPageView: View {
             } header: {
                 Text("Developer options")
             } footer: {
-                Text("Removes local access on this iPhone. Your account, assistants and subscription stay intact.")
+                Text("Removes local access on this iPhone. Your account, assistants and subscription stay intact.").leadingFooter()
             }
         }
         if session.isGuestHere {
@@ -1031,7 +1031,7 @@ struct SettingsPageView: View {
     }
 }
 
-private extension Text {
+extension View {
     /// A footer whose lines start at the rows' text, on the Mac too, where a grouped form lays a footer of several
     /// short lines out on the right. The inset is the form's for row content. iOS lays them out so already.
     @ViewBuilder func leadingFooter() -> some View {
@@ -1134,13 +1134,13 @@ struct UsageSections: View {
                 } header: {
                     Text("Chats")
                 } footer: {
-                    Text("How much of each chat the model reads on every reply.")
+                    Text("How much of each chat the model reads on every reply.").leadingFooter()
                 }
                 if let host = usage.metricsHost {
                     Section {
                         EmptyView()
                     } footer: {
-                        Text("Sending metrics to \(host).").accessibilityIdentifier("usage.metrics")
+                        Text("Sending metrics to \(host).").leadingFooter().accessibilityIdentifier("usage.metrics")
                     }
                 }
             } else if !session.isConnected {

@@ -179,7 +179,7 @@ struct PlanSection: View {
         } header: {
             Text("Your plan")
         } footer: {
-            if !f.owner { Text("Only the account that pays for this assistant can change its plan.") }
+            if !f.owner { Text("Only the account that pays for this assistant can change its plan.").leadingFooter() }
         }
         Section {
             ForEach(CloudTier.allCases, id: \.self) { tier in
@@ -190,7 +190,7 @@ struct PlanSection: View {
         } header: {
             Text("Plans")
         } footer: {
-            Text("\(PlanFacts.hoursNote)\n\n\(footer(f))")
+            Text("\(PlanFacts.hoursNote)\n\n\(footer(f))").leadingFooter()
         }
         .task { try? await account.refresh() }
         .task(id: apply) {

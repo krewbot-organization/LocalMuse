@@ -54,7 +54,7 @@ struct AlphaFeaturesSection: View {
             }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         } footer: {
-            Text("Alpha features are still being built: they may change, break or go away. Off, a feature does nothing and isn't shown anywhere; what it kept waits until you turn it back on. This is for this assistant, on all its devices.")
+            Text("Alpha features are still being built: they may change, break or go away. Off, a feature does nothing and isn't shown anywhere; what it kept waits until you turn it back on. This is for this assistant, on all its devices.").leadingFooter()
         }
     }
 }

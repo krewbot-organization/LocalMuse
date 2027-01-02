@@ -629,7 +629,7 @@ struct PasscodeSettings: View {
             Text("Passcode")
         } footer: {
             // Hosted, there's no machine of theirs to run it on (UX 5).
-            if !session.isHosted { Text("Forgot it? On the machine running KrewBot: `krewbot passcode reset`") }
+            if !session.isHosted { Text("Forgot it? On the machine running KrewBot: `krewbot passcode reset`").leadingFooter() }
         }
         .sheet(isPresented: $choosing) {
             PasscodeChooser(onChosen: { code in
