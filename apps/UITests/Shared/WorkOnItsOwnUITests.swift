@@ -72,6 +72,7 @@ final class WorkOnItsOwnUITests: XCTestCase {
         #endif
         page("advanced")
         app.waitFor("Turn it on or off on the KrewBot page.")
+        XCTAssertFalse(app.element(containing: "morning pass").exists, "nothing runs while it's off")
         picture("advanced")
         #if os(iOS)
         app.phoneBack()

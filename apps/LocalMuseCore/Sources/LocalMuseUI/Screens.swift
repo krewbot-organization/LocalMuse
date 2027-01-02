@@ -1289,8 +1289,10 @@ struct CheckInCard: View {
                 ForEach([1, 2, 3, 4, 6, 8, 12], id: \.self) { Text($0 == 1 ? "hour" : "\($0) hours").tag($0) }
             }
             .disabled(!settings.enabled)
-            Text("The first run each day is the morning pass, which always runs. \(lastRun)")
-                .font(.caption).foregroundStyle(.secondary)
+            if settings.enabled {
+                Text("The first run each day is the morning pass, which always runs. \(lastRun)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             let finding = session.promisesFinding
             if let mail = finding.mail {
                 Toggle("Find promises in mail", isOn: .init(get: { mail }, set: { on in run { try await session.setPromisesFinding(mail: on) } }))
