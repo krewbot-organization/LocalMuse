@@ -13,6 +13,7 @@ extension XCTestCase {
         app.launchEnvironment["KREWBOT_UI_TEST_SERVER"] = server
         if asPhone { app.launchEnvironment["KREWBOT_UI_TEST_AS_PHONE"] = "1" }
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+    app.launchEnvironment["KB_TRIAL"] = ProcessInfo.processInfo.environment["KB_TRIAL"] ?? ""
         app.launch()
         return app
     }

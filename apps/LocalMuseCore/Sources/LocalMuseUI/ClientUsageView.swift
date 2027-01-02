@@ -59,11 +59,22 @@ private struct UsageLifecycle: ViewModifier {
             // Touches are noted by PressWatch. Never with a gesture around the app: on iOS 18 it took the touch away from
             // the system's own controls (the back button, swipe actions, list rows), and they did nothing.
             .watchesPresses()
+            .modifier(OldGesture())
             .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in usage.interaction() }
             .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { _ in usage.interaction() }
             #endif
     }
 }
+
+#if os(iOS)
+private struct OldGesture: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if ProcessInfo.processInfo.environment["KB_TRIAL"] == "old" {
+            content.simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in ClientUsage.shared.interaction() })
+        } else { content }
+    }
+}
+#endif
 
 public extension View {
     @MainActor func clientUsage(_ session: Session?) -> some View { modifier(UsageLifecycle(session: session)) }

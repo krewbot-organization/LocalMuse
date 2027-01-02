@@ -1,0 +1,53 @@
+# Pictures of a few screens in the Simulator, with made-up data. Lives on its own branch only.
+name: Simulator check
+on:
+  push:
+    branches: [check/sideways]
+permissions:
+  contents: read
+concurrency:
+  group: sim-check-sideways
+  cancel-in-progress: true
+jobs:
+  phones:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: ["18", "26"]
+    env:
+      OS: ${{ matrix.os }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: |
+          ls -d /Applications/Xcode*; xcrun simctl list runtimes
+          if [ "$OS" = 18 ]; then x=/Applications/Xcode_16.4.app; else x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); fi
+          echo "$x"; sudo xcode-select -s "$x"
+      - run: brew install xcodegen ninja
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/krewbot
+          key: libdatachannel-intel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}
+      - run: apps/scripts/build-libdatachannel.sh
+      - run: bun install --frozen-lockfile
+        working-directory: server
+      - name: Build
+        working-directory: apps
+        run: |
+          xcodegen
+          xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/derived" build-for-testing CODE_SIGNING_ALLOWED=NO ARCHS=$(uname -m) -quiet
+      - name: Screens
+        run: bash apps/scripts/sim-check.sh "$RUNNER_TEMP/derived" "$RUNNER_TEMP/shots"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shots-${{ matrix.os }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
