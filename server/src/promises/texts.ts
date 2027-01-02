@@ -67,6 +67,8 @@ export interface TextsDeps extends ReaderDeps {
   mac: Pick<MacBridge, "has" | "call">;
   /** The setting (promises.texts) is on and nobody else uses the assistant: otherwise what was noted from texts goes. */
   wanted(): boolean;
+  /** The assistant works on its own (checkIn.enabled). Off: no look from anywhere, and what was noted stays. */
+  onItsOwn(): boolean;
   /** What mayRead() goes by is there. */
   prepare(): Promise<void>;
   /** The model that reads them may have them. */
@@ -100,6 +102,8 @@ export class PromiseTexts {
   private async lookNow(): Promise<void> {
     try {
       if (!this.d.enabled()) return this.clear();
+      // The Mac coming back, a yes on the card or the switch for texts asks for a look outside a check-in.
+      if (!this.d.onItsOwn()) return;
       await this.d.prepare();
       if (!this.d.enabled()) return this.clear();
       // Only where there are texts to read: the Mac is here and Messages is on.

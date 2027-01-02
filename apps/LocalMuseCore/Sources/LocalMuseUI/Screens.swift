@@ -1274,7 +1274,7 @@ struct CheckInCard: View {
 
     var body: some View {
         if let settings {
-            Text("Turn it on or off with “\(Self.workOnItsOwn)”, on the KrewBot page.")
+            Text("Turn it on or off on the KrewBot page.")
                 // Also when a look at the texts may have finished: that comes without an event.
                 .task(id: settings.lastRunAt) { await session.loadPromisesFinding() }
             Picker("From", selection: .init(get: { settings.startHour }, set: { h in run { try await session.setCheckIn(startHour: h) } })) {

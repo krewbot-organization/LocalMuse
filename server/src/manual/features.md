@@ -86,7 +86,7 @@ timeout).
   the Feed, past chats, schedules, this manual and krewbot_status; it never edits memory. Anything else (sending,
   calendar changes, schedules, web search, settings) it puts in the To-do list for the user to ask about.
   - **Turning it off:** "Work on its own", at the top of Settings → KrewBot, stops the check-in, the news pass and the ideas
-    pass; schedules keep running. Its hours are in Settings → Advanced. In older apps the switch is there too,
+    pass; schedules keep running. Its hours are in Settings → Advanced, under the same name. In older apps the switch is there too,
     "Check in on my mail and calendar".
   - On a hosted assistant each check-in runs a fixed 0–10 minutes after its hour (the same for this assistant
     every time), so many assistants don't start at once; schedules and reminders the user sets run on time.
@@ -123,7 +123,7 @@ timeout).
   `promises.mail` turns finding them in mail off, `promises.texts` in texts (only with Messages on for their Mac, never while others use
   the assistant, and to a model whose provider may train on them only once the user has said yes on the card that asks; `training` has
   the answers; you can't set a yes or take back a no, but turning `promises.texts` off and on, which needs their OK, asks again, unless
-  texts are kept off as a whole). The app's switches, where it has them, are in Settings → Advanced, under Background check-in.
+  texts are kept off as a whole). The app's switches, where it has them, are in Settings → Advanced, under Work on its own.
 
 - **Free models and Gemini keys** may train on what they get. Before mail, calendars, texts or Google Drive files go to one, the owner
   is asked once with a card in the chat; until then, or after "Keep off", you don't read them, in the background either. They change it with the

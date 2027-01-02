@@ -474,7 +474,7 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Nothing saved yet.")
         app.scrollTo("weekly-report")
         settingsCategory("advanced")
-        app.scrollTo("Background check-in")
+        app.scrollTo("Turn it on or off on the KrewBot page.")
     }
 
     /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards, as in Muse (design §7): open one, edit and save it. The other

@@ -1055,6 +1055,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const parking = new Parking({
     db,
     runMissedMorning: () => services.checkIn.runMissedMorning(),
+    checkInsOn: () => settings.checkIn.enabled,
     notify: (n) => events.publish({ type: "alert", chatId: chats.mainChatId(), ...n }),
     afterRun: () => clock.scheduledRunDone(),
     now: opts.clock,
@@ -3316,6 +3317,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Alpha until it has been tried.
     enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted(),
     wanted: textsWanted,
+    onItsOwn: () => settings.checkIn.enabled,
     // To a provider that may train on them only after the owner's yes.
     mayRead: () => training.allowed("texts"),
     ask: (needed) => training.ask("texts", needed),

@@ -71,7 +71,7 @@ final class WorkOnItsOwnUITests: XCTestCase {
         app.phoneBack()
         #endif
         page("advanced")
-        app.waitFor("Turn it on or off with")
+        app.waitFor("Turn it on or off on the KrewBot page.")
         picture("advanced")
         #if os(iOS)
         app.phoneBack()

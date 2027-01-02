@@ -57,7 +57,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .thisMac: "Apps and data on this Mac the assistant can use."
         case .account: "Your KrewBot account, only for cloud features."
         case .plan: "Your KrewBot Cloud plan: Base, Plus or Pro, the storage used and this month's hours."
-        case .advanced: "When the background check-in runs, Tailscale, how this Mac runs KrewBot, and erasing everything."
+        case .advanced: "When it works on its own, Tailscale, how this Mac runs KrewBot, and erasing everything."
         case .alpha: "Features still being built: off, and nowhere in the apps, until you turn them on."
         }
     }
@@ -66,8 +66,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     func summary(hosted: Bool, modeSwitch: Bool) -> String {
         switch self {
         case .connections where hosted: "Accounts, apps and services the assistant can use, with what it may do in each; the vault and skills."
-        case .advanced where hosted: "When the background check-in runs, and erasing everything."
-        case .advanced where !modeSwitch: "When the background check-in runs, Tailscale, and erasing everything."
+        case .advanced where hosted: "When it works on its own, and erasing everything."
+        case .advanced where !modeSwitch: "When it works on its own, Tailscale, and erasing everything."
         default: summary
         }
     }
@@ -706,7 +706,7 @@ struct SettingsPageView: View {
         Section {
             CheckInCard(session: session)
         } header: {
-            Text("Background check-in")
+            Text(CheckInCard.workOnItsOwn)
         } footer: {
             Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed.\(session.info?.proactive?.enabled == true ? "" : " It messages you only when something is urgent.")").leadingFooter()
         }
