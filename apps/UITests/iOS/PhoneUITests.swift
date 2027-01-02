@@ -222,6 +222,20 @@ final class PhoneUITests: XCTestCase {
         attachSettled(app, "feed-composio-gmail")
     }
 
+    /// A large iPhone held sideways shows the list over the chat, as on an iPad: its rows open their page.
+    func testTheListOpensPagesOnALargePhoneHeldSideways() throws {
+        XCTAssertTrue(app.buttons["tab.feed"].firstMatch.waitForExistence(timeout: 30))
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let row = app.cells.containing(NSPredicate(format: "label == 'Feed'")).firstMatch
+        guard row.waitForExistence(timeout: 15) else {
+            if app.buttons["tab.feed"].firstMatch.exists { throw XCTSkip("only the large iPhones have this layout") }
+            return XCTFail("no list")
+        }
+        row.tap()
+        app.waitFor("What I look for")
+    }
+
     func testFeedSwipeHides() {
         tab("Feed")
         let card = app.waitFor("Board meeting cancelled")
