@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
 import { gpuLimit } from "../../src/runtime/local/models.ts";
 import { startTestServer, wordsOf } from "./harness.ts";
+import { seedInterests, seedWeekAhead } from "./seed-interests.ts";
 import { seedForUi } from "./seed-ui.ts";
 import { LIST_JSON } from "./local-models.ts";
 import { seedShowcase } from "./seed-showcase.ts";
@@ -139,6 +140,9 @@ const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
 const todo = process.argv.find((a) => a.startsWith("--todo="))?.split("=")[1];
 if (todo) seedTodo(t, todo);
+const interests = process.argv.find((a) => a.startsWith("--interests="))?.split("=")[1];
+if (interests) await seedInterests(t, interests);
+if (process.argv.includes("--week-ahead")) seedWeekAhead(t);
 if (macModel) await t.app.services.localModel.refreshList();
 const context = Number(process.argv.find((a) => a.startsWith("--context="))?.split("=")[1]);
 if (context === 131_072) t.app.services.settings.file.update((d) => void (d.localModel = { ...d.localModel, context }));
@@ -358,6 +362,8 @@ if (process.argv.includes("--mac-mcp")) {
     },
   );
 }
+// The phone as a guest's, now that everything is set up.
+if (interests === "guest") t.app.services.account.roleOf = (d) => ((d as { id?: string }).id === phone?.device.id ? "guest" : undefined);
 console.log(
   JSON.stringify({
     baseUrl: t.baseUrl,
