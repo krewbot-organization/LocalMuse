@@ -92,7 +92,7 @@ const textOf = (m: Body): string =>
       : "";
 
 /**
- * A summary request that fits the model's window with a reply's room: `body` itself when it does (every ordinary chat:
+ * A summary request that fits the model's window with room for the summary: `body` itself when it does (every ordinary chat:
  * sent as it is), or when its size can't be known. Otherwise the fewest of the oldest messages after OpenCode's previous
  * summary (or after the instructions and memory, in a chat's first) are left out, with a note in their place: the
  * previous summary and the summary instruction stay. When even that doesn't fit, `body` as it is:
@@ -101,7 +101,9 @@ const textOf = (m: Body): string =>
  */
 export async function fitted(body: Body, context: number, count: CountTokens): Promise<Body> {
   const messages = Array.isArray(body.messages) ? (body.messages as Body[]) : undefined;
-  const room = context - localModelLimits(context).output;
+  // Left free for the summary: the margin OpenCode keeps below the window. An ordinary chat's summary request leaves more
+  // (seen at 32K: 3,600 tokens or more), a dense chat's too little (1,800) or none.
+  const room = context - COMPACTION_MARGIN;
   const fits = async (b: Body) => {
     const n = await count(b);
     return n === undefined ? undefined : n <= room;

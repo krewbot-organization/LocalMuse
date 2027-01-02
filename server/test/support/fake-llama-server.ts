@@ -63,6 +63,9 @@ Bun.serve({
       const off = rest.chat_template_kwargs?.enable_thinking === false || rest.reasoning_effort === "none";
       const tag = (m: { role: string; content: unknown }) =>
         `<${m.role}>${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}</${m.role}>`;
+      // With real-tokens, the text a chat call counts (countTokens), so /tokenize gives what the call would.
+      if (existsSync(join(dirname(model), "real-tokens")))
+        return Response.json({ prompt: JSON.stringify(messages) + JSON.stringify(tools ?? []) + (off ? "<think></think>" : "") });
       const system = messages.filter((m) => m.role === "system");
       const turns = messages.filter((m) => m.role !== "system");
       return Response.json({
@@ -77,7 +80,7 @@ Bun.serve({
     if (url.pathname === "/tokenize") {
       const { content } = (await req.json()) as { content: string };
       if (!existsSync(join(dirname(model), "real-tokens"))) return Response.json({ tokens: [...content].map((c) => c.codePointAt(0)) });
-      // With real-tokens, as countTokens counts: a token ends once its characters weigh one.
+      // With real-tokens, as countTokens counts: a token ends once its characters weigh one (the rest carried on).
       const tokens: number[] = [];
       let id = 0;
       let weight = 0;
@@ -86,9 +89,10 @@ Bun.serve({
         weight += /[A-Za-z]/.test(c) ? 0.25 : c.codePointAt(0)! < 128 ? 0.5 : 1;
         if (weight < 1) continue;
         tokens.push(id);
-        id = weight = 0;
+        id = 0;
+        weight -= 1;
       }
-      if (weight) tokens.push(id);
+      if (weight > 0) tokens.push(id);
       return Response.json({ tokens });
     }
     if (url.pathname === "/completion") {

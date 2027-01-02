@@ -136,7 +136,7 @@ for (const stable of [true, false]) {
       const r = await long("Dense", [chinese(6000), code(260), table(320), chinese(7000), code(260), chinese(6000)]);
       expect(r.summaries).toBeGreaterThan(0);
       // Seen: a summary request over the window was refused, or left its summary no room and was asked again. Now the
-      // oldest messages after the previous summary are left out until it fits with a reply's room.
+      // oldest messages after the previous summary are left out until it leaves the summary room.
       expect(r.fitted).toBeGreaterThan(0);
       expect([r.refused, r.cramped]).toEqual([0, 0]);
     }, 240_000);

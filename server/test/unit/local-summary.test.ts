@@ -307,11 +307,10 @@ test("one refused for an image in the chat: passed on as it came (the guard plug
 
 // A summary request over the model's window is refused, or cut off before its summary: at 32K a dense chat's was.
 describe("a summary request kept within the window", () => {
-  // A made-up tokenizer: one token per character of each message's text. At 32K a reply's room is 4,096 tokens.
+  // A made-up tokenizer: one token per character of each message's text. At 32K, 2,048 tokens are left for the summary.
   const CONTEXT = 32_768;
   const counted = (b: Record<string, any>) => (b.messages as { content: string }[]).reduce((n, m) => n + m.content.length, 0);
-  const counts: number[] = [];
-  const count = async (b: Record<string, any>) => (counts.push(counted(b)), counted(b));
+  const count = async (b: Record<string, any>) => counted(b);
   const ask = (messages: unknown[]) =>
     new Request("http://x/v1/chat/completions", {
       method: "POST",
@@ -350,14 +349,15 @@ describe("a summary request kept within the window", () => {
       INSTRUCTION,
     ];
     const asked = counted({ messages: chat });
-    expect(asked).toBeGreaterThan(CONTEXT - 4096);
+    expect(asked).toBeGreaterThan(CONTEXT - 2048);
     const e = engine([streamed("stop", SUMMARY)]);
     expect(await content(await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, count))).toBe(SUMMARY);
     const sent = e.sent[0]!.messages as Record<string, unknown>[];
-    // The instructions, memory and previous summary stay; exchange 1 is left out, whole (no tool result without its call).
+    // The instructions, memory and previous summary stay; exchange 1's call and its result are left out together (no
+    // tool result without its call), and that's enough: its message stays.
     expect(sent.slice(0, 4)).toEqual([...start, { role: "user", content: CHECKPOINT }, { role: "user", content: LEFT_OUT_NOTE }]);
-    expect(sent.slice(4)).toEqual([...exchange(2, 6000), ...exchange(3, 6000), INSTRUCTION]);
-    expect(counted({ messages: sent })).toBeLessThanOrEqual(CONTEXT - 4096);
+    expect(sent.slice(4)).toEqual([...exchange(1, 6000).slice(2), ...exchange(2, 6000), ...exchange(3, 6000), INSTRUCTION]);
+    expect(counted({ messages: sent })).toBeLessThanOrEqual(CONTEXT - 2048);
   });
 
   test("a chat's first summary: the oldest turns go after the instructions and memory, the latest message stays", async () => {
