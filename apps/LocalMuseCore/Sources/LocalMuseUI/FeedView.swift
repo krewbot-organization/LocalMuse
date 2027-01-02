@@ -13,6 +13,7 @@ struct FeedView: View {
     @State private var error: String?
     /// The post open in the detail sheet.
     @State private var selected: FeedPost?
+    @State private var editingInterests = false
 
     var body: some View {
         Group {
@@ -38,12 +39,24 @@ struct FeedView: View {
                 .frame(minWidth: 460, idealWidth: 520, minHeight: 360)
                 #endif
         }
+        .sheet(isPresented: $editingInterests) { FeedInterestsEditor(session: session) }
+        .task(id: session.isConnected) { if session.isConnected { await session.loadFeedInterests() } }
         .onAppear { seenAt = session.feedLastSeenAt }
         .onDisappear { Task { try? await session.markFeedSeen() } }
     }
 
+    /// None on a server that doesn't say, or for a guest when there's nothing to show.
+    @ViewBuilder private var interestsLine: some View {
+        if let interests = session.feedInterests, !(interests.isEmpty && session.isGuestHere) {
+            FeedInterestsLine(interests: interests, edit: session.isGuestHere ? nil : { editingInterests = true })
+        }
+    }
+
     private var compactFeed: some View {
         List {
+            interestsLine
+                .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             if session.feedPosts.isEmpty {
                 emptyState.listRowSeparator(.hidden).listRowBackground(Color.clear)
             }
@@ -80,6 +93,7 @@ struct FeedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 MuseSectionHeader(title: "What's new", subtitle: "Worth knowing today, picked from your mail, calendar and the web.")
+                interestsLine
                 if session.feedPosts.isEmpty { emptyState }
                 ForEach(days, id: \.title) { day in
                     VStack(alignment: .leading, spacing: 12) {
@@ -373,6 +387,8 @@ struct FeedPostDetail: View {
                     Label("Why I picked this", systemImage: "sparkles").font(.caption.weight(.semibold)).foregroundStyle(MuseTheme.accent)
                     if let q = post.searchQuery {
                         Text("Found by searching “\(q)”").font(.callout).foregroundStyle(.secondary)
+                    } else if post.isWeekAhead {
+                        Text("Every Sunday I look at the week ahead in your calendar and To-do.").font(.callout).foregroundStyle(.secondary)
                     } else {
                         // TODO(design): FeedPost has no reason field for mail/calendar posts; a generic line until it does.
                         Text("It came in with your \(post.sourceType == .calendar || post.appKind == .calendar ? "calendar" : post.sourceType == .gmail || post.appKind == .mail ? "mail" : post.sourceType == .app ? "apps" : "news") and looked worth knowing.")
@@ -429,6 +445,8 @@ struct FeedPostDetail: View {
 }
 
 extension FeedPost {
+    /// The server's own post on Sunday, "Your week ahead": its source is the week ("cal:week-2027-01-04"), not an event.
+    var isWeekAhead: Bool { sourceType == .calendar && sourceRef.range(of: #"^cal:week-\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }
     enum AppKind { case mail, calendar }
     /// An app post that is really mail or a calendar event (Gmail or Google Calendar through Composio, Outlook): it
     /// looks like the same post from a connected account (2026-11-26: the Feed's Gmail came only through Composio).
