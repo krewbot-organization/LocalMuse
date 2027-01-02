@@ -322,13 +322,22 @@ export function buildRouter(s: Services): RpcRouter {
   const promiseList = () => {
     const promises = s.promises.show();
     if (!alphaOn(s.settings.file.value, "proactive")) return { promises: [] };
-    return { promises, mail: s.settings.file.value.promises?.mail ?? true };
+    const finding = s.settings.file.value.promises;
+    return { promises, mail: finding?.mail ?? true, ...(s.interests.shared() ? {} : { texts: finding?.texts ?? true }) };
   };
   r.on("promises.list", (_, { device }) => (s.account.roleOf(device) === "guest" ? { promises: [] } : promiseList()));
-  r.on("promises.setFinding", async ({ mail }, { device }) => {
+  r.on("promises.setFinding", async ({ mail, texts }, { device }) => {
     ownerOnly(device);
-    await s.settings.file.update((d) => void (d.promises = { ...d.promises, mail }));
+    await s.settings.file.update(
+      (d) => void (d.promises = { ...d.promises, ...(mail === undefined ? {} : { mail }), ...(texts === undefined ? {} : { texts }) }),
+    );
     return promiseList();
+  });
+  r.on("training.answer", async ({ messageId, allow }, { device }) => {
+    ownerOnly(device);
+    const message = await s.training.answer(messageId, allow);
+    if (allow) void s.promiseTexts.look();
+    return { message };
   });
   r.on("promises.setDone", ({ id, done }, { device }) => {
     notGuest(device);

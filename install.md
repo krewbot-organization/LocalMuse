@@ -466,6 +466,8 @@ full JSON Schema with each key's description.
 | `feed.weekAhead` | `true` | A Feed post on Sunday afternoon with what's special in the week ahead. "Less like this" on it turns it off. Alpha: only with `alpha.proactive` |
 | `proactive.enabled` | `true` | Messages the assistant sends first when it found or prepared something useful, after a check-in. Alpha: only with `alpha.proactive` |
 | `promises.mail` | `true` | Finds promises in mail, sent mail too: who promised what by when, noted in To-do for the owner only. Mails that name a day or time go to the model. Off: the noted ones go. Alpha: only with `alpha.proactive` |
+| `promises.texts` | `true` | The same in the owner's texts, where Messages is on for their Mac. The Mac looks through new texts itself; only those that name a day or time, or are in a chat with an open promise, go to the model, with up to two around each. Not while others use the assistant, and with a model whose provider may train on them only after a yes (`training`). Turned off: the promises found in texts are removed. Alpha: only with `alpha.proactive` |
+| `training` | none | What may go to a provider that may train on what it gets (a free model, or a Gemini key, which may be on the free tier), by provider: `{"openrouter": {"texts": true}}`. KrewBot asks the owner once in the chat for each; until there's a yes, nothing of it goes there. `false` keeps it off. Only ever set a yes here if the person says so: it includes what other people wrote to them |
 | `proactive.perDay` | `3` | At most this many a day, 1–3 |
 | `skills.disabled` | `[]` | Skill folder names turned off |
 | `connectors.disabled` | `[]` | Connector names (slugs) turned off |

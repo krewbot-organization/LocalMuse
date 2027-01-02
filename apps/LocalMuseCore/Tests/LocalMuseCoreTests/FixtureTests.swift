@@ -19,7 +19,10 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 30)
+        XCTAssertEqual(message.parts.count, 31)
+        guard case .card(let training) = message.parts[30], training.card == .training else { return XCTFail("expected a training card") }
+        XCTAssertEqual(training.training?.provider, "opencode-free")
+        XCTAssertEqual(training.training?.covers, ["texts"])
         guard case .text(let first) = message.parts.first else { return XCTFail() }
         XCTAssertEqual(first.startedAt, 1762534800100)
         guard case .card(let disk) = message.parts[29] else { return XCTFail("expected a Mac permission card") }
@@ -388,6 +391,7 @@ final class FixtureTests: XCTestCase {
             "tracking.dismiss": decode(TrackingItemResult.self),
             "promises.list": decode(PromisesResult.self),
             "promises.setFinding": decode(PromisesResult.self),
+            "training.answer": decode(MessageResult.self),
             "promises.setDone": decode(PromiseResult.self),
             "promises.remove": decode(PromiseResult.self),
             "feed.list": decode(FeedResult.self),

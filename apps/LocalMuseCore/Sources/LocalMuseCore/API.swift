@@ -120,8 +120,8 @@ struct RunsParams: Encodable { let id: String; let before: String?; let limit: I
 public struct ScheduleResult: Decodable, Sendable { public let schedule: Schedule }
 public struct TrackingItemsResult: Decodable, Sendable { public let items: [TrackingItem] }
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
-/// `mail`: whether promises are looked for in mail.
-public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool }
+/// Whether promises are looked for in `mail` and in `texts`; nil where there's no such switch.
+public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool?; public let texts: Bool? }
 public struct PromiseResult: Decodable, Sendable { public let promise: NotedPromise }
 public struct AccountsResult: Decodable, Sendable {
     public let accounts: [Account]
@@ -535,6 +535,11 @@ public extension Connection {
     func closeBrowser(_ id: String) async throws { _ = try await call("browser.close", ["id": id], as: OkResult.self) }
     func declineCard(_ messageId: String) async throws -> Message {
         try await call("cards.decline", ["messageId": messageId], as: MessageResult.self).message
+    }
+    /// A `training` card's answer, kept for its provider. The owner's only.
+    func answerTraining(_ messageId: String, allow: Bool) async throws -> Message {
+        struct Params: Encodable { let messageId: String; let allow: Bool }
+        return try await call("training.answer", Params(messageId: messageId, allow: allow), as: MessageResult.self).message
     }
     /// A `stuck` card's Retry: the server runs the task again and answers the card, done.
     func retryCard(_ messageId: String) async throws -> Message {

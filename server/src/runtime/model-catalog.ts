@@ -54,6 +54,7 @@ const OPENCODE_FREE_PRIVACY: Record<string, { keepsData: boolean; note?: string 
   "minimax-m3.1-flash-free": { keepsData: false },
   "longcat-2.5-free": { keepsData: false, note: "Hosted in China; 100 requests a day" },
   "beam-free": { keepsData: true, note: "Kept 30 days for safety; not used for training" },
+  "muse-ember-1.1-free": { keepsData: true, note: "Kept 30 days; not used for training" },
   "flint-40b-free": { keepsData: true, note: "Kept 30 days and used to improve the model" },
   "big-pickle": { keepsData: true, note: "May be used to improve the model" },
   "mimo-v2.6-flash-free": { keepsData: true, note: "May be used to improve the model" },
@@ -63,6 +64,18 @@ const OPENCODE_FREE_PRIVACY: Record<string, { keepsData: boolean; note?: string 
   "inkling-2-small-free": { keepsData: true, note: "Kept and may be used for training" },
 };
 const UNKNOWN_PRIVACY = { keepsData: true, note: "OpenCode hasn't said what it keeps" };
+/** Free ones whose provider keeps what it gets, but says it doesn't train on it. */
+const KEPT_NOT_TRAINED = new Set(["beam-free", "muse-ember-1.1-free"]);
+
+/**
+ * Whether a model's provider may train on what it's sent: a free one, unless it says it doesn't. `listed`: the model in
+ * OpenRouter's list, where not every free one says so in its id; one that isn't known counts as free.
+ */
+export function mayTrain(provider: string | undefined, model: string | undefined, listed?: Pick<CatalogModel, "free">): boolean {
+  if (provider === "openrouter") return !!model?.endsWith(":free") || (listed?.free ?? true);
+  if (provider !== "opencode-free") return false;
+  return !model || ((OPENCODE_FREE_PRIVACY[model] ?? UNKNOWN_PRIVACY).keepsData && !KEPT_NOT_TRAINED.has(model));
+}
 
 /** opencode.ai/docs/zen, "Privacy", checked 2026-11-13: "All our models are hosted in the US and EU", except these. */
 const OPENCODE_FREE_HOSTED_IN: Record<string, string[]> = { "longcat-2.5-free": ["CN"] };

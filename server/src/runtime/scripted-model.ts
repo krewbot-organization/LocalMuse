@@ -156,7 +156,7 @@ export class ScriptedModel {
       const main = toMainRequest(body);
       this.answeringRequests.push(main);
       reply = this.answering(main);
-    } else if (ours && JSON.stringify(body.messages ?? []).includes("These mails may have promises in them")) {
+    } else if (ours && JSON.stringify(body.messages ?? []).includes(" may have promises in them")) {
       const main = toMainRequest(body);
       this.promisingRequests.push(main);
       reply = this.promising(main);

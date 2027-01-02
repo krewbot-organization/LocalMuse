@@ -78,6 +78,19 @@ const FORBIDDEN: SettingsRule[] = [
         () => `usage metrics now go to ${JSON.stringify(n.telemetry?.metrics?.url || "nowhere")}`,
       ),
   },
+  // The owner's yes alone sends what others wrote to a provider that may train on it, and a no is theirs to take back.
+  {
+    what: "training (to true, or a false removed)",
+    changes: (p, n) =>
+      [...new Set([...Object.keys(p.training ?? {}), ...Object.keys(n.training ?? {})])].flatMap((provider) => {
+        const was = p.training?.[provider]?.texts;
+        const is = n.training?.[provider]?.texts;
+        return when(
+          is !== was && (is === true || was === false),
+          () => `whether texts may go to ${provider}, which may train on them, set to ${is ?? "not answered"}`,
+        );
+      }),
+  },
   // The assistant may stop offering bug reports, never start again (only the user turns them back on).
   {
     what: "telemetry.bugReports turned back on",
@@ -127,6 +140,12 @@ const CRITICAL: SettingsRule[] = [
     what: "appLock.afterMinutes made longer",
     changes: (p, n) => when(lockAfter(n) > lockAfter(p), () => `the app lock now waits ${lockAfter(n)} minutes`),
   },
+  // The owner turned it off, or is asked again about a provider that may train on texts (app.ts): theirs to turn on.
+  {
+    what: "promises.texts turned back on",
+    changes: (p, n) =>
+      when(p.promises?.texts === false && n.promises?.texts !== false, () => "texts are looked through for promises again"),
+  },
   // Whose APNs key alerts go out with: set by the host (`krewbot push set-key`), never the agent's to change.
   { what: "push (the APNs key's IDs)", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];
@@ -164,7 +183,11 @@ const OWNER_ONLY: SettingsRule[] = [
   { what: "appLock", changes: (p, n) => when(!same(p.appLock, n.appLock), () => "the app lock changed") },
   {
     what: "promises",
-    changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail turned on or off"),
+    changes: (p, n) => when(!same(p.promises, n.promises), () => "finding promises in mail or texts turned on or off"),
+  },
+  {
+    what: "training",
+    changes: (p, n) => when(!same(p.training, n.training), () => "what may go to a provider that may train on it changed"),
   },
   { what: "push", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];

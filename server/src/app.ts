@@ -80,7 +80,8 @@ import {
   telemetryUrlOf,
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
-import { ModelCatalog } from "./runtime/model-catalog.ts";
+import { mayTrain, ModelCatalog } from "./runtime/model-catalog.ts";
+import { Training } from "./runtime/training.ts";
 import { keyRefused } from "./runtime/key-check.ts";
 import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
@@ -236,7 +237,9 @@ import { localCopyExpired } from "./migration/local-copy.ts";
 import { AccountsApi, hasCalendar, hasMail } from "./mail/accounts-api.ts";
 import { accountBox, type MailBox, Unread } from "./mail/boxes.ts";
 import { promiseTools } from "./mcp/tools/promises.ts";
-import { isWith, PromiseFinder } from "./promises/find.ts";
+import { PromiseFinder } from "./promises/find.ts";
+import { isWith } from "./promises/read.ts";
+import { PromiseTexts } from "./promises/texts.ts";
 import { Promises } from "./promises/promises.ts";
 import { LATE_TEXT } from "./mail/types.ts";
 import { retireGoogleOutlook } from "./mail/retire-google-outlook.ts";
@@ -570,6 +573,8 @@ export interface Services {
   tracking: Tracking;
   /** Who promised what by when: the owner's only. */
   promises: Promises;
+  promiseTexts: PromiseTexts;
+  training: Training;
   feed: Feed;
   /** "What I look for": what the daily news searches for. */
   interests: Interests;
@@ -1853,6 +1858,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     follows: undefined as unknown as Follows,
     checkIn: undefined as unknown as CheckIn,
     look: undefined as unknown as Look,
+    promiseTexts: undefined as unknown as PromiseTexts,
+    training: undefined as unknown as Training,
     unasked,
     macSleep: undefined as unknown as MacSleep,
     newsPass: undefined as unknown as NewsPass,
@@ -3183,9 +3190,55 @@ export async function startApp(opts: AppOptions): Promise<App> {
     timeZone: () => userTimeZone(),
     now: opts.clock ?? Date.now,
   });
+  const textsWanted = () => (settingsFile.value.promises?.texts ?? true) && !interests.shared();
+  const training = (services.training = new Training({
+    db,
+    chats,
+    now: opts.clock ?? Date.now,
+    file: settingsFile,
+    provider: () => {
+      // "x/y:nitro" is x/y by another route.
+      const entryOf = (p: ProviderId, id: string) =>
+        services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
+      const { provider } = settings.model;
+      const model = fastModel();
+      const listed = provider && model ? entryOf(provider, model) : undefined;
+      // Gemini doesn't say whether a key is on its free tier, where it may.
+      if (!provider || (provider !== "google" && !mayTrain(provider, model, listed))) return undefined;
+      // Free ones say so in OpenRouter's list. Without it (no network), or for one that isn't in it, nobody knows: no question.
+      return { id: provider, known: provider !== "openrouter" || !!listed || !!model?.endsWith(":free") };
+    },
+  }));
+  const texts = (services.promiseTexts = new PromiseTexts({
+    db,
+    mac,
+    // Alpha until it has been tried.
+    enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted() && services.promises.shown(),
+    wanted: textsWanted,
+    // To a provider that may train on them only after the owner's yes.
+    mayRead: () => training.allowed("texts"),
+    ask: (needed) => training.ask("texts", needed),
+    prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),
+    ownName: userName,
+    promises: services.promises,
+    openItems: () => services.tracking.openItems(),
+    runHidden: (t) => services.turns.runHidden(t),
+    model: fastModel,
+    mainChatId: () => chats.mainChatId(),
+    timeZone: () => userTimeZone(),
+    now: opts.clock ?? Date.now,
+  }));
   settingsFile.onChange((next, prev) => {
     if (next.promises?.mail === false && prev.promises?.mail !== false) finder.clear();
+    if (next.promises?.texts === false && prev.promises?.texts !== false) texts.clear();
+    // Turned on again, in an app or in settings.json: a "Keep off" is asked about again.
+    if (prev.promises?.texts === false && next.promises?.texts !== false)
+      void training
+        .askAgain("texts")
+        .then(() => texts.look())
+        .catch((err: unknown) => log.warn("couldn't ask again about texts", { error: err instanceof Error ? err.name : "failed" }));
   });
+  mac.onRegistered(() => void texts.arrived());
   const answered = new Answered({
     db,
     // Alpha until it has been tried.
@@ -3264,6 +3317,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     weekAhead,
     answered,
     promises: finder,
+    texts,
     boxes: mailBoxes,
     // The day's number is used up: they're said the next morning.
     renewals: () =>

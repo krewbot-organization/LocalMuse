@@ -145,7 +145,12 @@
   },
   "promises.list": {},
   "promises.setFinding": {
-    "mail": false
+    "mail": false,
+    "texts": true
+  },
+  "training.answer": {
+    "messageId": "0mh8x2k1c0abcdefghijkl",
+    "allow": true
   },
   "promises.setDone": {
     "id": "0mh8x2k1p0abcdefghijkl",

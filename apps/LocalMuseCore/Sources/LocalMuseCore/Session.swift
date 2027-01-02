@@ -3048,6 +3048,8 @@ public final class Session {
     public func checkMacAccess(_ messageId: String) async throws { _ = try await conn().macAccess(messageId, action: "check") }
     /// From the iPhone: a notification on the Mac, where only it can be granted.
     public func remindOnMac(_ messageId: String) async throws { _ = try await conn().macAccess(messageId, action: "remind") }
+    /// A `training` card's Allow or Keep off; the card comes back done (message.upserted).
+    public func answerTraining(_ messageId: String, allow: Bool) async throws { _ = try await conn().answerTraining(messageId, allow: allow) }
     /// A `stuck` card's Retry: the task runs again; the card comes back done (message.upserted).
     public func retryCard(_ messageId: String) async throws { _ = try await conn().retryCard(messageId) }
     private func upsertBrowser(_ b: BrowserInfo) {

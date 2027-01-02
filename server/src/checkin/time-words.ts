@@ -2,7 +2,7 @@
 // purpose ("I saw him on Friday" passes, the model sorts that out); what it lets through costs a few tokens, what it stops is
 // never read. One pattern for mail here and for texts on the Mac, which gets it with the call: so nothing but what JavaScript
 // (flags "iu") and Apple's NSRegularExpression both know, no \b, and lookbehinds of one character. Both sides compare composed
-// letters (NFC). test/fixtures/time-words.json has the sentences both are tested with.
+// letters (NFC). protocol/fixtures/texts/time-words.json has the pattern and the sentences both are tested with.
 import { bent, LOCALES, TODAY, TOMORROW } from "./named-day.ts";
 
 const every = (n: number, options: Intl.DateTimeFormatOptions, date: (i: number) => Date) =>
@@ -16,7 +16,7 @@ const month = `(?:${[...new Set(months.map(bent)), "jan|feb|mar|apr|jun|jul|aug|
 
 const TIMES = [
   ...new Set(weekdays.map(bent)),
-  "tues?|wed|thurs?|fri",
+  "tues?|wed|thu(?:rs?)?|fri",
   // "mon" is French for "my", "sat" and "sun" are words.
   "(?:on|by|til|till|until|next|this) (?:mon|sat|sun)",
   TODAY,
@@ -36,7 +36,7 @@ const TIMES = [
   `\\d{1,2}(?:st|nd|rd|th|\\.|er|º)? (?:of |de )?${month}`,
   `${month} \\d{1,2}(?:st|nd|rd|th)?`,
   "\\d{1,2} ?(?:am|pm|uhr|h)|\\d{1,2}[:h]\\d{2}",
-  "\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2}\\.\\d{1,2}\\.(?:\\d{2,4})?",
+  "\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2}\\.\\d{1,2}\\.(?:\\d{2,4})?|\\d{1,2}\\.(?:0[1-9]|1[0-2])",
 ];
 
 /** The pattern's source; the flags are "iu". */

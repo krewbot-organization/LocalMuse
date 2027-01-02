@@ -6,7 +6,7 @@ import { mentions, subjectOf } from "../core/said.ts";
 import { ownWords } from "../checkin/answered.ts";
 import { ANYONES } from "../checkin/refused-mail.ts";
 import { type FoundMail, type MailBox, Unread } from "../mail/boxes.ts";
-import { linksIn } from "./find.ts";
+import { linksIn } from "./read.ts";
 import type { OpenPromise } from "./promises.ts";
 
 /** More mail than this between the two since: they're in touch, and it isn't read through. */
