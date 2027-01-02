@@ -10,8 +10,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   phones:
-    needs: mac
-    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       max-parallel: 1
