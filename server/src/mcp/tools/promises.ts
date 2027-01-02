@@ -62,7 +62,6 @@ export function promiseTools(d: PromiseTalk) {
         // What a mail read earlier here says can't pick or make one: the user names it, or answers a reply that did.
         const own = ownWords(said.text);
         const trusted = !d.everReadOutside(ctx.chatId);
-        const names = (p: NotedPromise, text: string) => sharesWord(p.who, text) || mentions(text, p.what);
         if (action === "add") {
           const who = (a.who ?? "").replace(/\s+/g, " ").trim();
           const what = plainWhat(a.what ?? "");
@@ -92,10 +91,10 @@ export function promiseTools(d: PromiseTalk) {
         }
         const p = d.promises.list().find((x) => x.id === a.id);
         if (!p) return no(`No promise with that id. The list:\n${lines(d.promises.list())}`);
-        // With another of the same person open, their name in the message before doesn't say which.
-        const another = d.promises.list().some((x) => x.id !== p.id && x.state === "open" && sharesWord(x.who, p.who));
-        const meant = mentions(said.after, p.what) || (!another && names(p, said.after));
-        if (!trusted && !names(p, own) && (onlyThanks(own) || !meant))
+        // With another of the same person, open or closed lately, their name doesn't say which.
+        const another = d.promises.list().some((x) => x.id !== p.id && sharesWord(x.who, p.who));
+        const names = (text: string) => mentions(text, p.what) || (!another && sharesWord(p.who, text));
+        if (!trusted && !names(own) && (onlyThanks(own) || !names(said.after)))
           return no(`Ask the user first whether they mean "${p.what}" (${p.who}).`);
         const now = d.promises.setState(p.id, action === "done" ? "done" : action === "remove" ? "removed" : "open");
         return { text: `Done. Tell the user which one it was: ${line(now)}` };

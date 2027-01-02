@@ -534,11 +534,15 @@ test("with two of the same person, a bare answer closes only the one just asked 
 
   // The one just asked about: closed.
   week++;
-  own("Send the photos");
+  const other = own("Send the photos");
   const again = own("Return the key", { by: "other", from: "chat", ref: "chat:x", day: day(1) });
   expect(await says(2, "09:05")).toContain("Send the photos");
   expect(await says(2, "13:05")).toContain("Return the key");
-  expect(await closing("I have it already", again)).toContain("Done.");
+  // In its own words too the name alone fits both.
+  expect(await closing("Anna brought it back yesterday", other)).toContain("Ask the user first");
+  expect(await closing("I have it already, the key", again)).toContain("Done.");
+  // Closed, it still isn't clear that the other one is meant.
+  expect(await closing("Anna brought it back yesterday", other)).toContain("Ask the user first");
   s().promises.forget("chat");
 }, 90_000);
 

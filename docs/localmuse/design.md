@@ -1866,7 +1866,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   it was put off to another day): the
   person's own from the morning of their day, unless they made it that same day; what somebody else promised from the morning after, when
   nothing about it has come. Both up to two days later, naming the day, and as two messages, so that a yes is clear. An answer may close any
-  asked about within the last three days; with two of the same person, only the one that was named. Not while the assistant has guests. For one from a text or told in a chat, "nothing has come" means: the
+  asked about within the last three days; with another of the same person open or closed lately, only the one whose matter was named. Not while the assistant has guests. For one from a text or told in a chat, "nothing has come" means: the
   newer texts of its chat were read right before (without the Mac nothing is said), from its day on nobody wrote about it there and no file or link came, and no
   mail that can be read, from somebody of that name, has it. Those noted already are said with a model that may train, too, as a To-do would be.
 - **Promises in texts** (`promises/texts.ts`, `promises.texts`, same alpha): at each check-in the server asks the owner's Mac for new
