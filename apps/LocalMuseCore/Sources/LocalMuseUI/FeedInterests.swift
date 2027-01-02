@@ -69,6 +69,7 @@ struct FeedInterestsEditor: View {
                     row(interest).listRowBackground(MuseTheme.surface)
                 }
                 Group {
+                    if interests.isEmpty { Text("Nothing yet. Add what you'd like news about.") }
                     if removedFound { Text("I won't look for this again.").accessibilityIdentifier("feed.interests.gone") }
                     if let error { Text(error).foregroundStyle(MuseTheme.danger) }
                 }
