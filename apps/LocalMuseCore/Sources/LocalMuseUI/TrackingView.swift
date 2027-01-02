@@ -10,6 +10,17 @@ struct TrackingView: View {
     @State private var error: String?
     /// The item opened by a tap: its details, source and actions (tapping one used to do nothing).
     @State private var opened: TrackingItem.ID?
+    // The page in Now, Later and Old (session.trackingGrouped).
+    @State private var showMore = false
+    @State private var showLater = false
+    @State private var showOld = false
+    @State private var choosing: TidyChoice?
+    @State private var showClosed = false
+    /// Just closed from the question about old items: how many, with Undo.
+    @State private var tidied: [TrackingItem.ID] = []
+    @State private var tidying = false
+    /// An answer to the account question is on its way.
+    @State private var answering = false
 
     private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -39,7 +50,9 @@ struct TrackingView: View {
 
     var body: some View {
         Group {
-            if open.isEmpty && snoozed.isEmpty && closed.isEmpty {
+            if session.trackingGrouped {
+                grouped
+            } else if open.isEmpty && snoozed.isEmpty && closed.isEmpty {
                 MuseEmptyState(title: "All clear", symbol: "checkmark.seal",
                                detail: "Things that need doing show up here, from your chats and from my check-ins.")
             } else {
@@ -79,6 +92,12 @@ struct TrackingView: View {
         }
         .background(MuseTheme.canvas)
         .navigationTitle("To-do")
+        // No event says when there are old items to ask about.
+        .task(id: session.isConnected) { if session.isConnected { try? await session.refreshTracking() } }
+        .sheet(item: $choosing) { choice in
+            TidyChooser(items: choice.items) { answerTidy(choice.kind, asked: choice.items, close: $0) }
+        }
+        .sheet(isPresented: $showClosed) { ClosedTracking(session: session) }
         .sheet(isPresented: .init(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             // The live item, so ticking or snoozing it here shows at once.
             if let item = session.trackingItems.first(where: { $0.id == opened }) {
@@ -88,6 +107,160 @@ struct TrackingView: View {
                                snooze: { until in opened = nil; act { try await session.snoozeTracking(item.id, until: until) } },
                                dismiss: { opened = nil; act { try await session.dismissTracking(item.id) } })
             }
+        }
+    }
+
+    // MARK: - Now, Later and Old
+
+    private struct TidyChoice: Identifiable {
+        let kind: TrackingTidy.Kind
+        let items: [TrackingItem]
+        var id: String { kind.rawValue }
+    }
+
+    private var grouped: some View {
+        let groups = session.trackingGroups
+        let tidied = stillClosed
+        let asked = tidyItems
+        return List {
+            if groups.now.isEmpty && groups.later.isEmpty && groups.old.isEmpty {
+                MuseEmptyState(title: "All clear", symbol: "checkmark.seal",
+                               detail: "Things that need doing show up here, from your chats and from my check-ins.")
+                    .frame(maxWidth: .infinity, minHeight: 380)
+                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            } else {
+                Text(Self.summary(groups)).font(.callout).foregroundStyle(.secondary).plainRow()
+            }
+            if !groups.now.isEmpty {
+                header("Now")
+                ForEach(showMore ? groups.now : Array(groups.now.prefix(TrackingGroups.shown))) { item in
+                    if item.isAccountQuestion { question(item) } else { row(item) }
+                }
+                if groups.now.count > TrackingGroups.shown {
+                    Button(showMore ? "Show less" : "\(groups.now.count - TrackingGroups.shown) more") { withAnimation(.snappy) { showMore.toggle() } }
+                        .buttonStyle(MuseQuietButtonStyle())
+                        .accessibilityIdentifier("tracking.more")
+                        .plainRow()
+                }
+            }
+            if !groups.later.isEmpty || !groups.old.isEmpty || !asked.isEmpty || !tidied.isEmpty {
+                header("The rest")
+                if let tidy = session.trackingTidy, !asked.isEmpty {
+                    TidyCard(kind: tidy.kind, count: asked.count, enabled: session.isConnected && !tidying,
+                             closeAll: { answerTidy(tidy.kind, asked: asked, close: Set(asked.map(\.id))) },
+                             choose: { choosing = TidyChoice(kind: tidy.kind, items: asked) },
+                             keepAll: { answerTidy(tidy.kind, asked: asked, close: []) })
+                        .museCard(padding: 14).plainRow()
+                }
+                if !tidied.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(tidied.count) closed. You can bring \(tidied.count == 1 ? "it" : "them") back for 30 days.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Undo", action: undoTidy).buttonStyle(MuseQuietButtonStyle()).disabled(!session.isConnected)
+                    }
+                    .plainRow()
+                }
+                folded("Later", groups.later, open: $showLater, id: "tracking.later")
+                folded("Old", groups.old, open: $showOld, id: "tracking.old")
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger).plainRow() }
+            Button("Closed in the last 30 days") { showClosed = true }
+                .font(.caption).buttonStyle(.plain).foregroundStyle(.secondary).museMinTarget()
+                .accessibilityIdentifier("tracking.closed")
+                .plainRow()
+        }
+        .listStyle(.plain)
+        .animation(.snappy(duration: 0.3), value: session.trackingItems.map { "\($0.id)\($0.state)\($0.snoozedUntil ?? 0)" })
+        .musePage(width: MuseTheme.column)
+    }
+
+    static func summary(_ groups: TrackingGroups) -> String {
+        [(groups.now.count, "now"), (groups.later.count, "later"), (groups.old.count, "old")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title).font(MuseTheme.headline).foregroundStyle(.primary).accessibilityAddTraits(.isHeader).plainRow()
+    }
+
+    private func question(_ item: TrackingItem) -> some View {
+        AccountQuestionCard(item: item, enabled: session.isConnected && !answering,
+                            allMine: { answer { try await session.setTrackingDone(item.id, done: true) } },
+                            answer: { notice, mine in answer { try await session.answerNotice(item.id, notice: notice, mine: mine) } })
+            .museCard(padding: 14)
+            .plainRow()
+            .contentShape(Rectangle())
+            // No Dismiss: only an answer closes it.
+            .contextMenu { Section("Snooze") { snoozeChoices(item) } }
+    }
+
+    /// A press answers or opens the options, never neither. A second tap doesn't count: the next notice may have moved
+    /// under the finger by then, so the card's buttons are off until a moment after the reply.
+    private func answer(_ work: @escaping @MainActor () async throws -> Void) {
+        tapOrPress {
+            guard !answering else { return }
+            answering = true
+            act {
+                defer { answering = false }
+                try await work()
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+        }
+    }
+
+    @ViewBuilder private func folded(_ title: String, _ items: [TrackingItem], open: Binding<Bool>, id: String) -> some View {
+        if !items.isEmpty {
+            Button { withAnimation(.snappy) { open.wrappedValue.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Text(title).font(.body.weight(.semibold))
+                    Spacer(minLength: 8)
+                    Text("\(items.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open.wrappedValue ? 90 : 0))
+                }
+                .museCard(padding: 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open.wrappedValue ? "Open" : "Folded")
+            .accessibilityIdentifier(id)
+            .plainRow()
+            if open.wrappedValue {
+                ForEach(items) { item in if item.isAccountQuestion { question(item) } else { row(item) } }
+            }
+        }
+    }
+
+    /// The old items asked about that are still open.
+    private var tidyItems: [TrackingItem] {
+        guard let tidy = session.trackingTidy else { return [] }
+        let open = Dictionary(session.trackingItems.filter { $0.state == .open && !isSnoozed($0) }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        return tidy.itemIds.compactMap { open[$0] }
+    }
+
+    private func answerTidy(_ kind: TrackingTidy.Kind, asked: [TrackingItem], close: Set<String>) {
+        tidying = true
+        act {
+            defer { tidying = false }
+            let ids = asked.map(\.id)
+            tidied = try await session.answerTidy(kind, close: ids.filter(close.contains), keep: ids.filter { !close.contains($0) })
+        }
+    }
+
+    /// Of those just closed, the ones nobody has brought back yet.
+    private var stillClosed: [TrackingItem.ID] {
+        let open = Set(session.trackingItems.filter { $0.state == .open }.map(\.id))
+        return tidied.filter { !open.contains($0) }
+    }
+
+    private func undoTidy() {
+        let ids = stillClosed
+        act {
+            // One that can't come back doesn't hold up the others.
+            var failed: Error?
+            for id in ids { do { try await session.setTrackingDone(id, done: false) } catch { failed = failed ?? error } }
+            if let failed { throw failed }
         }
     }
 
@@ -170,19 +343,33 @@ struct TrackingView: View {
     @ViewBuilder private func menu(_ item: TrackingItem) -> some View {
         Button("Open in chat", systemImage: "bubble.left") { openInChat(item) }
         if item.state == .open {
-            Menu("Snooze", systemImage: "moon.zzz") {
-                ForEach(SnoozeChoice.all(), id: \.title) { choice in
-                    Button(choice.title) { act { try await session.snoozeTracking(item.id, until: choice.until) } }
-                }
-            }
+            snoozeMenu(item)
             Divider()
             Button("Dismiss", systemImage: "xmark", role: .destructive) { act { try await session.dismissTracking(item.id) } }
         }
     }
 
-    private func act(_ work: @escaping () async throws -> Void) {
+    private func snoozeMenu(_ item: TrackingItem) -> some View {
+        Menu("Snooze", systemImage: "moon.zzz") { snoozeChoices(item) }
+    }
+
+    private func snoozeChoices(_ item: TrackingItem) -> some View {
+        ForEach(SnoozeChoice.all(), id: \.title) { choice in
+            Button(choice.title) { act { try await session.snoozeTracking(item.id, until: choice.until) } }
+        }
+    }
+
+    private func act(_ work: @escaping @MainActor () async throws -> Void) {
         error = nil
         Task { do { try await work() } catch { self.error = error.localizedDescription } }
+    }
+}
+
+private extension View {
+    /// A row without the list's own look.
+    func plainRow() -> some View {
+        listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
     }
 }
 
@@ -325,26 +512,34 @@ struct TrackingRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Button { setDone(item.state != .done) } label: {
-                Image(systemName: item.state == .done ? "checkmark.circle.fill" : "circle")
-                    .font(.title2.weight(.light))
-                    .foregroundStyle(item.state == .done ? AnyShapeStyle(MuseTheme.sage) : AnyShapeStyle(MuseTheme.accent.opacity(0.5)))
-                    .contentTransition(.symbolEffect(.replace))
+            // The account question is answered on the page, not ticked in a search.
+            if !item.isAccountQuestion {
+                Button { setDone(item.state != .done) } label: {
+                    Image(systemName: item.state == .done ? "checkmark.circle.fill" : "circle")
+                        .font(.title2.weight(.light))
+                        .foregroundStyle(item.state == .done ? AnyShapeStyle(MuseTheme.sage) : AnyShapeStyle(MuseTheme.accent.opacity(0.5)))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .tapOnlyButton()
+                .symbolEffect(.bounce, value: item.state == .done)
+                .animation(.spring(response: 0.3, dampingFraction: 0.6), value: item.state)
+                .disabled(item.state == .dismissed)
+                .accessibilityLabel(item.state == .done ? "Mark not done" : "Mark done")
             }
-            .tapOnlyButton()
-            .symbolEffect(.bounce, value: item.state == .done)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: item.state)
-            .disabled(item.state == .dismissed)
-            .accessibilityLabel(item.state == .done ? "Mark not done" : "Mark done")
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.title).font(.body.weight(.semibold)).strikethrough(item.state != .open)
-                    if item.urgent { MuseStatusPill(title: "Urgent", symbol: "flame.fill", tint: MuseTheme.coral) }
+                if item.urgent {
+                    // Under the title when both don't fit on one line: next to it, the title was cut off.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { title; urgentPill }
+                        VStack(alignment: .leading, spacing: 4) { title; urgentPill }
+                    }
+                } else {
+                    title
                 }
-                if !item.status.isEmpty { Text(item.status).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                if !item.status.isEmpty, !item.isAccountQuestion { Text(item.status).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 HStack(spacing: 8) {
-                    if let due = item.dueDate { Label(Self.dueText(due), systemImage: "calendar").foregroundStyle(Self.isOverdue(due) && item.state == .open ? MuseTheme.danger : .secondary) }
+                    if let due = item.dueDate, !item.isAccountQuestion { Label(Self.dueText(due), systemImage: "calendar").foregroundStyle(Self.isOverdue(due) && item.state == .open ? MuseTheme.danger : .secondary) }
                     if snoozed, let until = item.snoozedUntil { Label(until.date.formatted(date: .abbreviated, time: .shortened), systemImage: "moon.zzz") }
                     if item.state == .dismissed { Text("Dismissed") }
                     if let label = sourceText {
@@ -365,6 +560,12 @@ struct TrackingRow: View {
         .opacity(item.state == .open ? 1 : 0.6)
     }
 
+    private var title: some View {
+        Text(item.title).font(.body.weight(.semibold)).strikethrough(item.state != .open)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+    private var urgentPill: some View { MuseStatusPill(title: "Urgent", symbol: "flame.fill", tint: MuseTheme.coral) }
+
     /// "from Gmail · Anna": where the item came from, as a link when it has one.
     private var sourceText: String? {
         let parts = [sourceKind(item.sourceUrl), item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
@@ -375,6 +576,8 @@ struct TrackingRow: View {
 
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
