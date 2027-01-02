@@ -3899,6 +3899,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("local model", () => localModel.stop());
       stopPush();
       await step("schedules", () => services.schedules.stop());
+      await step("follows", () => services.follows.stop());
       await step("check-in", () => services.checkIn.stop());
       await step("look", () => services.look.stop());
       await step("parking", () => parking.stop());
