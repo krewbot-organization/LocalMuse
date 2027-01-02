@@ -108,10 +108,10 @@ describe("topics worked out from chats", () => {
     expect(prompt).not.toContain("sister");
   }, 60_000);
 
-  test("no search for a topic before the owner's app has asked for the list; a guest's app doesn't count", async () => {
+  test("a topic is searched for as soon as it counts, whether or not an app has asked for the list; a guest's app gets the written lines", async () => {
     const { interests: list } = s();
     s().db.query("DELETE FROM kv WHERE key = 'feed.interestsShown'").run();
-    expect(list.list().map((i) => i.text)).toContain("Road cycling");
+    expect(list.searched().sort()).toEqual(["Chess", "Road cycling"]);
     const roleOf = s().account.roleOf;
     s().account.roleOf = () => "guest";
     try {
@@ -119,9 +119,6 @@ describe("topics worked out from chats", () => {
     } finally {
       s().account.roleOf = roleOf;
     }
-    expect(list.searched()).toEqual([]);
-    await interests();
-    expect(list.searched().sort()).toEqual(["Chess", "Road cycling"]);
   }, 60_000);
 
   test("in a chat that read something from outside, only what the person's own message names is added", async () => {

@@ -107,8 +107,6 @@ test("a news post is the owner's only unless its search names a written line and
   await wiki.write("MEMORY.md", "## Feed\n- Formula 1\n- Language: Italian\n- Olympics 2027\n", "Edit MEMORY.md");
   expect(interests.ownerOnly("running news")).toBe(false); // none worked out
   worked = ["Running", "Jazz guitar"];
-  expect(interests.ownerOnly("running news")).toBe(false); // none searched for yet
-  interests.show();
   expect(interests.ownerOnly("Formula 1 news January 2027")).toBe(false);
   for (const q of [
     "running news 2027",
@@ -124,7 +122,6 @@ test("a news post is the owner's only unless its search names a written line and
 test("the news run's post carries it, and a chat on a shared assistant names neither the post nor the topic", async () => {
   await wiki.write("MEMORY.md", "## Feed\n- Formula 1\n", "Edit MEMORY.md");
   worked = ["Running"];
-  interests.show();
   const db = openDatabase(":memory:");
   const feed = new Feed(db, new EventHub(db), { openBySource: () => undefined, noticedThread: () => false } as never, {} as never);
   const sources = {
