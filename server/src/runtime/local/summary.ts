@@ -7,7 +7,7 @@
 // older ones. The person sees none of it.
 import { logger } from "../../core/log.ts";
 import { hasImages } from "./images.ts";
-import { COMPACTION_MARGIN, localModelLimits } from "./models.ts";
+import { COMPACTION_MARGIN, DEFAULT_CONTEXT, localModelLimits } from "./models.ts";
 import { MEMORY_HEADING, withNote } from "../stable-request.ts";
 import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
 
@@ -101,9 +101,10 @@ const textOf = (m: Body): string =>
  */
 export async function fitted(body: Body, context: number, count: CountTokens): Promise<Body> {
   const messages = Array.isArray(body.messages) ? (body.messages as Body[]) : undefined;
-  // Left free for the summary: the margin OpenCode keeps below the window. An ordinary chat's summary request leaves more
-  // (seen at 32K: 3,600 tokens or more), a dense chat's too little (1,800) or none.
-  const room = context - COMPACTION_MARGIN;
+  // Left free for the summary. From 64K, a reply's room: OpenCode summarizes a chat 16K below the window, so an ordinary
+  // request leaves more. Below, only the margin OpenCode keeps beyond a reply: an ordinary chat's summary request can
+  // leave less than a reply (seen at 32K: 3,600 tokens), a dense chat's far less (1,800) or none.
+  const room = context - (context < DEFAULT_CONTEXT ? COMPACTION_MARGIN : localModelLimits(context).output);
   const fits = async (b: Body) => {
     const n = await count(b);
     return n === undefined ? undefined : n <= room;

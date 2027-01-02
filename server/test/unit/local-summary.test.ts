@@ -401,6 +401,17 @@ describe("a summary request kept within the window", () => {
     ]);
   });
 
+  test("from 64K a reply's room is kept for the summary: one that leaves less is fitted", async () => {
+    const chat = [...start, { role: "user", content: CHECKPOINT }, ...exchange(1, 3000), ...exchange(2, 26_000), INSTRUCTION];
+    const asked = counted({ messages: chat });
+    expect(asked).toBeGreaterThan(65_536 - 8192);
+    expect(asked).toBeLessThan(65_536 - 2048);
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(ask(chat), "/v1/chat/completions", e.handle, 65_536, undefined, count);
+    expect(e.sent[0]!.messages).toContainEqual({ role: "user", content: LEFT_OUT_NOTE });
+    expect(counted(e.sent[0]!)).toBeLessThanOrEqual(65_536 - 8192);
+  });
+
   test("its size unknown (an engine that doesn't count, or didn't answer): sent as it was asked", async () => {
     const chat = [...start, ...exchange(1, 40_000), INSTRUCTION];
     const e = engine([streamed("stop", SUMMARY)]);
