@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.7.42](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.41...v1.7.42) (2027-01-02)
+
+
+### Features
+
+* a repeating task's run goes through its whole list, and the next starts where it stopped ([#487](https://github.com/krewbot-organization/LocalMuse/issues/487)) ([a1c233e](https://github.com/krewbot-organization/LocalMuse/commit/a1c233e95f89850d3998424a4a493fe5aad19d7a))
+* a scheduled run is stopped after two hours of working time ([#494](https://github.com/krewbot-organization/LocalMuse/issues/494)) ([2c28d74](https://github.com/krewbot-organization/LocalMuse/commit/2c28d745ea422978773f5c4e996b760a5fcfc9c5))
+* a To-do from a mail closes once the person has answered it ([#480](https://github.com/krewbot-organization/LocalMuse/issues/480)) ([729c9ae](https://github.com/krewbot-organization/LocalMuse/commit/729c9aee8e9c43f120cbcb6e5dbdcb0493cd72c2))
+* asks once about what somebody promised and hasn't come ([#486](https://github.com/krewbot-organization/LocalMuse/issues/486)) ([da915a8](https://github.com/krewbot-organization/LocalMuse/commit/da915a88302e5be357a96ab03907ea0a7966a901))
+* news that clashes with a plan in the next 48 hours comes as one message ([#491](https://github.com/krewbot-organization/LocalMuse/issues/491)) ([2106394](https://github.com/krewbot-organization/LocalMuse/commit/2106394dcf0598ebdce22d6fd2df222ddcceb2a5))
+* plans next to the news, with the next step to say yes to ([#482](https://github.com/krewbot-organization/LocalMuse/issues/482)) ([113b008](https://github.com/krewbot-organization/LocalMuse/commit/113b00806065892b1a74a0509c12fa1912fe871d))
+* promises are found in the owner's text messages ([#495](https://github.com/krewbot-organization/LocalMuse/issues/495)) ([5e4b8ef](https://github.com/krewbot-organization/LocalMuse/commit/5e4b8efed424e3d04ee9bbb82e856e5397e5aa6d))
+* promises in mail are noted, for the owner only ([#481](https://github.com/krewbot-organization/LocalMuse/issues/481)) ([a7ac993](https://github.com/krewbot-organization/LocalMuse/commit/a7ac993011b5ea29eb8898f847b88298b144f677))
+* the check-in posts an event only when there's something new about it ([#469](https://github.com/krewbot-organization/LocalMuse/issues/469)) ([3a8841f](https://github.com/krewbot-organization/LocalMuse/commit/3a8841fc663bf0be41a2bb348e768b31e1b48a51))
+* the Feed says what it looks for, and lets you change it ([#499](https://github.com/krewbot-organization/LocalMuse/issues/499)) ([a0c97bc](https://github.com/krewbot-organization/LocalMuse/commit/a0c97bce07e10768cb936b58a69674c71a3d3e45))
+* the Feed works out what someone is into from their own chats ([#468](https://github.com/krewbot-organization/LocalMuse/issues/468)) ([1fa3e5d](https://github.com/krewbot-organization/LocalMuse/commit/1fa3e5d181a922ae4d2fd1733d458f7f18281efa))
+* the Mac finds new texts that name a day or time, when the server asks ([#479](https://github.com/krewbot-organization/LocalMuse/issues/479)) ([cd63f87](https://github.com/krewbot-organization/LocalMuse/commit/cd63f87ce285224244db540d281bf287265ed3a7))
+* the promises list says when texts were last looked through ([#498](https://github.com/krewbot-organization/LocalMuse/issues/498)) ([58c03ed](https://github.com/krewbot-organization/LocalMuse/commit/58c03ede26600642ac064ed4cceb67ad8b7071e0))
+* the week ahead as one Feed post on Sunday afternoon ([#475](https://github.com/krewbot-organization/LocalMuse/issues/475)) ([7ac59aa](https://github.com/krewbot-organization/LocalMuse/commit/7ac59aa2c26bce933508cef61f91f6dc3daf08ae))
+* To-do shows what matters now on top ([#492](https://github.com/krewbot-organization/LocalMuse/issues/492)) ([58d710c](https://github.com/krewbot-organization/LocalMuse/commit/58d710c49b640148a9cbcbc77b5d09d4fb45e402))
+
+
+### Bug Fixes
+
+* a call goes on after AirPods come or go, or a phone call is put on hold ([#490](https://github.com/krewbot-organization/LocalMuse/issues/490)) ([7f7e344](https://github.com/krewbot-organization/LocalMuse/commit/7f7e344f091c3b25836fb79f9e702b92e93743c4))
+* a chat no longer hangs after a refused summary retry on a local model ([#496](https://github.com/krewbot-organization/LocalMuse/issues/496)) ([79ac702](https://github.com/krewbot-organization/LocalMuse/commit/79ac702397f76722cead40e5018f7067da4b4360))
+* a hung browser step doesn't hold a memory move, and a browser's close says why ([#488](https://github.com/krewbot-organization/LocalMuse/issues/488)) ([01af190](https://github.com/krewbot-organization/LocalMuse/commit/01af19015acf0fdd2f060012c86f87e08c15a057))
+* a long press on a chat never opens it ([#478](https://github.com/krewbot-organization/LocalMuse/issues/478)) ([c1dbcf4](https://github.com/krewbot-organization/LocalMuse/commit/c1dbcf41101289917855c3d9bc112ef5efc06b15))
+* a model that lists only the core is shown unlisted tools as the run_tool calls that run them ([#493](https://github.com/krewbot-organization/LocalMuse/issues/493)) ([a5e3219](https://github.com/krewbot-organization/LocalMuse/commit/a5e32194b6d64aeda631bcf2d691a6e12de09ce9))
+* talking over a call's reply pauses and stops it, short phrases included ([#484](https://github.com/krewbot-organization/LocalMuse/issues/484)) ([36bfe2f](https://github.com/krewbot-organization/LocalMuse/commit/36bfe2fc73b5cb8d68b85df8aa944aceb969703b))
+* task runners read as build runners in every form ([#501](https://github.com/krewbot-organization/LocalMuse/issues/501)) ([7bc7ea0](https://github.com/krewbot-organization/LocalMuse/commit/7bc7ea02276348a6dc9e56aaf3104b20b991bfd4))
+* the apps know the promise calls and event the server has ([#489](https://github.com/krewbot-organization/LocalMuse/issues/489)) ([bb2f793](https://github.com/krewbot-organization/LocalMuse/commit/bb2f7938554630b3f69a730919ce2bd4f5f6a62e))
+* the Feed looks for news on a worked-out topic as soon as it counts ([#503](https://github.com/krewbot-organization/LocalMuse/issues/503)) ([ee00c71](https://github.com/krewbot-organization/LocalMuse/commit/ee00c71b759cd278ec29e29fb91f3b22dc2882cb))
+* the meeting idea says when it really comes ([#477](https://github.com/krewbot-organization/LocalMuse/issues/477)) ([e0f04c4](https://github.com/krewbot-organization/LocalMuse/commit/e0f04c497af0f036fe34878e0892addf7e9db7de))
+* two app tests no longer fail from mid-January on ([#485](https://github.com/krewbot-organization/LocalMuse/issues/485)) ([411bf5f](https://github.com/krewbot-organization/LocalMuse/commit/411bf5f6a65338242e52b134d7f789094d3a7a21))
+
 ## [1.7.41](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.40...v1.7.41) (2027-01-01)
 
 
