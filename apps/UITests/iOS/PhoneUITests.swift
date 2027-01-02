@@ -533,6 +533,9 @@ final class PhoneUITests: XCTestCase {
 
     private func settingsCategory(_ id: String) {
         let row = app.descendants(matching: .any)["settings.\(id)"]
+        XCTAssertTrue(app.buttons["settings.close"].firstMatch.waitForExistence(timeout: 10), "Settings didn't open")
+        // The last ones are below the edge, where the list doesn't make them yet.
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(id) category in Settings")
         row.tap()
     }
