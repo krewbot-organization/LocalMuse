@@ -31,6 +31,10 @@ P=PhoneUITests
 echo "-- a first start, to warm up (ignore)"
 screens phone "$id" warm "--seed --phone" $P/testASwipeFromTheLeftEdgeOpensTheDrawer; failed=0
 export TEST_RUNNER_KB_TRIAL=new
-screens phone "$id" settings "--seed --phone" $P/testSideMenuSearchSchedulesAndSettings
-xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-settings.xcresult" --output-path "$shots/settings" >/dev/null 2>&1
+screens phone "$id" warm2 "--seed --phone" $P/testASwipeFromTheLeftEdgeOpensTheDrawer; failed=0
+for t in testFeedSwipeHides testSpaceShowsAndKeepsItsState testTheListOpensPagesOnALargePhoneHeldSideways; do screens phone "$id" "$t" "--seed --phone" $P/$t; done
+for n in 1 2; do
+  screens phone "$id" "settings-$n" "--seed --phone" $P/testSideMenuSearchSchedulesAndSettings
+  xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-settings-$n.xcresult" --output-path "$shots/settings-$n" >/dev/null 2>&1
+done
 exit $failed
