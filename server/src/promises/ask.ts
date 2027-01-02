@@ -1,4 +1,4 @@
-// What the chat says about promises, each once (design-choices/promises, D2, D9, D18). The person's own on the morning of their day;
+// What the chat says about promises, each once for a day agreed (design-choices/promises, D2, D9, D18). The person's own on the morning of their day;
 // what others promised and nobody has seen, the morning after. The sentences are the server's; of a promise they hold a name and a
 // few plain words.
 import { logger } from "../core/log.ts";
@@ -19,7 +19,7 @@ const CHECK_MS = 60_000;
 
 export interface AskDeps {
   promises: Pick<Promises, "open" | "asked">;
-  /** Whether the person was asked about this already (promise:<id>), or got a message about it (a mail's reference). */
+  /** Whether the person was asked about this already (promise:<id>:<day>), or got a message about it (a mail's reference). */
   raised(source: string): boolean;
   /** Whether anything about it has come since (arrived.ts). Throws when that can't be told. */
   arrived(p: OpenPromise): Promise<boolean>;
@@ -35,8 +35,11 @@ export function promisesToAsk(d: AskDeps): Question[] {
   return [...(due.length ? [ownQuestion(d, due)] : []), ...(late.length ? [{ ...question(d, late), check: () => check(d, late) }] : [])];
 }
 
+/** Put off, it is a new agreement: said again on its new day. */
+const sourceOf = (p: OpenPromise) => `promise:${p.id}:${p.day}`;
+
 const unsaid = (d: AskDeps, from: string, to: string) =>
-  d.promises.open().filter((p) => !p.quiet && p.day >= from && p.day <= to && !d.raised(`promise:${p.id}`));
+  d.promises.open().filter((p) => !p.quiet && p.day >= from && p.day <= to && !d.raised(sourceOf(p)));
 
 /** The person's own, from their day on. Made and due on one day, a reminder would come right after it. */
 const dueOnes = (d: AskDeps) =>
@@ -122,7 +125,7 @@ const listed = (all: OpenPromise[], head: (p: OpenPromise) => string) => [
 ];
 
 const about = (d: AskDeps, all: OpenPromise[]) => ({
-  sources: all.map((p) => `promise:${p.id}`),
+  sources: all.map(sourceOf),
   also: all.map((p) => p.sourceRef),
   until: localToInstant(`${addDays(d.today(), 1)}T00:00`, d.timeZone()),
   asked: () =>

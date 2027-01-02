@@ -1862,7 +1862,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   background run reads them. In a chat the tool `promises` lists, adds, closes, removes and brings back: only in the owner's own turn, only while the assistant
   has no guests, and never in a reply that has read mail or pages. One closes when
   a later mail of the same person shows it was done, and moves when they name a new day.
-- **What the chat says about promises** (`promises/ask.ts`, sent by `proactive/questions.ts` within the day's messages, each promise once): the
+- **What the chat says about promises** (`promises/ask.ts`, sent by `proactive/questions.ts` within the day's messages, each promise once, and again if
+  it was put off to another day): the
   person's own from the morning of their day, unless they made it that same day; what somebody else promised from the morning after, when
   nothing about it has come. Both up to two days later, naming the day, and as two messages, so that a yes is clear. An answer may close any
   that were asked about that day. Not while the assistant has guests. For one from a text or told in a chat, "nothing has come" means: the

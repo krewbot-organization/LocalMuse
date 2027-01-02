@@ -241,7 +241,7 @@ test("two days at most, not after a look's message about it, and never with a gu
   expect(await asked()).toBeUndefined();
 }, 90_000);
 
-test("a promise asked about before doesn't hold up another's question", async () => {
+test("put off and late again, it's asked about again, with somebody else's", async () => {
   await promised();
   await go(3, "09:05");
   noLook();
@@ -256,7 +256,7 @@ test("a promise asked about before doesn't hold up another's question", async ()
   noLook();
   const text = await asked();
   expect(text).toContain("Return the key");
-  expect(text).not.toContain("Send the quote");
+  expect(text).toContain("Send the quote");
 }, 90_000);
 
 test("several are one message; it counts toward the day's number", async () => {
@@ -475,6 +475,25 @@ test("somebody known by a number only is called by it", async () => {
   );
   s().promises.forget("text");
 }, 60_000);
+
+test("put off after it was said, it's said once more on the new day", async () => {
+  const id = own("Send the photos");
+  own("Send the quote", { by: "other", who: "Marco Rossi", from: "chat", ref: "chat:x" });
+  expect(await says(2, "09:05")).toContain("by today: “Send the photos”");
+  expect(await says(3, "09:05")).toContain("Marco Rossi said you'd have this");
+  for (const p of s().promises.open())
+    s().promises.move(p.id, { day: day(p.id === id ? 5 : 4), quote: "x", writtenAt: now, mailId: p.mailId });
+  expect(await says(4, "09:05")).toBeUndefined();
+  await t.ask(t.mainChatId, "Hello");
+  expect(await says(5, "09:05")).toBe(
+    "You told Anna Smith you'd do this by today: “Send the photos”. Should I help with it, or is it done?",
+  );
+  expect(await says(5, "13:05")).toBe(
+    `Marco Rossi said you'd have this by ${said(4)}: “Send the quote”. I haven't seen it yet. Should I ask?`,
+  );
+  expect(await says(6, "09:05")).toBeUndefined();
+  s().promises.forget("chat");
+}, 90_000);
 
 test("the answer to the day's first message still closes it after the second", async () => {
   await t.ask(t.mainChatId, "Hello");
