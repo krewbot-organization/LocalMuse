@@ -564,3 +564,24 @@ test("a card doesn't ask about what the switch has answered since, and a new one
   expect(open()).toHaveLength(1);
   expect(await gone()).toContain("I'll bring the question back");
 }, 60_000);
+
+test("a card about texts alone outlasts a restart: it isn't over before they're looked at", async () => {
+  await t.host.call("training.state", {});
+  const { connected } = deps();
+  deps().connected = () => [];
+  const { training } = s();
+  try {
+    training.ask("texts", true);
+    await training.check();
+    const [card] = open();
+    expect(card!.training!.covers).toEqual(["texts"]);
+    training["texts"] = undefined;
+    await training.check();
+    expect(open().map((c) => c.id)).toEqual([card!.id]);
+    // Not wanted any more: it goes.
+    training.ask("texts", false);
+    expect(open()).toEqual([]);
+  } finally {
+    deps().connected = connected;
+  }
+});

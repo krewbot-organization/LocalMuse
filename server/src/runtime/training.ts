@@ -90,7 +90,7 @@ export interface TrainingDeps {
 
 export class Training {
   /** Texts are to be looked through (PromiseTexts says so, at each look). */
-  private texts = false;
+  private texts: boolean | undefined;
 
   constructor(private readonly d: TrainingDeps) {}
 
@@ -230,8 +230,8 @@ export class Training {
       const away = this.d.chats.get(found.message.chatId).archived;
       // One that asks about something answered since (the switch) isn't left: its Allow would undo that.
       const unanswered = !!t && t.covers.every((w) => this.answered(t.provider, w) === undefined);
-      // Nothing is connected just now (a Mac that sleeps): it may be again.
-      const mayBe = !open && unanswered && provider?.id === t.provider && t.covers.some(isRead);
+      // Nothing is connected just now (a Mac that sleeps): it may be again. Nor is a card about texts over before the first look at them.
+      const mayBe = !open && unanswered && provider?.id === t.provider && (this.texts === undefined || t.covers.some(isRead));
       if (mayBe && !away) continue;
       const fits = open && t?.provider === open.provider;
       const place = !chatId || (found.message.chatId === chatId && !this.d.chats.wroteSince(found.message));
