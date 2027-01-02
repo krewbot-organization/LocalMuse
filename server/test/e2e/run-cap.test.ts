@@ -59,11 +59,12 @@ test("a scheduled run that keeps working is stopped at the cap, and the person i
 
 test("a step under way at the cap is let finish; one past the grace is cut off and said to be unknown", async () => {
   t.fake.reset();
-  t.fake.enqueueWorker(bash("sleep 1; echo ok", "First"), bash("sleep 3.5; echo paid", "Pay the invoice"), bash("echo next", "Next item"), {
+  // The long steps start at once, so the cap falls inside them however slow the machine is to get there.
+  t.fake.enqueueWorker(bash("echo ok", "First"), bash("sleep 4.5; echo paid", "Pay the invoice"), bash("echo next", "Next item"), {
     text: "Paid.\nResult: paid",
   });
   const finished = await run("Finishes its step");
-  // The step running at 3 seconds ended by itself (at about 4.5), and no new one started: no step named.
+  // The step running at 3 seconds ended by itself (at about 5, within the grace), and no new one started: no step named.
   expect(
     t.fake.workerRequests
       .at(-1)!
@@ -73,7 +74,7 @@ test("a step under way at the cap is let finish; one past the grace is cut off a
   expect(finished.result).toBe("failed: stopped after 3 seconds of work");
 
   t.fake.reset();
-  t.fake.enqueueWorker(bash("sleep 2; echo ok", "First"), bash("timeout 60 tail -f /dev/null; echo sent", "Send the message"), {
+  t.fake.enqueueWorker(bash("echo ok", "First"), bash("timeout 60 tail -f /dev/null; echo sent", "Send the message"), {
     text: "Sent.",
   });
   const cut = await run("Cut off");

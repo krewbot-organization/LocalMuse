@@ -185,6 +185,7 @@ const PromiseList = Type.Object({
   texts: Type.Optional(
     Type.Boolean({ description: "Found in the owner's texts; absent where there's no such switch, and while others use the assistant" }),
   ),
+  textsLookedAt: Type.Optional(Type.Integer({ description: "When a look last saw all there was (ms); absent before the first one" })),
 });
 const one = <K extends string, T extends TSchema>(key: K, schema: T) => Type.Object({ [key]: schema } as { [P in K]: T });
 const list = <K extends string, T extends TSchema>(key: K, schema: T) =>

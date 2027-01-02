@@ -20,17 +20,23 @@ final class PressWatch: UIGestureRecognizer {
     private struct Press { let start: TimeInterval, at: CGPoint; var moved = false }
     /// Each finger on the screen by itself: one that only rests there doesn't count for another's tap.
     private static var fingers: [UITouch: Press] = [:]
-    private static var last = false
+    private static var last = (held: false, moved: false)
     private static var count = 0
 
     /// Whether the finger just lifted did more than tap. The row's own tap arrives with the same lift, before or after
     /// this recognizer hears of it; the system has updated the touch by then either way.
-    static var held: Bool {
-        if let (touch, press) = fingers.first(where: { $0.key.phase == .ended }) { return long(touch, press) }
+    static var held: Bool { lifted.held }
+    /// Whether that finger moved away, however long it was down.
+    static var moved: Bool { lifted.moved }
+
+    private static var lifted: (held: Bool, moved: Bool) {
+        if let (touch, press) = fingers.first(where: { $0.key.phase == .ended }) { return kind(touch, press) }
         return last
     }
 
-    private static func long(_ touch: UITouch, _ press: Press) -> Bool { press.moved || touch.timestamp - press.start > tapLimit }
+    private static func kind(_ touch: UITouch, _ press: Press) -> (held: Bool, moved: Bool) {
+        (press.moved || touch.timestamp - press.start > tapLimit, press.moved)
+    }
 
     static func watch(_ window: UIWindow) {
         guard window.gestureRecognizers?.contains(where: { $0 is PressWatch }) != true else { return }
@@ -46,7 +52,7 @@ final class PressWatch: UIGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         for touch in touches { Self.fingers[touch] = Press(start: touch.timestamp, at: touch.location(in: nil)) }
         Self.count += 1
-        Self.last = false
+        Self.last = (false, false)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -64,7 +70,7 @@ final class PressWatch: UIGestureRecognizer {
     private func finish(_ touches: Set<UITouch>, with event: UIEvent) {
         touchesMoved(touches, with: event)
         for touch in touches {
-            if let press = Self.fingers.removeValue(forKey: touch) { Self.last = Self.long(touch, press) }
+            if let press = Self.fingers.removeValue(forKey: touch) { Self.last = Self.kind(touch, press) }
         }
         // Done once every finger is up: a failed recognizer hears of no more touches until then.
         if Self.fingers.isEmpty { state = .failed }
@@ -72,7 +78,7 @@ final class PressWatch: UIGestureRecognizer {
         let ended = Self.count
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
-            if Self.count == ended { Self.last = false }
+            if Self.count == ended { Self.last = (false, false) }
         }
     }
 
@@ -113,6 +119,15 @@ private struct TapOnlyStyle: PrimitiveButtonStyle {
 @MainActor func onlyTap(_ action: () -> Void) {
     #if os(iOS)
     if PressWatch.held { return }
+    #endif
+    action()
+}
+
+/// For a button that says what it does, inside something with a long-press menu: a slow press counts too, until the menu
+/// opens. So a press either does it or shows the menu, and is never lost without a sign. A swipe doesn't count.
+@MainActor func tapOrPress(_ action: () -> Void) {
+    #if os(iOS)
+    if PressWatch.moved { return }
     #endif
     action()
 }

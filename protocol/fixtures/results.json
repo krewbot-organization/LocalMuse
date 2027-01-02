@@ -1923,7 +1923,8 @@
       }
     ],
     "mail": true,
-    "texts": true
+    "texts": true,
+    "textsLookedAt": 1762534800000
   },
   "promises.setFinding": {
     "promises": [],

@@ -668,3 +668,20 @@ test("an OpenRouter model nobody can say anything about isn't read or asked abou
   await look();
   expect(openQuestions()).toEqual([]);
 }, 60_000);
+
+test("the list says when a look last saw all the texts; nothing while it's off", async () => {
+  const at = async () => (await t.host.call("promises.list", {})).textsLookedAt;
+  const first = now;
+  expect(await at()).toBe(first);
+  // The Mac has more than it gave: not all of them yet.
+  const more = { hits: [], more: true };
+  await look(more, more, more);
+  expect(await at()).toBe(first);
+  await look();
+  expect(await at()).toBe(now);
+  try {
+    expect(await t.host.call("promises.setFinding", { texts: false })).not.toHaveProperty("textsLookedAt");
+  } finally {
+    await t.host.call("promises.setFinding", { texts: true });
+  }
+}, 60_000);

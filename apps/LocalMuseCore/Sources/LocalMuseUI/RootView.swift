@@ -171,6 +171,12 @@ public struct RootView: View {
             chatSplit
         }
             .watchesPresses()
+            .task(id: session.credentials.serverId) {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(60))
+                    session.trackingTimePassed()
+                }
+            }
             // A dozing assistant (hosted, asleep) is woken by the person; coming to the foreground reconnects
             // too (the app's scene phase). Each time it comes to the front, the assistant hears one
             // `devices.opened`.
@@ -342,7 +348,7 @@ public struct RootView: View {
     }
     #endif
 
-    private var openTracking: Int { session.trackingItems.filter { $0.state == .open && ($0.snoozedUntil ?? 0) < Int64(Date().timeIntervalSince1970 * 1000) }.count }
+    private var openTracking: Int { session.trackingCount }
 
     /// Opens a chat from any screen (on the iPhone, switching to the Chat tab).
     /// Opens a destination. On the iPhone it opens even when it's already the selection: after its page was closed

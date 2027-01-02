@@ -116,6 +116,11 @@ export class PromiseTexts {
     }
   }
 
+  /** When a look last saw all there was; undefined: not since it was turned on. */
+  lookedAt(): number | undefined {
+    return this.state().since;
+  }
+
   /** Nothing waits, and turned on again it starts from then; the day's runs still count. What was noted goes when it's off or there are guests. */
   clear(): void {
     this.cleared++;

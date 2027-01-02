@@ -192,7 +192,7 @@ describe("dates and replaced facts in memory", () => {
     ).toEqual(["Sits on the second floor"]);
 
     await t.host.call("memory.set", { page: "now", text: "# NOW.md\n\n- Desk on the third floor\n" });
-    t.fake.tidying = (req) => {
+    const tidying: typeof t.fake.tidying = (req) => {
       expect(req.lastUser).toContain("<no_longer_true>");
       expect(req.lastUser).toContain("“Sits on the fifth floor” → replaced by “Sits on the second floor”");
       expect(req.lastUser).toContain("A line that still says something under <no_longer_true> is changed or dropped.");
@@ -200,6 +200,11 @@ describe("dates and replaced facts in memory", () => {
     };
     // The user's own NOW line would be kept: this one is the agent's (written through the card here, so the pass may
     // not drop it); the check is that the pass is told.
+    // The last chat pass ends by starting the nightly one when it's late: both are over before the cursor is reset.
+    await t.app.services.memoryPass?.settled();
+    await t.app.services.nightPass!.settled();
+    t.fake.reset();
+    t.fake.tidying = tidying;
     kvSet(t.app.services.db, NIGHT_CURSOR, "0");
     await t.app.services.nightPass!.run();
     expect(t.fake.tidyingRequests).toHaveLength(1);

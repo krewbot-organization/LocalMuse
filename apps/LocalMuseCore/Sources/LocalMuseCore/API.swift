@@ -119,9 +119,16 @@ public struct RunsResult: Decodable, Sendable { public let runs: [Worker]; publi
 struct RunsParams: Encodable { let id: String; let before: String?; let limit: Int }
 public struct ScheduleResult: Decodable, Sendable { public let schedule: Schedule }
 public struct TrackingItemsResult: Decodable, Sendable { public let items: [TrackingItem] }
+public struct TrackingListResult: Decodable, Sendable {
+    public let items: [TrackingItem]
+    /// Old items to ask about now.
+    public let tidy: TrackingTidy?
+    /// The page sorts into Now, Later and Old; absent on servers from before that.
+    public let groups: Bool?
+}
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
 /// Whether promises are looked for in `mail` and in `texts`; nil where there's no such switch.
-public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool?; public let texts: Bool? }
+public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool?; public let texts: Bool?; public let textsLookedAt: Int64? }
 public struct PromiseResult: Decodable, Sendable { public let promise: NotedPromise }
 public struct AccountsResult: Decodable, Sendable {
     public let accounts: [Account]
@@ -419,7 +426,15 @@ public extension Connection {
         try await call("schedules.markSeen", ["id": id], as: ScheduleResult.self).schedule
     }
 
-    func trackingItems() async throws -> [TrackingItem] { try await call("tracking.list", as: TrackingItemsResult.self).items }
+    func tracking() async throws -> TrackingListResult { try await call("tracking.list") }
+    /// Closed in the last 30 days, newest first.
+    func closedTracking() async throws -> [TrackingItem] { try await call("tracking.closed", as: TrackingItemsResult.self).items }
+    func answerNotice(_ id: String, notice: String, mine: Bool) async throws -> TrackingItem {
+        try await call("tracking.answerNotice", AnswerNoticeParams(id: id, noticeId: notice, mine: mine), as: TrackingItemResult.self).item
+    }
+    func answerTidy(_ kind: TrackingTidy.Kind, close: [String], keep: [String]) async throws -> [TrackingItem] {
+        try await call("tracking.answerTidy", AnswerTidyParams(kind: kind.rawValue, close: close, keep: keep), as: TrackingItemsResult.self).items
+    }
     func setTrackingDone(_ id: String, done: Bool) async throws -> TrackingItem {
         try await call("tracking.setDone", DoneParams(id: id, done: done), as: TrackingItemResult.self).item
     }
@@ -942,6 +957,8 @@ struct FullAccessParams: Encodable { let enabled: Bool; let passcode: String? }
 struct CheckInParams: Encodable { let enabled: Bool?; let startHour: Int?; let endHour: Int?; let everyHours: Int? }
 struct PausedParams: Encodable { let id: String; let paused: Bool }
 struct DoneParams: Encodable { let id: String; let done: Bool }
+struct AnswerNoticeParams: Encodable { let id: String; let noticeId: String; let mine: Bool }
+struct AnswerTidyParams: Encodable { let kind: String; let close: [String]; let keep: [String] }
 struct SnoozeParams: Encodable { let id: String; let until: Int64 }
 struct AuthKeyParams: Encodable { let authKey: String? }
 /// `proof` is always sent; optional only so the params fixture from before it still checks.

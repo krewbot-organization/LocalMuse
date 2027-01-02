@@ -245,6 +245,8 @@ final class FixtureTests: XCTestCase {
             ("schedules.runs", RunsParams(id: S, before: "0mh8x2k1x0abcdefghijkl", limit: 30)),
             ("schedules.setPaused", PausedParams(id: S, paused: true)),
             ("tracking.setDone", DoneParams(id: S, done: true)),
+            ("tracking.answerNotice", AnswerNoticeParams(id: "0mh8x2k1d0abcdefghijkl", noticeId: "0mh8x2k1n0abcdefghijkl", mine: false)),
+            ("tracking.answerTidy", AnswerTidyParams(kind: "weekly", close: ["0mh8x2k1d0abcdefghijkl"], keep: ["0mh8x2k1e0abcdefghijkl"])),
             ("tracking.snooze", SnoozeParams(id: S, until: 1_762_621_200_000)),
             ("skills.setEnabled", SkillToggle(name: "weekly-report", enabled: false)),
             ("vault.set", VaultSave(name: "shop", kind: .login, site: "shop.example.com", username: "lee", password: "hunter2-pass", messageId: M)),
@@ -344,6 +346,17 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(workers.last?.question)
     }
 
+    func testToDoSaysItIsGroupedAndWhatToAskAbout() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let list = try JSONDecoder().decode(TrackingListResult.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(raw["tracking.list"])))
+        XCTAssertEqual(list.groups, true)
+        XCTAssertEqual(list.tidy, TrackingTidy(kind: .weekly, itemIds: ["0mh8x2k1i0abcdefghijkl"]))
+        // A server from before this.
+        let old = try JSONDecoder().decode(TrackingListResult.self, from: Data(#"{"items":[]}"#.utf8))
+        XCTAssertNil(old.groups)
+        XCTAssertNil(old.tidy)
+    }
+
     func testResults() throws {
         let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
         func decode<T: Decodable>(_: T.Type) -> (Data) throws -> Void { { _ = try JSONDecoder().decode(T.self, from: $0) } }
@@ -382,7 +395,7 @@ final class FixtureTests: XCTestCase {
             "schedules.delete": decode(OkResult.self),
             "schedules.runNow": decode(OkResult.self),
             "schedules.markSeen": decode(ScheduleResult.self),
-            "tracking.list": decode(TrackingItemsResult.self),
+            "tracking.list": decode(TrackingListResult.self),
             "tracking.closed": decode(TrackingItemsResult.self),
             "tracking.answerNotice": decode(TrackingItemResult.self),
             "tracking.answerTidy": decode(TrackingItemsResult.self),
