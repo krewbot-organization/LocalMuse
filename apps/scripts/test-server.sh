@@ -16,7 +16,8 @@ run() {
   local pid=$!
   exec 4>"$fifo"
   trap 'exec 4>&-; kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -f "$fifo"' RETURN
-  for _ in $(seq 1 120); do grep -q '^{' "$out" && break; sleep 0.25; done
+  # Up to two minutes: beside a Simulator that has just started, everything is slow.
+  for _ in $(seq 1 480); do grep -q '^{' "$out" && break; sleep 0.25; done
   local info
   info="$(grep -m1 '^{' "$out")" || { echo "test server didn't start"; return 1; }
   TEST_RUNNER_KREWBOT_UI_TEST_SERVER="$info" xcodebuild test -project LocalMuse.xcodeproj -scheme "$scheme" \
