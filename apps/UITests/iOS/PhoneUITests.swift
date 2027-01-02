@@ -376,7 +376,7 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("weekly-report")
         app.phoneBack()
         settingsCategory("advanced")
-        app.scrollTo("Background check-in")
+        app.scrollTo("Turn it on or off on the KrewBot page.")
     }
 
     /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards, as in Muse (design §7): tap one to read it, edit and save it;

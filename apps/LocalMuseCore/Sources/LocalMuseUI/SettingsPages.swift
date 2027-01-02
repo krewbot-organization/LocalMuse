@@ -47,7 +47,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .muse: "The assistant's name and look, what it calls you, and its soul and memory."
+        case .muse: "Whether the assistant works on its own, its name and look, what it calls you, and its soul and memory."
         case .model: "The model the assistant runs on, and where web searches go."
         case .voice: "Calls with the assistant: its voice, and the speech models' download."
         case .usage: "The tokens the assistant used, and how full each chat's context is."
@@ -57,7 +57,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .thisMac: "Apps and data on this Mac the assistant can use."
         case .account: "Your KrewBot account, only for cloud features."
         case .plan: "Your KrewBot Cloud plan: Base, Plus or Pro, the storage used and this month's hours."
-        case .advanced: "The background check-in, Tailscale, how this Mac runs KrewBot, and erasing everything."
+        case .advanced: "When it works on its own, Tailscale, how this Mac runs KrewBot, and erasing everything."
         case .alpha: "Features still being built: off, and nowhere in the apps, until you turn them on."
         }
     }
@@ -66,8 +66,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     func summary(hosted: Bool, modeSwitch: Bool) -> String {
         switch self {
         case .connections where hosted: "Accounts, apps and services the assistant can use, with what it may do in each; the vault and skills."
-        case .advanced where hosted: "The background check-in, and erasing everything."
-        case .advanced where !modeSwitch: "The background check-in, Tailscale, and erasing everything."
+        case .advanced where hosted: "When it works on its own, and erasing everything."
+        case .advanced where !modeSwitch: "When it works on its own, Tailscale, and erasing everything."
         default: summary
         }
     }
@@ -75,7 +75,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// Words a search matches, besides the title.
     var keywords: [String] {
         switch self {
-        case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you", "soul", "memory", "feed", "interests"]
+        case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you", "soul", "memory", "feed", "interests",
+                      "work on its own", "check-in", "check in", "background", "off", "news", "ideas"]
         case .model: ["provider", "token", "key", "claude", "openai", "anthropic", "web search", "tavily", "search"]
         case .voice: ["call", "calls", "voice", "speak", "talk", "phone", "speech"]
         case .usage: ["tokens", "context", "cost", "compaction", "metrics", "prometheus"]
@@ -359,6 +360,14 @@ struct SettingsPageView: View {
     // MARK: - Muse
 
     @ViewBuilder private var muse: some View {
+        if let checkIn = session.info?.checkIn {
+            Section {
+                Toggle(CheckInCard.workOnItsOwn, isOn: .init(get: { checkIn.enabled }, set: { on in run { try await session.setCheckIn(enabled: on) } }))
+                    .accessibilityIdentifier("muse.workOnItsOwn")
+            } footer: {
+                Text("Checks your mail and calendar, looks for news and ideas, and writes to you when something matters. Your schedules keep running when this is off.").leadingFooter()
+            }
+        }
         Section("Assistant") {
             // A guest doesn't rename the assistant.
             if !session.isGuestHere {
@@ -697,7 +706,7 @@ struct SettingsPageView: View {
         Section {
             CheckInCard(session: session)
         } header: {
-            Text("Background check-in")
+            Text(CheckInCard.workOnItsOwn)
         } footer: {
             Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed.\(session.info?.proactive?.enabled == true ? "" : " It messages you only when something is urgent.")").leadingFooter()
         }

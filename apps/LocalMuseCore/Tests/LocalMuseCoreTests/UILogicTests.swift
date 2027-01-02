@@ -1101,8 +1101,14 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(f.map(\.1), ["Yes", "1", "Gmail"])
     }
 
+    /// The switch moved from Advanced to the KrewBot page: what people look for finds it there.
+    func testSettingsSearchFindsWorkOnItsOwn() {
+        for q in ["check-in", "Background", "off", "work on its own", "on its own"] { XCTAssertTrue(SettingsPage.muse.matches(q), q) }
+        XCTAssertTrue(SettingsPage.advanced.matches("check-in"), "its hours are there")
+    }
+
     @MainActor func testThePromiseSwitchesSayWhenNothingIsLookedFor() {
-        let says = "No promises are looked for while the background check-in is off."
+        let says = "No promises are looked for while “Work on its own” is off."
         XCTAssertEqual(CheckInCard.paused(checkIn: false, PromisesFinding(mail: true, texts: false), messagesOn: false), says)
         XCTAssertEqual(CheckInCard.paused(checkIn: false, PromisesFinding(mail: false, texts: true), messagesOn: true), says)
         XCTAssertNil(CheckInCard.paused(checkIn: true, PromisesFinding(mail: true, texts: true), messagesOn: true), "the check-in is on")

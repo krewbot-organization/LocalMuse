@@ -343,7 +343,8 @@ Offer these, one at a time. Skip any the person doesn't want.
   `read -rs KEY && printf %s "$KEY" | krewbot secret set composio; unset KEY`
   and add apps in Settings → Connections → All connections. Removing the key leaves the accounts in their
   Composio project.
-- **Check-ins** (the assistant looks at mail and calendar during the day): edit `"checkIn"` (see below).
+- **Check-ins** (the assistant looks at mail and calendar during the day): on or off with "Work on its own" in Settings → KrewBot,
+  or edit `"checkIn"` (see below).
 - **Usage metrics to Prometheus** (optional). To watch tokens, each chat's context and compactions in the
   person's own Prometheus (or any OTLP backend), set `"telemetry": {"metrics": {"url": "https://…/api/v1/otlp/v1/metrics"}}`
   in settings.json (Prometheus needs `--web.enable-otlp-receiver`). If the endpoint needs a token:
@@ -460,7 +461,7 @@ full JSON Schema with each key's description.
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
 | `power.keepAwake` / `power.keepDiskAwake` | `false` / `false` | The Mac running KrewBot (plugged in) doesn't sleep when idle / its disks don't spin down, so the phone reaches it and schedules run on time |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
-| `checkIn.enabled` | `true` | Background check-ins |
+| `checkIn.enabled` | `true` | Background check-ins, the news and the ideas: "Work on its own" in Settings → KrewBot. Schedules run either way |
 | `checkIn.startHour` / `endHour` | `7` / `22` | The window, in the person's local hours; the first run of the day is the morning pass |
 | `checkIn.everyHours` | `2` | How often, 1–12. Hosted, each check-in runs a fixed 0–10 min after its hour (per assistant); user schedules run on time |
 | `feed.weekAhead` | `true` | A Feed post on Sunday afternoon with what's special in the week ahead. "Less like this" on it turns it off. Alpha: only with `alpha.proactive` |

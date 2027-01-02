@@ -12,10 +12,12 @@ function parking() {
   const notices: { title: string; body: string }[] = [];
   let mornings = 0;
   let runs = 0;
+  let checkIns = true;
   const p = new Parking({
     db: openDatabase(":memory:"),
     runMissedMorning: async () => void mornings++,
     notify: (n) => notices.push(n),
+    checkInsOn: () => checkIns,
     afterRun: () => void runs++,
     now: () => now,
   });
@@ -26,6 +28,7 @@ function parking() {
     sec,
     mornings: () => mornings,
     runs: () => runs,
+    checkIns: (on: boolean) => void (checkIns = on),
     at: (s: number) => void (now = s * 1000),
   };
 }
@@ -64,6 +67,21 @@ test("The notice goes out at the time the gateway named, once per park date, and
   at(later - DAY);
   expect(p.tick()).toBe(true);
   expect(notices).toHaveLength(2);
+});
+
+test("With check-ins off nothing says they'll pause; turned on again in time, it does", () => {
+  const { p, notices, sec, at, checkIns } = parking();
+  p.used();
+  const parksAt = sec() + 14 * DAY;
+  p.idleAnswered({ state: "suspending", parksAt, parkNoticeAt: parksAt - DAY });
+  checkIns(false);
+  at(parksAt - DAY);
+  expect(p.noticeDueAt()).toBeUndefined();
+  expect(p.tick()).toBe(false);
+  expect(notices).toEqual([]);
+  checkIns(true);
+  expect(p.tick()).toBe(true);
+  expect(notices).toEqual([PARK_NOTICE]);
 });
 
 test("An ended subscription's park date comes in the up report's answer; one without it changes nothing", () => {

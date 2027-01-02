@@ -37,6 +37,8 @@ export interface ParkingDeps {
   runMissedMorning(): Promise<unknown>;
   /** Tells the devices, through the normal push path (an alert). */
   notify(n: { title: string; body: string }): void;
+  /** Check-ins run at all (checkIn.enabled): off, none pause tomorrow, and no notice says so. */
+  checkInsOn?(): boolean;
   /** The notice went out: a hosted machine woken for it may sleep again soon. */
   afterRun?(): void;
   /** Wall clock, ms. */
@@ -116,6 +118,7 @@ export class Parking {
 
   /** When the day-before notice is due (ms), for the wake clock; undefined when there's none to send. */
   noticeDueAt(): number | undefined {
+    if (this.d.checkInsOn?.() === false) return undefined;
     const parksAt = this.num(PARKS_AT);
     const noticeAt = this.num(NOTICE_AT);
     if (parksAt === undefined || noticeAt === undefined || this.num(NOTICED) === parksAt || this.parked()) return undefined;

@@ -486,6 +486,33 @@ test("a Mac that was away at the check-in is asked once when it's back", async (
   expect(calls).toHaveLength(1);
 }, 60_000);
 
+test("with the check-in off no text is looked at: not when the Mac is back, nor when the switch for texts is turned on again", async () => {
+  const provider = (tools: string[]) => s().mac.register("fake", tools, sendToMac);
+  const own = `I'll bring the ladder on ${day(3)}`;
+  finds({ mail: "M1", what: "Bring the ladder", day: day(3), quote: own });
+  await look({ hits: [chat([mine(own)])] });
+  expect(list()).toHaveLength(1);
+  provider([]);
+  await look();
+  calls = [];
+  await t.host.call("settings.setCheckIn", { enabled: false });
+  try {
+    provider(["mac_messages_since"]);
+    await Bun.sleep(100);
+    expect(calls).toEqual([]);
+    // What was noted before stays.
+    expect(list()).toHaveLength(1);
+    await t.host.call("promises.setFinding", { texts: false });
+    await t.host.call("promises.setFinding", { texts: true });
+    await Bun.sleep(100);
+    expect(calls).toEqual([]);
+  } finally {
+    await t.host.call("settings.setCheckIn", { enabled: true });
+  }
+  await look();
+  expect(calls).toHaveLength(1);
+}, 60_000);
+
 test("the apps' switch: each is set alone, and it isn't there while others use the assistant", async () => {
   expect(await t.host.call("promises.setFinding", { texts: false })).toMatchObject({ mail: true, texts: false });
   expect(await t.host.call("promises.setFinding", { mail: false })).toMatchObject({ mail: false, texts: false });

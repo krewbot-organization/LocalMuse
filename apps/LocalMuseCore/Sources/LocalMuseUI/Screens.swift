@@ -1265,7 +1265,7 @@ struct SkillsCard: View {
     }
 }
 
-/// When the background check-in runs (design §11): on/off, the window and how often.
+/// When the background check-in runs (design §11): the window and how often. On and off is `workOnItsOwn`.
 struct CheckInCard: View {
     let session: Session
     @State private var error: String?
@@ -1274,7 +1274,7 @@ struct CheckInCard: View {
 
     var body: some View {
         if let settings {
-            Toggle("Check in on my mail and calendar", isOn: .init(get: { settings.enabled }, set: { on in run { try await session.setCheckIn(enabled: on) } }))
+            Text("Turn it on or off on the KrewBot page.")
                 // Also when a look at the texts may have finished: that comes without an event.
                 .task(id: settings.lastRunAt) { await session.loadPromisesFinding() }
             Picker("From", selection: .init(get: { settings.startHour }, set: { h in run { try await session.setCheckIn(startHour: h) } })) {
@@ -1289,8 +1289,10 @@ struct CheckInCard: View {
                 ForEach([1, 2, 3, 4, 6, 8, 12], id: \.self) { Text($0 == 1 ? "hour" : "\($0) hours").tag($0) }
             }
             .disabled(!settings.enabled)
-            Text("The first run each day is the morning pass, which always runs. \(lastRun)")
-                .font(.caption).foregroundStyle(.secondary)
+            if settings.enabled {
+                Text("The first run each day is the morning pass, which always runs. \(lastRun)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             let finding = session.promisesFinding
             if let mail = finding.mail {
                 Toggle("Find promises in mail", isOn: .init(get: { mail }, set: { on in run { try await session.setPromisesFinding(mail: on) } }))
@@ -1318,10 +1320,13 @@ struct CheckInCard: View {
         }
     }
 
+    /// The switch for everything the assistant does by itself (checkIn.enabled), on Settings' KrewBot page.
+    static let workOnItsOwn = "Work on its own"
+
     /// Under the switches while one that shows is on, but the check-in, which does the looking, is off.
     static func paused(checkIn: Bool, _ finding: PromisesFinding, messagesOn: Bool) -> String? {
         guard !checkIn, finding.mail == true || (finding.texts == true && messagesOn) else { return nil }
-        return "No promises are looked for while the background check-in is off."
+        return "No promises are looked for while “\(workOnItsOwn)” is off."
     }
     static func texts(lookedAt: Int64?) -> String {
         "Every two hours in the day, your Mac looks through new texts for ones that name a day or time. Those, with a message or two around them, go to the AI model you chose. Codes and businesses are left out. I say so in the chat when something is due or hasn't come."

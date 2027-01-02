@@ -105,7 +105,10 @@ describe("a hosted machine and its gateway", () => {
     await until("the hand-over's answer", () => parking.num("parking.parksAt") !== undefined);
     expect(t.app.services.parking.noticeDueAt()).toBeUndefined(); // parked: nothing to say
     t.app.services.parking.upReported({});
+    expect(t.app.services.parking.noticeDueAt()).toBeUndefined(); // check-ins are off here: none will pause
+    t.app.services.settings.setCheckIn({ enabled: true });
     expect(t.app.services.parking.noticeDueAt()).toBe((parksAt - 86_400) * 1000);
+    t.app.services.settings.setCheckIn({ enabled: false });
     const beats = gw.of("lm-heartbeat").length + 1; // one may have been on its way
     await stays("heartbeating", () => gw.of("lm-heartbeat").length > beats, 2500);
   }, 30_000);
