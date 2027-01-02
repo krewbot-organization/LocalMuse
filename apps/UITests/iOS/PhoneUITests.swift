@@ -222,6 +222,20 @@ final class PhoneUITests: XCTestCase {
         attachSettled(app, "feed-composio-gmail")
     }
 
+    /// A large iPhone held sideways shows the list over the chat, as on an iPad: its rows open their page.
+    func testTheListOpensPagesOnALargePhoneHeldSideways() throws {
+        XCTAssertTrue(app.buttons["tab.feed"].firstMatch.waitForExistence(timeout: 30))
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let row = app.cells.containing(NSPredicate(format: "label == 'Feed'")).firstMatch
+        guard row.waitForExistence(timeout: 15) else {
+            if app.buttons["tab.feed"].firstMatch.exists { throw XCTSkip("only the large iPhones have this layout") }
+            return XCTFail("no list")
+        }
+        row.tap()
+        app.waitFor("What I look for")
+    }
+
     func testFeedSwipeHides() {
         tab("Feed")
         let card = app.waitFor("Board meeting cancelled")
@@ -535,7 +549,9 @@ final class PhoneUITests: XCTestCase {
         let row = app.descendants(matching: .any)["settings.\(id)"]
         XCTAssertTrue(app.buttons["settings.close"].firstMatch.waitForExistence(timeout: 10), "Settings didn't open")
         // The last ones are below the edge, where the list doesn't make them yet.
-        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        // Whole on screen: a tap at the screen's foot is the system's.
+        let foot = app.windows.firstMatch.frame.maxY - 40
+        for _ in 0..<6 where !(row.exists && row.isHittable && row.frame.maxY < foot) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(id) category in Settings")
         row.tap()
     }

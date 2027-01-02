@@ -2,6 +2,7 @@
 // count any press as a tap until the system opens the menu, at about half a second: a finger lifted just before that
 // opened the chat instead of its options. Here a press past `PressWatch.tapLimit` is never a tap: the options come,
 // or nothing happens. A swipe that starts on such a row isn't a tap either.
+import LocalMuseCore
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -11,6 +12,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// beside everything else, takes no touch away and delays none. The touch's own times count, not a timer: a timer
 /// runs late while the app is busy, and a long press then passed for a tap. VoiceOver and a keyboard touch nothing,
 /// so they always count as a tap.
+/// It also tells ClientUsage that the app is in use: only that, never where or what was touched.
 final class PressWatch: UIGestureRecognizer {
     /// Above a slow tap (about 0.2 s), below the system's menu (about 0.45 s).
     static let tapLimit: TimeInterval = 0.35
@@ -53,9 +55,11 @@ final class PressWatch: UIGestureRecognizer {
         for touch in touches { Self.fingers[touch] = Press(start: touch.timestamp, at: touch.location(in: nil)) }
         Self.count += 1
         Self.last = (false, false)
+        ClientUsage.shared.interaction()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        ClientUsage.shared.interaction()
         for touch in touches {
             guard let press = Self.fingers[touch] else { continue }
             let at = touch.location(in: nil)
