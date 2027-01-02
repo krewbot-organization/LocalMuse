@@ -490,6 +490,8 @@ export function macTools(
         query: z.string().max(200).optional().describe("Only events whose title, location or notes contain this"),
       },
       readOnly: true,
+      // Changing or deleting one of the events it lists.
+      wayOn: ["mac_calendar_update", "mac_calendar_delete"],
     }),
     mac({
       name: "mac_calendar_create",
@@ -582,6 +584,8 @@ export function macTools(
         "Look people up in the user's Contacts by name, email, phone or company; each comes with its id, phones, emails and postal addresses. Look here before saying someone's address, email or phone is missing.",
       input: { query: z.string().min(1).max(200) },
       readOnly: true,
+      // A new number or address for someone it found.
+      wayOn: ["mac_contact_add", "mac_contact_update"],
     }),
     mac({
       name: "mac_contact_create",

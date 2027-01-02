@@ -125,7 +125,12 @@ Bun.serve({
       const asksSummary = last.includes("structured summary") || last.includes("summary template");
       const full = real && asksSummary && promptTokens + SUMMARY_TOKENS > Number(arg("-c"));
       if (full) log({ full: { promptTokens, room: Number(arg("-c")) - promptTokens } });
-      if (real && promptTokens > Number(arg("-c"))) {
+      // A "summary-retry-exceeds" file next to the model: a summary's retry (its longer output limit) is refused as too
+      // long for the context, as llama-server refused one a dense chat sent a few tokens over its window. 16,384:
+      // summary.ts SUMMARY_RETRY_TOKENS (this script runs on its own, so the number is written out).
+      const retryRefused =
+        asksSummary && (body as { max_tokens?: number }).max_tokens === 16_384 && existsSync(join(dirname(model), "summary-retry-exceeds"));
+      if (retryRefused || (real && promptTokens > Number(arg("-c")))) {
         log({ exceeded: { promptTokens, ctx: Number(arg("-c")) } });
         const message = "the request exceeds the available context size, try increasing it";
         const error = { code: 400, message, type: "exceed_context_size_error", n_prompt_tokens: promptTokens, n_ctx: Number(arg("-c")) };

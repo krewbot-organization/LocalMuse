@@ -2193,28 +2193,31 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return cua.list().length ? "ready" : "unavailable";
   };
   /** The stable context's instructions: the same for every chat. */
+  // On a core list, the tools it names that aren't listed are written as the run_tool calls that run them.
   const stableInstructions = () =>
-    buildStableInstructions({
-      assistantName: settings.assistantName,
-      wiki,
-      memoryDir: paths.memory,
-      workspaceDir: paths.workspace,
-      ...(storage.length ? { storageDir: storage[0] } : {}),
-      storageOff,
-      skillsDir: paths.skills,
-      sandboxed: !fullAccess(),
-      runsOn: runsOn(),
-      paired: devices.list().map((d) => d.platform),
-      harness: harnessGate.available,
-      cua: cuaStatus(),
-      friends: !friendsOn()
-        ? undefined
-        : late.friends
-            ?.list()
-            .filter((f) => f.status === "friends")
-            .map((f) => f.name),
-      allListed: !mcp.stableCore(),
-    });
+    mcp.asRunTool(
+      buildStableInstructions({
+        assistantName: settings.assistantName,
+        wiki,
+        memoryDir: paths.memory,
+        workspaceDir: paths.workspace,
+        ...(storage.length ? { storageDir: storage[0] } : {}),
+        storageOff,
+        skillsDir: paths.skills,
+        sandboxed: !fullAccess(),
+        runsOn: runsOn(),
+        paired: devices.list().map((d) => d.platform),
+        harness: harnessGate.available,
+        cua: cuaStatus(),
+        friends: !friendsOn()
+          ? undefined
+          : late.friends
+              ?.list()
+              .filter((f) => f.status === "friends")
+              .map((f) => f.name),
+        allListed: !mcp.stableCore(),
+      }),
+    );
   /** What the agent's own tools may touch: the sandbox, the forbidden list (also what mail may attach). */
   const guardContext = (): GuardContext => ({
     policy,

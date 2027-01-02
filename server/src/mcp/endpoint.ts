@@ -1,3 +1,4 @@
+import { runToolCall } from "./run-tool-call.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, isInitializeRequest, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -113,6 +114,12 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    * its `krewbotTools` or `only`, never in chats.
    */
   passOnly?: boolean;
+  /**
+   * A look's way on: the tools that act on what it shows (mac_calendar_events: update, delete). When a model that lists
+   * only the core makes the look again and again, it's told the ones not on its list as run_tool calls (Repeats' wayOut).
+   * Not for a look made again on purpose, to wait (a search for a code that's on its way, a job's progress).
+   */
+  wayOn?: readonly string[];
   /** An alpha feature's tool: false while that alpha is off (find_tools doesn't find it then). */
   alpha?: () => boolean;
   /**
@@ -452,9 +459,65 @@ export class McpEndpoint {
 
   /** A tool's description, with its how-to on the stable context. */
   private described(t: { name: string; description: string }, stable?: boolean): string {
-    const howTo = stable ? this.stable?.howTo(t.name) : undefined;
+    return stable ? this.asRunTool(this.withHowTo(t)) : t.description;
+  }
+
+  /** A tool's description with its how-to, as written. */
+  private withHowTo(t: { name: string; description: string }): string {
+    const howTo = this.stable?.howTo(t.name);
     return howTo ? `${t.description}\n\n${howTo}` : t.description;
   }
+
+  /** A listed look's way on (wayOn) that isn't on the core list and can be used here; none on a cloud list. */
+  wayOut(name: string): string[] {
+    const t = this.stable?.core() ? this.stableTools().find((x) => x.name === name) : undefined;
+    const unlisted = new Set(this.unlisted());
+    return (t?.wayOn ?? []).filter((n) => unlisted.has(n));
+  }
+
+  /**
+   * Our tools that text can name as a run_tool call while only the core is listed: usable here, not on the core. A
+   * model the person runs on llama-server can't call a name that isn't listed (its grammar allows only listed names):
+   * named bare, it came out as the listed tool nearest to it, again and again.
+   */
+  private unlisted(): string[] {
+    const core = this.stable?.core();
+    if (!core) return [];
+    return this.tools
+      .filter((t) => !core.has(t.name) && !t.passOnly && (t.alpha?.() ?? true) && (t.available?.() ?? true))
+      .map((t) => t.name);
+  }
+
+  /**
+   * Text on a core list with every tool of ours named in it that isn't listed (and can be used here) written as the
+   * run_tool call that runs it, from the list itself so the two can't drift. Without a core (a cloud model) it's as
+   * written. It changes only when the list or what can be used does.
+   */
+  asRunTool(text: string): string {
+    const re = this.unlistedPattern();
+    return re ? text.replace(re, (name) => runToolCall(name)) : text;
+  }
+
+  /**
+   * The unlisted names as they appear in text: snake_case ones anywhere as a word; a plain word (track) only as a name,
+   * in brackets or backticks, not the English word.
+   */
+  private unlistedPattern(): RegExp | undefined {
+    const names = this.unlisted().sort((a, b) => b.length - a.length);
+    if (!names.length) return undefined;
+    const key = names.join(",");
+    if (this.pattern?.key === key) return this.pattern.re;
+    const snake = names.filter((n) => n.includes("_"));
+    const plain = names.filter((n) => !n.includes("_"));
+    const parts = [
+      ...(snake.length ? [`(?<![\\w."])(?:${snake.join("|")})(?![\\w"])`] : []),
+      ...(plain.length ? [`(?<=[(\`])(?:${plain.join("|")})(?=[)\`])`] : []),
+    ];
+    const re = new RegExp(parts.join("|"), "g");
+    this.pattern = { key, re };
+    return re;
+  }
+  private pattern?: { key: string; re: RegExp };
 
   /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */
   stableDescriptions(): Record<string, string> {

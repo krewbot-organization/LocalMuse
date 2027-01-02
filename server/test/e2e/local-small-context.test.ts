@@ -132,6 +132,21 @@ for (const stable of [true, false]) {
       expect(r.summaries).toBeGreaterThan(0);
     }, 240_000);
 
+    // A summary that fails twice (the engine's, mid-chat: the window is full) is replaced by KrewBot's checkpoint of the
+    // latest turns; the turn goes on from it. Seen: after a retry the model server refused (too long for the window), no
+    // request followed and the chat hung: the refusal, left unread, held the model's slot.
+    test("a summary that fails twice mid-chat: the checkpoint takes its place and the chat gets its answers", async () => {
+      for (const f of ["summary-overflow", "summary-retry-exceeds"]) writeFileSync(join(models(), f), "");
+      try {
+        const r = await long("Fails twice", [chinese(6000), code(260), table(320), chinese(7000)]);
+        expect(r.summaries).toBeGreaterThan(0);
+        // The retry was refused, and the chat still got its answers (above).
+        expect(r.refused).toBeGreaterThan(0);
+      } finally {
+        for (const f of ["summary-overflow", "summary-retry-exceeds"]) rmSync(join(models(), f), { force: true });
+      }
+    }, 240_000);
+
     // The start grows (a feature's words, a longer memory) by a little or a lot: a chat near the window's edge still
     // gets its answers. Seen: about 50 more tokens at the start left a summary no room to write, and the turn failed.
     for (const grow of [100, 500]) {

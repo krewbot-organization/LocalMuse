@@ -136,9 +136,17 @@ export function checkedSummary(path: string, request: string, raw: string, conte
   return { use: format.reply(body, trimmed(format, body, context), stream) };
 }
 
-/** A response read to its end, nothing passed on yet: how it ended, its text, and the same response to pass on (its bytes as they came). */
+/**
+ * A response read to its end, nothing passed on yet: how it ended, its text, and the same response to pass on (its bytes
+ * as they came). A refusal too: the local gate frees its model slot only once a response is read or cancelled, so one
+ * left unread (a retry refused, replaced by the checkpoint) held the slot, and the chat's next call waited forever.
+ */
 async function whole(res: Response): Promise<{ res: Response; end?: SummaryEnd; text: string }> {
-  if (!res.ok || !res.body) return { res, text: "" };
+  if (!res.body) return { res, text: "" };
+  if (!res.ok) {
+    const bytes = await res.arrayBuffer().catch(() => new ArrayBuffer(0));
+    return { res: new Response(bytes, { status: res.status, statusText: res.statusText, headers: res.headers }), text: "" };
+  }
   let bytes: ArrayBuffer;
   try {
     bytes = await res.arrayBuffer();
