@@ -127,8 +127,8 @@ public struct TrackingListResult: Decodable, Sendable {
     public let groups: Bool?
 }
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
-/// Whether promises are looked for in `mail` and in `texts`; nil where there's no such switch.
-public struct PromisesFinding: Decodable, Sendable { public let mail: Bool?; public let texts: Bool?; public let textsLookedAt: Int64? }
+/// Whether promises are looked for in `mail` and in `texts`, and when a look last saw all the texts; nil where there's no such switch.
+public struct PromisesFinding: Decodable, Equatable, Sendable { public var mail: Bool?; public var texts: Bool?; public var textsLookedAt: Int64? }
 public struct AccountsResult: Decodable, Sendable {
     public let accounts: [Account]
 }
@@ -443,6 +443,14 @@ public extension Connection {
     }
     func dismissTracking(_ id: String) async throws -> TrackingItem {
         try await call("tracking.dismiss", ["id": id], as: TrackingItemResult.self).item
+    }
+
+    /// The owner's switches; nothing in it for a guest, and absent on servers from before it.
+    func promisesFinding() async throws -> PromisesFinding { try await call("promises.finding") }
+    /// Only what's given changes.
+    func setPromisesFinding(mail: Bool? = nil, texts: Bool? = nil) async throws -> PromisesFinding {
+        struct Params: Encodable { let mail: Bool?; let texts: Bool? }
+        return try await call("promises.setFinding", Params(mail: mail, texts: texts))
     }
 
     func feed() async throws -> FeedResult { try await call("feed.list") }
