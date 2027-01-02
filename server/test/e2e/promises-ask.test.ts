@@ -541,8 +541,12 @@ test("with two of the same person, a bare answer closes only the one just asked 
   // In its own words too the name alone fits both.
   expect(await closing("Anna brought it back yesterday", other)).toContain("Ask the user first");
   expect(await closing("I have it already, the key", again)).toContain("Done.");
-  // Closed, it still isn't clear that the other one is meant.
-  expect(await closing("Anna brought it back yesterday", other)).toContain("Ask the user first");
+  // Closed, it still isn't clear that the other one is meant. Asked with its words, a yes in any language is.
+  t.fake.enqueue({ tools: [{ name: "mcp__krewbot__promises", input: { action: "done", id: other } }] }, (req) => ({
+    text: `Meinst du ${/“[^”]+”/.exec(req.toolResults.at(-1)!.text)![0]} (Anna)?`,
+  }));
+  await t.ask(t.mainChatId, "Anna brought it back yesterday");
+  expect(await closing("Ja", other)).toContain("Done.");
   s().promises.forget("chat");
 }, 90_000);
 

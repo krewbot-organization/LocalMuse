@@ -95,7 +95,9 @@ export function promiseTools(d: PromiseTalk) {
         const another = d.promises.list().some((x) => x.id !== p.id && sharesWord(x.who, p.who));
         const names = (text: string) => mentions(text, p.what) || (!another && sharesWord(p.who, text));
         if (!trusted && !names(own) && (onlyThanks(own) || !names(said.after)))
-          return no(`Ask the user first whether they mean "${p.what}" (${p.who}).`);
+          return no(
+            `Ask the user first whether they mean “${p.what}” (${p.who}). Write those words in quotes exactly so, in another language too.`,
+          );
         const now = d.promises.setState(p.id, action === "done" ? "done" : action === "remove" ? "removed" : "open");
         return { text: `Done. Tell the user which one it was: ${line(now)}` };
       },
