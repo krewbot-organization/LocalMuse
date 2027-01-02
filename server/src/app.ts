@@ -1476,6 +1476,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         (r, p) => localModel.gate.handle(r, p),
         localModel.info().context,
         async (b) => (await localModel.gate.lessThinking(b)) ?? b,
+        (b) => localModel.gate.promptTokens(b, req.signal),
       ).finally(() => {
         summaries.delete(session);
         const id = services.turns?.chatForSession(session);
@@ -3893,6 +3894,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       clearInterval(ticker);
       // Before anything a turn uses goes: one ending now was cut off, and nothing queued behind it starts.
       services.turns.closing();
+      training.stop();
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
       await step("local model", () => localModel.stop());
       stopPush();

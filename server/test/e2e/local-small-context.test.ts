@@ -32,6 +32,7 @@ const table = (rows: number) =>
 const START_ROOM = 8000;
 
 type Entry = { body?: { messages: Array<{ content: unknown }> }; exceeded?: unknown; full?: unknown; promptTokens?: number };
+const LEFT_OUT = "were too long to include here and were left out";
 const isSummary = (e: Entry) =>
   /summarize the conversation|Update the existing checkpoint/.test(JSON.stringify(e.body?.messages.at(-1)?.content ?? ""));
 
@@ -115,6 +116,8 @@ for (const stable of [true, false]) {
         summaries: seen.filter((e) => e.body && isSummary(e)).length,
         refused: seen.filter((e) => e.exceeded).length,
         cramped: seen.filter((e) => e.full).length,
+        // Summary requests with older messages left out to fit the window.
+        fitted: seen.filter((e) => e.body && isSummary(e) && JSON.stringify(e.body.messages).includes(LEFT_OUT)).length,
       };
     };
 
@@ -125,11 +128,17 @@ for (const stable of [true, false]) {
       );
       expect(r.summaries).toBeGreaterThan(0);
       expect([r.refused, r.cramped]).toEqual([0, 0]);
+      // An ordinary chat's summary requests are sent as OpenCode asked: nothing left out.
+      expect(r.fitted).toBe(0);
     }, 240_000);
 
     test("a long chat of text that counts more than characters / 4 (Chinese, code, tables) always gets its answers", async () => {
       const r = await long("Dense", [chinese(6000), code(260), table(320), chinese(7000), code(260), chinese(6000)]);
       expect(r.summaries).toBeGreaterThan(0);
+      // Seen: a summary request over the window was refused, or left its summary no room and was asked again. Now the
+      // oldest messages after the previous summary are left out until it leaves the summary room.
+      expect(r.fitted).toBeGreaterThan(0);
+      expect([r.refused, r.cramped]).toEqual([0, 0]);
     }, 240_000);
 
     // A summary that fails twice (the engine's, mid-chat: the window is full) is replaced by KrewBot's checkpoint of the

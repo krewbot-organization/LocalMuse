@@ -2622,7 +2622,7 @@ public final class Session {
     /// More like this: the next pass leans that way.
     public func moreLikeThis(_ id: String) async throws { upsertIdea(try await conn().ideaFeedback(id, .more)) }
 
-    // What the Feed looks for. Read only where it's shown: the news searches for a worked-out topic once the owner can see it.
+    // What the Feed looks for.
     public func loadFeedInterests() async {
         do { feedInterests = try await conn().feedInterests() } catch ConnectionError.rpc(let code, _) where code == -32601 {
             feedInterests = nil // MethodNotFound: an older server

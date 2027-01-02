@@ -104,6 +104,7 @@ export interface TrainingDeps {
 export class Training {
   /** Texts are to be looked through (PromiseTexts says so, at each look). */
   private texts: boolean | undefined;
+  private stopped = false;
 
   constructor(private readonly d: TrainingDeps) {}
 
@@ -196,7 +197,12 @@ export class Training {
   /** The question goes, comes or changes with the model and with what's connected. */
   async check(): Promise<void> {
     await this.d.prepare();
-    this.update();
+    // The server stopped meanwhile: the database is closed.
+    if (!this.stopped) this.update();
+  }
+
+  stop(): void {
+    this.stopped = true;
   }
 
   /**

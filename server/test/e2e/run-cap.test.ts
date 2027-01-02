@@ -64,13 +64,13 @@ test("a step under way at the cap is let finish; one past the grace is cut off a
     text: "Paid.\nResult: paid",
   });
   const finished = await run("Finishes its step");
-  // The step running at 3 seconds ended by itself (at about 5, within the grace), and no new one started: no step named.
-  expect(
-    t.fake.workerRequests
-      .at(-1)!
-      .toolResults.map((r) => r.text)
-      .join(),
-  ).toContain("paid");
+  // The step running at 3 seconds ended by itself (at about 5, within the grace), and no new one started: its result is
+  // kept in the run, done, as the person sees it. (The model may not see it: the run stops as soon as no step runs.)
+  const steps = (t.app.services.db.query("SELECT parts FROM messages WHERE parts LIKE '%Pay the invoice%'").all() as { parts: string }[])
+    .flatMap((r) => JSON.parse(r.parts) as { type: string; summary?: string; status?: string; output?: string }[])
+    .filter((p) => p.type === "tool");
+  expect(steps.find((p) => p.summary === "Pay the invoice")).toMatchObject({ status: "done", output: "paid" });
+  expect(steps.filter((p) => p.status === "done").map((p) => p.summary)).toEqual(["First", "Pay the invoice"]);
   expect(finished.result).toBe("failed: stopped after 3 seconds of work");
 
   t.fake.reset();

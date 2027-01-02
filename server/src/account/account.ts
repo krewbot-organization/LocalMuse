@@ -503,18 +503,31 @@ export class Account {
     this.ensureRow(oh, trust.role);
     let cursor = this.row(oh)?.log_cursor ?? undefined;
     try {
-      for (let page = 0; page < MAX_LOG_PAGES; page++) {
+      // A connection kept from before a suspend is dead after the resume: the read fails at once. Once more at once, on
+      // a new connection and signed again (a timeout isn't that: no second wait). At most once per sync.
+      let fresh = false;
+      const post = async (after?: string): Promise<Response> => {
         const read = await sign(
           "lm-logread",
           { aid: this.d.identity.id, oh, iat: this.nowSeconds(), nonce: crypto.randomUUID() },
           this.d.identity,
         );
-        const res = await (this.d.fetch ?? fetch)(new URL("/v1/account/log", this.d.cloudUrl()), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ read, ...(cursor ? { after: cursor } : {}) }),
-          signal: AbortSignal.timeout(15_000),
-        });
+        try {
+          return await (this.d.fetch ?? fetch)(new URL("/v1/account/log", this.d.cloudUrl()), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ read, ...(after ? { after } : {}) }),
+            signal: AbortSignal.timeout(15_000),
+            ...(fresh ? { keepalive: false } : {}),
+          });
+        } catch (err) {
+          if (fresh || (err instanceof Error && err.name === "TimeoutError")) throw err;
+          fresh = true;
+          return post(after);
+        }
+      };
+      for (let page = 0; page < MAX_LOG_PAGES; page++) {
+        const res = await post(cursor);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = (await res.json()) as { entries?: unknown; cursor?: unknown };
         if (!Array.isArray(body.entries) || (body.cursor !== undefined && typeof body.cursor !== "string")) throw new Error("bad answer");

@@ -570,10 +570,13 @@ struct SettingsPageView: View {
         } else {
             ConnectionsSections(session: session)
         }
+        TrainingSection(session: session)
         // A hosted assistant browses with the Chromium in its container: nothing to pick.
         if !session.isHosted { browserSection }
         Section {
             VaultCard(session: session)
+                // For TrainingSection, which may have nothing to hang this on: the card, another model or another account changes it.
+                .task { await session.loadTraining() }
         } header: {
             Text("Vault")
         } footer: {

@@ -151,6 +151,7 @@ const SUBCOMMAND_RUNNERS: Record<string, string[]> = {
   uv: ["run", "tool"],
   poetry: ["run"],
   pipenv: ["run"],
+  pipx: ["run"],
   bundle: ["exec"],
   conda: ["run"],
   pixi: ["run", "exec"],
@@ -246,8 +247,10 @@ function unreadableOptions(cmd: string, words: string[]): boolean {
   return false;
 }
 
-/** Programs that run what a file in the folder says (a Makefile, package.json's scripts, a justfile…). */
-const BUILD_RUNNERS = new Set("make gmake just ninja task npm yarn pnpm".split(" "));
+/** Programs that run what a file in the folder says (a Makefile, package.json's scripts, a justfile, project tasks…). */
+const BUILD_RUNNERS = new Set(
+  "make gmake just ninja task npm yarn pnpm hatch pdm rye pixi mise pipenv deno rake composer tox nox poe".split(" "),
+);
 /** bun's own commands that run no package.json script; anything else may. */
 const BUN_NOT_SCRIPTS = new Set(
   "test install i add a remove rm update upgrade x build pm link unlink init create outdated publish patch".split(" "),
@@ -915,6 +918,8 @@ function split(
     const cmd = basename(first);
     // A runner: the program it starts decides.
     const at = w.length - stripPrefixes(w).length;
+    // A build runner: what it runs comes from a file in the folder.
+    if (buildRunner(w)) return true;
     const sub = subcommandAt(cmd, w.slice(at));
     if (PROGRAM_RUNNERS.has(cmd) || sub > 0) {
       const inner = w.slice(at + (PROGRAM_RUNNERS.has(cmd) ? 1 : sub + 1));
