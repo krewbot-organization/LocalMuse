@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   log:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - run: |
