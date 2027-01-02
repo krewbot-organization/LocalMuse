@@ -157,6 +157,8 @@ public final class Session {
     private(set) var allFeedPosts: [FeedPost] = []
     /// The Feed to show: its "ask a friend" suggestions only while Friends is on (alpha, FriendsGate).
     public var feedPosts: [FeedPost] { allFeedPosts.filter(friendsGate.showsFeedPost) }
+    /// What the daily news looks for, the person's own lines first; nil until read, and on servers that don't say.
+    public private(set) var feedInterests: [FeedInterest]?
     /// Every idea the server listed or sent (Ideas, ideas.md), in the server's order: personal ones newest first,
     /// then the catalog. `ideas` is what the page lists.
     private(set) var allIdeas: [Idea] = []
@@ -2617,6 +2619,24 @@ public final class Session {
 
     /// More like this: the next pass leans that way.
     public func moreLikeThis(_ id: String) async throws { upsertIdea(try await conn().ideaFeedback(id, .more)) }
+
+    // What the Feed looks for. Read only where it's shown: the news searches for a worked-out topic once the owner can see it.
+    public func loadFeedInterests() async {
+        do { feedInterests = try await conn().feedInterests() } catch ConnectionError.rpc(let code, _) where code == -32601 {
+            feedInterests = nil // MethodNotFound: an older server
+        } catch {}
+    }
+    public func addFeedInterest(_ text: String) async throws { feedInterests = try await conn().addFeedInterest(text) }
+    public func removeFeedInterest(_ id: String) async throws { feedInterests = try await conn().removeFeedInterest(id) }
+    /// Another text for one of them: the new one first, so a failure never loses a line.
+    public func changeFeedInterest(_ old: FeedInterest, to text: String) async throws {
+        let c = try await conn()
+        let before = feedInterests ?? []
+        let after = try await c.addFeedInterest(text)
+        feedInterests = after
+        guard old.isReplaced(by: text, before: before, after: after) else { return }
+        feedInterests = try await c.removeFeedInterest(old.id)
+    }
 
     /// Not interested: the row goes at once (back if the call fails). Called again with a reason or a few words (Give
     /// feedback), it only records them.

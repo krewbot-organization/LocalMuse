@@ -1597,15 +1597,21 @@ public struct TrackingTidy: Codable, Hashable, Sendable {
     public init(kind: Kind, itemIds: [String]) { self.kind = kind; self.itemIds = itemIds }
 }
 
-/// One Feed card: something worth knowing, tied to one real source.
 /// One line of "What I look for" on top of the Feed.
 public struct FeedInterest: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var text: String
     /// The person's own line; false: worked out from their chats.
     public var own: Bool
+
+    /// Whether `text`, just added, is on the list beside this one, so this one can go. Not when the server read it as
+    /// the same line ("- jazz" for "jazz"): then nothing was added, and removing this one would lose it.
+    func isReplaced(by text: String, before: [FeedInterest], after: [FeedInterest]) -> Bool {
+        after.contains { x in x.id != id && (x.text == text || !before.contains { $0.id == x.id }) }
+    }
 }
 
+/// One Feed card: something worth knowing, tied to one real source.
 public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     /// friend: a check-in's suggestion to ask a friend; its sourceUrl is a FriendAskLink.
     public enum SourceType: String, Codable, Sendable, OpenEnum { case gmail, calendar, web, app, friend, unknown }
