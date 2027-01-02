@@ -20,13 +20,6 @@ beforeAll(async () => {
   // Nothing from before this is on.
   mine("I'll send it by Friday.");
   await tick();
-  // Nor before one of the owner's apps shows them.
-  mine("I'll send it by Friday.");
-  await tick();
-  expect(t.fake.promisingRequests).toHaveLength(0);
-  expect(kvGet(t.app.services.db, "promises.queue")).toBeUndefined();
-  await t.host.call("promises.list", {});
-  await tick();
   expect(t.fake.promisingRequests).toHaveLength(0);
 }, 60_000);
 afterAll(async () => {
@@ -77,31 +70,15 @@ test("the person's own promise and another's are noted, without a word, and only
   const asked = JSON.stringify(t.fake.promisingRequests);
   expect(asked).not.toContain("great to hear");
   expect(asked).not.toContain("quote the hall");
-  const { promises } = await t.host.call("promises.list", {});
-  expect(promises).toMatchObject([
-    { by: "person", who: "Anna Smith", what: "Send the photos", day: day3, from: "mail", state: "open", now: false },
-    { by: "other", who: "Anna Smith", what: "Get the quote", day: day3, state: "open", now: false },
+  expect(list()).toMatchObject([
+    { by: "person", who: "Anna Smith", what: "Send the photos", day: day3, from: "mail", state: "open" },
+    { by: "other", who: "Anna Smith", what: "Get the quote", day: day3, state: "open" },
   ]);
   expect(t.app.services.tracking.openItems()).toEqual([]);
   expect((await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length).toBe(before);
   // Looked at once.
   await tick();
   expect(t.fake.promisingRequests).toHaveLength(1);
-}, 60_000);
-
-test("an own one is in Now from the day before until two days after", async () => {
-  const due = day(3);
-  mine(`I'll paint it on ${due}.`);
-  says({ mail: "M1", what: "Paint it", day: due, quote: `I'll paint it on ${due}.` });
-  await tick();
-  const start = now;
-  const shown: boolean[] = [];
-  for (const d of [1, 2, 3, 5, 6]) {
-    now = start + d * 86_400_000;
-    shown.push(list()[0]!.now);
-  }
-  now = start;
-  expect(shown).toEqual([false, true, true, true, false]);
 }, 60_000);
 
 test("whatever the model says, what the server can't check isn't noted", async () => {
@@ -191,7 +168,7 @@ test("it closes when the one who promised did it, also in a mail that names no t
   says({ mail: "M1", promise: "P1", kept: true, quote: "Oh, here's the plan: https://files.example/plan" });
   await tick();
   expect(list()).toMatchObject([{ state: "done", keptQuote: "Oh, here's the plan: https://files.example/plan" }]);
-  const { promise } = await t.host.call("promises.setDone", { id: list()[0]!.id, done: false });
+  const promise = t.app.services.promises.setState(list()[0]!.id, "open");
   expect(promise).toMatchObject({ state: "open" });
   expect(promise.keptQuote).toBeUndefined();
   await tick();
@@ -354,22 +331,24 @@ test("a mail keeps only what it's about, and only its writer's", async () => {
   expect(list()).toMatchObject([{ what: "Send the plan", state: "open" }]);
 }, 60_000);
 
-test("turned off in settings.json, they're gone at once; with the alpha off they're only hidden", async () => {
+test("turned off in settings.json, they're gone at once; with the alpha off they only wait", async () => {
   await noted("person");
   const { file } = t.app.services.settings;
   await file.update((d) => void (d.alpha = { ...d.alpha, proactive: false }));
   await tick();
-  expect((await t.host.call("promises.list", {})).promises).toEqual([]);
+  expect(await t.host.call("promises.finding", {})).toEqual({});
   await file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
-  expect((await t.host.call("promises.list", {})).promises).toHaveLength(1);
-  expect(await t.host.call("promises.setFinding", { mail: false })).toEqual({ promises: [], mail: false, texts: true });
+  expect(await t.host.call("promises.finding", {})).toMatchObject({ mail: true, texts: true });
+  expect(list()).toHaveLength(1);
+  expect(await t.host.call("promises.setFinding", { mail: false })).toEqual({ mail: false, texts: true });
+  expect(list()).toEqual([]);
   await file.update((d) => void (d.promises = {}));
   await tick();
 }, 60_000);
 
 test("removed, it doesn't come back from the same mail; and a To-do from that mail has it already", async () => {
   await noted("person");
-  await t.host.call("promises.remove", { id: list()[0]!.id });
+  t.app.services.promises.setState(list()[0]!.id, "removed");
   expect(list()).toMatchObject([{ state: "removed" }]);
   const line = `I'll send it on ${day(3)}.`;
   const thread = mine(line);
@@ -381,22 +360,16 @@ test("removed, it doesn't come back from the same mail; and a To-do from that ma
   t.app.services.tracking.dismiss(item.id);
 }, 60_000);
 
-test("a guest's device gets none and can't touch one", async () => {
+test("a guest's device has no such switch and hears nothing of a promise", async () => {
   await noted("person");
   const { account } = t.app.services;
   const role = account.roleOf;
   account.roleOf = () => "guest";
   try {
-    expect((await t.host.call("promises.list", {})).promises).toEqual([]);
-    for (const call of [
-      () => t.host.call("promises.remove", { id: list()[0]!.id }),
-      () => t.host.call("promises.setDone", { id: list()[0]!.id, done: true }),
-    ])
-      expect(await call().catch((e) => e.message)).toContain("not found");
+    expect(await t.host.call("promises.finding", {})).toEqual({});
   } finally {
     account.roleOf = role;
   }
-  expect(list()).toMatchObject([{ state: "open" }]);
 }, 60_000);
 
 /** What the tool answers, called in a reply to this message. */

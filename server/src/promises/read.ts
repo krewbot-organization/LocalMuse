@@ -6,10 +6,10 @@ import { namesDay } from "../checkin/named-day.ts";
 import { logger } from "../core/log.ts";
 import { mentions, numbersIn, sameSubject } from "../core/said.ts";
 import { sharesWord } from "../feed/topics.ts";
-import type { NotedPromise, TrackingItem } from "../protocol/models.ts";
+import type { TrackingItem } from "../protocol/models.ts";
 import { withOffset } from "../schedules/recurrence.ts";
 import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
-import type { OpenPromise, Promises } from "./promises.ts";
+import type { NotedPromise, OpenPromise, Promises } from "./promises.ts";
 
 const log = logger("promises");
 

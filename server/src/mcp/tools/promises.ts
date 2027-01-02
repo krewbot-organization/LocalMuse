@@ -3,13 +3,11 @@ import { namesDay } from "../../checkin/named-day.ts";
 import { mentions, numbersIn, onlyThanks } from "../../core/said.ts";
 import { ownWords, sharesWord } from "../../feed/topics.ts";
 import { plainWhat } from "../../promises/read.ts";
-import type { Promises } from "../../promises/promises.ts";
-import type { NotedPromise } from "../../protocol/models.ts";
+import type { NotedPromise, Promises } from "../../promises/promises.ts";
 import { defineTool, type McpCallContext } from "../endpoint.ts";
 
 export interface PromiseTalk {
   promises: Pick<Promises, "list" | "add" | "setState" | "inQuestion">;
-  /** On, and shown in one of the owner's apps. */
   on(): boolean;
   /** Someone else can read the chats. */
   shared(): boolean;
@@ -56,7 +54,7 @@ export function promiseTools(d: PromiseTalk) {
       },
       handler: (ctx, { action = "list", ...a }) => {
         const said = mine(d, ctx) ? d.said(ctx.chatId) : undefined;
-        if (!said) return no("Promises are the owner's only: they're shown in To-do in the owner's apps.");
+        if (!said) return no("Promises are the owner's only, in a chat nobody else can read.");
         const asked = d.answersQuestion(ctx.chatId) && (action === "done" || action === "remove") && !!a.id && d.promises.inQuestion(a.id);
         if (d.readOutside(ctx.chatId) && !asked)
           return no("Not in a reply that has read mail, messages or pages. Ask the user to send that again, and call this first then.");

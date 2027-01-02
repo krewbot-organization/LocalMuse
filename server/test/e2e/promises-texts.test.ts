@@ -54,7 +54,6 @@ beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   await s().settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
   await s().settings.file.update((d) => void (d.user = { ...d.user, name: "max weber" }));
-  await t.host.call("promises.list", {});
   const { mac } = s();
   mac.register("fake", ["mac_messages_since"], sendToMac);
 }, 60_000);
@@ -495,7 +494,7 @@ test("the apps' switch: each is set alone, and it isn't there while others use t
   const { shared } = interests;
   interests.shared = () => true;
   try {
-    expect(await t.host.call("promises.list", {})).not.toHaveProperty("texts");
+    expect(await t.host.call("promises.finding", {})).not.toHaveProperty("texts");
   } finally {
     interests.shared = shared;
   }
@@ -670,7 +669,7 @@ test("an OpenRouter model nobody can say anything about isn't read or asked abou
 }, 60_000);
 
 test("the list says when a look last saw all the texts; nothing while it's off", async () => {
-  const at = async () => (await t.host.call("promises.list", {})).textsLookedAt;
+  const at = async () => (await t.host.call("promises.finding", {})).textsLookedAt;
   const first = now;
   expect(await at()).toBe(first);
   // The Mac has more than it gave: not all of them yet.

@@ -128,8 +128,7 @@ public struct TrackingListResult: Decodable, Sendable {
 }
 public struct TrackingItemResult: Decodable, Sendable { public let item: TrackingItem }
 /// Whether promises are looked for in `mail` and in `texts`; nil where there's no such switch.
-public struct PromisesResult: Decodable, Sendable { public let promises: [NotedPromise]; public let mail: Bool?; public let texts: Bool?; public let textsLookedAt: Int64? }
-public struct PromiseResult: Decodable, Sendable { public let promise: NotedPromise }
+public struct PromisesFinding: Decodable, Sendable { public let mail: Bool?; public let texts: Bool?; public let textsLookedAt: Int64? }
 public struct AccountsResult: Decodable, Sendable {
     public let accounts: [Account]
 }

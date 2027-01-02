@@ -315,29 +315,24 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("tracking.snooze", ({ id, until }) => ({ item: s.tracking.snooze(id, until) }));
   r.on("tracking.dismiss", ({ id }) => ({ item: s.tracking.dismiss(id) }));
 
-  // What was promised in the owner's mail: a guest's device gets an empty list, and can't touch one.
-  const notGuest = (device: { account?: string }) => {
-    if (s.account.roleOf(device) === "guest") throw RpcError.notFound("Promise");
-  };
-  const promiseList = () => {
-    const promises = s.promises.show();
-    if (!alphaOn(s.settings.file.value, "proactive")) return { promises: [] };
+  // Nothing for a guest's device: it has no such switch.
+  const promisesFinding = () => {
+    if (!alphaOn(s.settings.file.value, "proactive")) return {};
     const finding = s.settings.file.value.promises;
     const texts = finding?.texts ?? true;
     const textsLookedAt = texts ? s.promiseTexts.lookedAt() : undefined;
     return {
-      promises,
       mail: finding?.mail ?? true,
       ...(s.interests.shared() ? {} : { texts, ...(textsLookedAt ? { textsLookedAt } : {}) }),
     };
   };
-  r.on("promises.list", (_, { device }) => (s.account.roleOf(device) === "guest" ? { promises: [] } : promiseList()));
+  r.on("promises.finding", (_, { device }) => (s.account.roleOf(device) === "guest" ? {} : promisesFinding()));
   r.on("promises.setFinding", async ({ mail, texts }, { device }) => {
     ownerOnly(device);
     await s.settings.file.update(
       (d) => void (d.promises = { ...d.promises, ...(mail === undefined ? {} : { mail }), ...(texts === undefined ? {} : { texts }) }),
     );
-    return promiseList();
+    return promisesFinding();
   });
   r.on("training.answer", async ({ messageId, allow }, { device }) => {
     ownerOnly(device);
@@ -354,14 +349,6 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("training.set", async ({ allow, covers }, { device }) => {
     ownerOnly(device);
     return s.training.set(allow, covers);
-  });
-  r.on("promises.setDone", ({ id, done }, { device }) => {
-    notGuest(device);
-    return { promise: s.promises.setState(id, done ? "done" : "open") };
-  });
-  r.on("promises.remove", ({ id }, { device }) => {
-    notGuest(device);
-    return { promise: s.promises.setState(id, "removed") };
   });
 
   // News on a topic worked out from the owner's chats: for a guest it isn't there.

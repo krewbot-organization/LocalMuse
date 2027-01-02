@@ -28,7 +28,6 @@ import {
   Device,
   MaxDevices,
   FeedInterest,
-  NotedPromise,
   FeedPost,
   Idea,
   Friend,
@@ -177,8 +176,7 @@ const SignInState = Type.Union([
   Type.Object({ phase: Type.Literal("done"), provider: SignInProvider, model: Type.Optional(Type.String()) }),
   Type.Object({ phase: Type.Literal("failed"), error: Type.String() }),
 ]);
-const PromiseList = Type.Object({
-  promises: Type.Array(NotedPromise),
+const PromisesFinding = Type.Object({
   mail: Type.Optional(
     Type.Boolean({ description: "Found in mail; absent where there's no such switch (a guest's device, or not on this KrewBot)" }),
   ),
@@ -381,12 +379,12 @@ export const Methods = {
   "tracking.snooze": { params: Type.Object({ id: Id, until: Type.Integer() }), result: one("item", TrackingItem) },
   "tracking.dismiss": { params: Type.Object({ id: Id }), result: one("item", TrackingItem) },
 
-  /** The owner's only: a guest's device gets none. Open ones by day, then those closed in the last 30 days. */
-  "promises.list": { params: Empty, result: PromiseList },
-  /** Whether they're found in mail (settings.json promises.mail). The owner's only; off, the ones from mail go. */
+  /** Whether promises are found in mail and in texts (settings.json promises). Empty where there's no such switch. */
+  "promises.finding": { params: Empty, result: PromisesFinding },
+  /** The owner's only; off, the ones from there go. */
   "promises.setFinding": {
     params: Type.Object({ mail: Type.Optional(Type.Boolean()), texts: Type.Optional(Type.Boolean()) }),
-    result: PromiseList,
+    result: PromisesFinding,
   },
   /** The answer to a training card, kept for its provider (settings.json training). The owner's only. */
   "training.answer": { params: Type.Object({ messageId: Id, allow: Type.Boolean() }), result: one("message", Message) },
@@ -397,9 +395,6 @@ export const Methods = {
   "training.state": { params: Empty, result: TrainingState },
   /** One answer for what the switch named when it was shown (`covers`): something connected since isn't in it. */
   "training.set": { params: Type.Object({ allow: Type.Boolean(), covers: Type.Array(TrainingCover) }), result: TrainingState },
-  /** `done` false brings a closed one back. */
-  "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
-  "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },
 
   "feed.list": {
     params: Empty,

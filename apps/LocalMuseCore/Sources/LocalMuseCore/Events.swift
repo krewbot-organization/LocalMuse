@@ -19,8 +19,6 @@ public enum ServerEvent: Sendable {
     case scheduleDeleted(String)
     case trackingUpserted(TrackingItem)
     case trackingDeleted(String)
-    /// The noted promises changed: load them again.
-    case promisesChanged
     case accountUpserted(Account)
     case accountRemoved(String)
     case browserUpserted(BrowserInfo)
@@ -126,7 +124,6 @@ public struct EventEnvelope: Decodable, Sendable {
                 args: try c.decode([String: JSONValue].self, forKey: .args))
         case "connector.upserted": event = .connectorUpserted(try c.decode(Connector.self, forKey: .connector))
         case "connector.removed": event = .connectorRemoved(try c.decode(String.self, forKey: .connectorId))
-        case "promises.changed": event = .promisesChanged
         case "connections.changed": event = .connectionsChanged(try c.decode([ServiceConnection].self, forKey: .connections))
         case "feed.upserted": event = .feedUpserted(try c.decode(FeedPost.self, forKey: .post))
         case "feed.deleted": event = .feedDeleted(try c.decode(String.self, forKey: .postId))

@@ -143,7 +143,7 @@
   "feed.track": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
-  "promises.list": {},
+  "promises.finding": {},
   "promises.setFinding": {
     "mail": false,
     "texts": true
@@ -159,13 +159,6 @@
       "mail",
       "calendar"
     ]
-  },
-  "promises.setDone": {
-    "id": "0mh8x2k1p0abcdefghijkl",
-    "done": true
-  },
-  "promises.remove": {
-    "id": "0mh8x2k1p0abcdefghijkl"
   },
   "feed.interests": {},
   "feed.addInterest": {

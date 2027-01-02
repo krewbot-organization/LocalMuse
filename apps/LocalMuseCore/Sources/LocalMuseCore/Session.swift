@@ -1824,8 +1824,6 @@ public final class Session {
             #endif
         case .connectionsChanged(let list):
             connections = list
-        case .promisesChanged:
-            break // No screen shows them yet.
         case .alert(let a):
             if friendsGate.showsAlert(a) { onAlert?(a) }
         case .approvalReminder(let a, let reason):

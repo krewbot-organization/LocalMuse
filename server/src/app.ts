@@ -167,7 +167,7 @@ import { renewalTools, withoutRefused } from "./mcp/tools/renewals.ts";
 import { calendarBirthdays } from "./checkin/calendar-birthdays.ts";
 import { Look } from "./proactive/look.ts";
 import { Questions } from "./proactive/questions.ts";
-import { arrived } from "./promises/arrived.ts";
+import { arrived, cameByMail } from "./promises/arrived.ts";
 import { promisesToAsk } from "./promises/ask.ts";
 import { dayOf, Unasked } from "./proactive/unasked.ts";
 import { unaskedTools } from "./mcp/tools/unasked.ts";
@@ -1737,7 +1737,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // filled in once the listeners are up (the helper needs the tailnet port)
 
   const tracking = new Tracking(db, events, chats, opts.clock, (ms) => dayOf(ms, userTimeZone()));
-  const promises = new Promises(db, events, opts.clock ?? Date.now, () => dayOf((opts.clock ?? Date.now)(), userTimeZone()));
+  const promises = new Promises(db, opts.clock ?? Date.now, () => dayOf((opts.clock ?? Date.now)(), userTimeZone()));
   const relayPush: RelayPushDeps = {
     push: (m) => relayLink.push(m),
     passFor: (did) => relayGate.issuePass(did),
@@ -2951,7 +2951,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...promiseTools({
       promises: services.promises,
       // Alpha until it has been tried.
-      on: () => alphaOn(settingsFile.value, "proactive") && services.promises.shown(),
+      on: () => alphaOn(settingsFile.value, "proactive"),
       shared: () => interests.shared(),
       said: (chatId) => {
         const last = chats.askerOf(chatId) === "" ? chats.lastSaid(chatId) : undefined;
@@ -3220,7 +3220,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const finder = new PromiseFinder({
     db,
     // Alpha until it has been tried.
-    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true) && services.promises.shown(),
+    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.promises?.mail ?? true),
     wanted: () => settingsFile.value.promises?.mail ?? true,
     promises: services.promises,
     openItems: () => services.tracking.openItems(),
@@ -3313,7 +3313,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     mac,
     // Alpha until it has been tried.
-    enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted() && services.promises.shown(),
+    enabled: () => alphaOn(settingsFile.value, "proactive") && textsWanted(),
     wanted: textsWanted,
     // To a provider that may train on them only after the owner's yes.
     mayRead: () => training.allowed("texts"),
@@ -3477,7 +3477,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             }),
       // The main chat is everybody's: with a guest on the assistant nothing of the owner's mail is said there.
       () =>
-        interests.shared() || settingsFile.value.promises?.mail === false
+        interests.shared()
           ? []
           : promisesToAsk({
               promises: services.promises,
@@ -3493,9 +3493,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
                 )
                   throw new Unread("not every mailbox can be read");
                 const now = (opts.clock ?? Date.now)();
-                return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
+                if (p.from === "mail") return arrived(p, boxes, now, (at) => dayOf(at, userTimeZone()));
+                // First the newer texts of its chat: what they settle is no longer open, or may be done.
+                if (p.from === "text") {
+                  await texts.look();
+                  if ((texts.lookedAt() ?? 0) < now) throw new Unread("the newer texts can't be read");
+                }
+                return cameByMail(p, boxes, now);
               },
               today: () => dayOf((opts.clock ?? Date.now)(), userTimeZone()),
+              dayOf: (at) => dayOf(at, userTimeZone()),
               timeZone: () => userTimeZone(),
             }),
     ],

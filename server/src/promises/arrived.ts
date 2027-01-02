@@ -99,4 +99,20 @@ export async function arrived(p: OpenPromise, boxes: MailBox[], now: number, day
   return false;
 }
 
+/** One from a text, or told in a chat, has no mail of its own: whether its matter has come in a mail from somebody of that name. */
+export async function cameByMail(p: OpenPromise, boxes: MailBox[], now: number): Promise<boolean> {
+  const names = p.who.includes("@") ? [] : (p.who.match(/\p{L}[\p{L}\p{M}'’-]+/gu) ?? []).filter((w) => !TITLES.has(w.toLowerCase()));
+  if (!names.length) return false;
+  const query = `${names.map((w) => `from:${w}`).join(" ")} newer_than:${Math.ceil((now - p.writtenAt) / DAY_MS) + 1}d`;
+  const found = await Promise.all(boxes.map(async (box) => (await box.search(query)).map((m) => ({ box, m }))));
+  const since = found.flat().filter(({ m }) => m.at >= p.writtenAt);
+  if (since.length > MAX_MAILS) return true;
+  for (const { box, m } of since) {
+    const mail = (await box.thread(m.threadId, m.id, true)).find((x) => x.id === m.id);
+    if (!mail) throw new Unread("a mail isn't in its thread");
+    if (mentions([m.subject, mail.body, ...mail.files].join("\n"), p.what) || mail.files.length) return true;
+  }
+  return false;
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();

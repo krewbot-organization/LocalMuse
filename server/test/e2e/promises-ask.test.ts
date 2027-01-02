@@ -22,7 +22,6 @@ beforeAll(async () => {
   t = await startTestServer({ clock: () => now });
   connectFakeMailbox(t, box);
   await s().settings.file.update((d) => void (d.alpha = { ...d.alpha, proactive: true }));
-  await t.host.call("promises.list", {});
   await s().checkIn.tick();
 }, 60_000);
 afterAll(async () => {
@@ -342,7 +341,7 @@ test("what happens while it looks in the mail counts: a guest, the switch, a tur
   expect(await during(() => promises.move(id, { day: day(6), quote: "x", writtenAt: now, mailId }))).toBeUndefined();
 }, 120_000);
 
-test("one that may be done already is asked about in To-do only", async () => {
+test("one that may have come already isn't asked about", async () => {
   await promised();
   s().promises.maybeDone(s().promises.open()[0]!.id);
   await go(3, "09:05");
@@ -367,3 +366,144 @@ test("with a mail app that can't be read, signed out or off for the Feed, nothin
   noLook();
   expect(await asked()).toContain("Send the quote");
 }, 60_000);
+
+/** The person promises somebody something by Wednesday: on `made`, a day of this week. */
+const own = (what: string, o: { who?: string; made?: number; day?: string; from?: "mail" | "text" | "chat"; by?: "person" | "other"; ref?: string } = {}) =>
+  s().promises.add({
+    by: o.by ?? "person", who: o.who ?? "Anna Smith", address: o.from === "chat" ? "" : o.who ? `${o.who.split(" ")[0]!.toLowerCase()}@home.com` : "anna@acme.com", what, day: o.day ?? day(2), quote: what,
+    writtenAt: on(o.made ?? 0, "08:00"), from: o.from ?? "mail", sourceRef: o.ref ?? `gmail:own${++n}`, mailId: o.from && o.from !== "mail" ? "" : `own${n}`,
+  })!; // prettier-ignore
+const said = (d: number) =>
+  new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+/** At this time, what the chat says, if anything. */
+const says = async (weekday: number, time: string) => {
+  await go(weekday, time);
+  noLook();
+  return asked();
+};
+
+test("an own promise is said on the morning of its day, once; the agent knows which one it is", async () => {
+  // What earlier tests said there has reached the agent.
+  await t.ask(t.mainChatId, "Hello");
+  const id = own("Send the photos");
+  expect(await says(1, "09:05")).toBeUndefined();
+  expect(await says(2, "07:05")).toBeUndefined();
+  expect(await says(2, "09:05")).toBe(
+    "You told Anna Smith you'd do this by today: “Send the photos”. Should I help with it, or is it done?",
+  );
+  const results: string[] = [];
+  let body = "";
+  t.fake.enqueue(
+    (req) => ((body = JSON.stringify(req.body)), { tools: [{ name: "mcp__krewbot__promises", input: { action: "done", id } }] }),
+    (req) => (results.push(...req.toolResults.map((r) => r.text)), { text: "Good." }),
+  );
+  await t.ask(t.mainChatId, "It's done");
+  expect(body).toContain(`(promise ${id})`);
+  expect(results.join()).toContain("Done.");
+  expect(s().promises.open()).toEqual([]);
+  expect(await says(3, "09:05")).toBeUndefined();
+}, 90_000);
+
+test("made that same day, it isn't said; missed on its day, it is for two more, with the day", async () => {
+  own("Send the photos", { made: 2 });
+  expect(await says(2, "13:05")).toBeUndefined();
+  expect(await says(3, "09:05")).toBeUndefined();
+  own("Call the bank");
+  expect(await says(4, "09:05")).toBe(
+    `You told Anna Smith you'd do this by ${said(2)}: “Call the bank”. Should I help with it, or is it done?`,
+  );
+  own("Pay the deposit");
+  expect(await says(5, "09:05")).toBeUndefined();
+}, 90_000);
+
+test("several own ones are one message, three by name, and the kind somebody else promised is another", async () => {
+  for (const what of ["Send the photos", "Call the bank", "Pay the deposit", "Return the key", "Book the hall"]) own(what, { who: "Bob" });
+  await promised();
+  expect(await says(2, "09:05")).toBe(
+    "You said you'd do these by today:\n- Bob: “Send the photos”\n- Bob: “Call the bank”\n- Bob: “Pay the deposit”\n- and 2 more. Ask me for the rest.\n\nShould I help with any of them? You can also tell me what's done.",
+  );
+  s().promises.forget("mail");
+  week++;
+  own("Send the photos", { day: day(1) });
+  own("Call the bank", { who: "Bob" });
+  expect(await says(2, "09:05")).toBe(
+    `You said you'd do these:\n- Anna Smith, by ${said(1)}: “Send the photos”\n- Bob, by today: “Call the bank”\n\nShould I help with any of them? You can also tell me what's done.`,
+  );
+}, 90_000);
+
+test("with a guest on the assistant an own one isn't said", async () => {
+  own("Send the photos");
+  const { interests } = s();
+  const shared = interests.shared;
+  interests.shared = () => true;
+  try {
+    expect(await says(2, "09:05")).toBeUndefined();
+  } finally {
+    interests.shared = shared;
+  }
+  expect(await says(2, "11:05")).toContain("Send the photos");
+}, 60_000);
+
+test("what was told in a chat is asked about by name, unless a mail from them has it", async () => {
+  s().promises.forget("chat");
+  own("Send the quote", { by: "other", who: "Marco Rossi", from: "chat", ref: "chat:x" });
+  expect(await says(3, "09:05")).toBe(
+    `Marco Rossi said you'd have this by ${said(2)}: “Send the quote”. I haven't seen it yet. Should I ask?`,
+  );
+  s().promises.forget("chat");
+  week++;
+  own("Send the quote", { by: "other", who: "Marco Rossi", from: "chat", ref: "chat:x" });
+  now = on(1, "10:00");
+  theirs(`<m${week}@x.com>`, "Hello, the quote is below: 300 in all.", "Marco Rossi <marco@rossi.it>");
+  expect(await says(3, "09:05")).toBeUndefined();
+  s().promises.forget("chat");
+}, 90_000);
+
+test("one from a text: first the newer texts of its chat are looked at; without the Mac nothing is said", async () => {
+  const { mac, promises } = s();
+  const calls: unknown[] = [];
+  let hits: unknown[] = [];
+  const connect = () =>
+    mac.register("fake", ["mac_messages_since"], (e) => {
+      const event = e as unknown as { type: string; callId: string; args: unknown };
+      if (event.type !== "mac.call") return;
+      calls.push(event.args);
+      const text = JSON.stringify({ cursor: `c${calls.length}`, more: false, contacts: true, hits });
+      queueMicrotask(() => mac.result("fake", event.callId, { text }));
+      hits = [];
+    });
+  const late = () => {
+    promises.forget("text");
+    const id = own("Bring the ladder", { by: "other", from: "text", ref: "text:+15550100" });
+    s().db.query("UPDATE promises SET address = 'text:+15550100' WHERE id = ?").run(id);
+  };
+  try {
+    connect();
+    now = on(0, "07:05");
+    await s().promiseTexts.look();
+    late();
+    mac.unregister("fake");
+    expect(await says(3, "09:05")).toBeUndefined();
+    connect();
+    await Bun.sleep(50);
+    calls.length = 0;
+    expect(await says(3, "13:05")).toBe(
+      `Anna Smith said you'd have this by ${said(2)}: “Bring the ladder”. I haven't seen it yet. Should I ask?`,
+    );
+    expect(JSON.stringify(calls)).toContain("+15550100");
+
+    // It has come since the last check-in, as a text that only looks like it.
+    week++;
+    late();
+    await go(3, "08:55");
+    noLook();
+    now = on(3, "09:05");
+    hits = [{ chat: "iMessage;-;+15550100", group: false, name: "Anna Smith", members: 1, written: true, messages: [{ guid: `g${week}`, text: "The ladder is at your door", fromMe: false, name: "Anna", from: "+15550100", hit: true, at: new Date(now - 60_000).toISOString() }] }]; // prettier-ignore
+    t.fake.promising = () => ({ text: JSON.stringify([{ mail: "M1", promise: "P1", kept: true, quote: "The ladder is at your door" }]) });
+    expect(await asked()).toBeUndefined();
+    expect(promises.open()).toMatchObject([{ what: "Bring the ladder", maybeDone: true }]);
+  } finally {
+    mac.unregister("fake");
+    promises.forget("text");
+  }
+}, 120_000);
