@@ -232,24 +232,27 @@ test("texts: what the person written to sends after the sent text wakes the chat
   expect(t.delivered[0]!.note).not.toContain("Can you take Saturday?");
 });
 
-test("what the model may not have waits: nothing found with another is handed over, nothing is looked up, no quiet day counts", async () => {
+test("what the model may not have waits: nothing found with another is handed over, nothing is looked up", async () => {
   const t = setup();
   t.texts.push("#10 Mar 1 10:00 AM me: Can you take Saturday?");
   // Held as it starts: only where the chat stands is read.
   t.held.add("text");
-  await t.follows.openText({ chatId: "chat", asker: "owner", to: "Ana", about: "Saturday", expects: false });
+  await t.follows.openText({ chatId: "chat", asker: "owner", to: "Ana", about: "Saturday", expects: true });
   expect(t.starts).toEqual([true, true]);
   t.texts.push("#11 Mar 1 10:03 AM Ana: Yes, happy to", "#12 Mar 1 10:04 AM me: Great");
-  for (let hour = 0; hour < 48; hour++) await t.run(60 * MIN);
+  await t.run(CHECK_STEPS_MS[0]!);
+  await t.run(60 * MIN);
   expect(t.macCalls()).toBe(2);
   // A yes: found, though the person wrote there since. Then another model before it's handed over.
   t.held.clear();
   await t.run(60 * MIN);
   t.held.add("text");
-  for (let i = 0; i < 4; i++) await t.run(BUNDLE_MS + CHECK_STEPS_MS[0]!);
+  await t.run(BUNDLE_MS);
   expect(t.delivered).toEqual([]);
+  // Found already, it's no reason to wake a hosted machine more often than once an hour.
+  expect(t.follows.nextDue()! - t.clock.now).toBe(60 * MIN);
   t.held.clear();
-  await t.run(CHECK_STEPS_MS[0]!);
+  await t.run(60 * MIN);
   expect(t.delivered).toHaveLength(1);
   expect(t.delivered[0]!.note).toContain("Ana: Yes, happy to");
 });

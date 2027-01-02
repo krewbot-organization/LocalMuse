@@ -287,13 +287,6 @@ export class Follows {
 
   private async run(): Promise<void> {
     const now = this.now();
-    // What may not go to the model now waits: nothing is looked up or handed over, and no quiet day counts.
-    const held = new Set<string>();
-    for (const { kind } of this.db.query("SELECT DISTINCT kind FROM follows WHERE closed_at IS NULL").all() as Array<Pick<Row, "kind">>) {
-      if (!(await this.d.held?.(kind))) continue;
-      held.add(kind);
-      this.db.query("UPDATE follows SET last_activity = ? WHERE closed_at IS NULL AND kind = ?").run(now, kind);
-    }
     this.endFinished(now);
     const due = (this.db.query("SELECT * FROM follows WHERE closed_at IS NULL AND next_check <= ?").all(now) as Row[]).filter((r) =>
       this.d.chatExists(r.chat_id),
@@ -303,12 +296,13 @@ export class Follows {
     const accounts = new Set(
       due.filter((r) => r.kind === "mail").flatMap((r) => (r.account ? [r.account] : this.d.mail.accounts().map((a) => a.id))),
     );
-    // The cursors stay, so a later look finds what came.
-    if (held.has("mail")) accounts.clear();
+    // Not for a model that may not have it: the cursors stay, so a later look finds what came.
+    if (accounts.size && (await this.d.held?.("mail"))) accounts.clear();
     for (const account of accounts) await this.lookMail(account, due).catch((e) => log.warn("mail look failed", { error: String(e) }));
-    for (const r of due.filter((x) => x.kind === "text" && !held.has("text")))
-      await this.lookTexts(r).catch((e) => log.warn("texts look failed", { error: String(e) }));
-    await this.wakeReady(now, held);
+    const texts = due.filter((x) => x.kind === "text");
+    if (texts.length && (await this.d.held?.("text"))) texts.length = 0;
+    for (const r of texts) await this.lookTexts(r).catch((e) => log.warn("texts look failed", { error: String(e) }));
+    await this.wakeReady(now);
     // The next look for each due follow that isn't waiting to wake.
     for (const r of due) {
       const fresh = this.row(r.id);
@@ -408,7 +402,7 @@ export class Follows {
   }
 
   /** Bundles ready (2 minutes since their first match), in the person's day, under the caps: one wake per chat. */
-  private async wakeReady(now: number, held: ReadonlySet<string>): Promise<void> {
+  private async wakeReady(now: number): Promise<void> {
     const ready = this.db
       .query("SELECT * FROM follows WHERE closed_at IS NULL AND pending_since IS NOT NULL AND pending_since + ? <= ?")
       .all(BUNDLE_MS, now) as Row[];
@@ -417,9 +411,9 @@ export class Follows {
     const today = this.day(now);
     const byChat = new Map<string, Row[]>();
     for (const r of ready) {
-      // Found with another model.
-      if (held.has(r.kind)) {
-        this.db.query("UPDATE follows SET next_check = ? WHERE id = ?").run(now + CHECK_STEPS_MS[0]!, r.id);
+      // Found with another model: it waits, looked at as rarely as one with nothing found.
+      if (await this.d.held?.(r.kind)) {
+        this.db.query("UPDATE follows SET next_check = ? WHERE id = ?").run(now + CHECK_STEPS_MS.at(-1)!, r.id);
         continue;
       }
       if (morning !== undefined) {
