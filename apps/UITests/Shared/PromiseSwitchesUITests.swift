@@ -75,4 +75,24 @@ final class PromiseSwitchesUITests: XCTestCase {
         flip(mail)
         waitFor(mail, "1")
     }
+
+    #if os(macOS)
+    func testEverySettingsPage() throws {
+        app = try launchApp()
+        hit(app.buttons["rail.settings"].firstMatch)
+        for page in ["muse", "model", "voice", "usage", "connections", "privacy", "devices", "thisMac", "account", "plan", "advanced", "alpha"] {
+            let row = app.descendants(matching: .any)["settings.\(page)"].firstMatch
+            guard row.waitForExistence(timeout: 3) else { print("PRESS no page \(page)"); continue }
+            row.click()
+            picture("page-\(page)-1")
+            app.scrollViews.allElementsBoundByIndex.last?.swipeUp()
+            picture("page-\(page)-2")
+            if page == "advanced" {
+                app.scrollViews.allElementsBoundByIndex.last?.swipeDown()
+                let checkIn = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Check in on my mail'")).firstMatch
+                if checkIn.waitForExistence(timeout: 5) { checkIn.click(); picture("check-in-off") }
+            }
+        }
+    }
+    #endif
 }
