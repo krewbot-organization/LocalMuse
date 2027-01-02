@@ -228,12 +228,14 @@ export class Training {
     for (const found of this.d.chats.openCards(CARD)) {
       const t = found.card.training;
       const away = this.d.chats.get(found.message.chatId).archived;
+      // One that asks about something answered since (the switch) isn't left: its Allow would undo that.
+      const unanswered = !!t && t.covers.every((w) => this.answered(t.provider, w) === undefined);
       // Nothing is connected just now (a Mac that sleeps): it may be again.
-      const mayBe = !open && provider?.id === t?.provider && t?.covers.some((w) => isRead(w) && this.answered(t.provider, w) === undefined);
+      const mayBe = !open && unanswered && provider?.id === t.provider && t.covers.some(isRead);
       if (mayBe && !away) continue;
       const fits = open && t?.provider === open.provider;
       const place = !chatId || (found.message.chatId === chatId && !this.d.chats.wroteSince(found.message));
-      if (fits && !there && !away && place && open.covers.every((w) => t!.covers.includes(w))) {
+      if (fits && unanswered && !there && !away && place && open.covers.every((w) => t!.covers.includes(w))) {
         there = true;
         if (chatId) this.waits(found.message);
       } else {
@@ -249,6 +251,9 @@ export class Training {
     const since = this.d.now() - Number(kvGet(this.d.db, ASKED) ?? 0);
     if (!replaced && !chatId && since >= 0 && since < AGAIN_MS) return;
     kvSet(this.d.db, ASKED, String(this.d.now()));
+    // Should this one go unanswered too, the check-in says so again.
+    const said = (kvGet(this.d.db, SAID) ?? "").split("; ").filter((q) => !(q.startsWith(`${open.provider} `) && q.endsWith(" gone")));
+    kvSet(this.d.db, SAID, said.join("; "));
     const m = this.d.chats.addMessage(chatId ?? this.d.chats.mainChatId(), "system", [
       { type: "card", card: CARD, training: { ...open, ...words(open.provider, open.covers) } },
     ]);

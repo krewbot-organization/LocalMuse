@@ -1895,7 +1895,7 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     people would lose their mail without seeing why. `training.set` is that switch.
   - An OpenRouter model nobody can say anything about is read with as before, unlike texts: a paid model would lose its mail.
     OpenRouter's list is waited for 2 seconds at most, and only if the model isn't in the one at hand.
-  - **Not covered:** a worker still going on the model of an earlier turn of its chat; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser; what the person pastes;
+  - **Not covered:** a worker still going on the model of an earlier turn of its chat, and a worker's reply that a new message takes over after a switch; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser; what the person pastes;
     texts read because they ask in the chat; files saved before; and other apps, or MCP servers, that hold mail or documents.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due

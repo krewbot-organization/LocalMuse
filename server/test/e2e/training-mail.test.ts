@@ -514,3 +514,53 @@ test("birthdays from the calendar aren't read while it's held, also when dates a
     checkIn.d.birthdays.comingUp = comingUp;
   }
 }, 60_000);
+
+test("a model chosen while a check-in gathers what's new: it fails, and nothing of it goes along", async () => {
+  await t.host.call("training.state", {});
+  provider = undefined;
+  await s().training.check();
+  const { d } = s().checkIn as unknown as { d: { planLinks(...a: unknown[]): Promise<unknown> } };
+  const { planLinks } = d;
+  d.planLinks = () => ((provider = { id: "opencode-free", known: true }), Promise.resolve(undefined));
+  now += DAY;
+  t.fake.reset();
+  const { turns } = s();
+  const { runHidden } = turns;
+  const ran: string[] = [];
+  turns.runHidden = (h) => (ran.push(h.passId ?? ""), runHidden.call(turns, h));
+  try {
+    expect(await s().checkIn.tick()).toMatchObject({ ran: true, ok: false });
+  } finally {
+    d.planLinks = planLinks;
+    turns.runHidden = runHidden;
+  }
+  expect(ran.filter((id) => id.startsWith("check-in"))).toEqual([]);
+}, 60_000);
+
+test("a card doesn't ask about what the switch has answered since, and a new one is said again when it goes", async () => {
+  await t.host.call("training.state", {});
+  expect(open()).toHaveLength(1);
+  const { connected } = deps();
+  deps().connected = () => ["mail"];
+  try {
+    await t.host.call("training.set", { allow: false, covers: ["mail"] });
+    expect(open()).toEqual([]);
+  } finally {
+    deps().connected = connected;
+  }
+  await s().settings.file.update((f) => void delete f.training);
+  const gone = async () => {
+    provider = undefined;
+    await s().training.check();
+    provider = { id: "opencode-free", known: true };
+    await s().training.check();
+    return s().training.waitingText();
+  };
+  // Put again at once after the answer was taken back, then gone for the week.
+  await gone();
+  expect(await gone()).toContain("I'll bring the question back");
+  now += 8 * DAY;
+  await s().training.check();
+  expect(open()).toHaveLength(1);
+  expect(await gone()).toContain("I'll bring the question back");
+}, 60_000);

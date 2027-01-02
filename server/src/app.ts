@@ -3276,7 +3276,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     prepare: modelListReady,
     goOn: (chatId, text) => services.turns.cardAnswered(chatId, text, ""),
   }));
-  const mailHeld = async (chatId?: string) => (await training.heldNow(["mail"], "chat", chatId)).length > 0;
+  /** Where the model a chat runs on is noted: a worker in its chat's own engine runs on that chat's. */
+  const startKey = (chatId: string) => (startedOn.has(chatId) ? chatId : (chats.exists(chatId) && chats.parentOf(chatId)) || chatId);
+  const mailHeld = async (chatId?: string) => (await training.heldNow(["mail"], "chat", chatId && startKey(chatId))).length > 0;
   mcp.hold = (ctx, name) => {
     const what = READ_BY[name] ?? connectors.readsOf(name);
     return what.length ? training.refuse(what, askedIn(ctx)) : Promise.resolve(undefined);
@@ -3288,8 +3290,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const waits = parent ? !chats.worker(ctx.chatId).scheduleId : !!ctx.ownerTurn;
     const chatId = parent ?? ctx.chatId;
     const guest = chats.askerOf(chatId) !== "";
-    // A worker in its chat's own engine runs on that chat's model.
-    return { run: "chat", key: startedOn.has(ctx.chatId) ? ctx.chatId : chatId, ...(guest ? { guest } : waits ? { chatId } : {}) };
+    return { run: "chat", key: startKey(ctx.chatId), ...(guest ? { guest } : waits ? { chatId } : {}) };
   }
   // Another model, or something connected or gone: the question with it.
   settingsFile.onChange((next, prev) => {

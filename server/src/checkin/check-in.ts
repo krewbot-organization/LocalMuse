@@ -460,6 +460,9 @@ export class CheckIn {
     const release = win.catchUp ? this.d.tracking.holdRepeats(passId, win.start) : () => {};
     let result: HiddenTurnResult;
     try {
+      // The looks before this can take minutes: with a model chosen since that may not have it, this one counts as failed.
+      if (((await this.d.held?.()) ?? []).some((w) => !held.includes(w)))
+        throw new Error("the model was changed to one that may not read it");
       result = await this.d.runHidden({
         chatId: mainChatId,
         passId,
