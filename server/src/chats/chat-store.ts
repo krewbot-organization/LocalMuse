@@ -671,11 +671,6 @@ export class ChatStore {
   }
 
   /** Cards of this kind that aren't done yet, in agent-facing system messages. */
-  /** Whether somebody has written in the chat since this message. */
-  wroteAfter(chatId: string, messageId: string): boolean {
-    return !!this.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND id > ? LIMIT 1").get(chatId, messageId);
-  }
-
   openCards(kind: string): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
     const rows = this.db
       .query("SELECT * FROM messages WHERE author = 'system' AND hidden = 0 AND parts LIKE ? ORDER BY id")

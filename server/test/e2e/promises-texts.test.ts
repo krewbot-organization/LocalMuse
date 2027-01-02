@@ -301,9 +301,10 @@ test("turned off and on, or a guest, before the Mac is asked", async () => {
   const { shared } = interests;
   const { model } = settings;
   const { fetchedEntry } = modelCatalog;
-  modelCatalog.fetchedEntry = (_, id) => (id === "x/y" ? { id, name: id, free: false } : undefined);
+  let fetched = false;
+  modelCatalog.fetchedEntry = (_, id) => (fetched && id === "x/y" ? { id, name: id, free: false } : undefined);
   Object.defineProperty(settings, "model", { configurable: true, get: () => ({ ...model, provider: "openrouter", model: "x/y:nitro", fastModel: "x/y:nitro" }) }); // prettier-ignore
-  modelCatalog.list = () => ((interests.shared = () => true), Promise.resolve([]));
+  modelCatalog.list = () => ((fetched = true), (interests.shared = () => true), Promise.resolve([]));
   await look();
   expect(calls).toEqual([]);
   interests.shared = shared;

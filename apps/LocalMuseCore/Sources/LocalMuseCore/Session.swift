@@ -3056,7 +3056,10 @@ public final class Session {
     public func answerTraining(_ messageId: String, allow: Bool) async throws { _ = try await conn().answerTraining(messageId, allow: allow) }
     /// What the switch in Settings shows, read again when it's opened: the card may have been answered since.
     public func loadTraining() async { if let now = try? await conn().trainingState() { training = now } }
-    public func setTraining(allow: Bool) async throws { training = try await conn().setTraining(allow: allow) }
+    /// One answer for what the switch named when it was shown: `shown`, the state it was drawn from.
+    public func setTraining(allow: Bool, shown: TrainingState) async throws {
+        training = try await conn().setTraining(allow: allow, covers: shown.covers ?? [])
+    }
     /// A `stuck` card's Retry: the task runs again; the card comes back done (message.upserted).
     public func retryCard(_ messageId: String) async throws { _ = try await conn().retryCard(messageId) }
     private func upsertBrowser(_ b: BrowserInfo) {

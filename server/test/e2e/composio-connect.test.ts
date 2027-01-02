@@ -203,6 +203,19 @@ describe("Composio by sign-in", () => {
       for (const r of results) expect(r).toContain("I can't read your mail with this model until you've answered the card");
       expect(results).toHaveLength(2);
       expect(hub.executed.slice(before).filter((x) => x.startsWith("GMAIL_"))).toEqual([]);
+      // What an update gives back isn't declared: only sending and adding goes without a yes.
+      const reads = (name: string, readOnly = false) => {
+        const find = connectors["findTool"];
+        connectors["findTool"] = (() => ({ connector: { toolkit: "googlecalendar" }, tool: { name, readOnly } })) as never;
+        try {
+          return connectors.readsOf(name);
+        } finally {
+          connectors["findTool"] = find;
+        }
+      };
+      for (const name of ["events_list", "sync_events", "events_instances", "patch_event", "find_free_slots"])
+        expect(reads(name), name).toEqual(["calendar"]);
+      for (const name of ["create_event", "quick_add"]) expect(reads(name), name).toEqual([]);
       expect(connectors.feedApps(["mail"]).some((a) => a.name === "Gmail")).toBe(false);
       expect(await connectors.mailOrCalendarChanged(0, ["mail"])).toBe("quiet");
     } finally {

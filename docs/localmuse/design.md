@@ -1882,14 +1882,20 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     tool is run (`McpEndpoint.hold`): KrewBot's own by name (`READ_BY` in `app.ts`), an app's by its toolkit (`connectors.readsOf`), so
     chats, workers, tasks, looks and search_everywhere all pass it. What the server itself puts before a model asks too: the
     check-in's list, replies to a sent mail, a task's news, a friend's calendar question. Sending a mail or adding an event isn't held.
-  - It counts for the model that would get it: the chats', or in the background either of the two in use.
-  - **In a chat the card comes there,** and after a yes the chat carries on by itself. A background run puts it in the main chat. The
-    check-in leaves out what's held, says so once for each question, and keeps a mail account's cursors, so what came meanwhile is read
-    after a yes (the newest 25 mails); with Gmail as an app only what's new from then on.
+    What an app's action gives back isn't declared, so only those named for sending or adding pass; an update is held.
+  - It counts for the model that would get it: the chats', or in the background either of the two in use. And for the one the run
+    started with (`startedOn`), which it stays on when another is chosen meanwhile; then the person is told to ask again.
+  - What the server writes itself into the chat or the Feed waits as well, since the model reads it there: account notices, the week
+    ahead, birthdays from the calendar, renewals checked again.
+  - **In a chat the card comes there,** and after a yes the chat carries on by itself, unless the person wrote something else since. A
+    background run puts it in the main chat.
+  - **The check-in** leaves out what's held and says so once for each question, also when the card has gone. It keeps a mail account's
+    cursors, so what came meanwhile is read after a yes (the newest 25 mails); with Gmail as an app, only what's new from then on.
   - **It starts once one of the owner's apps has asked for `training.state`:** an older one shows neither the card nor the switch, and
     people would lose their mail without seeing why. `training.set` is that switch.
   - An OpenRouter model nobody can say anything about is read with as before, unlike texts: a paid model would lose its mail.
-  - **Not covered:** what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser; what the person pastes;
+    OpenRouter's list is waited for 2 seconds at most, and only if the model isn't in the one at hand.
+  - **Not covered:** a worker still going on the model of an earlier turn of its chat; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser; what the person pastes;
     texts read because they ask in the chat; files saved before; and other apps, or MCP servers, that hold mail or documents.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due

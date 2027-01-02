@@ -345,9 +345,9 @@ export function buildRouter(s: Services): RpcRouter {
     s.training.known();
     return s.training.state();
   });
-  r.on("training.set", async ({ allow }, { device }) => {
+  r.on("training.set", async ({ allow, covers }, { device }) => {
     ownerOnly(device);
-    return s.training.set(allow);
+    return s.training.set(allow, covers);
   });
   r.on("promises.setDone", ({ id, done }, { device }) => {
     notGuest(device);

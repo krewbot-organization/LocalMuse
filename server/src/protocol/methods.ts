@@ -47,6 +47,7 @@ import {
   Skill,
   TailscaleState,
   TrackingItem,
+  TrainingCover,
   TrainingState,
   TrackingTidy,
   VaultEntry,
@@ -393,7 +394,8 @@ export const Methods = {
    * Drive files are held back from a provider that may train on them until the card is answered.
    */
   "training.state": { params: Empty, result: TrainingState },
-  "training.set": { params: Type.Object({ allow: Type.Boolean() }), result: TrainingState },
+  /** One answer for what the switch named when it was shown (`covers`): something connected since isn't in it. */
+  "training.set": { params: Type.Object({ allow: Type.Boolean(), covers: Type.Array(TrainingCover) }), result: TrainingState },
   /** `done` false brings a closed one back. */
   "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
   "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },

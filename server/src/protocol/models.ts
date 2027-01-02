@@ -285,7 +285,7 @@ export const MacPermissionState = Type.Union(
 export type MacPermissionState = Static<typeof MacPermissionState>;
 
 /** What an answer about training can cover. Texts: those looked through for promises. */
-const TrainingCover = Type.Union([Type.Literal("mail"), Type.Literal("calendar"), Type.Literal("drive"), Type.Literal("texts")]);
+export const TrainingCover = Type.Union([Type.Literal("mail"), Type.Literal("calendar"), Type.Literal("drive"), Type.Literal("texts")]);
 
 /** For the switch in Settings: the provider in use, if it may train on what it gets. Nothing in it: there's nothing to switch. */
 export const TrainingState = Type.Object({

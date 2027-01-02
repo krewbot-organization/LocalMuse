@@ -14,8 +14,19 @@ export type Covered = NonNullable<CardPart["training"]>["covers"][number];
 /** What's read for the person, in the order it's named. Texts are PromiseTexts' own: only what's looked through for promises. */
 export const READ = ["mail", "calendar", "drive"] as const;
 export type Read = (typeof READ)[number];
-/** The models that could get it: the chats', the fast one background runs use, or either. */
-export type Run = "chat" | "fast" | "background";
+/** The models that could get it: the chats', the fast one background runs use, either, or any in use (voice calls' too). */
+export type Run = "chat" | "fast" | "background" | "any";
+/** Who wants to read: what kind of run, which one (it may still be on the model it started with), and where to ask. */
+export interface Reader {
+  run: Run;
+  /** As it told `uses` in app.ts. */
+  key?: string;
+  /** The owner's own chat that wants it: asked there, now, and it carries on after a yes. */
+  chatId?: string;
+  /** Somebody else on the assistant, who can't answer. */
+  guest?: boolean;
+}
+type Provider = { id: ProviderId; known: boolean } | undefined;
 
 const CARD = "training";
 /** When the question nobody has answered was last put. */
@@ -65,7 +76,9 @@ export interface TrainingDeps {
   chats: ChatStore;
   file: Pick<SettingsFile, "value" | "update">;
   /** The provider of these models, unless none of them trains on what it gets. `known` false: nobody could say. */
-  provider(run: Run): { id: ProviderId; known: boolean } | undefined;
+  provider(run: Run): Provider;
+  /** The same for the model this run started with: a switch since doesn't reach it. */
+  started(key: string): Provider;
   /** What's connected that could be read. */
   connected(): Read[];
   /** What a provider's list says about its models is there (OpenRouter's). Never throws. */
@@ -112,10 +125,16 @@ export class Training {
     return !!kvGet(this.d.db, KNOWN);
   }
 
-  /** Which of these don't go to the models now. One nobody can say anything about (no list) counts as before: not held. */
+  /** Which of these (only what's connected) don't go to this provider. One nobody can say anything about (no list) counts as before. */
+  private heldBy(provider: Provider, what: readonly Read[]): Read[] {
+    if (!provider?.known || !this.holds()) return [];
+    const connected = this.d.connected();
+    return what.filter((w) => connected.includes(w) && this.answered(provider.id, w) !== true);
+  }
+
+  /** Which of these don't go to the models now. */
   held(what: readonly Read[], run: Run): Read[] {
-    const provider = this.holds() ? this.d.provider(run) : undefined;
-    return provider?.known ? what.filter((w) => this.answered(provider.id, w) !== true) : [];
+    return this.heldBy(this.d.provider(run), what);
   }
 
   /** As `held`, once the provider's list of models was there to look in. */
@@ -126,22 +145,31 @@ export class Training {
   }
 
   /**
-   * Before something of these is read for a model: why not, in the words for the person, or undefined when it may be. The question
-   * is put where it's needed: in the chat that wants it (`chatId`, a turn the owner started, which carries on after a yes), else in
-   * the main chat. A background run brings a question back only as often as `update` does.
+   * Before something of these is read for a model: why not, for the agent, or undefined when it may be. The question is put in the
+   * chat that wants it, else in the main chat; there it comes back only as often as `update` lets it.
    */
-  async refuse(what: readonly Read[], at: { run: Run; chatId?: string }): Promise<string | undefined> {
-    const held = await this.heldNow(what, at.run);
-    const first = held[0];
-    if (!first) return undefined;
-    const provider = this.d.provider(at.run)!.id;
-    const open = held.find((w) => this.answered(provider, w) === undefined);
+  async refuse(what: readonly Read[], by: Reader): Promise<string | undefined> {
+    if (!this.holds()) return undefined;
+    await this.d.prepare();
+    let provider = this.d.provider(by.run);
+    let held = this.heldBy(provider, what);
+    if (!held.length) {
+      provider = by.key === undefined ? undefined : this.d.started(by.key);
+      held = this.heldBy(provider, what);
+      // A question about a model nobody uses any more wouldn't make sense.
+      if (held.length && this.d.provider("any")?.id !== provider!.id)
+        return notRead("The model was changed while I was working on this, so I haven't read anything. Please ask me again.");
+    }
+    if (!held.length) return undefined;
+    const open = held.find((w) => this.answered(provider!.id, w) === undefined);
     if (!open)
       return notRead(
-        `You've chosen not to have ${YOURS[first]} read with this model, because its provider may train on what it gets. To have me read it, choose another model in Settings, or allow it there under Connections.`,
+        `You've chosen not to have ${YOURS[held[0]!]} read with this model, because its provider may train on what it gets. To have me read it, choose another model in Settings, or allow it there under Connections.`,
       );
-    this.update({ also: held, asked: at.run !== "background", ...(at.chatId ? { chatId: at.chatId } : {}) });
-    return notRead(`I can't read ${YOURS[open]} with this model until you've answered the card: its provider may train on what it gets.`);
+    this.update(by.chatId);
+    return notRead(
+      `I can't read ${by.guest ? YOURS[open].replace("your", "the owner's") : YOURS[open]} with this model until ${by.guest ? "the owner has" : "you've"} answered the card: its provider may train on what it gets.`,
+    );
   }
 
   /** The question goes, comes or changes with the model and with what's connected. */
@@ -150,63 +178,68 @@ export class Training {
     this.update();
   }
 
-  /** What the check-in says, once for each question: what it leaves out until there's an answer. */
+  /** What the check-in says, once for each question: what it leaves out until there's an answer, also when the card has gone. */
   waitingText(): string | undefined {
-    const card = this.d.chats.openCards(CARD).at(-1);
-    const read = card?.card.training?.covers.filter(isRead) ?? [];
-    if (!card || !read.length || kvGet(this.d.db, SAID) === card.message.id) return undefined;
-    kvSet(this.d.db, SAID, card.message.id);
-    return `Until you've answered the card about this model, I'm leaving ${listed(read.map((w) => YOURS[w]))} out of my check-ins.`;
+    const read = this.open()?.covers.filter(isRead) ?? [];
+    if (!read.length) return undefined;
+    const card = this.d.chats.openCards(CARD).at(-1)?.message.id;
+    const question = card ?? `gone ${kvGet(this.d.db, ASKED)}`;
+    if (kvGet(this.d.db, SAID) === question) return undefined;
+    kvSet(this.d.db, SAID, question);
+    const out = listed(read.map((w) => YOURS[w]));
+    return card
+      ? `Until you've answered the card about this model, I'm leaving ${out} out of my check-ins.`
+      : `I'm leaving ${out} out of my check-ins, because this model's provider may train on what it gets. To change that, ask me for something in there and I'll bring the question back, or allow it in Settings under Connections.`;
   }
 
   // ---- The card ----
 
   /** What there's to ask about now: what's connected or wanted, has no answer yet, and would go to a provider that may train on it. */
-  private open(also: readonly Read[]): { provider: ProviderId; covers: Covered[] } | undefined {
-    const background = this.holds() ? this.d.provider("background") : undefined;
+  private open(): { provider: ProviderId; covers: Covered[] } | undefined {
+    const any = this.holds() ? this.d.provider("any") : undefined;
     const fast = this.texts ? this.d.provider("fast") : undefined;
-    const provider = background?.known ? background.id : fast?.known ? fast.id : undefined;
+    const provider = any?.known ? any.id : fast?.known ? fast.id : undefined;
     if (!provider) return undefined;
-    const covers = inOrder([
-      ...(background?.known ? [...this.d.connected(), ...also] : []),
-      ...(fast?.known ? ["texts" as const] : []),
-    ]).filter((w) => this.answered(provider, w) === undefined);
+    const covers = inOrder([...(any?.known ? this.d.connected() : []), ...(fast?.known ? ["texts" as const] : [])]).filter(
+      (w) => this.answered(provider, w) === undefined,
+    );
     return covers.length ? { provider, covers } : undefined;
   }
 
   /**
-   * One card at most, for the provider in use: one that asks too little is replaced, one that's over goes. `asked`: somebody wants it
-   * now, so how long ago it was last put doesn't matter; `chatId`: there, as something new after what they wrote.
+   * One card at most, for the provider in use: one that asks too little is replaced, one that's over goes. `chatId`: the owner wants
+   * it there now, so how long ago it was last put doesn't matter, and it comes after what they wrote.
    */
-  private update(want: { also?: readonly Read[]; asked?: boolean; chatId?: string } = {}): void {
-    const provider = this.d.provider("background") ?? this.d.provider("fast");
+  private update(chatId?: string): void {
+    const provider = this.d.provider("any");
     // Nobody can say what it does: an open question stays as it is.
     if (provider && !provider.known) return;
-    const main = this.d.chats.mainChatId();
-    const open = this.open(want.also ?? []);
+    const open = this.open();
     let there = false;
     let replaced = false;
     for (const found of this.d.chats.openCards(CARD)) {
       const t = found.card.training;
       const fits = open && t?.provider === open.provider;
-      const place = !want.chatId || (found.message.chatId === want.chatId && !this.d.chats.wroteAfter(want.chatId, found.message.id));
+      const place = !chatId || (found.message.chatId === chatId && !this.d.chats.wroteSince(found.message));
       if (fits && !there && place && open.covers.every((w) => t!.covers.includes(w))) {
         there = true;
-        if (want.chatId) this.waits(found.message);
+        if (chatId) this.waits(found.message);
       } else {
         if (fits) replaced = true;
+        // A chat that waits for it gets the new one.
+        if (fits && !chatId && kvGet(this.d.db, WAITING) === found.message.id) chatId = found.message.chatId;
         completeCard(this.d.chats, found, (c) => void (c.skipped = true));
       }
     }
     if (!open || there) return;
     // A time ahead of now is from a clock that was wrong.
     const since = this.d.now() - Number(kvGet(this.d.db, ASKED) ?? 0);
-    if (!replaced && !want.asked && since >= 0 && since < AGAIN_MS) return;
+    if (!replaced && !chatId && since >= 0 && since < AGAIN_MS) return;
     kvSet(this.d.db, ASKED, String(this.d.now()));
-    const m = this.d.chats.addMessage(want.chatId ?? main, "system", [
+    const m = this.d.chats.addMessage(chatId ?? this.d.chats.mainChatId(), "system", [
       { type: "card", card: CARD, training: { ...open, ...words(open.provider, open.covers) } },
     ]);
-    if (want.chatId) this.waits(m);
+    if (chatId) this.waits(m);
   }
 
   private waits(card: Message): void {
@@ -220,7 +253,9 @@ export class Training {
       await this.save(provider, covers, allow);
       const done = completeCard(this.d.chats, found, (c) => void (allow || (c.declined = true)));
       const read = covers.filter(isRead);
-      if (allow && read.length && kvGet(this.d.db, WAITING) === messageId)
+      // Not when they've written something else since, or put the chat away.
+      const waits = kvGet(this.d.db, WAITING) === messageId && !this.d.chats.wroteSince(found.message);
+      if (allow && read.length && waits && !this.d.chats.get(found.message.chatId).archived)
         this.d.goOn(
           found.message.chatId,
           `The user allowed it: you may read ${listed(read.map((w) => YOURS[w].replace("your", "their")))} with this model. Carry on with what they asked.`,
@@ -237,7 +272,7 @@ export class Training {
 
   /** For the switch in the app: the provider in use, if it may train, and what may go there. Without one there's nothing to switch. */
   state(): TrainingState {
-    const provider = this.d.provider("background");
+    const provider = this.d.provider("any");
     if (!provider?.known) return {};
     const covers = inOrder([...this.d.connected(), ...READ.filter((w) => this.answered(provider.id, w) !== undefined)]).filter(isRead);
     if (!covers.length) return {};
@@ -250,11 +285,12 @@ export class Training {
     };
   }
 
-  /** The switch: one answer for all it names. */
-  async set(allow: boolean): Promise<TrainingState> {
+  /** The switch: one answer for what it named when it was shown, and no more. */
+  async set(allow: boolean, shown: readonly Covered[]): Promise<TrainingState> {
     const { provider, covers } = this.state();
-    if (provider && covers) {
-      await this.save(provider, covers, allow);
+    const both = covers?.filter((w) => shown.includes(w)) ?? [];
+    if (provider && both.length) {
+      await this.save(provider, both, allow);
       this.update();
     }
     return this.state();

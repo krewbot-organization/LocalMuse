@@ -406,8 +406,9 @@ export class CheckIn {
 
     const mainChatId = this.d.chats.mainChatId();
     // Mentioned by the morning pass only (a mail in the afternoon doesn't bring a date up then).
-    const birthdays = morning ? await this.birthdays(today) : [];
-    if (morning) await this.d.retryRenewals?.(today).catch((err) => log.warn("couldn't check renewals again", { error: String(err) }));
+    const birthdays = morning && !held.includes("calendar") ? await this.birthdays(today) : [];
+    if (morning && !held.includes("mail"))
+      await this.d.retryRenewals?.(today).catch((err) => log.warn("couldn't check renewals again", { error: String(err) }));
     // A birthday the calendar has too is said once, from there.
     const onCalendar = new Set(birthdays.flatMap((b) => b.facts));
     const coming = morning ? (this.d.dates?.comingUp(today) ?? []).filter((c) => !onCalendar.has(c.id)) : [];
@@ -492,7 +493,8 @@ export class CheckIn {
     for (const l of this.runListeners) l();
     // Also when it didn't finish: what it marked is on the list.
     const posted = this.say(pass, result);
-    if (result.ok && !this.interrupted && this.d.notices) {
+    // What it says is in the chat, which the model reads.
+    if (result.ok && !this.interrupted && this.d.notices && !held.includes("mail")) {
       const since = Number(kvGet(this.d.db, "checkIn.noticesSince") || win.start);
       if (await this.d.notices.addMissed(Math.max(since, started - MAX_CATCH_UP_MS)))
         kvSet(this.d.db, "checkIn.noticesSince", String(started));
@@ -973,7 +975,7 @@ export class CheckIn {
         `Remembered dates the user is told about after this check-in:\n${coming.map((c) => `- ${c.id}: ${c.text} (${c.day})`).join("\n")}\n` +
           "If one is already on their calendar, in a reminder or a scheduled task, end your message with a line `Covered: <ids>`.",
       );
-    const morningText = hasAccounts || mailApps.length ? MORNING : MORNING_TRACKING_ONLY;
+    const morningText = (hasAccounts || mailApps.length) && !held.includes("calendar") ? MORNING : MORNING_TRACKING_ONLY;
     const planned = !!plans && (plans.mail.size > 0 || plans.events.size > 0);
     return `<context>\n${context.join("\n\n")}\n</context>\n\n${morning ? morningText : ""}${INSTRUCTIONS}${planned ? plansText(plans.offer) : ""}`;
   }

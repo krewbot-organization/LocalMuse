@@ -100,6 +100,8 @@ export const lenientSchemas: jsonSchemaValidator = {
 const strictSchemas = new AjvJsonSchemaValidator();
 /** Composio toolkits read at every check-in (the others only in the morning pass). */
 const MAIL_OR_CALENDAR = new Set(["gmail", "googlecalendar", "outlook"]);
+/** Actions of those apps that send or add what they're given. */
+const ONLY_ADDS = /^(send|reply|create|quick_add|upload|add|append)(_|$)/;
 /** What an app's reads hold that a provider which may train on it gets only after a yes (runtime/training.ts). */
 const READS: Record<string, readonly Read[]> = {
   gmail: ["mail"],
@@ -1167,10 +1169,13 @@ export class Connectors {
     return undefined;
   }
 
-  /** What this app's tool reads of the person's mail, calendars and Drive; nothing for one that only sends, adds or changes. */
+  /**
+   * What this app's tool could hand back of the person's mail, calendars and Drive; nothing for one that only sends or adds. By name:
+   * what an action returns isn't declared, and an update or a sync often gives the whole mail, event or file.
+   */
   readsOf(name: string): readonly Read[] {
     const found = this.findTool(name);
-    if (!found || classify(found.tool.name, { readOnly: found.tool.readOnly }) !== "read") return [];
+    if (!found || (ONLY_ADDS.test(found.tool.name) && classify(found.tool.name, { readOnly: found.tool.readOnly }) !== "read")) return [];
     return READS[found.connector.toolkit ?? ""] ?? [];
   }
 

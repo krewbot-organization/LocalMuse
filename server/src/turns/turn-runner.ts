@@ -113,6 +113,10 @@ export interface TurnEnvironment {
   model(): string | undefined;
   /** What answers a message said on a voice call (alpha voiceCalls); undefined: the chats' model. */
   voiceModel?(): string | undefined;
+  /** A run starts on this model, and stays on it whatever is chosen meanwhile: a hidden one by its passId, else by its chat. */
+  runsOn?(key: string, model: string | undefined): void;
+  /** A hidden run is over. */
+  ranOn?(key: string): void;
   cwd: string;
   guardContext(): GuardContext;
   sandboxProfile(): string | undefined;
@@ -914,6 +918,7 @@ export class TurnRunner {
     const kind = (t.passId ?? "background").split(" ")[0]!;
     const started = Date.now();
     let counted = false;
+    if (t.passId) this.env.runsOn?.(t.passId, t.model);
     try {
       let outcome = await traced(
         t.untraced ? undefined : this.env.telemetry,
@@ -986,6 +991,7 @@ export class TurnRunner {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000, t.source);
       this.unwatch(watched);
       this.env.desktopEnd?.(t.chatId, ctl.signal);
+      if (t.passId) this.env.ranOn?.(t.passId);
       this.hiddenStops.delete(ctl);
       t.signal?.removeEventListener("abort", onAbort);
       this.mcp.revokeToken(mcpToken);
@@ -2045,6 +2051,7 @@ export class TurnRunner {
     });
     const sink: TurnSink = gone ? { ...shown, textDelta: stop, toolStarted: stop, toolFinished: () => {}, waiting: () => {} } : shown;
     this.waking.add(chatId);
+    this.env.runsOn?.(chatId, this.env.model());
     try {
       const o = this.limited(
         await runtime.runTurn(
@@ -2389,6 +2396,7 @@ export class TurnRunner {
             const guard = (g: GuardRequest) => this.counted(watched, g, () => this.guard(g, stream));
             const afterTool = this.afterTool(watched, chatId);
             const req = { ...base, guard, afterTool, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
+            this.env.runsOn?.(chatId, req.model);
             const o = await runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
             if (o.ok || !o.unsent) sent = true;
             return o;
