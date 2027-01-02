@@ -1,11 +1,12 @@
 // A summary on a model on this Mac that reaches the output limit, or isn't one: asked again thinking least, then
 // KrewBot's own checkpoint. Seen with a local model whose every summary overflowed: the compaction failed and the chat stayed stuck.
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
 import {
+  LEFT_OUT_NOTE,
   SUMMARY_RETRY_NOTE,
   SUMMARY_RETRY_TOKENS,
   TRIMMED_NOTE,
@@ -14,7 +15,7 @@ import {
   leastThinking,
   summarize,
 } from "../../src/runtime/local/summary.ts";
-import { memoryText } from "../../src/runtime/stable-request.ts";
+import { MEMORY_HEADING, memoryText } from "../../src/runtime/stable-request.ts";
 
 const messages = [
   { role: "system", content: "You are KrewBot." },
@@ -302,4 +303,108 @@ test("one refused for an image in the chat: passed on as it came (the guard plug
   expect(e.sent).toHaveLength(1);
   expect(res.status).toBe(500);
   expect(await res.text()).toContain("image input is not supported");
+});
+
+// A summary request over the model's window is refused, or cut off before its summary: at 32K a dense chat's was.
+describe("a summary request kept within the window", () => {
+  // A made-up tokenizer: one token per character of each message's text. At 32K a reply's room is 4,096 tokens.
+  const CONTEXT = 32_768;
+  const counted = (b: Record<string, any>) => (b.messages as { content: string }[]).reduce((n, m) => n + m.content.length, 0);
+  const counts: number[] = [];
+  const count = async (b: Record<string, any>) => (counts.push(counted(b)), counted(b));
+  const ask = (messages: unknown[]) =>
+    new Request("http://x/v1/chat/completions", {
+      method: "POST",
+      headers: { "x-opencode-session": "s1" },
+      body: JSON.stringify({ model: "m", stream: true, messages }),
+    });
+  const CHECKPOINT = "<conversation-checkpoint>\n<summary>## Objective\n- Help.</summary>\n</conversation-checkpoint>";
+  const INSTRUCTION = { role: "user", content: "Update the existing checkpoint in the conversation above." };
+  const start = [
+    { role: "system", content: "You are KrewBot." },
+    { role: "user", content: `${MEMORY_HEADING} (changes since come at the end of messages):\n\n# USER.md` },
+  ];
+  const exchange = (n: number, size: number) => [
+    {
+      role: "assistant",
+      content: `Reply ${n}`,
+      tool_calls: [{ id: `c${n}`, type: "function", function: { name: "read", arguments: "{}" } }],
+    },
+    { role: "tool", tool_call_id: `c${n}`, content: `Result ${n} ${"r".repeat(size)}` },
+    { role: "user", content: `Message ${n} ${"m".repeat(size)}` },
+  ];
+
+  test("one that fits is sent exactly as it was asked (every ordinary chat)", async () => {
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(request(true), "/v1/chat/completions", e.handle, CONTEXT, undefined, count);
+    expect(e.sent).toEqual([{ model: "m", stream: true, messages }]);
+  });
+
+  test("one over it: the fewest oldest messages after the previous summary are left out, with a note in their place", async () => {
+    const chat = [
+      ...start,
+      { role: "user", content: CHECKPOINT },
+      ...exchange(1, 6000),
+      ...exchange(2, 6000),
+      ...exchange(3, 6000),
+      INSTRUCTION,
+    ];
+    const asked = counted({ messages: chat });
+    expect(asked).toBeGreaterThan(CONTEXT - 4096);
+    const e = engine([streamed("stop", SUMMARY)]);
+    expect(await content(await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, count))).toBe(SUMMARY);
+    const sent = e.sent[0]!.messages as Record<string, unknown>[];
+    // The instructions, memory and previous summary stay; exchange 1 is left out, whole (no tool result without its call).
+    expect(sent.slice(0, 4)).toEqual([...start, { role: "user", content: CHECKPOINT }, { role: "user", content: LEFT_OUT_NOTE }]);
+    expect(sent.slice(4)).toEqual([...exchange(2, 6000), ...exchange(3, 6000), INSTRUCTION]);
+    expect(counted({ messages: sent })).toBeLessThanOrEqual(CONTEXT - 4096);
+  });
+
+  test("a chat's first summary: the oldest turns go after the instructions and memory, the latest message stays", async () => {
+    const chat = [
+      ...start,
+      { role: "user", content: "First " + "f".repeat(9000) },
+      ...exchange(1, 9000),
+      ...exchange(2, 3000),
+      INSTRUCTION,
+    ];
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, count);
+    const sent = e.sent[0]!.messages as Record<string, unknown>[];
+    expect(sent.slice(0, 3)).toEqual([...start, { role: "user", content: LEFT_OUT_NOTE }]);
+    expect(sent.at(-2)).toEqual(exchange(2, 3000).at(-1));
+    expect(sent.at(-1)).toEqual(INSTRUCTION);
+  });
+
+  test("even without the older messages it doesn't fit: sent as it was asked, for OpenCode to shorten when refused", async () => {
+    const chat = [...start, { role: "user", content: CHECKPOINT + "c".repeat(40_000) }, ...exchange(1, 100), INSTRUCTION];
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, count);
+    expect(e.sent[0]!.messages).toEqual(chat);
+  });
+
+  test("only the latest message is too long: it goes too (OpenCode keeps the latest turns beside the summary)", async () => {
+    const chat = [
+      ...start,
+      { role: "user", content: CHECKPOINT },
+      ...exchange(1, 100),
+      { role: "user", content: "x".repeat(40_000) },
+      INSTRUCTION,
+    ];
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, count);
+    expect(e.sent[0]!.messages).toEqual([
+      ...start,
+      { role: "user", content: CHECKPOINT },
+      { role: "user", content: LEFT_OUT_NOTE },
+      INSTRUCTION,
+    ]);
+  });
+
+  test("its size unknown (an engine that doesn't count, or didn't answer): sent as it was asked", async () => {
+    const chat = [...start, ...exchange(1, 40_000), INSTRUCTION];
+    const e = engine([streamed("stop", SUMMARY)]);
+    await summarize(ask(chat), "/v1/chat/completions", e.handle, CONTEXT, undefined, async () => undefined);
+    expect(e.sent[0]!.messages).toEqual(chat);
+  });
 });

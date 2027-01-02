@@ -3,7 +3,7 @@
 // answers: --port, the key from LLAMA_API_KEY, /health, streamed /v1/chat/completions with prompt_progress chunks
 // (return_progress), and /slots/<id>?action=save|restore into --slot-save-path; for reading a start ahead, /props,
 // /apply-template (a made-up template: each message in role tags, the tools after the system messages), /tokenize (one
-// token per character) and /completion (logged). It logs each request it gets to
+// token per character; with real-tokens, as a chat call counts) and /completion (logged). It logs each request it gets to
 // fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s; a read ahead
 // with "slow-read" takes 1.5 s unless stopped; a restore takes 50 ms. A "real-tokens" file next to the model: a chat
 // call counts its tokens closer to a real tokenizer than characters / 4 (countTokens), reports them as its usage, and is
@@ -76,7 +76,20 @@ Bun.serve({
     }
     if (url.pathname === "/tokenize") {
       const { content } = (await req.json()) as { content: string };
-      return Response.json({ tokens: [...content].map((c) => c.codePointAt(0)) });
+      if (!existsSync(join(dirname(model), "real-tokens"))) return Response.json({ tokens: [...content].map((c) => c.codePointAt(0)) });
+      // With real-tokens, as countTokens counts: a token ends once its characters weigh one.
+      const tokens: number[] = [];
+      let id = 0;
+      let weight = 0;
+      for (const c of content) {
+        id = (id * 31 + c.codePointAt(0)!) % 1_000_003;
+        weight += /[A-Za-z]/.test(c) ? 0.25 : c.codePointAt(0)! < 128 ? 0.5 : 1;
+        if (weight < 1) continue;
+        tokens.push(id);
+        id = weight = 0;
+      }
+      if (weight) tokens.push(id);
+      return Response.json({ tokens });
     }
     if (url.pathname === "/completion") {
       const { prompt, n_predict, id_slot } = (await req.json()) as { prompt: number[]; n_predict: number; id_slot: number };
