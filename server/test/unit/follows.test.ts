@@ -34,6 +34,9 @@ function setup(o: { at?: string } = {}) {
   let macCalls = 0;
   const delivered: Array<{ chatId: string; asker: string; title: string; note: string }> = [];
   const schedules = new Set<string>(["sched-1"]);
+  /** Kinds the model in use may not have. */
+  const held = new Set<string>();
+  const starts: Array<boolean | undefined> = [];
   const follows = new Follows({
     db,
     now: () => clock.now,
@@ -48,7 +51,9 @@ function setup(o: { at?: string } = {}) {
       }),
       summaries: async (_a, ids) => inbox.filter((m) => ids.includes(m.id)),
     },
-    mac: async (_chat, tool): Promise<ToolResult | undefined> => {
+    held: async (kind) => held.has(kind),
+    mac: async (_chat, tool, _args, start): Promise<ToolResult | undefined> => {
+      starts.push(start);
       macCalls += 1;
       if (tool === "mac_messages_search") return { text: "Mar 1 10:00 1:1 [+15550101] Ana: hi" };
       return { text: texts.join("\n") || "No messages in this chat." };
@@ -61,7 +66,7 @@ function setup(o: { at?: string } = {}) {
     clock.now += ms;
     await follows.tick();
   };
-  return { clock, follows, mail, texts, delivered, schedules, run, macCalls: () => macCalls };
+  return { clock, follows, held, starts, mail, texts, delivered, schedules, run, macCalls: () => macCalls };
 }
 
 const sendMail = (f: Follows, o: { chatId?: string; asker?: string; expects?: boolean; thread?: string; scheduleId?: string } = {}) =>
@@ -225,6 +230,31 @@ test("texts: what the person written to sends after the sent text wakes the chat
   expect(t.delivered).toHaveLength(1);
   expect(t.delivered[0]!.note).toContain("Text Mar 1 10:03 AM Ana: Yes, happy to");
   expect(t.delivered[0]!.note).not.toContain("Can you take Saturday?");
+});
+
+test("what the model may not have waits: nothing found with another is handed over, nothing is looked up", async () => {
+  const t = setup();
+  t.texts.push("#10 Mar 1 10:00 AM me: Can you take Saturday?");
+  // Held as it starts: only where the chat stands is read.
+  t.held.add("text");
+  await t.follows.openText({ chatId: "chat", asker: "owner", to: "Ana", about: "Saturday", expects: true });
+  expect(t.starts).toEqual([true, true]);
+  t.texts.push("#11 Mar 1 10:03 AM Ana: Yes, happy to", "#12 Mar 1 10:04 AM me: Great");
+  await t.run(CHECK_STEPS_MS[0]!);
+  await t.run(60 * MIN);
+  expect(t.macCalls()).toBe(2);
+  // A yes: found, though the person wrote there since. Then another model before it's handed over.
+  t.held.clear();
+  await t.run(60 * MIN);
+  t.held.add("text");
+  await t.run(BUNDLE_MS);
+  expect(t.delivered).toEqual([]);
+  // Found already, it's no reason to wake a hosted machine more often than once an hour.
+  expect(t.follows.nextDue()! - t.clock.now).toBe(60 * MIN);
+  t.held.clear();
+  await t.run(60 * MIN);
+  expect(t.delivered).toHaveLength(1);
+  expect(t.delivered[0]!.note).toContain("Ana: Yes, happy to");
 });
 
 test("a Messages line is read for its row and whether the person wrote it", () => {

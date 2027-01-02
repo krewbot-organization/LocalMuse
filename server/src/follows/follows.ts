@@ -101,8 +101,10 @@ export interface FollowDeps {
     ): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
     summaries(accountId: string, ids: string[]): Promise<MailSummary[]>;
   };
-  /** One of the Mac's tools for this chat, asking nothing (undefined: no Mac here). */
-  mac(chatId: string, tool: string, args: Record<string, unknown>): Promise<ToolResult | undefined>;
+  /** These answers may not go to the model in use now (runtime/training.ts). */
+  held?(kind: "mail" | "text"): Promise<boolean>;
+  /** One of the Mac's tools for this chat, asking nothing (undefined: no Mac here). `start`: nothing of it goes to a model. */
+  mac(chatId: string, tool: string, args: Record<string, unknown>, start?: boolean): Promise<ToolResult | undefined>;
   /** Wakes the chat with this note (queued as watch reports are, after a running turn). */
   deliver(chatId: string, asker: string, title: string, note: string): void | Promise<void>;
   scheduleExists(id: string): boolean;
@@ -219,7 +221,7 @@ export class Follows {
       expects: o.expects,
     });
     // The newest message now (the one just sent): what comes after it is new.
-    await this.readTexts(this.row(f.id)!).catch(() => undefined);
+    await this.readTexts(this.row(f.id)!, true).catch(() => undefined);
     return f;
   }
 
@@ -294,9 +296,12 @@ export class Follows {
     const accounts = new Set(
       due.filter((r) => r.kind === "mail").flatMap((r) => (r.account ? [r.account] : this.d.mail.accounts().map((a) => a.id))),
     );
+    // Not for a model that may not have it: the cursors stay, so a later look finds what came.
+    if (accounts.size && (await this.d.held?.("mail"))) accounts.clear();
     for (const account of accounts) await this.lookMail(account, due).catch((e) => log.warn("mail look failed", { error: String(e) }));
-    for (const r of due.filter((x) => x.kind === "text"))
-      await this.lookTexts(r).catch((e) => log.warn("texts look failed", { error: String(e) }));
+    const texts = due.filter((x) => x.kind === "text");
+    if (texts.length && (await this.d.held?.("text"))) texts.length = 0;
+    for (const r of texts) await this.lookTexts(r).catch((e) => log.warn("texts look failed", { error: String(e) }));
     await this.wakeReady(now);
     // The next look for each due follow that isn't waiting to wake.
     for (const r of due) {
@@ -365,15 +370,15 @@ export class Follows {
   }
 
   /** The Messages chat's lines after the cursor, from others; the cursor moves to the newest. */
-  private async readTexts(r: Row): Promise<string[]> {
+  private async readTexts(r: Row, start = false): Promise<string[]> {
     let chat = r.thread ?? undefined;
     if (!chat && r.target) {
-      const found = await this.d.mac(r.chat_id, "mac_messages_search", { contact: r.target, limit: 1 });
+      const found = await this.d.mac(r.chat_id, "mac_messages_search", { contact: r.target, limit: 1 }, start);
       chat = found && !found.isError ? found.text.match(/\[([^\]\n]+)\]/)?.[1] : undefined;
       if (chat) this.db.query("UPDATE follows SET thread = ? WHERE id = ?").run(chat, r.id);
     }
     if (!chat) return [];
-    const read = await this.d.mac(r.chat_id, "mac_messages_read", { chat, limit: 20 });
+    const read = await this.d.mac(r.chat_id, "mac_messages_read", { chat, limit: 20 }, start);
     if (!read || read.isError) return [];
     const lines = read.text.split("\n").flatMap((l) => parseTextLine(l) ?? []);
     if (!lines.length) return [];
@@ -406,6 +411,11 @@ export class Follows {
     const today = this.day(now);
     const byChat = new Map<string, Row[]>();
     for (const r of ready) {
+      // Found with another model: it waits, looked at as rarely as one with nothing found.
+      if (await this.d.held?.(r.kind)) {
+        this.db.query("UPDATE follows SET next_check = ? WHERE id = ?").run(now + CHECK_STEPS_MS.at(-1)!, r.id);
+        continue;
+      }
       if (morning !== undefined) {
         this.db.query("UPDATE follows SET next_check = ? WHERE id = ?").run(morning, r.id);
         continue;

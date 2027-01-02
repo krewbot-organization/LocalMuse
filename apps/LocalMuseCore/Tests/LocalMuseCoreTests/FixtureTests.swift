@@ -405,6 +405,8 @@ final class FixtureTests: XCTestCase {
             "promises.list": decode(PromisesResult.self),
             "promises.setFinding": decode(PromisesResult.self),
             "training.answer": decode(MessageResult.self),
+            "training.state": decode(TrainingState.self),
+            "training.set": decode(TrainingState.self),
             "promises.setDone": decode(PromiseResult.self),
             "promises.remove": decode(PromiseResult.self),
             "feed.list": decode(FeedResult.self),

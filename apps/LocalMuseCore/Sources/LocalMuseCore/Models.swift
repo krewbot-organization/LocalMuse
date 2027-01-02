@@ -279,6 +279,18 @@ public struct TrainingInfo: Codable, Hashable, Sendable {
     public var text: String
 }
 
+/// For the switch in Settings (`training.state`): what the provider in use, which may train on what it gets, may have. Without a
+/// provider there's nothing to switch.
+public struct TrainingState: Codable, Hashable, Sendable {
+    public var provider: String?
+    /// "mail", "calendar", "messages", "drive": what's connected.
+    public var covers: [String]?
+    public var allowed: Bool?
+    /// The switch's label and what stands under it: the server's words, shown as they are.
+    public var title: String?
+    public var text: String?
+}
+
 /// "See what's sent" on a bug report card (`bugReport.preview`): the chat's last messages and the log, masked.
 public struct BugReportContents: Codable, Hashable, Sendable {
     public struct Line: Codable, Hashable, Sendable {

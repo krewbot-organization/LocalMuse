@@ -47,6 +47,8 @@ import {
   Skill,
   TailscaleState,
   TrackingItem,
+  TrainingCover,
+  TrainingState,
   TrackingTidy,
   VaultEntry,
   Connector,
@@ -388,6 +390,13 @@ export const Methods = {
   },
   /** The answer to a training card, kept for its provider (settings.json training). The owner's only. */
   "training.answer": { params: Type.Object({ messageId: Id, allow: Type.Boolean() }), result: one("message", Message) },
+  /**
+   * What the switch in Settings shows. The owner's only. An app asks once it's connected: from the first time on, mail, calendars and
+   * Drive files are held back from a provider that may train on them until the card is answered.
+   */
+  "training.state": { params: Empty, result: TrainingState },
+  /** One answer for what the switch named when it was shown (`covers`): something connected since isn't in it. */
+  "training.set": { params: Type.Object({ allow: Type.Boolean(), covers: Type.Array(TrainingCover) }), result: TrainingState },
   /** `done` false brings a closed one back. */
   "promises.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("promise", NotedPromise) },
   "promises.remove": { params: Type.Object({ id: Id }), result: one("promise", NotedPromise) },

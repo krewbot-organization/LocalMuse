@@ -28,7 +28,7 @@ import { DeviceRegistry, HOSTED_NO_RELAY, PLATFORM_NAMES } from "./devices/devic
 import { deviceLabel } from "./devices/names.ts";
 import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
-import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
+import { McpEndpoint, type McpCallContext, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
 import { Follows } from "./follows/follows.ts";
 import { followSent, followUpTools } from "./mcp/tools/follow-up.ts";
@@ -81,7 +81,7 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { mayTrain, ModelCatalog } from "./runtime/model-catalog.ts";
-import { Training } from "./runtime/training.ts";
+import { CHECK_IN_READS, type Read, type Reader, Training } from "./runtime/training.ts";
 import { keyRefused } from "./runtime/key-check.ts";
 import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
@@ -255,6 +255,31 @@ import { nerFinder } from "./telemetry/ner.ts";
 import { Telemetry, type NameFinder } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
 import { systemBin } from "./core/system-bin.ts";
+
+/** How long a read waits for OpenRouter's list of models, and how often it's asked for at most. */
+const LIST_WAIT_MS = 2_000;
+const LIST_AGAIN_MS = 5 * 60_000;
+/** The turn of a follow's look at where a Messages chat stands as it starts (follows/follows.ts). */
+const FOLLOW_START = "follows start";
+/** What KrewBot's own tools read of the person's mail and calendars (an app's: connectors.readsOf). */
+const READ_BY: Record<string, readonly Read[]> = {
+  mail_search: ["mail"],
+  mail_read: ["mail"],
+  mail_save_files: ["mail"],
+  mail_move: ["mail"],
+  mail_flag: ["mail"],
+  calendar_list: ["calendar"],
+  calendar_move: ["calendar"],
+  calendar_respond: ["calendar"],
+  calendar_cancel: ["calendar"],
+  mac_calendar_events: ["calendar"],
+  mac_calendar_update: ["calendar"],
+  mac_calendar_delete: ["calendar"],
+  mac_messages_search: ["messages"],
+  mac_messages_chats: ["messages"],
+  mac_messages_read: ["messages"],
+  mac_messages_attachment: ["messages"],
+};
 
 const log = logger("app");
 /** The shortest a hosted assistant's repeating schedule may repeat (decided 2026-11-13). */
@@ -2222,6 +2247,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(useSandbox ? { appsViaServer: true } : {}),
     ...(useSandbox && fullAccess() ? { fullAccessClosed: fullAccessClosedEdits(home) } : {}),
   });
+  /** The model each chat's last turn, and each hidden run going on, started with (runtime/training.ts). */
+  const startedOn = new Map<string, { provider: ProviderId | undefined; model: string | undefined }>();
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     now,
     runtime,
@@ -2281,6 +2308,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     model: () => settings.model.model,
     voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
+    runsOn: (key, model) => void startedOn.set(key, { provider: settings.model.provider, model }),
+    ranOn: (key) => void startedOn.delete(key),
     cwd: paths.workspace,
     guardContext,
     sandboxProfile: () => (useSandbox ? (fullAccess() ? fullAccessProfile(sandboxPaths) : sandboxedProfile(sandboxPaths)) : undefined),
@@ -2523,8 +2552,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       : [];
   // Before a task runs: what came in since from the people it's about (hidden alpha, Dough first). Only the owner's
   // tasks: a guest's task isn't shown the owner's mail.
-  services.schedules.newsFor = (s, since) =>
-    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === ""
+  services.schedules.newsFor = async (s, since) =>
+    alphaOn(settingsFile.value, "proactive") && chats.creatorOf(s.id) === "" && !(await mailHeld())
       ? newsForTask(
           {
             mailAccounts: readableMail,
@@ -2559,7 +2588,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       addedSince: (id, cursor) => services.accountsApi.mailAddedSince(id, cursor),
       summaries: (id, ids) => services.accountsApi.mailSummaries(id, ids),
     },
-    mac: (chatId, tool, args) => mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: "follows" }, tool, args),
+    held: async (kind) => (await training.heldNow([kind === "text" ? "messages" : "mail"], "chat")).length > 0,
+    mac: (chatId, tool, args, start) =>
+      mcp.runOwn({ chatId, timeZone: userTimeZone(), turnId: start ? FOLLOW_START : "follows" }, tool, args),
     deliver: (chatId, asker, title, note) => services.turns.deliverFollow(chatId, asker, title, note),
     scheduleExists: (id) => {
       try {
@@ -2641,6 +2672,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       macAvailable: () => onMac || mac.connected,
       // Google Calendar and Outlook through Composio: read by the server, never by the model (friends.md).
       appCalendars: (from, to) => connectors.readCalendarApps(from, to),
+      held: async (run) => (await training.heldNow(["calendar"], "background", run)).length > 0,
     }),
   });
   const friends = new Friends({
@@ -2826,7 +2858,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   mcp.register(
     ...chatSearchTools(chats),
-    ...searchEverywhereTools(mcp, undefined, (ctx) => connectors.mailAppSources(ctx.chatId)),
+    ...searchEverywhereTools(mcp, undefined, async (ctx) => {
+      const sources = connectors.mailAppSources(ctx.chatId);
+      const held = sources.length ? await training.refuse(["mail"], askedIn(ctx)) : undefined;
+      return held ? sources.map(({ label }) => ({ label, why: held })) : sources;
+    }),
     ...memoryTools(facts, wiki, chats, approvals, (matches) => {
       interests.forget(matches);
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
@@ -2898,8 +2934,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       () => events.publish({ type: "library.changed" }),
       () => connectors.mailAppFiles(),
       // Only the owner's chats (hidden alpha): a guest isn't shown the owner's mail.
-      (chatId, read) =>
-        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === ""
+      async (chatId, read) =>
+        alphaOn(settingsFile.value, "proactive") && chats.askerOf(chatId) === "" && !(await mailHeld(chatId))
           ? newsForEvents(
               {
                 mailAccounts: readableMail,
@@ -3159,7 +3195,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const weekAhead = new WeekAhead({
     db,
     // Alpha until it has been tried on a Sunday: then only the setting counts.
-    enabled: () => alphaOn(settingsFile.value, "proactive") && (settingsFile.value.feed?.weekAhead ?? true),
+    enabled: () =>
+      alphaOn(settingsFile.value, "proactive") &&
+      (settingsFile.value.feed?.weekAhead ?? true) &&
+      // What it posts is in the Feed, which the model reads.
+      !services.training.held(["calendar"], "background").length,
     timeZone: () => userTimeZone(),
     now: opts.clock ?? Date.now,
     accounts: () => services.accountsApi.list().filter((a) => a.status === "ok" && services.mailAccounts.hasCalendar(a.id)),
@@ -3192,24 +3232,84 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock ?? Date.now,
   });
   const textsWanted = () => (settingsFile.value.promises?.texts ?? true) && !interests.shared();
+  // "x/y:nitro" is x/y by another route.
+  const listedModel = (p: ProviderId, id: string) =>
+    services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
+  /** The provider, if one of these models may be trained with what it gets. `known` false: nobody can say. */
+  const trains = (provider: ProviderId | undefined, models: Array<string | undefined>) => {
+    if (!provider) return undefined;
+    // Gemini doesn't say whether a key is on its free tier, where it may.
+    if (provider === "google") return { id: provider, known: true };
+    const may = models
+      .map((m) => ({ m, listed: m ? listedModel(provider, m) : undefined }))
+      .filter(({ m, listed }) => mayTrain(provider, m, listed));
+    if (!may.length) return undefined;
+    // Free ones say so in OpenRouter's list. Without it (no network), or for one that isn't in it, nobody knows: no question.
+    return { id: provider, known: provider !== "openrouter" || may.some(({ m, listed }) => !!listed || !!m?.endsWith(":free")) };
+  };
+  /** OpenRouter's list, asked for now and then; waited for, briefly, only when a model in use isn't in what's there. */
+  let listAskedAt = 0;
+  let listWait: Promise<unknown> = Promise.resolve();
+  const modelListReady = async () => {
+    const { provider, model } = settings.model;
+    const at = (opts.clock ?? Date.now)();
+    if (provider !== "openrouter" || Math.abs(at - listAskedAt) < LIST_AGAIN_MS) return void (await listWait);
+    listAskedAt = at;
+    const list = services.modelCatalog.list("openrouter");
+    if ([model, fastModel()].some((m) => m && !m.endsWith(":free") && !listedModel("openrouter", m)))
+      await (listWait = Promise.race([list, Bun.sleep(LIST_WAIT_MS)]));
+  };
   const training = (services.training = new Training({
     db,
     chats,
     now: opts.clock ?? Date.now,
     file: settingsFile,
-    provider: () => {
-      // "x/y:nitro" is x/y by another route.
-      const entryOf = (p: ProviderId, id: string) =>
-        services.modelCatalog.fetchedEntry(p, id) ?? services.modelCatalog.fetchedEntry(p, id.replace(/:[^:/]*$/, ""));
-      const { provider } = settings.model;
-      const model = fastModel();
-      const listed = provider && model ? entryOf(provider, model) : undefined;
-      // Gemini doesn't say whether a key is on its free tier, where it may.
-      if (!provider || (provider !== "google" && !mayTrain(provider, model, listed))) return undefined;
-      // Free ones say so in OpenRouter's list. Without it (no network), or for one that isn't in it, nobody knows: no question.
-      return { id: provider, known: provider !== "openrouter" || !!listed || !!model?.endsWith(":free") };
+    provider: (run) => {
+      const { provider, model, voiceModel } = settings.model;
+      const voice = voiceModel && alphaOn(settingsFile.value, "voiceCalls") ? [voiceModel] : [];
+      return trains(
+        provider,
+        { chat: [model], fast: [fastModel()], background: [model, fastModel()], any: [model, fastModel(), ...voice] }[run],
+      );
     },
+    started: (key) => {
+      const on = startedOn.get(key);
+      return on && trains(on.provider, [on.model]);
+    },
+    connected: () => {
+      const accounts = services.accountsApi.list();
+      const reads = new Set(connectors.connectedReads());
+      if (accounts.some(hasMail)) reads.add("mail");
+      if (accounts.some(hasCalendar) || (mac.has("mac_calendar_events") && services.connections.usable(["apple_calendar"], "read_events")))
+        reads.add("calendar");
+      if (mac.has("mac_messages_search")) reads.add("messages");
+      return [...reads];
+    },
+    prepare: modelListReady,
+    goOn: (chatId, text) => services.turns.cardAnswered(chatId, text, ""),
   }));
+  /** Where the model a chat runs on is noted: a worker in its chat's own engine runs on that chat's. */
+  const startKey = (chatId: string) => (startedOn.has(chatId) ? chatId : (chats.exists(chatId) && chats.parentOf(chatId)) || chatId);
+  const mailHeld = async (chatId?: string) => (await training.heldNow(["mail"], "chat", chatId && startKey(chatId))).length > 0;
+  mcp.hold = (ctx, name) => {
+    // Only to know where the chat stands now: none of it goes to a model.
+    if (ctx.turnId === FOLLOW_START) return Promise.resolve(undefined);
+    const what = READ_BY[name] ?? connectors.readsOf(name);
+    return what.length ? training.refuse(what, askedIn(ctx)) : Promise.resolve(undefined);
+  };
+  /** Where the question belongs: in the owner's chat that wants it (for a worker, the one it reports to), else in the main chat. */
+  function askedIn(ctx: McpCallContext): Reader {
+    if (ctx.background || !chats.exists(ctx.chatId)) return { run: "background", key: ctx.turnId };
+    const parent = chats.parentOf(ctx.chatId);
+    const waits = parent ? !chats.worker(ctx.chatId).scheduleId : !!ctx.ownerTurn;
+    const chatId = parent ?? ctx.chatId;
+    const guest = chats.askerOf(chatId) !== "";
+    return { run: "chat", key: startKey(ctx.chatId), ...(guest ? { guest } : waits ? { chatId } : {}) };
+  }
+  // Another model, or something connected or gone: the question with it.
+  settingsFile.onChange((next, prev) => {
+    if (JSON.stringify([next.model, next.connectors]) !== JSON.stringify([prev.model, prev.connectors])) void training.check();
+  });
   const texts = (services.promiseTexts = new PromiseTexts({
     db,
     mac,
@@ -3219,7 +3319,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // To a provider that may train on them only after the owner's yes.
     mayRead: () => training.allowed("texts"),
     ask: (needed) => training.ask("texts", needed),
-    prepare: async () => void (settings.model.provider === "openrouter" && (await services.modelCatalog.list("openrouter"))),
+    prepare: modelListReady,
     ownName: userName,
     promises: services.promises,
     openItems: () => services.tracking.openItems(),
@@ -3304,8 +3404,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
           shownId: (id, turnId) => services.tracking.shownId(id, turnId),
           schedules: () => services.schedules.list().filter((x) => chats.creatorOf(x.id) === owner && !services.schedules.isBrief(x.id)),
           follows: () => services.follows.openOf(owner),
-          events: (accountId, from, to) =>
-            services.accountsApi.listEvents(accountId, { from: new Date(from).toISOString(), to: new Date(to).toISOString(), max: 500 }),
+          events: async (accountId, from, to) =>
+            (await training.heldNow(["calendar"], "background")).length
+              ? []
+              : services.accountsApi.listEvents(accountId, {
+                  from: new Date(from).toISOString(),
+                  to: new Date(to).toISOString(),
+                  max: 500,
+                }),
           timeZone: () => userTimeZone(),
           now: opts.clock ?? Date.now,
         },
@@ -3320,6 +3426,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     promises: finder,
     texts,
     boxes: mailBoxes,
+    held: async () => {
+      await training.check();
+      return training.held(CHECK_IN_READS, "background");
+    },
+    waiting: () => training.waiting(),
     // The day's number is used up: they're said the next morning.
     renewals: () =>
       alphaOn(settingsFile.value, "proactive") && settings.proactive.enabled && !unasked.full(settings.proactive.perDay)
@@ -3774,6 +3885,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       clearInterval(ticker);
       // Before anything a turn uses goes: one ending now was cut off, and nothing queued behind it starts.
       services.turns.closing();
+      training.stop();
       // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
       await step("local model", () => localModel.stop());
       stopPush();

@@ -152,6 +152,14 @@
     "messageId": "0mh8x2k1c0abcdefghijkl",
     "allow": true
   },
+  "training.state": {},
+  "training.set": {
+    "allow": true,
+    "covers": [
+      "mail",
+      "calendar"
+    ]
+  },
   "promises.setDone": {
     "id": "0mh8x2k1p0abcdefghijkl",
     "done": true

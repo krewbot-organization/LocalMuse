@@ -176,6 +176,55 @@ describe("Composio by sign-in", () => {
     await t.host.call("connectors.setEnabled", { id: gmail.id, enabled: true });
   }, 60_000);
 
+  test("a model that may train gets nothing of Gmail as an app without a yes, whichever way it's called", async () => {
+    const { training, connectors } = t.app.services;
+    const { d } = training as unknown as { d: { provider: () => unknown } };
+    const { provider } = d;
+    d.provider = () => ({ id: "opencode-free", known: true });
+    try {
+      training.known();
+      const results: string[] = [];
+      const before = hub.executed.length;
+      t.fake.enqueue(
+        { tools: [tool("find_tools", { query: "gmail fetch emails" })] },
+        (req) => ({
+          tools: [tool("run_tool", { name: /gmail\w*__fetch_emails/.exec(req.toolResults[0]!.text)![0], input: { query: "PO" } })],
+        }),
+        (req) => {
+          results.push(req.toolResults[0]!.text);
+          return { tools: [tool("search_everywhere", { query: "PO" })] };
+        },
+        (req) => {
+          results.push(req.toolResults[0]!.text);
+          return { text: "ok" };
+        },
+      );
+      await t.ask(t.mainChatId, "any mail about the PO?");
+      for (const r of results) expect(r).toContain("I can't read your mail with this model until you've answered the card");
+      expect(results).toHaveLength(2);
+      expect(hub.executed.slice(before).filter((x) => x.startsWith("GMAIL_"))).toEqual([]);
+      // What an update gives back isn't declared: only sending and adding goes without a yes.
+      const reads = (name: string, readOnly = false) => {
+        const find = connectors["findTool"];
+        connectors["findTool"] = (() => ({ connector: { toolkit: "googlecalendar" }, tool: { name, readOnly } })) as never;
+        try {
+          return connectors.readsOf(name);
+        } finally {
+          connectors["findTool"] = find;
+        }
+      };
+      for (const name of ["events_list", "sync_events", "events_instances", "patch_event", "find_free_slots", "create_draft_reply"])
+        expect(reads(name), name).toEqual(["calendar"]);
+      for (const name of ["create_event", "quick_add", "insert_text_action", "googlecalendar_create_event"])
+        expect(reads(name), name).toEqual([]);
+      expect(connectors.feedApps(["mail"]).some((a) => a.name === "Gmail")).toBe(false);
+      expect(await connectors.mailOrCalendarChanged(0, ["mail"])).toBe("quiet");
+    } finally {
+      d.provider = provider;
+      await training.check();
+    }
+  }, 60_000);
+
   test("search_everywhere searches Gmail with the query, and on a miss shows its newest inbox mail", async () => {
     // Gmail through Composio is connected (the tests before); its inbox holds the order above.
     hub.inbox.push({ messageId: "m-boiler", threadId: "t-boiler", subject: "Boiler service booked for the 9th" });

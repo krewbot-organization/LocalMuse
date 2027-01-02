@@ -345,6 +345,16 @@ export function buildRouter(s: Services): RpcRouter {
     if (allow) void s.promiseTexts.look();
     return { message };
   });
+  // Asked by the owner's app once it's connected: it knows the card.
+  r.on("training.state", (_, { device }) => {
+    ownerOnly(device);
+    s.training.known();
+    return s.training.state();
+  });
+  r.on("training.set", async ({ allow, covers }, { device }) => {
+    ownerOnly(device);
+    return s.training.set(allow, covers);
+  });
   r.on("promises.setDone", ({ id, done }, { device }) => {
     notGuest(device);
     return { promise: s.promises.setState(id, done ? "done" : "open") };

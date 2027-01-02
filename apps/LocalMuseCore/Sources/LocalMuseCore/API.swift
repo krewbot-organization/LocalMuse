@@ -556,6 +556,12 @@ public extension Connection {
         struct Params: Encodable { let messageId: String; let allow: Bool }
         return try await call("training.answer", Params(messageId: messageId, allow: allow), as: MessageResult.self).message
     }
+    /// Tells the server too that this app knows the `training` card. The owner's only; absent on servers from before it.
+    func trainingState() async throws -> TrainingState { try await call("training.state", as: TrainingState.self) }
+    func setTraining(allow: Bool, covers: [String]) async throws -> TrainingState {
+        struct Params: Encodable { let allow: Bool; let covers: [String] }
+        return try await call("training.set", Params(allow: allow, covers: covers), as: TrainingState.self)
+    }
     /// A `stuck` card's Retry: the server runs the task again and answers the card, done.
     func retryCard(_ messageId: String) async throws -> Message {
         try await call("cards.retry", ["messageId": messageId], as: MessageResult.self).message

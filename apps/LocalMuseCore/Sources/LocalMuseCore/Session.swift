@@ -166,6 +166,8 @@ public final class Session {
     private(set) var seenIdeas: [String: Idea] = [:]
     /// The Ideas page: new and started ideas.
     public var ideas: [Idea] { allIdeas.filter(\.isListed) }
+    /// What a provider that may train on it may have (the switch in Settings); nil for a guest and on older servers.
+    public private(set) var training: TrainingState?
     /// The first chat's three (ideas.md). None from an older server.
     public var starterIdeas: [Idea] {
         Array(allIdeas.filter { $0.starter != nil && $0.state == .new }.sorted { $0.starter! < $1.starter! }.prefix(3))
@@ -1336,12 +1338,14 @@ public final class Session {
         // away (a worker's, once it finished) stayed in the list, showing its last frame.
         async let browsersNow = try? conn.browsers()
         async let ideasNow = try? conn.ideas()
+        async let trainingNow = try? conn.trainingState() // refused for a guest, absent on servers from before it
         let since = lastSeq > 0 ? lastSeq : Int.max / 2 // from nothing: just learn the current seq
         async let missed = conn.sync(since: since)
         migration = await migrationNow
         if let open = await browsersNow { adoptBrowsers(open) }
         // Before "connected", so the chat's own suggestions don't show for a moment; what was missed goes on top.
         if let list = await ideasNow { setIdeas(list) }
+        training = await trainingNow
         let r = try await missed
         try Task.checkCancellation()
         if let watchedWorker { try? await conn.watchWorker(watchedWorker) }
@@ -2620,7 +2624,7 @@ public final class Session {
     /// More like this: the next pass leans that way.
     public func moreLikeThis(_ id: String) async throws { upsertIdea(try await conn().ideaFeedback(id, .more)) }
 
-    // What the Feed looks for. Read only where it's shown: the news searches for a worked-out topic once the owner can see it.
+    // What the Feed looks for.
     public func loadFeedInterests() async {
         do { feedInterests = try await conn().feedInterests() } catch ConnectionError.rpc(let code, _) where code == -32601 {
             feedInterests = nil // MethodNotFound: an older server
@@ -3105,6 +3109,12 @@ public final class Session {
     public func remindOnMac(_ messageId: String) async throws { _ = try await conn().macAccess(messageId, action: "remind") }
     /// A `training` card's Allow or Keep off; the card comes back done (message.upserted).
     public func answerTraining(_ messageId: String, allow: Bool) async throws { _ = try await conn().answerTraining(messageId, allow: allow) }
+    /// What the switch in Settings shows, read again when it's opened: the card may have been answered since.
+    public func loadTraining() async { if let now = try? await conn().trainingState() { training = now } }
+    /// One answer for what the switch named when it was shown: `shown`, the state it was drawn from.
+    public func setTraining(allow: Bool, shown: TrainingState) async throws {
+        training = try await conn().setTraining(allow: allow, covers: shown.covers ?? [])
+    }
     /// A `stuck` card's Retry: the task runs again; the card comes back done (message.upserted).
     public func retryCard(_ messageId: String) async throws { _ = try await conn().retryCard(messageId) }
     private func upsertBrowser(_ b: BrowserInfo) {

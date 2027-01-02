@@ -75,7 +75,8 @@ export interface AnswerDeps {
   spaces: { has(name: string): boolean; get(name: string): { space: { title: string }; html: string; state: string | null } };
   /** Every connected calendar's events in this range. */
   /** The owner's calendar (friends/calendar.ts): read under the connections' rules, unread sources counted. */
-  calendarEvents(from: string, to: string): Promise<OwnerCalendar>;
+  /** `run`: the turn that asks. */
+  calendarEvents(from: string, to: string, run?: string): Promise<OwnerCalendar>;
 }
 
 interface Session {
@@ -464,7 +465,7 @@ export class FriendAnswerer {
           if ("isError" in s) return s;
           const level = shared(s).calendar ?? "off";
           if (level === "off") return { text: `The calendar isn't shared with ${s.friend.label}.`, isError: true };
-          return { text: await this.calendar(from, to, level) };
+          return { text: await this.calendar(ctx, from, to, level) };
         },
       }),
       defineTool({
@@ -573,7 +574,7 @@ export class FriendAnswerer {
         handler: async (ctx, { from, to }) => {
           const s = this.session(ctx, "draft");
           if ("isError" in s) return s;
-          return { text: await this.calendar(from, to, "details") };
+          return { text: await this.calendar(ctx, from, to, "details") };
         },
       }),
       defineTool({
@@ -603,8 +604,8 @@ export class FriendAnswerer {
     ];
   }
 
-  private async calendar(from: string, to: string, level: "free-busy" | "details"): Promise<string> {
-    return describeCalendar(await this.d.calendarEvents(from, to), level);
+  private async calendar(ctx: McpCallContext, from: string, to: string, level: "free-busy" | "details"): Promise<string> {
+    return describeCalendar(await this.d.calendarEvents(from, to, ctx.turnId), level);
   }
 
   // ---- the owner decided a card ----

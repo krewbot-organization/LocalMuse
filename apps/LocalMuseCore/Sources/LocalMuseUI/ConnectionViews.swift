@@ -142,6 +142,39 @@ struct ConnectionsSections: View {
     }
 }
 
+/// The model's provider may train on what it gets: may it have the owner's mail, calendar and files? The later way to
+/// change the `training` card's answer. Nothing where there's nothing to ask (and for guests: the server refuses them).
+struct TrainingSection: View {
+    let session: Session
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        if let state = session.training, state.provider != nil, let title = state.title {
+            Section {
+                Toggle(isOn: .init(get: { state.allowed == true }, set: { set($0, shown: state) })) { Text(verbatim: title) }
+                    .disabled(working || !session.isConnected)
+                    .accessibilityIdentifier("connections.training")
+                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            } footer: {
+                // The server's words, shown as they are (never as Markdown).
+                if let text = state.text { Text(verbatim: text) }
+            }
+        }
+    }
+
+    private func set(_ allow: Bool, shown: TrainingState) {
+        working = true; error = nil
+        Task {
+            defer { working = false }
+            do { try await session.setTraining(allow: allow, shown: shown) } catch {
+                self.error = error.localizedDescription
+                await session.loadTraining() // what's really set now
+            }
+        }
+    }
+}
+
 /// See all (design §15): a search, "Your apps" (everything connected: built-in connections and
 /// connectors), "Most popular" (direct or through Composio alike), then "All apps" in one list (built-in
 /// connections, then every other app A to Z, untested search results last, then by URL), and Composio.

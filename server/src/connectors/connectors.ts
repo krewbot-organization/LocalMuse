@@ -15,6 +15,7 @@ import type { SettingsChange } from "../settings/agent-settings.ts";
 import { withApproval } from "../mcp/approval.ts";
 import { fitResult } from "../mcp/fit-result.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
+import type { Read } from "../runtime/training.ts";
 import { classify, exposesCode, involvesOthers, isCodeHost, reachesPeople, runsByDefault } from "../apps/classify.ts";
 import { appTools } from "../permissions/kinds.ts";
 import { describeCall } from "../apps/describe-call.ts";
@@ -99,6 +100,18 @@ export const lenientSchemas: jsonSchemaValidator = {
 const strictSchemas = new AjvJsonSchemaValidator();
 /** Composio toolkits read at every check-in (the others only in the morning pass). */
 const MAIL_OR_CALENDAR = new Set(["gmail", "googlecalendar", "outlook"]);
+/** Actions of those apps that send or add what they're given. */
+const ONLY_ADDS = /^(?!create_.*(reply|forward))(send|reply|create|quick_add|upload|add|append|insert)(_|$)/;
+/** What an app's reads hold that a provider which may train on it gets only after a yes (runtime/training.ts). */
+const READS: Record<string, readonly Read[]> = {
+  gmail: ["mail"],
+  outlook: ["mail", "calendar"],
+  googlecalendar: ["calendar"],
+  googledrive: ["drive"],
+  googledocs: ["drive"],
+  googlesheets: ["drive"],
+  googleslides: ["drive"],
+};
 /**
  * The one read per mail or calendar app that says whether anything changed since a time. Composio's
  * own action names; an app without one here, or an answer we can't read, counts as "might have changed".
@@ -863,7 +876,7 @@ export class Connectors {
    * The apps background check-ins may read for Tracking and the Feed: on by default for mail, calendar
    * and the tested apps; settings.json `connectors.feed` turns any on or off.
    */
-  feedApps(): Array<{ slug: string; name: string; mailOrCalendar: boolean }> {
+  feedApps(held: readonly Read[] = []): Array<{ slug: string; name: string; mailOrCalendar: boolean }> {
     const chosen = this.settings.value.connectors?.feed ?? {};
     return (
       this.db
@@ -875,6 +888,7 @@ export class Connectors {
         .all() as Row[]
     )
       .filter((r) => chosen[r.slug] ?? (!!curatedFor(r.url) || MAIL_OR_CALENDAR.has(r.toolkit ?? "")))
+      .filter((r) => !READS[r.toolkit ?? ""]?.some((w) => held.includes(w)))
       .map((r) => ({ slug: r.slug, name: r.name, mailOrCalendar: MAIL_OR_CALENDAR.has(r.toolkit ?? "") }));
   }
 
@@ -883,8 +897,8 @@ export class Connectors {
    * before a check-in wakes the model). One small read per app, run by the server, never by the model:
    * "quiet" only when every app answered with nothing new; any app it can't ask makes it "unknown".
    */
-  async mailOrCalendarChanged(since: number): Promise<"changed" | "quiet" | "unknown"> {
-    const apps = this.feedApps().filter((a) => a.mailOrCalendar);
+  async mailOrCalendarChanged(since: number, held: readonly Read[] = []): Promise<"changed" | "quiet" | "unknown"> {
+    const apps = this.feedApps(held).filter((a) => a.mailOrCalendar);
     if (!apps.length) return "quiet";
     let unknown = false;
     for (const a of apps) {
@@ -1153,6 +1167,27 @@ export class Connectors {
     if (classify(tool.name, { readOnly: tool.readOnly }) !== "read" || tool.permission !== "allow")
       return `Background check-ins only read apps; ${connector.name}: ${tool.title ?? tool.name} isn't a read that runs without asking. Put it in the To-do list for the user.`;
     return undefined;
+  }
+
+  /**
+   * What this app's tool could hand back of the person's mail, calendars and Drive; nothing for one that only sends or adds. By name:
+   * what an action returns isn't declared, and an update or a sync often gives the whole mail, event or file.
+   */
+  readsOf(name: string): readonly Read[] {
+    const found = this.findTool(name);
+    if (!found) return [];
+    // Some have their app's name twice ("outlook_send_email").
+    const action = found.tool.name.replace(new RegExp(`^(${found.connector.toolkit}_)+`, "i"), "").toLowerCase();
+    if (ONLY_ADDS.test(action) && classify(found.tool.name, { readOnly: found.tool.readOnly }) !== "read") return [];
+    return READS[found.connector.toolkit ?? ""] ?? [];
+  }
+
+  /** What the connected apps could read of them. */
+  connectedReads(): Read[] {
+    const rows = this.db.query("SELECT DISTINCT toolkit FROM connectors WHERE enabled = 1 AND toolkit IS NOT NULL").all() as Array<{
+      toolkit: string;
+    }>;
+    return [...new Set(rows.flatMap((r) => READS[r.toolkit] ?? []))];
   }
 
   /**
