@@ -59,6 +59,7 @@ private struct UsageLifecycle: ViewModifier {
             // Touches are noted by PressWatch. Never with a gesture around the app: it took the touch away from the
             // system's own controls (the back button, swipe actions, list rows), and they did nothing.
             .watchesPresses()
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in usage.interaction() })
             .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in usage.interaction() }
             .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { _ in usage.interaction() }
             #endif
