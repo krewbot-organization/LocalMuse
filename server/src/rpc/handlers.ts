@@ -323,7 +323,13 @@ export function buildRouter(s: Services): RpcRouter {
     const promises = s.promises.show();
     if (!alphaOn(s.settings.file.value, "proactive")) return { promises: [] };
     const finding = s.settings.file.value.promises;
-    return { promises, mail: finding?.mail ?? true, ...(s.interests.shared() ? {} : { texts: finding?.texts ?? true }) };
+    const texts = finding?.texts ?? true;
+    const textsLookedAt = texts ? s.promiseTexts.lookedAt() : undefined;
+    return {
+      promises,
+      mail: finding?.mail ?? true,
+      ...(s.interests.shared() ? {} : { texts, ...(textsLookedAt ? { textsLookedAt } : {}) }),
+    };
   };
   r.on("promises.list", (_, { device }) => (s.account.roleOf(device) === "guest" ? { promises: [] } : promiseList()));
   r.on("promises.setFinding", async ({ mail, texts }, { device }) => {
