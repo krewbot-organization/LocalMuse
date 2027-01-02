@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.43](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.42...v1.7.43) (2027-01-02)
+
+
+### Features
+
+* KrewBot says in the chat when a promise is due or hasn't come, and no app lists them ([#507](https://github.com/krewbot-organization/LocalMuse/issues/507)) ([f7aa753](https://github.com/krewbot-organization/LocalMuse/commit/f7aa7536329d5fa53099d5e8e457e9fae086d8bf))
+* the owner is asked once before mail, calendars and Drive files go to a model that may train on them ([#497](https://github.com/krewbot-organization/LocalMuse/issues/497)) ([4469947](https://github.com/krewbot-organization/LocalMuse/commit/4469947e61ec8ff852cffd9b9b80031c70ee2ad7))
+
+
+### Bug Fixes
+
+* a summary request on a local model fits its window ([#505](https://github.com/krewbot-organization/LocalMuse/issues/505)) ([680ea4a](https://github.com/krewbot-organization/LocalMuse/commit/680ea4ad6a33973a070177a9a74afb260626c1ec))
+* an account log read on a connection that died in a suspend is sent once more at once ([#504](https://github.com/krewbot-organization/LocalMuse/issues/504)) ([d5293b4](https://github.com/krewbot-organization/LocalMuse/commit/d5293b486d13105ab78dd6847c1f3021047a7b26))
+* the back button, swipe actions and the list beside the chat react to taps again ([#509](https://github.com/krewbot-organization/LocalMuse/issues/509)) ([390b319](https://github.com/krewbot-organization/LocalMuse/commit/390b3199802efef47af62a393e61a5670acf4f16))
+* the live view asks Chrome for the next picture only once one was taken ([#510](https://github.com/krewbot-organization/LocalMuse/issues/510)) ([d6ac602](https://github.com/krewbot-organization/LocalMuse/commit/d6ac602e4850a3714cab83477253fba7a971887a))
+* the log counts what the chat said about promises, and what was answered ([#508](https://github.com/krewbot-organization/LocalMuse/issues/508)) ([e2fd6d4](https://github.com/krewbot-organization/LocalMuse/commit/e2fd6d4b917a12f931728236271e1ea52818ad31))
+
 ## [1.7.42](https://github.com/krewbot-organization/LocalMuse/compare/v1.7.41...v1.7.42) (2027-01-02)
 
 
