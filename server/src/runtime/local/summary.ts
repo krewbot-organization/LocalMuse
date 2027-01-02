@@ -7,7 +7,7 @@
 // older ones. The person sees none of it.
 import { logger } from "../../core/log.ts";
 import { hasImages } from "./images.ts";
-import { COMPACTION_MARGIN, localModelLimits } from "./models.ts";
+import { COMPACTION_MARGIN, DEFAULT_CONTEXT, localModelLimits } from "./models.ts";
 import { MEMORY_HEADING, withNote } from "../stable-request.ts";
 import { CHAT_COMPLETIONS, formatOf, streamed, type SummaryEnd, type SummaryFormat } from "../summary-formats.ts";
 
@@ -74,6 +74,81 @@ export function leastThinking(body: Body, engine?: string): Body {
 
 type Handle = (req: Request, path: string) => Promise<Response>;
 
+/** A request's prompt in tokens as the model reads it; undefined: not known. */
+export type CountTokens = (body: Body) => Promise<number | undefined>;
+
+/** OpenCode's previous summary, in a later summary request: the message it starts. */
+const CHECKPOINT_START = "<conversation-checkpoint>";
+
+/** Put where messages were left out of a summary request to fit the model's window. */
+export const LEFT_OUT_NOTE =
+  "[KrewBot] Earlier messages of this conversation were too long to include here and were left out. The chat's history keeps them.";
+
+const textOf = (m: Body): string =>
+  typeof m.content === "string"
+    ? m.content
+    : Array.isArray(m.content)
+      ? (m.content as Body[]).map((p) => (typeof p?.text === "string" ? p.text : "")).join("")
+      : "";
+
+/**
+ * A summary request that fits the model's window with room for the summary: `body` itself when it does (every ordinary chat:
+ * sent as it is), or when its size can't be known. Otherwise the fewest of the oldest messages after OpenCode's previous
+ * summary (or after the instructions and memory, in a chat's first) are left out, with a note in their place: the
+ * previous summary and the summary instruction stay. When even that doesn't fit, `body` as it is:
+ * the engine refuses it and OpenCode shortens it itself. (KrewBot's checkpoint in its place was seen to fail there:
+ * OpenCode adds its own copy of the latest turns to a summary, and the chat's next call went over the window.)
+ */
+export async function fitted(body: Body, context: number, count: CountTokens): Promise<Body> {
+  const messages = Array.isArray(body.messages) ? (body.messages as Body[]) : undefined;
+  // Left free for the summary. From 64K, a reply's room: OpenCode summarizes a chat 16K below the window, so an ordinary
+  // request leaves more. Below, only the margin OpenCode keeps beyond a reply: an ordinary chat's summary request can
+  // leave less than a reply (seen at 32K: 3,600 tokens), a dense chat's far less (1,800) or none.
+  const room = context - (context < DEFAULT_CONTEXT ? COMPACTION_MARGIN : localModelLimits(context).output);
+  const fits = async (b: Body) => {
+    const n = await count(b);
+    return n === undefined ? undefined : n <= room;
+  };
+  const whole = await fits(body);
+  if (whole !== false || !messages || messages.length < 2) return body;
+  const last = messages.length - 1;
+  // Kept before the left-out messages: the instructions, the memory, and the previous summary if there is one.
+  let anchor = -1;
+  for (let i = 0; i < last; i++) {
+    const m = messages[i]!;
+    const text = textOf(m);
+    if (m.role === "system" || m.role === "developer" || (m.role === "user" && text.startsWith(MEMORY_HEADING))) {
+      if (anchor === i - 1) anchor = i;
+    } else if (m.role === "user" && text.startsWith(CHECKPOINT_START)) anchor = i;
+  }
+  // Where the kept messages may start again: an assistant's (never a tool result without its call) or a person's, the
+  // latest last. OpenCode keeps the latest turns as they are beside the summary it gets, so leaving them out of the
+  // request loses nothing the chat goes on with; they go only when nothing older is left.
+  const starts: number[] = [];
+  for (let i = anchor + 2; i <= last; i++) if (messages[i]!.role !== "tool") starts.push(i);
+  const without = (from: number): Body => ({
+    ...body,
+    messages: [...messages.slice(0, anchor + 1), { role: "user", content: LEFT_OUT_NOTE }, ...messages.slice(from)],
+  });
+  // The fewest left out that fits: leaving out more never makes a request longer.
+  let lo = 0;
+  let hi = starts.length - 1;
+  let found: Body | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const b = without(starts[mid]!);
+    const ok = await fits(b);
+    if (ok === undefined) return body;
+    if (ok) {
+      found = b;
+      hi = mid - 1;
+    } else lo = mid + 1;
+  }
+  if (!found) return body;
+  log.info(`a summary request left out ${messages.length + 1 - (found.messages as Body[]).length} messages to fit the window`);
+  return found;
+}
+
 /**
  * Sends a summary request on (`handle`, the local gate) unchanged and passes its answer on once it's whole: as it
  * came, or after the retry, or KrewBot's own checkpoint. `context` is the model's context in tokens: the checkpoint keeps the
@@ -85,8 +160,10 @@ export async function summarize(
   handle: Handle,
   context: number,
   least: (body: Body) => Body | Promise<Body> = (b) => leastThinking(b),
+  count?: CountTokens,
 ): Promise<Response> {
-  const body = (await req.json()) as Body;
+  const asked = (await req.json()) as Body;
+  const body = count ? await fitted(asked, context, count) : asked;
   const ask = (b: Body) =>
     handle(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(b), signal: req.signal }), path);
   const first = await whole(await ask(body));
@@ -100,7 +177,7 @@ export async function summarize(
   if (req.signal.aborted) return again.res;
   if (again.end === "stop" && hasHeading(again.text)) return again.res;
   log.warn("a summary failed twice: the latest turns kept in its place");
-  return CHAT_COMPLETIONS.reply(body, trimmed(CHAT_COMPLETIONS, body, context), !!body.stream);
+  return CHAT_COMPLETIONS.reply(asked, trimmed(CHAT_COMPLETIONS, asked, context), !!asked.stream);
 }
 
 /** What to do with a summary OpenCode received: use another answer in its place, or ask again with this body. */

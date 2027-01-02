@@ -1451,6 +1451,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         (r, p) => localModel.gate.handle(r, p),
         localModel.info().context,
         async (b) => (await localModel.gate.lessThinking(b)) ?? b,
+        (b) => localModel.gate.promptTokens(b, req.signal),
       ).finally(() => {
         summaries.delete(session);
         const id = services.turns?.chatForSession(session);

@@ -1012,6 +1012,35 @@ export class LocalGate {
     return (await less.catch(() => false)) ? leastThinking(body, engine) : undefined;
   }
 
+  /**
+   * `body`'s prompt in tokens as the loaded model reads it: rendered by its own template and counted by its tokenizer
+   * (llama-server's /apply-template and /tokenize, oMLX's /v1/tokenize). Undefined when it can't be known here: no model
+   * loaded, ds4-server or lamq (neither counts for us), or the engine didn't answer.
+   */
+  async promptTokens(body: Record<string, unknown>, signal?: AbortSignal): Promise<number | undefined> {
+    const target = this.d.current();
+    if (!target || target.lamq || target.ds4) return undefined;
+    const json = async (res: Response) => {
+      if (res.ok) return (await res.json()) as Record<string, unknown>;
+      await res.body?.cancel();
+      return undefined;
+    };
+    try {
+      if (target.omlx) {
+        const count = (await json(await this.post(target, "/v1/tokenize", { ...body, model: target.omlx.id }, signal)))?.count;
+        return Number.isSafeInteger(count) && (count as number) >= 0 ? (count as number) : undefined;
+      }
+      const { stream: _s, ...asked } = body;
+      const prompt = (await json(await this.post(target, "/apply-template", asked, signal)))?.prompt;
+      if (typeof prompt !== "string") return undefined;
+      const tokens = (await json(await this.post(target, "/tokenize", { content: prompt, add_special: true, parse_special: true }, signal)))
+        ?.tokens;
+      return Array.isArray(tokens) ? tokens.length : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async checkLess(target: GateTarget, asked: Record<string, unknown>, engine: string | undefined): Promise<boolean> {
     const messages = [{ role: "user", content: "Hello." }];
     // The rendered prompt; undefined: the template refused these fields (a 4xx). Anything else throws: no answer.
