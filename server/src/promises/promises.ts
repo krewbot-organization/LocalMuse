@@ -160,6 +160,8 @@ export class Promises {
       const since = addDays(this.today(), -ANSWERED_FOR_DAYS);
       const lately = Object.entries(this.questioned()).filter(([, day]) => day >= since);
       kvSet(this.db, ASKED, JSON.stringify(Object.fromEntries([...lately, ...ids.map((id) => [id, this.today()])])));
+      const own = this.open().filter((p) => p.by === "person" && ids.includes(p.id)).length;
+      log.info("asked about promises", { own, others: ids.length - own });
     }
     const set = this.db.query("UPDATE promises SET quiet_at = ? WHERE id = ? AND quiet_at IS NULL");
     for (const id of ids) set.run(this.now(), id);
@@ -175,8 +177,10 @@ export class Promises {
   }
 
   setState(id: string, state: NotedPromise["state"], keptQuote?: string): NotedPromise {
-    const was = this.db.query("SELECT state, maybe_done, kept_quote FROM promises WHERE id = ?").get(id) as Row | null;
+    const was = this.db.query("SELECT state, by, maybe_done, kept_quote FROM promises WHERE id = ?").get(id) as Row | null;
     // Counts only, as for To-dos (tracking.ts).
+    if (was && !keptQuote && this.inQuestion(id))
+      log.info("answered about a promise", { of: was.by === "person" ? "own" : "others", then: state });
     if (was?.maybe_done && !keptQuote) log.info("asked if done", { of: "promise", then: state });
     if (was?.kept_quote && state === "open") log.info("closed by itself", { of: "promise", then: "brought back" });
     const done = this.db
