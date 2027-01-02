@@ -1551,6 +1551,19 @@ export class Browsers {
     // only cost CPU (a hosted machine throttled by them dropped the phone, 2026-12-04).
     let lastFrame = 0;
     let ackAt = 0;
+    const paced = (ack: () => void) => {
+      ackAt = Math.max(Date.now(), ackAt + FRAME_GAP_MS);
+      setTimeout(ack, ackAt - Date.now());
+    };
+    let held: { frame: Frame; acks: (() => void)[] } | undefined;
+    let heldTimer: ReturnType<typeof setTimeout> | undefined;
+    const retry = () => {
+      if (!held) return;
+      if (!send(held.frame)) return void (heldTimer = setTimeout(retry, 250));
+      const { acks } = held;
+      held = undefined;
+      for (const ack of acks) paced(ack);
+    };
     const quiet = setInterval(() => {
       if ((this.o.hiddenWindows ?? HIDDEN_WINDOWS) && b.watchers.size && Date.now() - lastFrame > 400) void shoot();
     }, 200);
@@ -1571,12 +1584,22 @@ export class Browsers {
           void shoot().finally(ack);
           return;
         }
-        // Backed up everywhere: wait before asking for the next frame. Otherwise the next is asked for no sooner than
-        // FRAME_GAP_MS after the last: Chrome sends one new frame per ack, so at most 15 a second (owner, 2026-12-05),
-        // and the next frame it sends is the page as it is then (none of the changes is skipped, as everyNthFrame does).
-        if (!send(frame)) return void setTimeout(ack, 250);
-        ackAt = Math.max(Date.now(), ackAt + FRAME_GAP_MS);
-        setTimeout(ack, ackAt - Date.now());
+        // Backed up everywhere: the frame waits here, and Chrome is asked for the next only once a watcher took it
+        // (acked after 250 ms, Chrome kept sending the frames they dropped as fast as a watched page's: from a
+        // browser machine, all of them over its link to the assistant). Otherwise the next is asked for no sooner
+        // than FRAME_GAP_MS after the last: Chrome sends one new frame per ack, so at most 15 a second (owner,
+        // 2026-12-05), and the next frame it sends is the page as it is then (none of the changes is skipped, as
+        // everyNthFrame does).
+        if (held) {
+          held.frame = frame;
+          held.acks.push(ack);
+          return;
+        }
+        if (!send(frame)) {
+          held = { frame, acks: [ack] };
+          return void (heldTimer = setTimeout(retry, 250));
+        }
+        paced(ack);
       },
       tab.session,
     );
@@ -1592,9 +1615,11 @@ export class Browsers {
       off();
       throw err;
     }
+    log.info("streaming a browser as pictures", { id: b.id });
     return off;
     function off() {
       clearInterval(quiet);
+      clearTimeout(heldTimer);
       stop();
     }
   }
