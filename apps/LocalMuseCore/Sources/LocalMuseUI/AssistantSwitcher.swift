@@ -329,7 +329,7 @@ struct AssistantPicker: View {
                     .onMove { list.move(fromOffsets: $0, toOffset: $1) }
                 } footer: {
                     if list.sessions.count > 1 {
-                        Text("Each assistant has its own chats, memory and tools. Notifications say which one they're from.")
+                        Text("Each assistant has its own chats, memory and tools. Notifications say which one they're from.").leadingFooter()
                     }
                 }
                 if !AccountJoin.shared.rows.isEmpty {

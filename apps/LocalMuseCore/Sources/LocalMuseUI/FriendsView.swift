@@ -403,7 +403,7 @@ struct FriendDetailView: View {
                 Section {
                     Button("Ask their assistant…", systemImage: "bubble.left.and.text.bubble.right") { asking = true }
                 } footer: {
-                    Text("Or just ask in any chat, like “ask \(friend.name) if Thursday works”.")
+                    Text("Or just ask in any chat, like “ask \(friend.name) if Thursday works”.").leadingFooter()
                 }
             }
             sharing(friend)
@@ -457,7 +457,7 @@ struct FriendDetailView: View {
         } header: {
             Text("What your assistant may share")
         } footer: {
-            Text("\(FriendCopy.calendarFooter(draft.calendar)) Their assistant sees only what you choose on this screen. Sharing more is announced on your other devices.")
+            Text("\(FriendCopy.calendarFooter(draft.calendar)) Their assistant sees only what you choose on this screen. Sharing more is announced on your other devices.").leadingFooter()
         }
         // Only Spaces, the calendar, a note and rules are shared (2026-11-30): never the memory, nor Library items.
         Section("Spaces") {
@@ -490,7 +490,7 @@ struct FriendDetailView: View {
         } header: {
             Text("Asking \(friend.name)")
         } footer: {
-            Text("Your assistant asks \(friend.name)'s assistant only when you tell it to. With suggestions on, your check-in may also suggest a question in the Feed; nothing is sent until you tap it and send it.")
+            Text("Your assistant asks \(friend.name)'s assistant only when you tell it to. With suggestions on, your check-in may also suggest a question in the Feed; nothing is sent until you tap it and send it.").leadingFooter()
         }
         if !setup { saveRow }
     }
@@ -508,7 +508,7 @@ struct FriendDetailView: View {
                 if saving { ProgressView().controlSize(.small) }
             }
         } footer: {
-            Text("Changes are also saved when you leave this page.")
+            Text("Changes are also saved when you leave this page.").leadingFooter()
         }
     }
 
@@ -562,7 +562,7 @@ struct FriendDetailView: View {
         } header: {
             Text("Questions you asked")
         } footer: {
-            Text("When you ask \(friend.name) something, your assistant talks with theirs and posts the answer in your chat.")
+            Text("When you ask \(friend.name) something, your assistant talks with theirs and posts the answer in your chat.").leadingFooter()
         }
     }
 

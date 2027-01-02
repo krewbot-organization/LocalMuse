@@ -137,7 +137,7 @@ struct ConnectionsSections: View {
                 .accessibilityIdentifier("connections.seeAll")
             }
         } footer: {
-            Text("Gmail, Google Calendar, Slack, Notion and hundreds more. You sign in to each one yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys.")
+            Text("Gmail, Google Calendar, Slack, Notion and hundreds more. You sign in to each one yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys.").leadingFooter()
         }
     }
 }
@@ -158,7 +158,7 @@ struct TrainingSection: View {
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             } footer: {
                 // The server's words, shown as they are (never as Markdown).
-                if let text = state.text { Text(verbatim: text) }
+                if let text = state.text { Text(verbatim: text).leadingFooter() }
             }
         }
     }
@@ -252,7 +252,7 @@ struct AllConnectionsView: View {
             } header: {
                 Text(popularApps.isEmpty ? "Add an app" : "All apps")
             } footer: {
-                Text("You sign in to each app yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys." + Self.onMacNote)
+                Text("You sign in to each app yourself. The assistant reads and makes ordinary changes on its own, and asks you before it deletes, sends, posts, shares, pays or deploys." + Self.onMacNote).leadingFooter()
             }
             Section {
                 if hasComposio {
@@ -272,7 +272,7 @@ struct AllConnectionsView: View {
             } footer: {
                 Text(hasComposio
                      ? "Apps marked “via Composio” go through your own Composio project: their logins and calls go through Composio."
-                     : "Apps marked “via Composio” connect through it. The first time, you sign in to your own Composio account; then you sign in to each app.")
+                     : "Apps marked “via Composio” connect through it. The first time, you sign in to your own Composio account; then you sign in to each app.").leadingFooter()
             }
         }
         .formStyle(.grouped)
@@ -587,7 +587,7 @@ struct ConnectionDetailView: View {
                     Section {
                         Text(line).accessibilityIdentifier("connection.friendsCalendar")
                     } footer: {
-                        Text("Their assistants can read your calendar at that level, whatever these permissions say. Change it in Friends.")
+                        Text("Their assistants can read your calendar at that level, whatever these permissions say. Change it in Friends.").leadingFooter()
                     }
                 }
                 permissions(c, kind: .read, title: "Read permissions")
@@ -675,7 +675,7 @@ struct ConnectionDetailView: View {
                 .disabled(busy || !session.isConnected)
                 .accessibilityIdentifier("connection.addAccount")
         } footer: {
-            if c.accounts.isEmpty { Text(c.summary) }
+            if c.accounts.isEmpty { Text(c.summary).leadingFooter() }
         }
     }
 
@@ -706,7 +706,7 @@ struct ConnectionDetailView: View {
                 }
             }
         } footer: {
-            Text(c.summary)
+            Text(c.summary).leadingFooter()
         }
     }
 

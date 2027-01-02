@@ -111,7 +111,7 @@ struct ConnectorDetail: View {
                     if busy { ProgressView().controlSize(.small) }
                     if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
                 } footer: {
-                    if c.isOnMac { Text("Works while that Mac is awake with KrewBot open, and only in your own chats.") }
+                    if c.isOnMac { Text("Works while that Mac is awake with KrewBot open, and only in your own chats.").leadingFooter() }
                 }
                 if !c.isOnMac { accountsSection(c) }
                 // Google Calendar and Outlook through Composio are read for friends too (friends.md, 2026-11-25).
@@ -120,7 +120,7 @@ struct ConnectorDetail: View {
                     Section {
                         Text(line).accessibilityIdentifier("connector.friendsCalendar")
                     } footer: {
-                        Text("Their assistants can read your calendar at that level unless this app is off. Change it in Friends.")
+                        Text("Their assistants can read your calendar at that level unless this app is off. Change it in Friends.").leadingFooter()
                     }
                 }
                 Section {
@@ -137,7 +137,7 @@ struct ConnectorDetail: View {
                 } header: {
                     Text("Tools")
                 } footer: {
-                    Text("Auto: reading and ordinary changes run on their own; deleting, sending, posting, sharing, paying and deploying ask you first. Deny hides a tool from the assistant.")
+                    Text("Auto: reading and ordinary changes run on their own; deleting, sending, posting, sharing, paying and deploying ask you first. Deny hides a tool from the assistant.").leadingFooter()
                 }
                 Section {
                     Button("Remove app", role: .destructive) { confirmRemove = true }
@@ -213,7 +213,7 @@ struct ConnectorDetail: View {
         } header: {
             Text("Accounts")
         } footer: {
-            if c.accounts == nil { Text("Another \(c.name) account, such as work and personal. The assistant then asks which one to use.") }
+            if c.accounts == nil { Text("Another \(c.name) account, such as work and personal. The assistant then asks which one to use.").leadingFooter() }
         }
     }
 
