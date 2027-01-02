@@ -1100,4 +1100,15 @@ final class UILogicTests: XCTestCase {
         }
         XCTAssertEqual(f.map(\.1), ["Yes", "1", "Gmail"])
     }
+
+    @MainActor func testThePromiseSwitchesSayWhenNothingIsLookedFor() {
+        let says = "No promises are looked for while the background check-in is off."
+        XCTAssertEqual(CheckInCard.paused(checkIn: false, PromisesFinding(mail: true, texts: false), messagesOn: false), says)
+        XCTAssertEqual(CheckInCard.paused(checkIn: false, PromisesFinding(mail: false, texts: true), messagesOn: true), says)
+        XCTAssertNil(CheckInCard.paused(checkIn: true, PromisesFinding(mail: true, texts: true), messagesOn: true), "the check-in is on")
+        XCTAssertNil(CheckInCard.paused(checkIn: false, PromisesFinding(mail: false, texts: false), messagesOn: true), "both are off anyway")
+        // The switch for texts doesn't show on this device, or there are none at all.
+        XCTAssertNil(CheckInCard.paused(checkIn: false, PromisesFinding(mail: false, texts: true), messagesOn: false))
+        XCTAssertNil(CheckInCard.paused(checkIn: false, PromisesFinding(), messagesOn: true))
+    }
 }

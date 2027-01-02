@@ -1305,8 +1305,8 @@ struct CheckInCard: View {
                 Text(Self.texts(lookedAt: finding.textsLookedAt)).font(.caption).foregroundStyle(.secondary)
             }
             // They can still be turned off.
-            if !settings.enabled, finding.mail == true || (finding.texts == true && session.messagesOn) {
-                Text("No promises are looked for while the background check-in is off.").font(.caption).foregroundStyle(.secondary)
+            if let paused = Self.paused(checkIn: settings.enabled, finding, messagesOn: session.messagesOn) {
+                Text(paused).font(.caption).foregroundStyle(.secondary)
             }
             if let own = session.info?.proactive {
                 Toggle("Message me when it can help with something", isOn: .init(get: { own.enabled }, set: { on in run { try await session.setProactive(enabled: on) } }))
@@ -1318,6 +1318,11 @@ struct CheckInCard: View {
         }
     }
 
+    /// Under the switches while one that shows is on, but the check-in, which does the looking, is off.
+    static func paused(checkIn: Bool, _ finding: PromisesFinding, messagesOn: Bool) -> String? {
+        guard !checkIn, finding.mail == true || (finding.texts == true && messagesOn) else { return nil }
+        return "No promises are looked for while the background check-in is off."
+    }
     static func texts(lookedAt: Int64?) -> String {
         "Every two hours in the day, your Mac looks through new texts for ones that name a day or time. Those, with a message or two around them, go to the AI model you chose. Codes and businesses are left out. I say so in the chat when something is due or hasn't come."
             + (lookedAt.map { "\nLast looked: \(Self.looked($0.date))" } ?? "")
