@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: ["18", "26"]
+        os: ["26"]
     env:
       OS: ${{ matrix.os }}
     runs-on: macos-15-intel

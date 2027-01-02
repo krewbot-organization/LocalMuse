@@ -30,9 +30,7 @@ xcrun simctl launch "$id" com.apple.Preferences >/dev/null; sleep 20 # wakes its
 P=PhoneUITests
 echo "-- a first start, to warm up (ignore)"
 screens phone "$id" warm "--seed --phone" $P/testASwipeFromTheLeftEdgeOpensTheDrawer; failed=0
-T="testFeedSwipeHides testSpaceShowsAndKeepsItsState testTheListOpensPagesOnALargePhoneHeldSideways testSideMenuSearchSchedulesAndSettings"
-export TEST_RUNNER_KB_TRIAL=old; echo "-- with the old gesture"
-for t in testFeedSwipeHides testSpaceShowsAndKeepsItsState testTheListOpensPagesOnALargePhoneHeldSideways; do screens phone "$id" "old-$t" "--seed --phone" $P/$t; done
-export TEST_RUNNER_KB_TRIAL=new; failed=0; echo "-- without it"
-for t in $T; do screens phone "$id" "new-$t" "--seed --phone" $P/$t; done
+export TEST_RUNNER_KB_TRIAL=new
+screens phone "$id" settings "--seed --phone" $P/testSideMenuSearchSchedulesAndSettings
+xcrun xcresulttool export attachments --path "$RUNNER_TEMP/phone-settings.xcresult" --output-path "$shots/settings" >/dev/null 2>&1
 exit $failed

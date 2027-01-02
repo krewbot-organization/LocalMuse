@@ -376,6 +376,9 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("weekly-report")
         app.phoneBack()
         settingsCategory("advanced")
+        Thread.sleep(forTimeInterval: 3)
+        let pic = XCTAttachment(screenshot: app.screenshot()); pic.name = "advanced"; pic.lifetime = .keepAlways; add(pic)
+        print("PRESS advanced: bars=\(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
         app.scrollTo("Background check-in")
     }
 
@@ -549,7 +552,9 @@ final class PhoneUITests: XCTestCase {
         let row = app.descendants(matching: .any)["settings.\(id)"]
         XCTAssertTrue(app.buttons["settings.close"].firstMatch.waitForExistence(timeout: 10), "Settings didn't open")
         // The last ones are below the edge, where the list doesn't make them yet.
-        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        // Whole on screen: a tap at the screen's foot is the system's.
+        let foot = app.windows.firstMatch.frame.maxY - 40
+        for _ in 0..<6 where !(row.exists && row.isHittable && row.frame.maxY < foot) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(id) category in Settings")
         row.tap()
     }
