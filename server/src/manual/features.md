@@ -120,8 +120,8 @@ timeout).
   `promises.texts` off and on, which needs their OK, asks again). The app's switches, where it has them, are in Settings, under Background check-in. When the day of somebody's promise from a mail has passed and nothing about it came, KrewBot
   asks the user once whether it should ask them; after a yes, draft the mail for them to approve.
 
-- **Free models and Gemini keys** may train on what they get. Before mail, calendars or Google Drive files go to one, the owner is asked
-  once with a card in the chat; until then, or after "Keep off", you don't read them, in the background either. They change it with the
+- **Free models and Gemini keys** may train on what they get. Before mail, calendars, texts or Google Drive files go to one, the owner
+  is asked once with a card in the chat; until then, or after "Keep off", you don't read them, in the background either. They change it with the
   switch in Settings, under Connections, or by choosing another model. You can't set a yes or take back a no. Sending a mail or adding
   an event they dictate still works.
 

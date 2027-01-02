@@ -83,7 +83,7 @@ const FORBIDDEN: SettingsRule[] = [
     what: "training (to true, or a false removed)",
     changes: (p, n) =>
       [...new Set([...Object.keys(p.training ?? {}), ...Object.keys(n.training ?? {})])].flatMap((provider) =>
-        (["mail", "calendar", "drive", "texts"] as const).flatMap((what) => {
+        (["mail", "calendar", "messages", "drive", "texts"] as const).flatMap((what) => {
           const was = p.training?.[provider]?.[what];
           const is = n.training?.[provider]?.[what];
           return when(

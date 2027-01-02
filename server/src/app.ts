@@ -81,7 +81,7 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { mayTrain, ModelCatalog } from "./runtime/model-catalog.ts";
-import { READ, type Read, type Reader, Training } from "./runtime/training.ts";
+import { CHECK_IN_READS, type Read, type Reader, Training } from "./runtime/training.ts";
 import { keyRefused } from "./runtime/key-check.ts";
 import type { EventEnvelope } from "./protocol/events.ts";
 import type { ProviderId } from "./protocol/models.ts";
@@ -273,6 +273,10 @@ const READ_BY: Record<string, readonly Read[]> = {
   mac_calendar_events: ["calendar"],
   mac_calendar_update: ["calendar"],
   mac_calendar_delete: ["calendar"],
+  mac_messages_search: ["messages"],
+  mac_messages_chats: ["messages"],
+  mac_messages_read: ["messages"],
+  mac_messages_attachment: ["messages"],
 };
 
 const log = logger("app");
@@ -3274,6 +3278,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (accounts.some(hasMail)) reads.add("mail");
       if (accounts.some(hasCalendar) || (mac.has("mac_calendar_events") && services.connections.usable(["apple_calendar"], "read_events")))
         reads.add("calendar");
+      if (mac.has("mac_messages_search")) reads.add("messages");
       return [...reads];
     },
     prepare: modelListReady,
@@ -3417,7 +3422,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     boxes: mailBoxes,
     held: async () => {
       await training.check();
-      return training.held(READ, "background");
+      return training.held(CHECK_IN_READS, "background");
     },
     waiting: () => training.waitingText(),
     // The day's number is used up: they're said the next morning.

@@ -585,3 +585,69 @@ test("a card about texts alone outlasts a restart: it isn't over before they're 
     deps().connected = connected;
   }
 });
+
+test("texts asked about in a chat are on the same card; a no to them keeps the promises' off too", async () => {
+  await t.host.call("training.state", {});
+  const { mac, training, settings } = s();
+  const asked: string[] = [];
+  mac.register("texts", ["mac_messages_search", "mac_messages_chats", "mac_messages_read"], (e) => {
+    const event = e as unknown as { type: string; callId: string; tool: string };
+    if (event.type !== "mac.call") return;
+    asked.push(event.tool);
+    queueMicrotask(() => mac.result("texts", event.callId, { text: SECRET }));
+  });
+  try {
+    for (const name of ["mac_messages_search", "mac_messages_chats", "mac_messages_read"]) {
+      const got = await result(t.mainChatId, name, name === "mac_messages_read" ? { chat: "iMessage;-;+15550100" } : {});
+      expect(got).toContain("I can't read your text messages with this model until you've answered the card");
+      expect(got).not.toContain(SECRET);
+    }
+    expect(asked).toEqual([]);
+    const [card] = open();
+    expect(open()).toHaveLength(1);
+    expect(card!.training).toMatchObject({ covers: ["mail", "calendar", "messages"], title: "Read your mail with this model?" });
+    expect(card!.training!.text).toContain("the mail, calendar events and text messages I read for you");
+    expect(await training.refuse(["messages"], { run: "chat", guest: true })).toContain(
+      "I can't read text messages with this model until the owner",
+    );
+    // A check-in reads none: it doesn't say it leaves them out.
+    expect(training.waitingText()).toContain("I'm leaving your mail and your calendar out");
+    t.fake.fallback = () => ({ text: "ok" });
+    await t.host.call("training.answer", { messageId: card!.id, allow: true });
+    await settle(t);
+    expect(await result(t.mainChatId, "mac_messages_search", {})).toContain(SECRET);
+    // The yes was for what they ask about, not for looking through them for promises.
+    expect(training.allowed("texts")).toBe(false);
+    const both = { mail: true, calendar: true, messages: true, texts: true };
+    await settings.file.update((d) => void (d.training = { "opencode-free": both }));
+    expect(training.allowed("texts")).toBe(true);
+    const { title, covers } = await t.host.call("training.state", {});
+    expect(title).toBe("Let this model read your mail, your calendar and your text messages");
+    await t.host.call("training.set", { allow: false, covers: covers! });
+    expect(training.allowed("texts")).toBe(false);
+    // Nor is there a question about them after that no.
+    await settings.file.update((d) => void delete d.training!["opencode-free"]!.texts);
+    training.ask("texts", true);
+    expect(open()).toEqual([]);
+  } finally {
+    training.ask("texts", false);
+    mac.unregister("texts");
+  }
+}, 60_000);
+
+test("what the check-in leaves out comes with a notification, once", async () => {
+  await t.host.call("training.state", {});
+  const { d } = s().checkIn as unknown as { d: { alert(chatId: string, messageId: string, body: string): void } };
+  const { alert } = d;
+  const told: string[] = [];
+  d.alert = (_, __, body) => void told.push(body);
+  t.fake.fallback = () => ({ text: "Nothing." });
+  try {
+    await s().checkIn.tick();
+    now += 3 * 3_600_000;
+    await s().checkIn.tick();
+  } finally {
+    d.alert = alert;
+  }
+  expect(told.filter((x) => x.includes("out of my check-ins"))).toHaveLength(1);
+}, 60_000);

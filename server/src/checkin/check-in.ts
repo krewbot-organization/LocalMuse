@@ -371,7 +371,10 @@ export class CheckIn {
     // Before the list is shown to the model, and before today's urgent ones are said.
     const held = (await this.d.held?.()) ?? [];
     const waiting = this.d.waiting?.();
-    if (waiting) this.d.chats.addMessage(this.d.chats.mainChatId(), "agent", [{ type: "text", text: waiting }]);
+    if (waiting) {
+      const chatId = this.d.chats.mainChatId();
+      this.d.alert?.(chatId, this.d.chats.addMessage(chatId, "agent", [{ type: "text", text: waiting }]).id, waiting);
+    }
     if (!held.includes("mail")) {
       const boxes = this.d.boxes?.() ?? [];
       await this.d.answered?.look(boxes);
@@ -959,7 +962,7 @@ export class CheckIn {
     }
     if (held.length)
       context.push(
-        `Left out of this check-in, because the user hasn't allowed it for this model: ${held.map((w) => ({ mail: "mail", calendar: "calendars", drive: "Drive files" })[w]).join(", ")}. Don't look for it another way, and don't say that nothing came in.`,
+        `Left out of this check-in, because the user hasn't allowed it for this model: ${held.map((w) => ({ mail: "mail", calendar: "calendars", messages: "texts", drive: "Drive files" })[w]).join(", ")}. Don't look for it another way, and don't say that nothing came in.`,
       );
     const apps = feedApps.filter((a) => morning || a.mailOrCalendar);
     // Mail and calendars through Composio count as connected: with only those, every check-in began "No mail or

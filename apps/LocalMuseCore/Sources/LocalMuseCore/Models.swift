@@ -283,7 +283,7 @@ public struct TrainingInfo: Codable, Hashable, Sendable {
 /// provider there's nothing to switch.
 public struct TrainingState: Codable, Hashable, Sendable {
     public var provider: String?
-    /// "mail", "calendar", "drive": what's connected.
+    /// "mail", "calendar", "messages", "drive": what's connected.
     public var covers: [String]?
     public var allowed: Bool?
     /// The switch's label and what stands under it: the server's words, shown as they are.

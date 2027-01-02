@@ -11,9 +11,14 @@ import type { ProviderId } from "./providers.ts";
 
 /** What an answer can cover. */
 export type Covered = NonNullable<CardPart["training"]>["covers"][number];
-/** What's read for the person, in the order it's named. Texts are PromiseTexts' own: only what's looked through for promises. */
-export const READ = ["mail", "calendar", "drive"] as const;
+/**
+ * What's read for the person, in the order it's named. `messages`: texts they ask about in a chat; `texts` are PromiseTexts' own, what's
+ * looked through for promises. Apart, so that a yes to the one never counts for the other.
+ */
+export const READ = ["mail", "calendar", "messages", "drive"] as const;
 export type Read = (typeof READ)[number];
+/** What a check-in reads. */
+export const CHECK_IN_READS = ["mail", "calendar", "drive"] as const satisfies readonly Read[];
 /** The models that could get it: the chats', the fast one background runs use, either, or any in use (voice calls' too). */
 export type Run = "chat" | "fast" | "background" | "any";
 /** Who wants to read: what kind of run, which one (it may still be on the model it started with), and where to ask. */
@@ -45,8 +50,16 @@ const GEMINI =
   "You're using Google Gemini with your own key. If the key is on Google's free tier, Google may use what it gets to improve its products, and people there may read it.";
 const TEXTS =
   "That would include your texts that name a day or time and a few around them, new texts in chats with an open promise, and what other people wrote.";
-const NAMES: Record<Read, string> = { mail: "mail", calendar: "calendar events", drive: "Drive files" };
-const YOURS: Record<Read, string> = { mail: "your mail", calendar: "your calendar", drive: "your Drive files" };
+const NAMES: Record<Read, string> = { mail: "mail", calendar: "calendar events", messages: "text messages", drive: "Drive files" };
+const YOURS: Record<Read, string> = {
+  mail: "your mail",
+  calendar: "your calendar",
+  messages: "your text messages",
+  drive: "your Drive files",
+};
+
+/** To a guest: the owner's. Texts can be from the guest's own Mac. */
+const THEIRS = (w: Read) => (w === "messages" ? "text messages" : YOURS[w].replace("your", "the owner's"));
 
 /** A refused read, for the agent. */
 const notRead = (say: string) => `Not read. Tell the user: "${say}" Don't look for another way to it.`;
@@ -103,7 +116,8 @@ export class Training {
   /** The model in use may have the texts: its provider doesn't train on them, or the owner said yes. */
   allowed(what: "texts"): boolean {
     const provider = this.d.provider("fast");
-    return !provider || this.answered(provider.id, what) === true;
+    // "Keep off" for texts read in a chat keeps these off too.
+    return !provider || (this.answered(provider.id, what) === true && this.answered(provider.id, "messages") !== false);
   }
 
   /** The question about texts, or none any more. */
@@ -170,10 +184,10 @@ export class Training {
     this.update(by.chatId);
     if (!this.d.chats.openCards(CARD).length)
       return notRead(
-        `I can't read ${by.guest ? "the owner's " + YOURS[open].replace("your ", "") : YOURS[open]} with this model, because its provider may train on what it gets. ${by.guest ? "The owner can allow it" : "Ask me for it in a chat and I'll bring the question back, or allow it"} in Settings under Connections.`,
+        `I can't read ${by.guest ? THEIRS(open) : YOURS[open]} with this model, because its provider may train on what it gets. ${by.guest ? "The owner can allow it" : "Ask me for it in a chat and I'll bring the question back, or allow it"} in Settings under Connections.`,
       );
     return notRead(
-      `I can't read ${by.guest ? YOURS[open].replace("your", "the owner's") : YOURS[open]} with this model until ${by.guest ? "the owner has" : "you've"} answered the card: its provider may train on what it gets.`,
+      `I can't read ${by.guest ? THEIRS(open) : YOURS[open]} with this model until ${by.guest ? "the owner has" : "you've"} answered the card: its provider may train on what it gets.`,
     );
   }
 
@@ -186,7 +200,7 @@ export class Training {
   /** What the check-in says, once for each question: what it leaves out until there's an answer, also when the card has gone. */
   waitingText(): string | undefined {
     const open = this.open();
-    const held = this.held(READ, "background");
+    const held: Read[] = this.held(CHECK_IN_READS, "background");
     const read = open?.covers.filter(isRead).filter((w) => held.includes(w)) ?? [];
     if (!open || !read.length) return undefined;
     const card = this.d.chats.openCards(CARD).length > 0;
@@ -209,7 +223,7 @@ export class Training {
     const provider = any?.known ? any.id : fast?.known ? fast.id : undefined;
     if (!provider) return undefined;
     const covers = inOrder([...(any?.known ? this.d.connected() : []), ...(fast?.known ? ["texts" as const] : [])]).filter(
-      (w) => this.answered(provider, w) === undefined,
+      (w) => this.answered(provider, w) === undefined && !(w === "texts" && this.answered(provider, "messages") === false),
     );
     return covers.length ? { provider, covers } : undefined;
   }

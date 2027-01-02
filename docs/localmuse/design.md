@@ -1889,14 +1889,18 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     ahead, birthdays from the calendar, renewals checked again.
   - **In a chat the card comes there,** and after a yes the chat carries on by itself, unless the person wrote something else since. A
     background run puts it in the main chat.
-  - **The check-in** leaves out what's held and says so once for each question, also when the card has gone. It keeps a mail account's
+  - **The check-in** leaves out what's held and says so once for each question, with a notification, also when the card has gone. It keeps a mail account's
     cursors, so what came meanwhile is read after a yes (the newest 25 mails); with Gmail as an app, only what's new from then on.
   - **It starts once one of the owner's apps has asked for `training.state`:** an older one shows neither the card nor the switch, and
     people would lose their mail without seeing why. `training.set` is that switch.
   - An OpenRouter model nobody can say anything about is read with as before, unlike texts: a paid model would lose its mail.
     OpenRouter's list is waited for 2 seconds at most, and only if the model isn't in the one at hand.
-  - **Not covered:** a worker still going on the model of an earlier turn of its chat, and a worker's reply that a new message takes over after a switch; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser; what the person pastes;
-    texts read because they ask in the chat; files saved before; and other apps, or MCP servers, that hold mail or documents.
+  - **Texts** have two answers on the one card: `messages`, the ones the person asks about in a chat, and `texts`, those looked through for
+    promises. A yes to one never counts for the other; a no to `messages` keeps both off.
+  - **Not covered:** a worker still going on the model of an earlier turn of its chat, and a worker's reply that a new message takes over
+    after a switch; screens seen with Computer use; what's already in a chat, To-do, the Feed or memory; a mail page opened in the browser;
+    what the person pastes; files saved before; a guest's own texts while the owner has Messages off; and other apps, or MCP servers, that
+    hold mail or documents.
 - **Old items are offered for closing in one question**, at most weekly (`tidy` in `tracking.list`,
   `tracking.answerTidy`): what a background run added and nothing has changed for 14 days. Never bills, anything due
   ahead, urgent items, account notices, or what a person asked for. Items from before it was kept who added them are
